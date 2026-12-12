@@ -1,0 +1,116 @@
+import { Context, Effect, Layer, Schema } from "effect";
+import type { Authenticator } from "./auth";
+import { isAllowed, type ConsoleAction, type ResourceRef } from "./authz";
+import type { RunController } from "./controller";
+import { BadRequest, Conflict, Forbidden, NotFound, Unauthenticated, Unavailable } from "./errors";
+import type { Store } from "./store";
+import type { Approval, AuditEntry, Run, TenantSettings, User } from "./types";
+
+// Services are tags; programs below are pure descriptions. The HTTP edge (app.ts) runs them.
+export class StoreTag extends Context.Tag("api/Store")<StoreTag, Store>() {}
+export class AuthTag extends Context.Tag("api/Auth")<AuthTag, Authenticator>() {}
+export class ControllerTag extends Context.Tag("api/Controller")<ControllerTag, RunController>() {}
+export type ApiServices = StoreTag | AuthTag | ControllerTag;
+
+export const apiLayer = (d: { store: Store; auth: Authenticator; controller: RunController }) =>
+  Layer.mergeAll(Layer.succeed(StoreTag, d.store), Layer.succeed(AuthTag, d.auth), Layer.succeed(ControllerTag, d.controller));
+
+/** Adapts a promise-based backing call; any rejection is an Unavailable failure. */
+const io = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: (cause) => new Unavailable({ cause }) });
+const store = <A>(f: (s: Store) => Promise<A>) => Effect.flatMap(StoreTag, (s) => io(() => f(s)));
+
+export const authenticate = (header: string | undefined) =>
+  Effect.flatMap(AuthTag, (a) => {
+    const user = a.authenticate(header);
+    return user ? Effect.succeed(user) : Effect.fail(new Unauthenticated());
+  });
+
+/** Cedar check. A Cedar error is a denial (fail closed), never a pass. */
+const allowed = (user: User, action: ConsoleAction, resource: ResourceRef, ctx?: Record<string, boolean>) =>
+  Effect.try(() => isAllowed(user, action, resource, ctx)).pipe(Effect.orElseSucceed(() => false));
+const require_ = (user: User, action: ConsoleAction, resource: ResourceRef, ctx?: Record<string, boolean>) =>
+  Effect.filterOrFail(allowed(user, action, resource, ctx), (ok) => ok, () => new Forbidden());
+
+const runRef = (r: Run): ResourceRef => ({ type: "Run", id: r.id, tenant: r.tenant });
+const approvalRef = (a: Approval): ResourceRef => ({ type: "Approval", id: a.id, tenant: a.tenant, requester: a.requester, amount: a.amount });
+const settingsRef = (u: User): ResourceRef => ({ type: "Settings", id: u.tenant, tenant: u.tenant });
+
+/** A run in another tenant looks like a run that does not exist. */
+const ownRun = (user: User, id: string) =>
+  Effect.flatMap(store((s) => s.getRun(id)), (run) =>
+    run && run.tenant === user.tenant ? Effect.succeed(run) : Effect.fail(new NotFound()));
+
+const filterAllowed = <T>(items: T[], check: (t: T) => Effect.Effect<boolean>) =>
+  Effect.filter(items, check, { concurrency: "unbounded" });
+
+export const me = (user: User) => Effect.map(store((s) => s.getSettings(user.tenant)), (settings) => ({ user, settings }));
+
+export const listRuns = (user: User) =>
+  Effect.flatMap(store((s) => s.listRuns(user.tenant)), (runs) => filterAllowed(runs, (r) => allowed(user, "runs/read", runRef(r))));
+
+export const getRun = (user: User, id: string) => Effect.gen(function* () {
+  const run = yield* ownRun(user, id);
+  yield* require_(user, "runs/read", runRef(run));
+  return { run, audit: yield* store((s) => s.listAudit(run.id)) };
+});
+
+export const killRun = (user: User, id: string) => Effect.gen(function* () {
+  const run = yield* ownRun(user, id);
+  yield* require_(user, "runs/kill", runRef(run));
+  const controller = yield* ControllerTag;
+  yield* io(() => controller.kill(run.id));
+  const entry: AuditEntry = { runId: run.id, ts: new Date().toISOString(), step: "kill", outcome: `requested by ${user.id}` };
+  yield* store((s) => s.appendAudit(entry));
+  return { ok: true };
+});
+
+export const listApprovals = (user: User, status?: Approval["status"]) =>
+  Effect.flatMap(store((s) => s.listApprovals(user.tenant, status)), (list) =>
+    filterAllowed(list, (a) => allowed(user, "approvals/read", approvalRef(a))));
+
+const DecisionBody = Schema.Struct({ approved: Schema.Boolean, reason: Schema.optional(Schema.String) });
+const SettingsBody = Schema.Struct({ separationOfDuties: Schema.Boolean });
+const parse = <A, I>(schema: Schema.Schema<A, I>, body: unknown) =>
+  Schema.decodeUnknown(schema)(body).pipe(Effect.mapError(() => new BadRequest({ reason: "invalid body" })));
+
+export const decideApproval = (user: User, id: string, body: unknown) => Effect.gen(function* () {
+  const approval = yield* store((s) => s.getApproval(id));
+  if (!approval || approval.tenant !== user.tenant) return yield* Effect.fail(new NotFound());
+  if (approval.status !== "pending") return yield* Effect.fail(new Conflict({ reason: "already decided" }));
+  const settings = yield* store((s) => s.getSettings(user.tenant));
+  yield* require_(user, "approvals/decide", approvalRef(approval), { separation_of_duties: settings.separationOfDuties });
+  const { approved, reason } = yield* parse(DecisionBody, body);
+  const decided: Approval = {
+    ...approval, status: approved ? "approved" : "rejected", decidedBy: user.id, decidedAt: new Date().toISOString(), reason,
+  };
+  yield* store((s) => s.upsertApproval(decided));
+  yield* store((s) => s.appendAudit({ runId: approval.runId, ts: decided.decidedAt!, step: "approval.decided", outcome: `${decided.status} by ${user.id}` }));
+  const controller = yield* ControllerTag;
+  yield* io(() => controller.deliverApproval(approval.runId, { approved, approver: user.id }));
+  return decided;
+});
+
+export const listAgents = (user: User) => Effect.gen(function* () {
+  yield* require_(user, "agents/read", settingsRef(user));
+  return yield* store((s) => s.listAgents(user.tenant));
+});
+
+export const getSettings = (user: User) => Effect.gen(function* () {
+  yield* require_(user, "settings/read", settingsRef(user));
+  return yield* store((s) => s.getSettings(user.tenant));
+});
+
+export const putSettings = (user: User, body: unknown) => Effect.gen(function* () {
+  yield* require_(user, "settings/write", settingsRef(user));
+  const { separationOfDuties } = yield* parse(SettingsBody, body);
+  const next: TenantSettings = { tenant: user.tenant, separationOfDuties };
+  yield* store((s) => s.putSettings(next));
+  yield* store((s) => s.appendAudit({ runId: "-", ts: new Date().toISOString(), step: "settings.updated", outcome: `separationOfDuties=${separationOfDuties} by ${user.id}` }));
+  return next;
+});
+
+// Internal ingest (platform services reporting in).
+export const ingestRun = (run: Run) => store((s) => s.upsertRun(run));
+export const ingestAudit = (e: AuditEntry) => store((s) => s.appendAudit(e));
+export const ingestApproval = (a: Approval) =>
+  store(async (s) => { if (!(await s.getApproval(a.id))) await s.upsertApproval(a); }); // retries must not reopen a decided approval

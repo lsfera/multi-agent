@@ -1,6 +1,7 @@
 import type { Client } from "@temporalio/client";
-import { createCedarPolicy, type ApprovalNotifier, type AuditRecord, type Brain, type PolicyPort, type Reporter, type RunUpdate } from "@agent-platform/arc-runtime";
-import { scriptedRefundBrain } from "./brain";
+import { Effect, Layer } from "effect";
+import { BrainFailed, Brain, CedarPolicyLive, Notifier, Policy, PolicyUnavailable, type AuditRecord, type RunUpdate } from "@agent-platform/arc-runtime";
+import { scriptedRefundNext } from "./brain";
 import type { RefundServices } from "./domain";
 
 // DRAFT mocks with fault injection for the scenario tests. Policy is real Cedar; the approver is a mock human.
@@ -39,37 +40,41 @@ export function createMocks(client: Client, faults: Faults) {
     },
   };
 
-  const brain: Brain = {
-    next: async (ctx) => {
-      if (faults.modelDown) throw new Error("model unavailable");
-      if (faults.runawayModel) return { type: "tool", tool: "orders.get", args: { orderId: String(ctx.input.orderId) } };
-      return scriptedRefundBrain.next(ctx);
-    },
-  };
+  const brain = Layer.succeed(Brain, {
+    next: (ctx) => Effect.suspend(() => {
+      if (faults.modelDown) return Effect.fail(new BrainFailed({ cause: "model unavailable" }));
+      if (faults.runawayModel) return Effect.succeed({ type: "tool", tool: "orders.get", args: { orderId: String(ctx.input.orderId) } });
+      return Effect.succeed(scriptedRefundNext(ctx));
+    }),
+  });
 
-  const cedar = createCedarPolicy();
-  const policy: PolicyPort = {
-    decide: async (req) => { if (faults.policyDown) throw new Error("policy engine unreachable"); return cedar.decide(req); },
-    isAllowed: async (req, granted) => { if (faults.policyDown) throw new Error("policy engine unreachable"); return cedar.isAllowed(req, granted); },
-  };
+  // Real Cedar behind a switch that simulates the policy engine being unreachable.
+  const policy = Layer.effect(Policy, Effect.gen(function* () {
+    const cedar = yield* Policy;
+    const down = Effect.fail(new PolicyUnavailable({ cause: "policy engine unreachable" }));
+    return Policy.of({
+      decide: (req) => faults.policyDown ? down : cedar.decide(req),
+      isAllowed: (req, granted) => faults.policyDown ? down : cedar.isAllowed(req, granted),
+    });
+  })).pipe(Layer.provide(CedarPolicyLive));
 
-  const reporter: Reporter = {
-    run: async (u) => { runs.push(u); },
-    audit: async (e) => { audit.push(e); },
+  const reporter = {
+    run: async (u: RunUpdate) => { runs.push(u); },
+    audit: async (e: AuditRecord) => { audit.push(e); },
     approval: async () => undefined,
   };
 
   // Mock HITL: "a human" answers according to the scenario and the decision arrives as a signal.
-  const notifier: ApprovalNotifier = {
-    requested: async ({ runId }) => {
+  const notifier = Layer.succeed(Notifier, {
+    requested: ({ runId }) => Effect.sync(() => {
       if (faults.approval === "never") return;
       const delay = faults.approval === "delay" ? faults.approvalDelayMs : 20;
       const approved = faults.approval !== "reject";
       setTimeout(() => {
         client.workflow.getHandle(runId).signal("approval", { approved, approver: "mock-approver" }).catch(() => undefined);
       }, delay);
-    },
-  };
+    }),
+  });
 
   return { services, brain, policy, reporter, notifier, state: { refunds, audit, runs } };
 }

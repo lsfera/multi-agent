@@ -11,12 +11,13 @@
   "dependencies": {
     "@agent-platform/arc-runtime": "workspace:*",
     "@temporalio/client": "^1.11.0",
-    "@temporalio/worker": "^1.11.0"
+    "@temporalio/worker": "^1.11.0",
+    "effect": "3.22.6"
   },
   "devDependencies": {
+    "@agent-platform/control-api": "workspace:*",
     "@types/node": "^22.0.0",
     "typescript": "^5.6.0",
-    "vitest": "^2.1.0",
-    "@agent-platform/control-api": "workspace:*"
+    "vitest": "^2.1.0"
   }
 }
