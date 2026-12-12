@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+import { createApp, DevAuthenticator, demoUsers, MemoryStore, RecordingController, seedDemo } from "../src/index";
+
+function setup() {
+  const store = new MemoryStore();
+  seedDemo(store);
+  const devAuth = new DevAuthenticator("test-secret", demoUsers);
+  const app = createApp({ store, auth: devAuth, devAuth, controller: new RecordingController(), ingestToken: "ingest" });
+  const as = (userId: string) => ({ authorization: `Bearer ${devAuth.issue(userId)}`, "content-type": "application/json" });
+  return { app, as };
+}
+
+/** Reads the stream until `done` returns true or the timeout passes; returns the text read. */
+async function readUntil(res: Response, done: (text: string) => boolean, ms = 1500) {
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  let text = "";
+  const deadline = Date.now() + ms;
+  while (!done(text) && Date.now() < deadline) {
+    const next = await Promise.race([reader.read(), new Promise<undefined>((r) => setTimeout(() => r(undefined), 100))]);
+    if (next && !next.done) text += dec.decode(next.value);
+    if (next?.done) break;
+  }
+  void reader.cancel();
+  return text;
+}
+
+describe("live updates (SSE)", () => {
+  it("requires authentication", async () => {
+    expect((await setup().app.request("/api/events")).status).toBe(401);
+  });
+
+  it("tells a tenant's subscriber that approvals and runs changed after a decision, with no data in the event", async () => {
+    const { app, as } = setup();
+    const stream = await app.request("/api/events", { headers: as("alice") });
+    expect(stream.headers.get("content-type")).toContain("text/event-stream");
+    const reading = readUntil(stream, (t) => t.includes("data: approvals") && t.includes("data: runs"));
+    await new Promise((r) => setTimeout(r, 50));
+    const decided = await app.request("/api/approvals/appr-1/decision", { method: "POST", headers: as("alice"), body: JSON.stringify({ approved: true }) });
+    expect(decided.status).toBe(200);
+    const text = await reading;
+    expect(text).toContain("event: ready");
+    expect(text).toContain("event: changed\ndata: approvals");
+    expect(text).toContain("event: changed\ndata: runs");
+    expect(text).not.toContain("order-123");
+  });
+
+  it("does not notify another tenant", async () => {
+    const { app, as } = setup();
+    const other = await app.request("/api/events", { headers: as("zed") });
+    const reading = readUntil(other, (t) => t.includes("changed"), 400);
+    await new Promise((r) => setTimeout(r, 50));
+    await app.request("/api/approvals/appr-1/decision", { method: "POST", headers: as("alice"), body: JSON.stringify({ approved: true }) });
+    expect(await reading).not.toContain("changed");
+  });
+
+  it("does not notify when a decision loses the race (nothing changed)", async () => {
+    const { app, as } = setup();
+    await app.request("/api/approvals/appr-1/decision", { method: "POST", headers: as("alice"), body: JSON.stringify({ approved: true }) });
+    const stream = await app.request("/api/events", { headers: as("alice") });
+    const reading = readUntil(stream, (t) => t.includes("changed"), 400);
+    await new Promise((r) => setTimeout(r, 50));
+    expect((await app.request("/api/approvals/appr-1/decision", { method: "POST", headers: as("alice"), body: JSON.stringify({ approved: true }) })).status).toBe(409);
+    expect(await reading).not.toContain("changed");
+  });
+});

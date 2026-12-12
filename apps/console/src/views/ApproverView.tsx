@@ -7,8 +7,8 @@ const loadPending = () => api.approvals("pending");
 const loadAll = () => api.approvals();
 
 export function ApproverView() {
-  const pending = usePoll(loadPending);
-  const all = usePoll(loadAll);
+  const pending = usePoll(loadPending, ["approvals"]);
+  const all = usePoll(loadAll, ["approvals"]);
   const history = (all.data ?? []).filter((a) => a.status !== "pending");
   return (
     <section>

@@ -1,5 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
+import { streamSSE } from "hono/streaming";
+import { ChangeHub, withChangeEvents } from "./events";
 import type { Context } from "hono";
 import { routePath } from "hono/route";
 import { Cedar, CedarLive } from "@agent-platform/cedar";
@@ -33,7 +35,10 @@ type Env = { Variables: Record<string, never> };
 const sameSecret = (given: string | undefined, expected: string) =>
   given !== undefined && timingSafeEqual(createHash("sha256").update(given).digest(), createHash("sha256").update(expected).digest());
 
-export function createApp(deps: Deps) {
+export function createApp(rawDeps: Deps) {
+  // Writes through the app's store notify live subscribers. Writes that bypass the app (an in-process reporter) do not.
+  const hub = new ChangeHub();
+  const deps: Deps = { ...rawDeps, store: withChangeEvents(rawDeps.store, hub) };
   const runtime = ManagedRuntime.make(Layer.merge(svc.apiLayer({ ...deps, cedar: deps.cedar ?? CedarLive }), deps.telemetry ?? Layer.empty));
   const app = new Hono<Env>();
 
@@ -80,6 +85,18 @@ export function createApp(deps: Deps) {
   const withUser = <A>(c: Context, f: (u: User) => Effect.Effect<A, ApiError, svc.ApiServices>) =>
     respond(c, Effect.flatMap(svc.authenticate(c.req.header("authorization")), f));
 
+  // Live updates (server-sent events). The console uses fetch, not EventSource, because EventSource cannot send the bearer token.
+  api.get("/events", async (c) => {
+    const user = await runtime.runPromise(svc.authenticate(c.req.header("authorization")).pipe(Effect.catch(() => Effect.succeed(undefined))));
+    if (!user) return c.json({ error: "unauthenticated" }, 401);
+    return streamSSE(c, async (stream) => {
+      const off = hub.subscribe(user.tenant, (topic) => { void stream.writeSSE({ event: "changed", data: topic }); });
+      stream.onAbort(off);
+      await stream.writeSSE({ event: "ready", data: "" });
+      while (!stream.aborted) { await stream.sleep(15_000); if (!stream.aborted) await stream.writeSSE({ event: "ping", data: "" }); } // heartbeat keeps proxies from closing the stream
+      off();
+    });
+  });
   api.get("/me", (c) => withUser(c, svc.me));
   api.get("/runs", (c) => withUser(c, svc.listRuns));
   api.get("/runs/:id", (c) => withUser(c, (u) => svc.getRun(u, c.req.param("id"))));

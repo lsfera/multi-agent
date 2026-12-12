@@ -5,7 +5,7 @@ import { Badge } from "./ApproverView";
 
 export function OperatorView() {
   const [selected, setSelected] = useState<string>();
-  const runs = usePoll(api.runs);
+  const runs = usePoll(api.runs, ["runs"]);
   return (
     <section className="split">
       <div>
@@ -30,7 +30,7 @@ export function OperatorView() {
 
 function RunDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
   const load = useCallback(() => api.run(id), [id]);
-  const detail = usePoll(load);
+  const detail = usePoll(load, ["runs"]);
   const [armed, setArmed] = useState(false);
   const [message, setMessage] = useState<string>();
   if (!detail.data) return <p className="muted">{detail.error ?? "Loading"}</p>;

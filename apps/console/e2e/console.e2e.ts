@@ -64,3 +64,15 @@ test("another tenant sees none of acme's data", async ({ page }) => {
   await page.getByRole("button", { name: "Runs" }).click();
   await expect(page.getByText("No runs yet.")).toBeVisible();
 });
+
+test("live updates: a new approval appears without waiting for the poll", async ({ page, request }) => {
+  await signIn(page, "Alice (approver)");
+  await expect(page.getByText("Nothing is waiting.")).toBeVisible();
+  // The safety-net poll is 30 s, so seeing this inside 5 s means the server-sent event did it.
+  const res = await request.post("http://localhost:8787/internal/approvals", {
+    headers: { "x-ingest-token": "dev-ingest" },
+    data: { id: "appr-live", runId: "run-live", tenant: "acme", requester: "erin", amount: 20, status: "pending", tool: "payments.refund", summary: { orderId: "order-live", amount: 20 } },
+  });
+  expect(res.status()).toBe(200);
+  await expect(page.getByText("order-live")).toBeVisible({ timeout: 5000 });
+});
