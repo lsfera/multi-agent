@@ -12,3 +12,6 @@ export class InvalidRun extends Data.TaggedError("InvalidRun")<{ readonly reason
 export class RegistryError extends Data.TaggedError("RegistryError")<{ readonly reason: string }> {
   override get message() { return this.reason; }
 }
+export class InvalidArgs extends Data.TaggedError("InvalidArgs")<{ readonly tool: string; readonly reason: string }> {
+  override get message() { return `${this.tool}: ${this.reason}`; }
+}

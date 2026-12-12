@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { BrainFailed, InvalidRun, PolicyViolation, ToolFailed } from "./errors";
+import { BrainFailed, InvalidArgs, InvalidRun, PolicyViolation, RegistryError, ToolFailed } from "./errors";
 import { Brain, Notifier, Policy, Registry, Reporter } from "./services";
 import { RunInputSchema, ProposalSchema } from "./schemas";
 import { descriptorHash } from "./registry";
@@ -9,10 +9,18 @@ import type {
 
 // Pure Effect programs: no I/O of their own, no runtime. Entrypoints (activities, tests) run them.
 
-const amountOf = (args: Args, field?: string): number => {
-  const v = field ? args[field] : undefined;
-  return typeof v === "number" ? Math.round(v) : 0;
+// A declared amount field must hold a finite, non-negative number. Anything else fails the call instead of
+// defaulting to 0, because a 0 would slip under the policy cap.
+const amountOf = (tool: string, args: Args, field?: string): Effect.Effect<number, InvalidArgs> => {
+  if (!field) return Effect.succeed(0);
+  const v = args[field];
+  return typeof v === "number" && Number.isFinite(v) && v >= 0
+    ? Effect.succeed(Math.round(v))
+    : Effect.fail(new InvalidArgs({ tool, reason: `${field} must be a finite non-negative number` }));
 };
+
+// Registry lookups throw; surface them as typed failures instead of defects.
+const lookup = <A>(f: () => A) => Effect.try({ try: f, catch: (e) => e instanceof RegistryError ? e : new RegistryError({ reason: String(e) }) });
 const summaryOf = (args: Args, fields: readonly string[] = []): Record<string, string | number> => {
   const out: Record<string, string | number> = {};
   for (const f of fields) { const v = args[f]; if (typeof v === "string" || typeof v === "number") out[f] = v; }
@@ -22,17 +30,16 @@ const summaryOf = (args: Args, fields: readonly string[] = []): Record<string, s
 const policyRequest = (agentId: string, tool: string, args: Args, budgetRemainingPct: number) =>
   Effect.gen(function* () {
     const registry = yield* Registry;
-    const { descriptor } = registry.tool(agentId, tool);
-    return {
-      agent: registry.agent(agentId), tool: descriptor, descriptorHash: descriptorHash(descriptor),
-      amount: amountOf(args, descriptor.amountField), budgetRemainingPct,
-    } satisfies PolicyRequest;
+    const { descriptor } = yield* lookup(() => registry.tool(agentId, tool));
+    const agent = yield* lookup(() => registry.agent(agentId));
+    const amount = yield* amountOf(tool, args, descriptor.amountField);
+    return { agent, tool: descriptor, descriptorHash: descriptorHash(descriptor), amount, budgetRemainingPct } satisfies PolicyRequest;
   });
 
 /** Validates the run input and returns the agent declaration the workflow will follow. */
 export const startRun = (raw: unknown): Effect.Effect<AgentDeclaration, InvalidRun, Registry> =>
   Effect.gen(function* () {
-    const input = yield* Schema.decodeUnknown(RunInputSchema)(raw).pipe(
+    const input = yield* Schema.decodeUnknownEffect(RunInputSchema)(raw).pipe(
       Effect.mapError((e) => new InvalidRun({ reason: `invalid run input: ${e.message}` })),
     );
     const registry = yield* Registry;
@@ -44,7 +51,7 @@ export const nextStep = (ctx: { agentId: string; input: Args; step: number; hist
   Effect.gen(function* () {
     const brain = yield* Brain;
     const raw = yield* brain.next(ctx);
-    return yield* Schema.decodeUnknown(ProposalSchema)(raw).pipe(
+    return yield* Schema.decodeUnknownEffect(ProposalSchema)(raw).pipe(
       Effect.map((p) => p as Proposal),
       Effect.mapError((e) => new BrainFailed({ cause: `invalid proposal: ${e.message}` })),
     );
@@ -64,11 +71,12 @@ export const requestApproval = (r: {
     const registry = yield* Registry;
     const reporter = yield* Reporter;
     const notifier = yield* Notifier;
-    const { descriptor } = registry.tool(r.agentId, r.tool);
+    const { descriptor } = yield* lookup(() => registry.tool(r.agentId, r.tool));
+    const amount = yield* amountOf(r.tool, r.args, descriptor.amountField);
     const record: ApprovalRecord = {
       id: r.approvalId, runId: r.runId, tenant: r.tenant, requester: r.requester, agentId: r.agentId,
       tool: r.tool, toolDescription: descriptor.description,
-      amount: amountOf(r.args, descriptor.amountField), summary: summaryOf(r.args, descriptor.summaryFields),
+      amount, summary: summaryOf(r.args, descriptor.summaryFields),
     };
     yield* reporter.approval(record);
     yield* notifier.requested(record);
@@ -78,11 +86,11 @@ export const requestApproval = (r: {
 export const callTool = (r: {
   agentId: string; tool: string; args: Args; runId: string; tenant: string; idempotencyKey: string;
   approved: boolean; budgetRemainingPct: number;
-}): Effect.Effect<Record<string, unknown>, PolicyViolation | ToolFailed | import("./errors").PolicyUnavailable, Registry | Policy> =>
+}): Effect.Effect<Record<string, unknown>, PolicyViolation | ToolFailed | InvalidArgs | RegistryError | import("./errors").PolicyUnavailable, Registry | Policy> =>
   Effect.gen(function* () {
     const registry = yield* Registry;
     const policy = yield* Policy;
-    const { impl } = registry.tool(r.agentId, r.tool);
+    const { impl } = yield* lookup(() => registry.tool(r.agentId, r.tool));
     const req = yield* policyRequest(r.agentId, r.tool, r.args, r.budgetRemainingPct);
     const allowed = yield* policy.isAllowed(req, r.approved);
     if (!allowed) return yield* Effect.fail(new PolicyViolation({ tool: r.tool }));
@@ -91,7 +99,8 @@ export const callTool = (r: {
 
 export const describeTool = (r: { agentId: string; tool: string; args: Args }) =>
   Effect.gen(function* () {
-    const { descriptor } = (yield* Registry).tool(r.agentId, r.tool);
+    const registry = yield* Registry;
+    const { descriptor } = yield* lookup(() => registry.tool(r.agentId, r.tool));
     return { sideEffect: descriptor.sideEffect, summary: summaryOf(r.args, descriptor.summaryFields) };
   });
 

@@ -1,6 +1,9 @@
 # CLAUDE.md
 
-Portable multi-agent platform with enterprise governance (AWS/Azure/GCP via native primitives). Design docs live outside the repo (architecture doc "Multi agent platform: architecture and decisions" is the source of truth). Items marked [Unverified] or "lean" are not decisions.
+Portable multi-agent platform (TypeScript only: no Python binding or uv tooling) with enterprise governance (AWS/Azure/GCP via native primitives). Design docs live outside the repo (architecture doc "Multi agent platform: architecture and decisions" is the source of truth). Items marked [Unverified] or "lean" are not decisions.
+
+## Versions
+- Everything is on latest as of 2026-12-12 (TypeScript 7, Vite 8, Vitest 5, React 19, Hono 5, Temporal SDK 1.28, Effect 4.2.1). `pnpm -r update --latest` respects the release-age gate.
 
 ## Layout
 - `packages/arc-runtime`: reusable agent runtime (generic `agentRun` Temporal workflow, registry, Effect core, Cedar policy layer).
@@ -16,7 +19,8 @@ Portable multi-agent platform with enterprise governance (AWS/Azure/GCP via nati
 - pnpm config lives in `pnpm-workspace.yaml` (minimumReleaseAge, overrides, build allowlist). Overrides must not go in package.json. A new dependency younger than the release-age gate fails CI: pin or wait.
 
 ## Effect-TS rules (decided)
-- TypeScript with Effect, effect 3.22.6 (Effect 4 migration is open). Core logic is pure Effect programs; services are `Context.Tag`s provided by Layers; typed errors are `Data.TaggedError`; validate untrusted input with Effect Schema.
+- TypeScript with Effect 4 (effect 4.2.1). Core logic is pure Effect programs; services are `Context.Service` classes provided by Layers; typed errors are `Data.TaggedError`; validate untrusted input with Effect Schema (`Schema.decodeUnknownEffect`, `Schema.Union([...])`, `Schema.Literals([...])`, `.check(...)` filters). Use `Effect.catch`, not v3 `catchAll`. Effect 4 docs ship in `node_modules/effect/ai-docs`; prefer them over memory.
+- Never default a missing or invalid value to something that weakens policy (for example an amount of 0): fail with a typed error. Registry lookups surface as typed failures, not throws inside programs. Decode untrusted bodies, never cast them.
 - Run effects only at the edges: HTTP handler (`respond` in control-api `app.ts`), Temporal activity boundary (`createRuntimeActivities`), CLI/entrypoints. Never call `Effect.run*` inside core or service code.
 - Promise-based infrastructure is wrapped once at the edge (`toolFromPromise`, `reporterLayerFromPromises`, `io` in control-api).
 

@@ -68,3 +68,18 @@ describe("cedar policy driven by descriptors", () => {
     expect(await policy.decide(req(restricted, { agent: lowTrust }))).toBe("deny");
   });
 });
+
+describe("amount handling", () => {
+  it("fails a call whose amount is not a finite number instead of treating it as 0", async () => {
+    const { core, runtimeLayer } = await import("../src/index");
+    const checkPolicy = core.checkPolicy;
+    const { Layer } = await import("effect");
+    const registry = new AgentRegistry().register(ticketAgent, impls);
+    const layer = Layer.mergeAll(runtimeLayer({ registry, policy: CedarPolicyLive, brain: Layer.empty as never, reporter: Layer.empty as never }));
+    const run = (amount: unknown) => Effect.runPromise(Effect.flip(
+      checkPolicy({ agentId: "ticket-agent", tool: "tickets.close", args: { ticketId: "t1", credit: amount as number }, budgetRemainingPct: 100 }).pipe(Effect.provide(layer)),
+    ));
+    expect((await run("5000"))._tag).toBe("InvalidArgs");
+    expect((await run(Number.NaN))._tag).toBe("InvalidArgs");
+  });
+});

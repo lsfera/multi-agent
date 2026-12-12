@@ -6,30 +6,30 @@ import type {
 } from "./types";
 
 // Services are Context tags. Programs ask for what they need; Layers decide what they get; the edge runs them.
-export class Registry extends Context.Tag("arc/Registry")<Registry, AgentRegistry>() {}
+export class Registry extends Context.Service<Registry, AgentRegistry>()("arc/Registry") {}
 
-export class Policy extends Context.Tag("arc/Policy")<Policy, {
+export class Policy extends Context.Service<Policy, {
   decide(req: PolicyRequest): Effect.Effect<PolicyDecision, PolicyUnavailable>;
   /** The last gate inside the tool-call activity, so a workflow bug cannot bypass policy. */
   isAllowed(req: PolicyRequest, approvalGranted: boolean): Effect.Effect<boolean, PolicyUnavailable>;
-}>() {}
+}>()("arc/Policy") {}
 
 /** The part that decides what to do next: a scripted function, a model call, or a framework adapter. */
-export class Brain extends Context.Tag("arc/Brain")<Brain, {
+export class Brain extends Context.Service<Brain, {
   next(ctx: { agentId: string; input: Args; step: number; history: StepRecord[] }): Effect.Effect<unknown, BrainFailed>;
-}>() {}
+}>()("arc/Brain") {}
 
 /** Where runs, audit entries and approval requests go: the control API, or memory in tests. */
-export class Reporter extends Context.Tag("arc/Reporter")<Reporter, {
+export class Reporter extends Context.Service<Reporter, {
   run(u: RunUpdate): Effect.Effect<void, ReportFailed>;
   audit(e: AuditRecord): Effect.Effect<void, ReportFailed>;
   approval(a: ApprovalRecord): Effect.Effect<void, ReportFailed>;
-}>() {}
+}>()("arc/Reporter") {}
 
 /** Extra notification when an approval is requested (the HITL mock in tests). */
-export class Notifier extends Context.Tag("arc/Notifier")<Notifier, {
+export class Notifier extends Context.Service<Notifier, {
   requested(a: ApprovalRecord): Effect.Effect<void>;
-}>() {}
+}>()("arc/Notifier") {}
 export const NotifierNone = Layer.succeed(Notifier, { requested: () => Effect.void });
 
 export type RuntimeServices = Registry | Policy | Brain | Reporter | Notifier;

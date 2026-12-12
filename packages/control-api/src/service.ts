@@ -7,9 +7,9 @@ import type { Store } from "./store";
 import type { Approval, AuditEntry, Run, TenantSettings, User } from "./types";
 
 // Services are tags; programs below are pure descriptions. The HTTP edge (app.ts) runs them.
-export class StoreTag extends Context.Tag("api/Store")<StoreTag, Store>() {}
-export class AuthTag extends Context.Tag("api/Auth")<AuthTag, Authenticator>() {}
-export class ControllerTag extends Context.Tag("api/Controller")<ControllerTag, RunController>() {}
+export class StoreTag extends Context.Service<StoreTag, Store>()("api/Store") {}
+export class AuthTag extends Context.Service<AuthTag, Authenticator>()("api/Auth") {}
+export class ControllerTag extends Context.Service<ControllerTag, RunController>()("api/Controller") {}
 export type ApiServices = StoreTag | AuthTag | ControllerTag;
 
 export const apiLayer = (d: { store: Store; auth: Authenticator; controller: RunController }) =>
@@ -70,8 +70,8 @@ export const listApprovals = (user: User, status?: Approval["status"]) =>
 
 const DecisionBody = Schema.Struct({ approved: Schema.Boolean, reason: Schema.optional(Schema.String) });
 const SettingsBody = Schema.Struct({ separationOfDuties: Schema.Boolean });
-const parse = <A, I>(schema: Schema.Schema<A, I>, body: unknown) =>
-  Schema.decodeUnknown(schema)(body).pipe(Effect.mapError(() => new BadRequest({ reason: "invalid body" })));
+const parse = <S extends Schema.Decoder<unknown>>(schema: S, body: unknown): Effect.Effect<S["Type"], BadRequest, S["DecodingServices"]> =>
+  Schema.decodeUnknownEffect(schema)(body).pipe(Effect.mapError(() => new BadRequest({ reason: "invalid body" })));
 
 export const decideApproval = (user: User, id: string, body: unknown) => Effect.gen(function* () {
   const approval = yield* store((s) => s.getApproval(id));
@@ -109,8 +109,21 @@ export const putSettings = (user: User, body: unknown) => Effect.gen(function* (
   return next;
 });
 
-// Internal ingest (platform services reporting in).
-export const ingestRun = (run: Run) => store((s) => s.upsertRun(run));
-export const ingestAudit = (e: AuditEntry) => store((s) => s.appendAudit(e));
-export const ingestApproval = (a: Approval) =>
-  store(async (s) => { if (!(await s.getApproval(a.id))) await s.upsertApproval(a); }); // retries must not reopen a decided approval
+// Internal ingest (platform services reporting in). Bodies are decoded, not cast.
+const Summary = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number]));
+const RunBody = Schema.Struct({
+  id: Schema.NonEmptyString, tenant: Schema.NonEmptyString, agentId: Schema.String,
+  status: Schema.Literals(["running", "waiting_approval", "succeeded", "failed", "cancelled"]),
+  outcome: Schema.optional(Schema.String), startedAt: Schema.String, requester: Schema.String, summary: Summary,
+});
+const AuditBody = Schema.Struct({ runId: Schema.String, ts: Schema.String, step: Schema.String, outcome: Schema.String });
+const ApprovalBody = Schema.Struct({
+  id: Schema.NonEmptyString, runId: Schema.String, tenant: Schema.NonEmptyString, requester: Schema.String, amount: Schema.Number,
+  tool: Schema.optional(Schema.String), toolDescription: Schema.optional(Schema.String), summary: Schema.optional(Summary),
+  status: Schema.Literals(["pending", "approved", "rejected"]),
+  decidedBy: Schema.optional(Schema.String), decidedAt: Schema.optional(Schema.String), reason: Schema.optional(Schema.String),
+});
+export const ingestRun = (body: unknown) => Effect.flatMap(parse(RunBody, body), (run) => store((s) => s.upsertRun(run as Run)));
+export const ingestAudit = (body: unknown) => Effect.flatMap(parse(AuditBody, body), (e) => store((s) => s.appendAudit(e as AuditEntry)));
+export const ingestApproval = (body: unknown) => Effect.flatMap(parse(ApprovalBody, body), (a) =>
+  store(async (s) => { if (!(await s.getApproval(a.id))) await s.upsertApproval(a as Approval); })); // retries must not reopen a decided approval

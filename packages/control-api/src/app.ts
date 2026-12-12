@@ -28,8 +28,8 @@ export function createApp(deps: Deps) {
   const respond = async <A>(c: Context, program: Effect.Effect<A, ApiError, svc.ApiServices>) => {
     const out = await runtime.runPromise(program.pipe(
       Effect.map((value) => ({ ok: true as const, value })),
-      Effect.catchAll((e) => Effect.succeed({ ok: false as const, ...statusOf(e) })),
-      Effect.catchAllDefect(() => Effect.succeed({ ok: false as const, status: 500 as const, error: "internal error" })),
+      Effect.catch((e) => Effect.succeed({ ok: false as const, ...statusOf(e) })),
+      Effect.catchDefect(() => Effect.succeed({ ok: false as const, status: 500 as const, error: "internal error" })),
     ));
     return out.ok ? c.json(out.value as never) : c.json({ error: out.error }, out.status);
   };
@@ -51,10 +51,9 @@ export function createApp(deps: Deps) {
     if (!deps.ingestToken || c.req.header("x-ingest-token") !== deps.ingestToken) return c.json({ error: "forbidden" }, 403);
     await next();
   });
-  const ok = Effect.succeed({ ok: true });
-  ingest.post("/runs", async (c) => respond(c, Effect.zipRight(svc.ingestRun((await json(c)) as Run), ok)));
-  ingest.post("/audit", async (c) => respond(c, Effect.zipRight(svc.ingestAudit((await json(c)) as AuditEntry), ok)));
-  ingest.post("/approvals", async (c) => respond(c, Effect.zipRight(svc.ingestApproval((await json(c)) as Approval), ok)));
+  ingest.post("/runs", async (c) => respond(c, Effect.as(svc.ingestRun(await json(c)), { ok: true })));
+  ingest.post("/audit", async (c) => respond(c, Effect.as(svc.ingestAudit(await json(c)), { ok: true })));
+  ingest.post("/approvals", async (c) => respond(c, Effect.as(svc.ingestApproval(await json(c)), { ok: true })));
   app.route("/internal", ingest);
 
   // Everything below needs a user; every program asks Cedar. Deny by default.

@@ -41,7 +41,7 @@ export function createMocks(client: Client, faults: Faults) {
   };
 
   const brain = Layer.succeed(Brain, {
-    next: (ctx) => Effect.suspend(() => {
+    next: (ctx) => Effect.suspend((): Effect.Effect<unknown, BrainFailed> => {
       if (faults.modelDown) return Effect.fail(new BrainFailed({ cause: "model unavailable" }));
       if (faults.runawayModel) return Effect.succeed({ type: "tool", tool: "orders.get", args: { orderId: String(ctx.input.orderId) } });
       return Effect.succeed(scriptedRefundNext(ctx));
