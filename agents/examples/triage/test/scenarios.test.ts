@@ -46,7 +46,8 @@ async function withRun(opts: { model: (req: ModelRequest, n: number) => ModelRes
   const notifier = Layer.succeed(Notifier, {
     requested: ({ id, runId }) => Effect.sync(() => {
       if (opts.approve === "never") return;
-      setTimeout(() => { env.client.workflow.getHandle(runId).signal("approval", { approvalId: id, approved: opts.approve, approver: "mock-approver" }).catch(() => undefined); }, 20);
+      // Signalled while the requestApproval activity is still running, so the test server cannot skip the approval window first.
+      env.client.workflow.getHandle(runId).signal("approval", { approvalId: id, approved: opts.approve, approver: "mock-approver" }).catch(() => undefined);
     }),
   });
   const { activities, dispose, ready } = createRuntimeActivities(runtimeLayer({
