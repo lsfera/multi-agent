@@ -17,7 +17,7 @@ const authRequest = (req: PolicyRequest, approvalGranted: boolean): AuthRequest 
     { uid: { type: "Tenant", id: "platform" }, attrs: {}, parents: [] },
     {
       uid: { type: "Agent", id: req.agent.id },
-      attrs: { risk_tier: req.agent.riskTier, capabilities: agentCapabilities(req.agent) },
+      attrs: { risk_tier: req.agent.riskTier, capabilities: [...agentCapabilities(req.agent)] },
       parents: [{ type: "Tenant", id: "platform" }],
     },
     {

@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 
-// Effect Schema at the edges of the runtime: what a brain may propose, what a run needs to start.
+// Effect Schema is the single source of truth for the runtime's data shapes: the types in types.ts are derived
+// from these (`typeof X.Type`), so a declaration, a proposal and a run input cannot drift from their validators.
 const Scalar = Schema.Union([Schema.String, Schema.Number, Schema.Boolean]);
 export const ArgsSchema = Schema.Record(Schema.String, Scalar);
 
@@ -19,18 +20,32 @@ export const RunInputSchema = Schema.Struct({
   approvalTimeoutMs: Schema.optional(Positive),
 });
 
+export const SideEffectSchema = Schema.Literals(["none", "read", "write"]);
+export const ClassificationSchema = Schema.Literals(["public", "internal", "confidential", "restricted"]);
+/** One declared argument of a tool. Required unless `required: false`. */
+export const ParamSpecSchema = Schema.Struct({
+  type: Schema.Literals(["string", "number", "boolean"]),
+  required: Schema.optional(Schema.Boolean),
+});
+
+/** Pure data, so the console, the policy engine and the audit trail can all read it. */
 export const ToolDescriptorSchema = Schema.Struct({
   name: Schema.NonEmptyString,
   description: Schema.String,
-  sideEffect: Schema.Literals(["none", "read", "write"]),
-  classification: Schema.Literals(["public", "internal", "confidential", "restricted"]),
+  sideEffect: SideEffectSchema,
+  classification: ClassificationSchema,
+  /** Capability an agent must hold to call this tool. */
   capability: Schema.NonEmptyString,
-  parameters: Schema.Record(Schema.String, Schema.Struct({
-    type: Schema.Literals(["string", "number", "boolean"]),
-    required: Schema.optional(Schema.Boolean),
-  })),
+  /**
+   * The arguments this tool accepts, by name. The runtime rejects a call with a missing, mistyped or extra
+   * argument before policy runs, so tool code never sees `"undefined"` or `NaN` from a coerced value.
+   */
+  parameters: Schema.Record(Schema.String, ParamSpecSchema),
+  /** Required for write tools: the implementation honors the idempotency key. */
   idempotent: Schema.optional(Schema.Boolean),
+  /** Argument names shown to approvers and reported on the run (ids and amounts only, never free text). */
   summaryFields: Schema.optional(Schema.Array(Schema.String)),
+  /** Argument holding the amount (money, quantity) that policy rules and approvals look at. */
   amountField: Schema.optional(Schema.String),
 });
 
@@ -40,6 +55,7 @@ export const AgentDeclarationSchema = Schema.Struct({
   description: Schema.String,
   riskTier: Schema.NonEmptyString,
   tools: Schema.Array(ToolDescriptorSchema),
+  /** Defaults to the capabilities of all declared tools. Declare fewer to enforce least privilege. */
   capabilities: Schema.optional(Schema.Array(Schema.String)),
   limits: Schema.Struct({ maxSteps: Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0)), approvalTimeoutMs: Positive }),
 });

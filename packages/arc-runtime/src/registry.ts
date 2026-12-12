@@ -18,7 +18,7 @@ export function descriptorHash(d: ToolDescriptor): string {
   return `sha256:${createHash("sha256").update(canonical).digest("hex")}`;
 }
 
-export function agentCapabilities(a: AgentDeclaration): string[] {
+export function agentCapabilities(a: AgentDeclaration): readonly string[] {
   return a.capabilities ?? [...new Set(a.tools.map((t) => t.capability))];
 }
 

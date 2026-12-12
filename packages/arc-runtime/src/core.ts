@@ -69,7 +69,6 @@ export const nextStep = Effect.fn("arc.nextStep")(
     const brain = yield* Brain;
     const raw = yield* brain.next(ctx);
     return yield* Schema.decodeUnknownEffect(ProposalSchema)(raw).pipe(
-      Effect.map((p) => p as Proposal),
       Effect.mapError((e) => new BrainFailed({ cause: `invalid proposal: ${e.message}` })),
     );
   });
