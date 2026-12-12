@@ -1,0 +1,55 @@
+# DRAFT, untested. Local stand-ins for the ports (tier 1: Compose).
+# Pin image tags before use. Identity (Dex or Keycloak), the model gateway and the tool
+# gateway/PEP (agentgateway or Envoy) are intentionally left as TODOs until chosen.
+name: agent-platform
+services:
+  postgres:
+    image: pgvector/pgvector:pg16        # state, registry, approvals, audit (append-only table locally)
+    environment:
+      POSTGRES_USER: platform
+      POSTGRES_PASSWORD: platform
+      POSTGRES_DB: platform
+    ports: ["5432:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U platform"]
+      interval: 5s
+      retries: 10
+
+  temporal:                              # durable-step candidate A (the engine choice is still open)
+    image: temporalio/temporal:latest
+    command: ["server", "start-dev", "--ip", "0.0.0.0"]
+    ports: ["7233:7233", "8233:8233"]
+
+  nats:                                  # event bus candidate
+    image: nats:2
+    command: ["-js"]
+    ports: ["4222:4222"]
+
+  minio:                                 # object store stand-in (audit export, policy bundles)
+    image: minio/minio  # [Unverified] community image publishing; TODO pin or swap
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: platform
+      MINIO_ROOT_PASSWORD: platform-secret
+    ports: ["9000:9000", "9001:9001"]
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    command: ["--config=/etc/otel/config.yaml"]
+    volumes: ["./otel-collector.yaml:/etc/otel/config.yaml:ro"]
+    ports: ["4317:4317"]
+    depends_on: [jaeger]
+
+  jaeger:
+    image: jaegertracing/all-in-one:latest  # v1 image; v2 is jaegertracing/jaeger. TODO pin
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports: ["16686:16686"]
+
+  # TODO identity:   dex or keycloak (OIDC)
+  # TODO gateway:    agentgateway (standalone binary or container) with a Cedar decision call
+  # TODO model gw:   LiteLLM or mock-llm with recorded fixtures
+
+volumes:
+  pgdata:

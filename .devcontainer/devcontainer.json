@@ -1,0 +1,43 @@
+{
+  // DRAFT, untested. Compose-based devcontainer: the "dev" service is the workspace,
+  // sibling services are the local stand-ins for the ports (see deploy/compose).
+  "name": "agent-platform",
+  "dockerComposeFile": ["../deploy/compose/docker-compose.yml", "docker-compose.dev.yml"],
+  "service": "dev",
+  "workspaceFolder": "/workspaces/agent-platform",
+  "shutdownAction": "stopCompose",
+  "features": {
+    // Docker CLI against the host daemon (needed for k3d). Con: k3d clusters live on the host daemon.
+    // Alternative: docker-in-docker (privileged, slower, isolated).
+    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {},
+    // Node and Python come from mise (mise.toml), not from features, to avoid two installs.
+    "ghcr.io/devcontainers/features/git:1": {},
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+    // Add when needed (language still open): dotnet, rust.
+    //   "ghcr.io/devcontainers/features/dotnet:2": {},
+    //   "ghcr.io/devcontainers/features/rust:1": {}
+  },
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  // Stand-ins are separate containers: forward them by service name.
+  "forwardPorts": ["postgres:5432", "temporal:7233", "temporal:8233", "nats:4222", "otel-collector:4317", "jaeger:16686", "minio:9001"],
+  "portsAttributes": {
+    "temporal:8233": { "label": "Temporal UI" },
+    "jaeger:16686": { "label": "Jaeger UI" },
+    "minio:9001": { "label": "MinIO console" }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode",
+        "ms-python.python",
+        "charliermarsh.ruff",
+        "bufbuild.vscode-buf",
+        "redhat.vscode-yaml",
+        "ms-azuretools.vscode-docker",
+        "ms-kubernetes-tools.vscode-kubernetes-tools",
+        "EffectTS.effect-vscode"  // [Unverified] extension id; check in the marketplace
+      ]
+    }
+  }
+}

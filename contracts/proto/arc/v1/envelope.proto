@@ -1,0 +1,59 @@
+// DRAFT: first cut of the ARC envelope from the architecture doc. Field names are a proposal.
+syntax = "proto3";
+
+package arc.v1;
+
+import "google/protobuf/any.proto";
+import "google/protobuf/timestamp.proto";
+
+enum Classification {
+  CLASSIFICATION_UNSPECIFIED = 0;
+  CLASSIFICATION_PUBLIC = 1;
+  CLASSIFICATION_INTERNAL = 2;
+  CLASSIFICATION_CONFIDENTIAL = 3;
+  CLASSIFICATION_RESTRICTED = 4;
+}
+
+message Envelope {
+  string id = 1;
+  string type = 2;                  // for example "ToolCallRequested"
+  uint32 schema_version = 3;
+  google.protobuf.Timestamp time = 4;
+
+  string tenant = 5;
+  string agent_id = 6;
+  string run_id = 7;
+  string parent_run_id = 8;
+  string root_run_id = 9;
+
+  string correlation_id = 10;
+  string causation_id = 11;
+  string idempotency_key = 12;
+
+  string trace_context = 13;        // W3C traceparent
+  Classification classification = 14;
+
+  google.protobuf.Any payload = 15; // typed by `type`
+}
+
+enum ErrorClass {
+  ERROR_CLASS_UNSPECIFIED = 0;
+  ERROR_CLASS_TRANSIENT = 1;        // retry with backoff and jitter, within budget
+  ERROR_CLASS_POLICY = 2;           // no retry, returned to the agent as data
+  ERROR_CLASS_BUDGET = 3;           // suspend, not fail
+  ERROR_CLASS_VALIDATION = 4;       // return to the model once, then fail
+  ERROR_CLASS_FATAL = 5;
+}
+
+enum RunState {
+  RUN_STATE_UNSPECIFIED = 0;
+  RUN_STATE_CREATED = 1;
+  RUN_STATE_RUNNING = 2;
+  RUN_STATE_WAITING = 3;
+  RUN_STATE_CHECKPOINTED = 4;
+  RUN_STATE_SUSPENDED = 5;
+  RUN_STATE_SUCCEEDED = 6;
+  RUN_STATE_FAILED = 7;
+  RUN_STATE_CANCELLED = 8;
+  RUN_STATE_TIMED_OUT = 9;
+}
