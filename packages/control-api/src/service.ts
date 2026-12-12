@@ -62,7 +62,8 @@ export const getRun = (user: User, id: string) => Effect.gen(function* () {
   return { run, audit: yield* store((s) => s.listAudit(run.id)) };
 });
 
-export const killRun = (user: User, id: string) => Effect.gen(function* () {
+export const killRun = Effect.fn("api.killRun")(function* (user: User, id: string) {
+  yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id });
   const run = yield* ownRun(user, id);
   yield* require_(user, "runs/kill", runRef(run));
   const controller = yield* ControllerTag;
@@ -81,7 +82,8 @@ const SettingsBody = Schema.Struct({ separationOfDuties: Schema.Boolean });
 const parse = <S extends Schema.Decoder<unknown>>(schema: S, body: unknown): Effect.Effect<S["Type"], BadRequest, S["DecodingServices"]> =>
   Schema.decodeUnknownEffect(schema)(body).pipe(Effect.mapError(() => new BadRequest({ reason: "invalid body" })));
 
-export const decideApproval = (user: User, id: string, body: unknown) => Effect.gen(function* () {
+export const decideApproval = Effect.fn("api.decideApproval")(function* (user: User, id: string, body: unknown) {
+  yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id });
   const approval = yield* store((s) => s.getApproval(id));
   if (!approval || approval.tenant !== user.tenant) return yield* Effect.fail(new NotFound());
   if (approval.status !== "pending") return yield* Effect.fail(new Conflict({ reason: "already decided" }));

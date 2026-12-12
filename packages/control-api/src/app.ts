@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
+import { routePath } from "hono/route";
 import { Cedar, CedarLive } from "@agent-platform/cedar";
 import { Effect, Layer, ManagedRuntime } from "effect";
 import type { Authenticator, DevAuthenticator } from "./auth";
@@ -30,6 +31,7 @@ export function createApp(deps: Deps) {
   // The edge: the only place Effects run. Typed failures become status codes; defects become a bare 500.
   const respond = async <A>(c: Context, program: Effect.Effect<A, ApiError, svc.ApiServices>) => {
     const out = await runtime.runPromise(program.pipe(
+      Effect.withSpan("http.request", { attributes: { method: c.req.method, route: routePath(c) } }),
       Effect.map((value) => ({ ok: true as const, value })),
       Effect.tapError((e) => e._tag === "Unavailable" ? Effect.logError("backing system failed", e.cause) : Effect.void),
       Effect.catch((e) => Effect.succeed({ ok: false as const, ...statusOf(e) })),
