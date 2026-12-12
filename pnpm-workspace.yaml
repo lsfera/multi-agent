@@ -1,7 +1,12 @@
 packages:
   - "agents/examples/*"
+  - "packages/*"
+  - "apps/*"
 
-# Pinned below the pnpm minimum release age (1 day) at the time of writing. Remove when no longer needed.
+# Supply-chain policy: ignore versions published in the last day.
+minimumReleaseAge: 1440
+
+# Pinned below the release-age window at the time of writing. Remove when no longer needed.
 overrides:
   caniuse-lite: 1.0.30001832
   minimizer-webpack-plugin: 5.16.0

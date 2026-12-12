@@ -1,0 +1,24 @@
+{
+  "name": "@agent-platform/control-api",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Control API for the web console: runs, approvals, audit, settings. DRAFT foundation.",
+  "exports": { ".": "./src/index.ts", "./types": "./src/types.ts" },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "dev": "node --experimental-strip-types src/server.ts"
+  },
+  "dependencies": {
+    "@cedar-policy/cedar-wasm": "4.15.0",
+    "@hono/node-server": "^1.13.0",
+    "@temporalio/client": "^1.11.0",
+    "hono": "^4.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}
