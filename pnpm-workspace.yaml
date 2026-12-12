@@ -1,0 +1,19 @@
+packages:
+  - "agents/examples/*"
+
+# Pinned below the pnpm minimum release age (1 day) at the time of writing. Remove when no longer needed.
+overrides:
+  caniuse-lite: 1.0.30001832
+  minimizer-webpack-plugin: 5.16.0
+
+# Packages allowed to run install scripts (native binaries, codegen).
+onlyBuiltDependencies:
+  - "@swc/core"
+  - esbuild
+  - protobufjs
+
+# Newer pnpm releases read this map instead of onlyBuiltDependencies [Unverified which one CI's pnpm uses].
+allowBuilds:
+  "@swc/core": true
+  esbuild: true
+  protobufjs: true
