@@ -1,0 +1,75 @@
+# DRAFT, untested. Action versions are major-tag placeholders: pin to commit SHAs before relying on this.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static:
+    name: Static checks (schema, policy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2     # installs tools from mise.toml
+      - name: Cache Cedar CLI
+        id: cedar-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cedar
+          key: cedar-cli-${{ runner.os }}-v1
+      - name: Install Cedar CLI
+        # Compiles from source (a few minutes the first time). Replace with a release binary once one is confirmed.
+        if: steps.cedar-cache.outputs.cache-hit != 'true'
+        run: cargo install cedar-policy-cli --locked
+      - name: Check
+        run: just check
+
+  containers:
+    name: Tests against the Compose stand-ins (tier 1)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - name: Start stand-ins
+        # --wait uses healthchecks where defined (postgres); add healthchecks for the others as they are wired.
+        run: docker compose -f deploy/compose/docker-compose.yml up -d --wait
+      - name: Show status
+        run: docker compose -f deploy/compose/docker-compose.yml ps
+      - name: Wait for Temporal
+        run: timeout 90 bash -c 'until (echo > /dev/tcp/localhost/7233) 2>/dev/null; do sleep 1; done'
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Use case 01 scenarios
+        env:
+          TEMPORAL_ADDRESS: localhost:7233
+        run: pnpm -r test
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f deploy/compose/docker-compose.yml logs --no-color
+      - name: Tear down
+        if: always()
+        run: docker compose -f deploy/compose/docker-compose.yml down -v
+
+  k3d:
+    name: Cluster tier (egress lock-down, gateway) - manual for now
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - run: just k3d-up
+      - run: echo "TODO - apply deploy/k3d manifests and run egress and gateway tests"
+      - if: always()
+        run: just k3d-down
