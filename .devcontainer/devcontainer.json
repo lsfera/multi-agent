@@ -10,7 +10,7 @@
     // Docker CLI against the host daemon (needed for k3d). Con: k3d clusters live on the host daemon.
     // Alternative: docker-in-docker (privileged, slower, isolated).
     "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {},
-    // Node and Python come from mise (mise.toml), not from features, to avoid two installs.
+    // Node comes from mise (mise.toml), not from features, to avoid two installs.
     "ghcr.io/devcontainers/features/git:1": {},
     "ghcr.io/devcontainers/features/github-cli:1": {}
     // Add when needed (language still open): dotnet, rust.
@@ -29,7 +29,6 @@
       "extensions": [
         "dbaeumer.vscode-eslint",
         "esbenp.prettier-vscode",
-        "ms-python.python",
         "charliermarsh.ruff",
         "redhat.vscode-yaml",
         "ms-azuretools.vscode-docker",

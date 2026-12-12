@@ -12,7 +12,7 @@ down:
 
 # Contracts (JSON Schema; validation tooling not chosen yet)
 schema-check:
-    python3 -c "import json,glob; [json.load(open(f)) for f in glob.glob('contracts/schema/*.json')]; print('schemas parse')"
+    node -e "const fs=require('fs');for(const f of fs.readdirSync('contracts/schema'))JSON.parse(fs.readFileSync('contracts/schema/'+f));console.log('schemas parse')"
 
 # Policy tests (needs cedar CLI)
 policy-test:
@@ -29,4 +29,4 @@ k3d-down:
 
 # Everything that must pass on every merge
 check: schema-check policy-test
-    @echo "extend with: pnpm -r test, uv run pytest, conformance suite"
+    @echo "extend with: pnpm -r typecheck, pnpm -r test, conformance suite"
