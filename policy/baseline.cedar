@@ -44,3 +44,33 @@ forbid (
   action == Action::"tools/call",
   resource is Tool
 ) when { context.amount > 1000 };
+
+// ---- Console: role-based access, always within the user's own tenant ----
+permit (principal is User, action == Action::"approvals/read", resource is Approval)
+when { principal.tenant == resource.tenant &&
+       (principal.roles.contains("approver") || principal.roles.contains("operator") || principal.roles.contains("tenant_admin")) };
+
+permit (principal is User, action == Action::"approvals/decide", resource is Approval)
+when { principal.tenant == resource.tenant && principal.roles.contains("approver") };
+
+permit (principal is User, action == Action::"runs/read", resource is Run)
+when { principal.tenant == resource.tenant &&
+       (principal.roles.contains("approver") || principal.roles.contains("operator") || principal.roles.contains("tenant_admin")) };
+
+permit (principal is User, action == Action::"runs/kill", resource is Run)
+when { principal.tenant == resource.tenant &&
+       (principal.roles.contains("operator") || principal.roles.contains("tenant_admin")) };
+
+permit (principal is User, action == Action::"agents/read", resource is Settings)
+when { principal.tenant == resource.tenant &&
+       (principal.roles.contains("operator") || principal.roles.contains("tenant_admin")) };
+
+permit (principal is User, action == Action::"settings/read", resource is Settings)
+when { principal.tenant == resource.tenant };
+
+permit (principal is User, action == Action::"settings/write", resource is Settings)
+when { principal.tenant == resource.tenant && principal.roles.contains("tenant_admin") };
+
+// Separation of duties: a configurable tenant policy, not hardcoded. When on, nobody approves their own request.
+forbid (principal is User, action == Action::"approvals/decide", resource is Approval)
+when { context.separation_of_duties && principal == resource.requester };

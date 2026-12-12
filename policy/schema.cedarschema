@@ -24,3 +24,28 @@ action "tools/call" appliesTo {
     amount: Long,               // minor units or whole currency units, as the caller defines; 0 for reads
   },
 };
+
+// ---- Console (human users) ----
+entity User in [Tenant] {
+  tenant: Tenant,
+  roles: Set<String>,          // "approver" | "operator" | "tenant_admin"
+};
+entity Approval in [Tenant] {
+  tenant: Tenant,
+  requester: User,
+  amount: Long,
+};
+entity Run in [Tenant] { tenant: Tenant };
+entity Settings in [Tenant] { tenant: Tenant };
+
+action "approvals/read" appliesTo { principal: [User], resource: [Approval], context: {} };
+action "approvals/decide" appliesTo {
+  principal: [User],
+  resource: [Approval],
+  context: { separation_of_duties: Bool },   // tenant setting, passed in by the control API
+};
+action "runs/read" appliesTo { principal: [User], resource: [Run], context: {} };
+action "runs/kill" appliesTo { principal: [User], resource: [Run], context: {} };
+action "agents/read" appliesTo { principal: [User], resource: [Settings], context: {} };
+action "settings/read" appliesTo { principal: [User], resource: [Settings], context: {} };
+action "settings/write" appliesTo { principal: [User], resource: [Settings], context: {} };
