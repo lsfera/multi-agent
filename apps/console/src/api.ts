@@ -2,6 +2,7 @@ import type { OidcConfig } from "./oidc";
 import type { Agent, Approval, AuditEntry, Me, Run, TenantSettings, User } from "@agent-platform/control-api/types";
 
 let token: string | undefined = sessionStorage.getItem("token") ?? undefined;
+export const currentToken = () => token;
 export const hasToken = () => Boolean(token);
 export function setToken(t: string | undefined) {
   token = t;
