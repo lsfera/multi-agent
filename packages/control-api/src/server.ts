@@ -1,4 +1,5 @@
 import { serve } from "@hono/node-server";
+import { TelemetryLive } from "@agent-platform/telemetry";
 import { Cause, Config, Effect, Exit, Fiber, Option, Redacted } from "effect";
 import { readFile } from "node:fs/promises";
 import { createApp, type Deps } from "./app";
@@ -63,7 +64,7 @@ const main = Effect.scoped(Effect.gen(function* () {
   });
 
   const app = yield* Effect.acquireRelease(
-    Effect.sync(() => createApp({ store, ...auth, controller, ingestToken: Redacted.value(ingestToken) })),
+    Effect.sync(() => createApp({ store, ...auth, controller, ingestToken: Redacted.value(ingestToken), telemetry: TelemetryLive("agent-control-api") })),
     (a) => Effect.promise(() => a.dispose()),
   );
   yield* Effect.promise(() => app.ready()); // a bad policy or config fails here, before we accept traffic

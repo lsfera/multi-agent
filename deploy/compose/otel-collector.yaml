@@ -4,6 +4,8 @@ receivers:
     protocols:
       grpc:
         endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318   # OTLP/HTTP: what the platform services export to (OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318)
 exporters:
   otlp/jaeger:
     endpoint: jaeger:4317

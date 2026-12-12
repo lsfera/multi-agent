@@ -16,6 +16,7 @@
   "dependencies": {
     "@agent-platform/cedar": "workspace:*",
     "@agent-platform/contracts": "workspace:*",
+    "@agent-platform/telemetry": "workspace:*",
     "@cedar-policy/cedar-wasm": "4.15.0",
     "@hono/node-server": "^2.1.11",
     "@temporalio/client": "^1.28.0",

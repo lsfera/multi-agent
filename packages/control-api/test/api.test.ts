@@ -1,4 +1,7 @@
-import { Effect } from "effect";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { TelemetryLive } from "@agent-platform/telemetry";
+import { ConfigProvider, Effect, Layer } from "effect";
 import { describe, it, expect, beforeEach } from "vitest";
 import { CedarLive } from "@agent-platform/cedar";
 import { isAllowed as isAllowedEffect } from "../src/authz";
@@ -141,5 +144,27 @@ describe("concurrent decisions", () => {
     const [a, b] = await Promise.all([post("alice"), post("dave")]);
     expect([a.status, b.status].sort()).toEqual([200, 409]);
     expect(t.controller.approvals.length).toBe(1);
+  });
+});
+
+describe("telemetry", () => {
+  it("exports an http.request span for each API call when an OTLP endpoint is configured", async () => {
+    const received: string[] = [];
+    const collector = createServer((req, res) => {
+      let body = "";
+      req.on("data", (c) => { body += c; });
+      req.on("end", () => { received.push(body); res.setHeader("content-type", "application/json"); res.end("{}"); });
+    });
+    await new Promise<void>((r) => collector.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(collector.address() as AddressInfo).port}`;
+    const env = ConfigProvider.fromUnknown({ OTEL_EXPORTER_OTLP_ENDPOINT: url, OTEL_TRACES_EXPORTER: "otlp" });
+    const store = new MemoryStore();
+    const devAuth = new DevAuthenticator("test-secret", demoUsers);
+    const app = createApp({ store, auth: devAuth, devAuth, controller: new RecordingController(), telemetry: TelemetryLive("test-api").pipe(Layer.provide(ConfigProvider.layer(env))) });
+    await app.request("/api/runs", { headers: { authorization: `Bearer ${devAuth.issue("alice")}` } });
+    await app.dispose(); // flushes buffered spans
+    collector.closeAllConnections();
+    collector.close();
+    expect(received.join("")).toContain("http.request");
   });
 });

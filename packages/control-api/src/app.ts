@@ -22,12 +22,14 @@ export interface Deps {
   ingestToken?: string;
   /** Cedar evaluation. Defaults to the repo policies (POLICY_DIR overrides); tests may supply another. */
   cedar?: Layer.Layer<Cedar, unknown>;
+  /** Telemetry export (spans, logs). Built with the app's runtime and flushed on dispose. */
+  telemetry?: Layer.Layer<any, unknown>; // provides services we never read (the exporter flusher), hence any
 }
 
 type Env = { Variables: Record<string, never> };
 
 export function createApp(deps: Deps) {
-  const runtime = ManagedRuntime.make(svc.apiLayer({ ...deps, cedar: deps.cedar ?? CedarLive }));
+  const runtime = ManagedRuntime.make(Layer.merge(svc.apiLayer({ ...deps, cedar: deps.cedar ?? CedarLive }), deps.telemetry ?? Layer.empty));
   const app = new Hono<Env>();
 
   // The edge: the only place Effects run. Typed failures become status codes; defects become a bare 500.
