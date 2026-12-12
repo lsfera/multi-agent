@@ -1,0 +1,25 @@
+// DRAFT, untested. Illustrative Cedar schema for the PDP decision request:
+// (agent, tenant, tool, arguments, data class, budget state) -> allow | deny | require-approval.
+// Cedar returns allow or deny; "require approval" is modelled here as an obligation attribute
+// resolved by the decision API wrapper, since Cedar alone has no third outcome.
+entity Tenant;
+entity Agent in [Tenant] {
+  risk_tier: String,
+  capabilities: Set<String>,
+};
+entity Tool {
+  side_effect: String,        // "none" | "read" | "write"
+  classification: String,     // "public" | "internal" | "confidential" | "restricted"
+  descriptor_hash: String,
+  capability: String,         // capability name the registry entry must grant, e.g. "crm.read"
+};
+
+action "tools/call" appliesTo {
+  principal: [Agent],
+  resource: [Tool],
+  context: {
+    budget_remaining_pct: Long,
+    run_depth: Long,
+    approval_granted: Bool,
+  },
+};
