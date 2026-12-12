@@ -39,6 +39,9 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 - Tenant and roles: cloud = `groups` claim `<tenant>:<role>` (one tenant per user). Local Dex has no groups for static users, so `OIDC_DIRECTORY_FILE` (`deploy/compose/dev-directory.json`, keyed by `OIDC_USER_CLAIM`, `name` for Dex) is the stand-in. Anything unmapped is rejected.
 - Console e2e: `pnpm --filter @agent-platform/console e2e` runs dev login, then `E2E_MODE=oidc` against a fake provider (`e2e/fake-idp.ts`). Real Dex is covered by `dex.integration.test.ts` in CI only.
 
+## Storage
+- `Store` port adapters: `MemoryStore` (dev, default, seeded demo data) and `PostgresStore` (`DATABASE_URL`; schema is created idempotently at startup, no migration tool yet). The same contract test (`store.contract.test.ts`) runs on memory, PGlite (in-process Postgres) and a real server when `DATABASE_URL` is set (CI). Audit is append-only in the database (trigger), amounts are `numeric`.
+
 ## Contracts
 - Wire contract is JSON Schema (`contracts/schema/envelope.v1.schema.json`); protobuf is only a kept alternative. Version contracts; do not edit a released version in place.
 

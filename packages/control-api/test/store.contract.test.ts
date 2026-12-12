@@ -1,0 +1,108 @@
+import { randomUUID } from "node:crypto";
+import { PGlite } from "@electric-sql/pglite";
+import { Effect } from "effect";
+import pg from "pg";
+import { afterAll, describe, expect, it } from "vitest";
+import { MemoryStore, PostgresStore, type Agent, type Approval, type Run, type Store } from "../src/index";
+
+// The same contract runs against every adapter: memory, Postgres in-process (PGlite), and a real server when DATABASE_URL is set (CI).
+const run = <A>(e: Effect.Effect<A, unknown>) => Effect.runPromise(e);
+const pool = process.env.DATABASE_URL ? new pg.Pool({ connectionString: process.env.DATABASE_URL }) : undefined;
+afterAll(async () => { await pool?.end(); });
+
+const adapters: Array<[string, () => Promise<{ store: Store; sql?: (q: string) => Promise<unknown> }>]> = [
+  ["memory", async () => ({ store: new MemoryStore() })],
+  ["postgres (PGlite)", async () => {
+    const db = new PGlite();
+    const store = new PostgresStore(db);
+    await run(store.ensureSchema());
+    return { store, sql: (q) => db.query(q) };
+  }],
+  ...(pool ? [["postgres (server)", async () => {
+    const store = new PostgresStore(pool);
+    await run(store.ensureSchema());
+    return { store, sql: (q: string) => pool.query(q) };
+  }] as [string, () => Promise<{ store: Store; sql: (q: string) => Promise<unknown> }>]] : []),
+];
+
+describe.each(adapters)("Store contract: %s", (_, make) => {
+  const id = () => randomUUID();
+  const mkRun = (tenant: string, over: Partial<Run> = {}): Run => ({
+    id: id(), tenant, agentId: "refund-agent", status: "running", startedAt: "2026-12-12T10:00:00.000Z", requester: "dave", summary: { orderId: "o-1", amount: 45.5 }, ...over,
+  });
+  const mkApproval = (tenant: string, over: Partial<Approval> = {}): Approval => ({
+    id: id(), runId: id(), tenant, requester: "dave", amount: 45.5, status: "pending", tool: "payments.refund", toolDescription: "Refund", summary: { orderId: "o-1", amount: 45.5 }, ...over,
+  });
+
+  it("round-trips runs, keeps tenants apart and orders newest first", async () => {
+    const { store } = await make();
+    const t = id(), other = id();
+    const older = mkRun(t, { startedAt: "2026-12-12T09:00:00.000Z" });
+    const newer = mkRun(t, { startedAt: "2026-12-12T11:00:00.000Z" });
+    await run(store.upsertRun(older)); await run(store.upsertRun(newer)); await run(store.upsertRun(mkRun(other)));
+    expect((await run(store.listRuns(t))).map((r) => r.id)).toEqual([newer.id, older.id]);
+    expect(await run(store.getRun(newer.id))).toEqual(newer);
+    expect(await run(store.getRun(id()))).toBeUndefined();
+    await run(store.upsertRun({ ...newer, status: "succeeded", outcome: "refunded" }));
+    expect(await run(store.getRun(newer.id))).toMatchObject({ status: "succeeded", outcome: "refunded", startedAt: newer.startedAt });
+  });
+
+  it("appends audit entries in order per run", async () => {
+    const { store } = await make();
+    const runId = id();
+    for (const step of ["a", "b", "c"]) await run(store.appendAudit({ runId, ts: "2026-12-12T10:00:00.000Z", step, outcome: "ok" }));
+    expect((await run(store.listAudit(runId))).map((e) => e.step)).toEqual(["a", "b", "c"]);
+    expect(await run(store.listAudit(id()))).toEqual([]);
+  });
+
+  it("inserts an approval once and never reopens a decided one", async () => {
+    const { store } = await make();
+    const a = mkApproval(id());
+    expect(await run(store.insertApprovalIfAbsent(a))).toBe(true);
+    expect(await run(store.getApproval(a.id))).toEqual(a);
+    expect(await run(store.decideApproval({ ...a, status: "approved", decidedBy: "alice", decidedAt: "2026-12-12T10:05:00.000Z", reason: "ok" }))).toBe(true);
+    expect(await run(store.insertApprovalIfAbsent(a))).toBe(false);
+    expect(await run(store.getApproval(a.id))).toMatchObject({ status: "approved", decidedBy: "alice", reason: "ok" });
+  });
+
+  it("lets exactly one of two concurrent deciders win", async () => {
+    const { store } = await make();
+    const a = mkApproval(id());
+    await run(store.insertApprovalIfAbsent(a));
+    const decide = (by: string, status: "approved" | "rejected") => run(store.decideApproval({ ...a, status, decidedBy: by, decidedAt: "2026-12-12T10:05:00.000Z" }));
+    const results = await Promise.all([decide("alice", "approved"), decide("erin", "rejected")]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    const final = await run(store.getApproval(a.id));
+    expect(final?.decidedBy).toBe(results[0] ? "alice" : "erin");
+  });
+
+  it("filters approvals by tenant and status", async () => {
+    const { store } = await make();
+    const t = id();
+    const pending = mkApproval(t), done = mkApproval(t, { status: "approved", decidedBy: "alice", decidedAt: "2026-12-12T10:05:00.000Z" });
+    await run(store.insertApprovalIfAbsent(pending)); await run(store.insertApprovalIfAbsent(done)); await run(store.insertApprovalIfAbsent(mkApproval(id())));
+    expect((await run(store.listApprovals(t))).map((a) => a.id).sort()).toEqual([pending.id, done.id].sort());
+    expect((await run(store.listApprovals(t, "pending"))).map((a) => a.id)).toEqual([pending.id]);
+  });
+
+  it("replaces an agent on upsert and defaults separation of duties to ON", async () => {
+    const { store } = await make();
+    const t = id();
+    const agent: Agent = { id: "refund-agent", tenant: t, name: "Refund", description: "d", riskTier: "standard", capabilities: ["x"], tools: [], limits: { maxSteps: 6, approvalTimeoutMs: 1000 } };
+    await run(store.upsertAgent(agent)); await run(store.upsertAgent({ ...agent, name: "Refund v2" }));
+    expect(await run(store.listAgents(t))).toEqual([{ ...agent, name: "Refund v2" }]);
+    expect(await run(store.getSettings(t))).toEqual({ tenant: t, separationOfDuties: true });
+    await run(store.putSettings({ tenant: t, separationOfDuties: false }));
+    expect(await run(store.getSettings(t))).toEqual({ tenant: t, separationOfDuties: false });
+  });
+});
+
+describe.each(adapters.filter(([n]) => n.startsWith("postgres")))("Audit immutability: %s", (_, make) => {
+  it("rejects UPDATE, DELETE and TRUNCATE at the database", async () => {
+    const { store, sql } = await make();
+    await run(store.appendAudit({ runId: randomUUID(), ts: "2026-12-12T10:00:00.000Z", step: "s", outcome: "ok" }));
+    await expect(sql!("UPDATE audit SET outcome = 'x'")).rejects.toThrow(/append-only/);
+    await expect(sql!("DELETE FROM audit")).rejects.toThrow(/append-only/);
+    await expect(sql!("TRUNCATE audit")).rejects.toThrow(/append-only/);
+  });
+});

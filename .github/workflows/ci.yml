@@ -60,6 +60,7 @@ jobs:
         env:
           TEMPORAL_ADDRESS: localhost:7233
           DEX_ISSUER: http://localhost:5556/dex
+          DATABASE_URL: postgresql://platform:platform@localhost:5432/platform
         run: pnpm -r test
       - name: Logs on failure
         if: failure()
