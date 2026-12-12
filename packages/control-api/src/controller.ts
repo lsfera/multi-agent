@@ -1,6 +1,6 @@
 import { Client, Connection } from "@temporalio/client";
 import { Effect, type Scope } from "effect";
-import { Unavailable } from "./errors.ts";
+import { Unavailable } from "./errors";
 
 // Port to the durable-step engine, so the API does not depend on Temporal directly.
 export interface RunController {

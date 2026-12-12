@@ -1,11 +1,11 @@
 import { Clock, Context, Effect, Layer, Schedule, Schema } from "effect";
-import type { Authenticator } from "./auth.ts";
+import type { Authenticator } from "./auth";
 import { Cedar } from "@agent-platform/cedar";
-import { isAllowed, type ConsoleAction, type ResourceRef } from "./authz.ts";
-import type { RunController } from "./controller.ts";
-import { BadRequest, Conflict, Forbidden, NotFound, Unauthenticated, Unavailable } from "./errors.ts";
-import type { Store } from "./store.ts";
-import type { Approval, AuditEntry, Run, TenantSettings, User } from "./types.ts";
+import { isAllowed, type ConsoleAction, type ResourceRef } from "./authz";
+import type { RunController } from "./controller";
+import { BadRequest, Conflict, Forbidden, NotFound, Unauthenticated, Unavailable } from "./errors";
+import type { Store } from "./store";
+import type { Approval, AuditEntry, Run, TenantSettings, User } from "./types";
 
 /** ISO timestamp from the Effect Clock, so programs stay deterministic under TestClock. */
 const nowIso = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms).toISOString());

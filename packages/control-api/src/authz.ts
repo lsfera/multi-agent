@@ -1,6 +1,6 @@
 import { Cedar, type AuthRequest, type CedarError } from "@agent-platform/cedar";
 import { Effect } from "effect";
-import type { User } from "./types.ts";
+import type { User } from "./types";
 
 // Same Cedar policy files as the agent tool-call checks, via the shared Cedar service. The human is the principal.
 

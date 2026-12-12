@@ -3,7 +3,7 @@ import { Effect, Layer } from "effect";
 import {
   AgentRegistry, Brain, Notifier, Policy, PolicyUnavailable, Reporter, core, runtimeLayer,
   type ApprovalRecord, type AuditRecord, type PolicyDecision, type RunUpdate, type ToolDescriptor,
-} from "../src/index.ts";
+} from "../src/index";
 
 // Core programs against in-memory test layers: no Temporal, no Cedar, no timers.
 const read: ToolDescriptor = { name: "t.get", description: "Read", sideEffect: "read", classification: "internal", capability: "t.read", summaryFields: ["id"] };

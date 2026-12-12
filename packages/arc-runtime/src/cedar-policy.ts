@@ -1,9 +1,9 @@
 import { Cedar, CedarLive, type AuthRequest } from "@agent-platform/cedar";
 import { Effect, Layer } from "effect";
-import { PolicyUnavailable } from "./errors.ts";
-import { agentCapabilities } from "./registry.ts";
-import { Policy } from "./services.ts";
-import type { PolicyDecision, PolicyRequest } from "./types.ts";
+import { PolicyUnavailable } from "./errors";
+import { agentCapabilities } from "./registry";
+import { Policy } from "./services";
+import type { PolicyDecision, PolicyRequest } from "./types";
 
 // Agent tool-call policy on top of the shared Cedar service. Tool attributes come from the tool descriptor,
 // so a new use case needs no policy code. "Require approval" is derived from two evaluations:

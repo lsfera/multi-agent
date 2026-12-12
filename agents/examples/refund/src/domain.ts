@@ -1,5 +1,5 @@
 import { AgentRegistry, toolFromPromise, type ToolImpl } from "@agent-platform/arc-runtime";
-import { refundAgent } from "./declaration.ts";
+import { refundAgent } from "./declaration";
 
 // The only domain code: how the two tools talk to the order and payment systems.
 export interface Order { orderId: string; amount: number; currency: string }

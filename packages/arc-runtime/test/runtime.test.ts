@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { Effect } from "effect";
-import { AgentRegistry, RegistryError, CedarPolicyLive, Policy, descriptorHash } from "../src/index.ts";
-import type { AgentDeclaration, PolicyRequest, ToolDescriptor } from "../src/index.ts";
+import { AgentRegistry, RegistryError, CedarPolicyLive, Policy, descriptorHash } from "../src/index";
+import type { AgentDeclaration, PolicyRequest, ToolDescriptor } from "../src/index";
 
 const read: ToolDescriptor = { name: "tickets.get", description: "Read a ticket", sideEffect: "read", classification: "internal", capability: "tickets.read", summaryFields: ["ticketId"] };
 const write: ToolDescriptor = { name: "tickets.close", description: "Close a ticket", sideEffect: "write", classification: "internal", capability: "tickets.close", idempotent: true, summaryFields: ["ticketId", "credit"], amountField: "credit" };
@@ -73,7 +73,7 @@ describe("cedar policy driven by descriptors", () => {
 
 describe("amount handling", () => {
   it("fails a call whose amount is not a finite number instead of treating it as 0", async () => {
-    const { core, runtimeLayer } = await import("../src/index.ts");
+    const { core, runtimeLayer } = await import("../src/index");
     const checkPolicy = core.checkPolicy;
     const { Layer } = await import("effect");
     const registry = new AgentRegistry().register(ticketAgent, impls);

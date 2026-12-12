@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import type { User } from "./types.ts";
+import type { User } from "./types";
 
 // Authentication port. Only the dev authenticator exists so far; an OIDC one (Dex locally,
 // the cloud identity provider in the cloud) implements the same interface. [Not built yet]
@@ -11,9 +11,7 @@ export interface DevUser extends User { password?: never }
 
 /** Dev only: HMAC-signed bearer tokens for a fixed set of demo users. NOT for production. */
 export class DevAuthenticator implements Authenticator {
-  private readonly secret: string;
-  private readonly users: User[];
-  constructor(secret: string, users: User[]) { this.secret = secret; this.users = users; }
+  constructor(private readonly secret: string, private readonly users: User[]) {}
 
   listUsers(): User[] { return this.users; }
 

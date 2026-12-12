@@ -3,12 +3,12 @@ import type { Context } from "hono";
 import { routePath } from "hono/route";
 import { Cedar, CedarLive } from "@agent-platform/cedar";
 import { Effect, Layer, ManagedRuntime } from "effect";
-import type { Authenticator, DevAuthenticator } from "./auth.ts";
-import type { RunController } from "./controller.ts";
-import type { Store } from "./store.ts";
-import { statusOf, type ApiError } from "./errors.ts";
-import * as svc from "./service.ts";
-import type { Approval, AuditEntry, Run, User } from "./types.ts";
+import type { Authenticator, DevAuthenticator } from "./auth";
+import type { RunController } from "./controller";
+import type { Store } from "./store";
+import { statusOf, type ApiError } from "./errors";
+import * as svc from "./service";
+import type { Approval, AuditEntry, Run, User } from "./types";
 
 export interface Deps {
   store: Store;

@@ -1,8 +1,8 @@
 import { ApplicationFailure, Context } from "@temporalio/activity";
 import { Cause, Effect, Exit, Layer, ManagedRuntime } from "effect";
-import * as core from "./core.ts";
-import type { RuntimeServices } from "./services.ts";
-import type { Args, AuditRecord, RunUpdate, StepRecord } from "./types.ts";
+import * as core from "./core";
+import type { RuntimeServices } from "./services";
+import type { Args, AuditRecord, RunUpdate, StepRecord } from "./types";
 
 export const POLICY_VIOLATION = "PolicyViolation";
 

@@ -34,7 +34,7 @@ export type Args = Record<string, string | number | boolean>;
 
 export interface ToolContext { runId: string; tenant: string; idempotencyKey: string }
 import type { Effect } from "effect";
-import type { ToolFailed } from "./errors.ts";
+import type { ToolFailed } from "./errors";
 export type ToolImpl = (args: Args, ctx: ToolContext) => Effect.Effect<Record<string, unknown>, ToolFailed>;
 
 export interface StepRecord { tool: string; args: Args; result: Record<string, unknown> }

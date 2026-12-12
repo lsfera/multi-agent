@@ -1,8 +1,8 @@
 import { Effect, Layer } from "effect";
-import { ReportFailed, ToolFailed } from "./errors.ts";
-import type { AgentRegistry } from "./registry.ts";
-import { Brain, Notifier, NotifierNone, Policy, Registry, Reporter } from "./services.ts";
-import type { ApprovalRecord, Args, AuditRecord, RunUpdate, ToolContext } from "./types.ts";
+import { ReportFailed, ToolFailed } from "./errors";
+import type { AgentRegistry } from "./registry";
+import { Brain, Notifier, NotifierNone, Policy, Registry, Reporter } from "./services";
+import type { ApprovalRecord, Args, AuditRecord, RunUpdate, ToolContext } from "./types";
 
 /** Wires the services for one use case. Anything not supplied (the notifier) gets a no-op default. */
 export function runtimeLayer<E1 = never, R1 = never, E2 = never, R2 = never, E3 = never, R3 = never, E4 = never, R4 = never>(s: {

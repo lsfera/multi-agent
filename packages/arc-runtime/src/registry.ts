@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { Schema } from "effect";
-import { RegistryError } from "./errors.ts";
-import { AgentDeclarationSchema } from "./schemas.ts";
-import type { AgentDeclaration, ToolDescriptor, ToolImpl } from "./types.ts";
+import { RegistryError } from "./errors";
+import { AgentDeclarationSchema } from "./schemas";
+import type { AgentDeclaration, ToolDescriptor, ToolImpl } from "./types";
 
 
 /** Canonical hash of a tool descriptor: pins what policy decided about. Changing a descriptor changes the hash. */

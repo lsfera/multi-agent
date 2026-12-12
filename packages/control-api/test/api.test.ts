@@ -1,9 +1,9 @@
 import { Effect } from "effect";
 import { describe, it, expect, beforeEach } from "vitest";
 import { CedarLive } from "@agent-platform/cedar";
-import { isAllowed as isAllowedEffect } from "../src/authz.ts";
-import { httpReporter, storeReporter } from "../src/index.ts";
-import { createApp, DevAuthenticator, demoUsers, MemoryStore, RecordingController, seedDemo } from "../src/index.ts";
+import { isAllowed as isAllowedEffect } from "../src/authz";
+import { httpReporter, storeReporter } from "../src/index";
+import { createApp, DevAuthenticator, demoUsers, MemoryStore, RecordingController, seedDemo } from "../src/index";
 
 function setup() {
   const store = new MemoryStore();

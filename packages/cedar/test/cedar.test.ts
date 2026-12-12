@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { ConfigProvider, Effect, Layer } from "effect";
-import { Cedar, CedarLive, makeCedar } from "../src/index.ts";
+import { Cedar, CedarLive, makeCedar } from "../src/index";
 
 const schema = `entity User; action "read" appliesTo { principal: User, resource: User, context: {} };`;
 const allowAll = `permit (principal, action, resource);`;

@@ -3,7 +3,7 @@ import { Client, Connection } from "@temporalio/client";
 import { NativeConnection, Worker } from "@temporalio/worker";
 import type { Layer } from "effect";
 import { createRuntimeActivities, reporterLayerFromPromises, runtimeLayer, workflowsPath, type Brain, type Notifier, type Policy, type RunResult } from "@agent-platform/arc-runtime";
-import { buildRegistry, type RefundServices } from "../src/domain.ts";
+import { buildRegistry, type RefundServices } from "../src/domain";
 
 export const address = process.env.TEMPORAL_ADDRESS ?? "localhost:7233";
 

@@ -1,8 +1,8 @@
 // DRAFT acceptance scenarios for docs/use-case-01.md, now running on the generic runtime.
 // Needs a running Temporal (TEMPORAL_ADDRESS, default localhost:7233).
 import { describe, it, expect, afterEach } from "vitest";
-import { createMocks, defaultFaults, type Faults } from "../src/mocks.ts";
-import { result, startRuntime } from "./harness.ts";
+import { createMocks, defaultFaults, type Faults } from "../src/mocks";
+import { result, startRuntime } from "./harness";
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const c of cleanups.splice(0)) await c(); });

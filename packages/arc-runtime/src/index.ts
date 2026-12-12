@@ -1,14 +1,14 @@
 import { fileURLToPath } from "node:url";
-export * from "./types.ts";
-export { AgentRegistry, descriptorHash, agentCapabilities } from "./registry.ts";
-export * from "./errors.ts";
-export * from "./services.ts";
-export * from "./schemas.ts";
-export * as core from "./core.ts";
-export { runtimeLayer, toolFromPromise, reporterLayerFromPromises } from "./layers.ts";
-export { createRuntimeActivities, type RuntimeActivities, POLICY_VIOLATION } from "./activities.ts";
-export { CedarPolicyLive, PolicyFromCedar } from "./cedar-policy.ts";
-export type { ApprovalDecisionSignal } from "./signals.ts";
+export * from "./types";
+export { AgentRegistry, descriptorHash, agentCapabilities } from "./registry";
+export * from "./errors";
+export * from "./services";
+export * from "./schemas";
+export * as core from "./core";
+export { runtimeLayer, toolFromPromise, reporterLayerFromPromises } from "./layers";
+export { createRuntimeActivities, type RuntimeActivities, POLICY_VIOLATION } from "./activities";
+export { CedarPolicyLive, PolicyFromCedar } from "./cedar-policy";
+export type { ApprovalDecisionSignal } from "./signals";
 
 /** Absolute path of the generic workflow, for Worker.create({ workflowsPath }). */
 export const workflowsPath = fileURLToPath(new URL("./workflow.ts", import.meta.url));
