@@ -1,6 +1,6 @@
 import { Effect } from "effect";
-import type { Unavailable } from "./errors";
-import type { Agent, Approval, AuditEntry, Run, TenantSettings } from "./types";
+import type { Unavailable } from "./errors.ts";
+import type { Agent, Approval, AuditEntry, Run, TenantSettings } from "./types.ts";
 
 /**
  * Storage port. Effect-native: adapters (in-memory, Postgres) map their own failures to `Unavailable`,

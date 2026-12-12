@@ -1,8 +1,8 @@
 import type { Client } from "@temporalio/client";
 import { Effect, Layer } from "effect";
 import { BrainFailed, Brain, CedarPolicyLive, Notifier, Policy, PolicyUnavailable, type AuditRecord, type RunUpdate } from "@agent-platform/arc-runtime";
-import { scriptedRefundNext } from "./brain";
-import type { RefundServices } from "./domain";
+import { scriptedRefundNext } from "./brain.ts";
+import type { RefundServices } from "./domain.ts";
 
 // DRAFT mocks with fault injection for the scenario tests. Policy is real Cedar; the approver is a mock human.
 export interface Faults {

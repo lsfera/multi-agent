@@ -1,9 +1,9 @@
 import { Context, Effect, Layer } from "effect";
-import type { AgentRegistry } from "./registry";
-import type { BrainFailed, PolicyUnavailable, ReportFailed } from "./errors";
+import type { AgentRegistry } from "./registry.ts";
+import type { BrainFailed, PolicyUnavailable, ReportFailed } from "./errors.ts";
 import type {
   ApprovalRecord, AuditRecord, PolicyDecision, PolicyRequest, Proposal, RunUpdate, StepRecord, Args,
-} from "./types";
+} from "./types.ts";
 
 // Services are Context tags. Programs ask for what they need; Layers decide what they get; the edge runs them.
 export class Registry extends Context.Service<Registry, AgentRegistry>()("arc/Registry") {}

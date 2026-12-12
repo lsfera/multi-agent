@@ -3,9 +3,9 @@
 import { Effect } from "effect";
 import { describe, it, expect, afterEach } from "vitest";
 import { createApp, createTemporalController, DevAuthenticator, demoUsers, MemoryStore, registerAgent, storeReporter } from "@agent-platform/control-api";
-import { createMocks, defaultFaults } from "../src/mocks";
-import { refundAgent } from "../src/declaration";
-import { address, result, startRuntime } from "./harness";
+import { createMocks, defaultFaults } from "../src/mocks.ts";
+import { refundAgent } from "../src/declaration.ts";
+import { address, result, startRuntime } from "./harness.ts";
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const c of cleanups.splice(0)) await c(); });

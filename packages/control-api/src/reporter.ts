@@ -1,6 +1,6 @@
 import { Effect } from "effect";
-import type { Store } from "./store";
-import type { Agent, Approval, AuditEntry, Run } from "./types";
+import type { Store } from "./store.ts";
+import type { Agent, Approval, AuditEntry, Run } from "./types.ts";
 
 // Adapters for the runtime's Reporter port. Types are structural so the control API does not depend on the runtime.
 interface RunUpdate { runId: string; tenant: string; agentId: string; requester: string; status: Run["status"]; outcome?: string; startedAt: string; summary: Run["summary"] }

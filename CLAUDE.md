@@ -18,6 +18,9 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 - Temporal-dependent tests (refund scenarios and console scenarios) need Temporal on :7233 and normally run only in CI (`.github/workflows/ci.yml`: static job, containers job). Without Docker, rely on typecheck plus Temporal-free tests.
 - pnpm config lives in `pnpm-workspace.yaml` (minimumReleaseAge, overrides, build allowlist). Overrides must not go in package.json. A new dependency younger than the release-age gate fails CI: pin or wait.
 
+## TypeScript conventions
+- Relative imports carry the `.ts` extension (`allowImportingTsExtensions`), and `erasableSyntaxOnly` is on, so source runs under plain `node --experimental-strip-types` (no parameter properties, enums or namespaces).
+
 ## Effect-TS rules (decided)
 - TypeScript with Effect 4 (effect 4.2.1). Core logic is pure Effect programs; services are `Context.Service` classes provided by Layers; typed errors are `Data.TaggedError`; validate untrusted input with Effect Schema (`Schema.decodeUnknownEffect`, `Schema.Union([...])`, `Schema.Literals([...])`, `.check(...)` filters). Use `Effect.catch`, not v3 `catchAll`. Effect 4 docs ship in `node_modules/effect/ai-docs`; prefer them over memory.
 - Never default a missing or invalid value to something that weakens policy (for example an amount of 0): fail with a typed error. Registry lookups surface as typed failures, not throws inside programs. Decode untrusted bodies, never cast them.

@@ -1,9 +1,9 @@
 import {
   ActivityFailure, ApplicationFailure, CancellationScope, condition, defineSignal, isCancellation, proxyActivities, setHandler, workflowInfo,
 } from "@temporalio/workflow";
-import type { RuntimeActivities } from "./activities";
-import type { ApprovalDecisionSignal } from "./signals";
-import type { RunInput, RunOutcome, RunResult, RunUpdate, StepRecord } from "./types";
+import type { RuntimeActivities } from "./activities.ts";
+import type { ApprovalDecisionSignal } from "./signals.ts";
+import type { RunInput, RunOutcome, RunResult, RunUpdate, StepRecord } from "./types.ts";
 
 export const approvalSignal = defineSignal<[ApprovalDecisionSignal]>("approval");
 export const killSignal = defineSignal("kill");

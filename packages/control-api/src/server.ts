@@ -1,9 +1,9 @@
 import { serve } from "@hono/node-server";
 import { Cause, Config, Effect, Exit, Fiber, Option, Redacted } from "effect";
-import { createApp } from "./app";
-import { DevAuthenticator, demoUsers } from "./auth";
-import { RecordingController, temporalControllerScoped, type RunController } from "./controller";
-import { MemoryStore, seedDemo } from "./store";
+import { createApp } from "./app.ts";
+import { DevAuthenticator, demoUsers } from "./auth.ts";
+import { RecordingController, temporalControllerScoped, type RunController } from "./controller.ts";
+import { MemoryStore, seedDemo } from "./store.ts";
 
 // DRAFT dev server: in-memory store, dev auth, demo data. Not a production entry point.
 // Every resource is acquired in a scope, so SIGTERM/SIGINT releases them in reverse order (HTTP server first,

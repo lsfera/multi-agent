@@ -1,11 +1,11 @@
 import { Effect, Schema } from "effect";
-import { BrainFailed, InvalidArgs, InvalidRun, PolicyUnavailable, PolicyViolation, RegistryError, ToolFailed } from "./errors";
-import { Brain, Notifier, Policy, Registry, Reporter } from "./services";
-import { RunInputSchema, ProposalSchema } from "./schemas";
-import { descriptorHash } from "./registry";
+import { BrainFailed, InvalidArgs, InvalidRun, PolicyUnavailable, PolicyViolation, RegistryError, ToolFailed } from "./errors.ts";
+import { Brain, Notifier, Policy, Registry, Reporter } from "./services.ts";
+import { RunInputSchema, ProposalSchema } from "./schemas.ts";
+import { descriptorHash } from "./registry.ts";
 import type {
   AgentDeclaration, ApprovalRecord, Args, AuditRecord, PolicyDecision, PolicyRequest, Proposal, RunInput, RunUpdate, StepRecord,
-} from "./types";
+} from "./types.ts";
 
 // Pure Effect programs: no I/O of their own, no runtime. Entrypoints (activities, tests) run them.
 
