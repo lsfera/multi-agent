@@ -6,7 +6,9 @@ import { DevAuthenticator, demoUsers } from "./auth";
 import { OidcAuthenticator, directoryMapping, discover, groupsMapping } from "./oidc";
 import { Unavailable } from "./errors";
 import { RecordingController, temporalControllerScoped, type RunController } from "./controller";
-import { MemoryStore, seedDemo } from "./store";
+import pg from "pg";
+import { PostgresStore } from "./postgres";
+import { MemoryStore, seedDemo, type Store } from "./store";
 
 // DRAFT dev server: in-memory store, dev auth, demo data. Not a production entry point.
 // Every resource is acquired in a scope, so SIGTERM/SIGINT releases them in reverse order (HTTP server first,
@@ -17,8 +19,20 @@ const main = Effect.scoped(Effect.gen(function* () {
   const ingestToken = yield* Config.Redacted("INGEST_TOKEN").pipe(Config.withDefault(Redacted.make("dev-ingest")));
   const temporal = yield* Config.option(Config.String("TEMPORAL_ADDRESS"));
 
-  const store = new MemoryStore();
-  seedDemo(store);
+  // DATABASE_URL selects Postgres (schema created at startup, no demo data); otherwise the in-memory store with demo data.
+  const databaseUrl = yield* Config.option(Config.Redacted("DATABASE_URL"));
+  const store: Store = yield* Option.match(databaseUrl, {
+    onNone: () => Effect.sync(() => { const m = new MemoryStore(); seedDemo(m); return m as Store; }),
+    onSome: (url) => Effect.gen(function* () {
+      const pool = yield* Effect.acquireRelease(
+        Effect.sync(() => new pg.Pool({ connectionString: Redacted.value(url), max: 10, connectionTimeoutMillis: 5_000 })),
+        (p) => Effect.promise(() => p.end()),
+      );
+      const pgStore = new PostgresStore(pool);
+      yield* pgStore.ensureSchema();
+      return pgStore as Store;
+    }),
+  });
   // OIDC when OIDC_ISSUER is set (then dev login is not mounted at all); otherwise dev auth.
   const issuer = yield* Config.option(Config.String("OIDC_ISSUER"));
   const auth: Pick<Deps, "auth" | "devAuth" | "oidc"> = yield* Option.match(issuer, {
@@ -58,7 +72,7 @@ const main = Effect.scoped(Effect.gen(function* () {
     Effect.sync(() => serve({ fetch: app.fetch, port })),
     (server) => Effect.callback<void>((resume) => { server.close(() => resume(Effect.void)); }),
   );
-  yield* Effect.logInfo(`control api on :${port} (${Option.isSome(issuer) ? "oidc" : "dev auth"}, in-memory store, ${Option.isSome(temporal) ? "temporal" : "recording controller"})`);
+  yield* Effect.logInfo(`control api on :${port} (${Option.isSome(issuer) ? "oidc" : "dev auth"}, ${Option.isSome(databaseUrl) ? "postgres" : "in-memory store"}, ${Option.isSome(temporal) ? "temporal" : "recording controller"})`);
   return yield* Effect.never;
 }));
 
