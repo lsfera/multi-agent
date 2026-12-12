@@ -21,5 +21,6 @@ action "tools/call" appliesTo {
     budget_remaining_pct: Long,
     run_depth: Long,
     approval_granted: Bool,
+    amount: Long,               // minor units or whole currency units, as the caller defines; 0 for reads
   },
 };

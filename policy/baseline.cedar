@@ -37,3 +37,10 @@ forbid (
   action == Action::"tools/call",
   resource is Tool
 ) when { context.run_depth > 5 };
+
+// Hard cap, independent of approvals: no single call above 1000.
+forbid (
+  principal is Agent,
+  action == Action::"tools/call",
+  resource is Tool
+) when { context.amount > 1000 };
