@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/arc/v1/envelope.schema.json",
+  "title": "ARC envelope v1 (DRAFT, untested)",
+  "description": "Every message crossing an ARC boundary. Keep this small and versioned: schema_version is bumped on any breaking change.",
+  "type": "object",
+  "required": ["id", "type", "schema_version", "time", "tenant", "agent_id", "run_id", "idempotency_key", "payload"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string" },
+    "type": { "type": "string", "description": "Message type, e.g. arc.tool.call.requested" },
+    "schema_version": { "type": "integer", "minimum": 1 },
+    "time": { "type": "string", "format": "date-time" },
+    "tenant": { "type": "string" },
+    "agent_id": { "type": "string" },
+    "run_id": { "type": "string" },
+    "parent_run_id": { "type": "string" },
+    "root_run_id": { "type": "string" },
+    "correlation_id": { "type": "string" },
+    "causation_id": { "type": "string" },
+    "idempotency_key": { "type": "string" },
+    "trace_context": { "type": "object", "additionalProperties": { "type": "string" } },
+    "classification": { "enum": ["public", "internal", "confidential", "restricted"] },
+    "error_class": { "enum": ["transient", "permanent", "policy_denied", "budget_exhausted", "approval_required", "cancelled"] },
+    "run_state": { "enum": ["pending", "running", "waiting_approval", "succeeded", "failed", "cancelled"] },
+    "payload": { "type": "object", "description": "Type-specific body, validated against a per-type schema selected by type and schema_version." }
+  }
+}
