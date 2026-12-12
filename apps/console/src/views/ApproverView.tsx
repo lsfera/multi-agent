@@ -20,10 +20,10 @@ export function ApproverView() {
       ))}
       <h3>Recently decided</h3>
       <table>
-        <thead><tr><th>Run</th><th>Amount</th><th>Requester</th><th>Decision</th><th>By</th><th>Reason</th></tr></thead>
+        <thead><tr><th>Run</th><th>Tool</th><th>Amount</th><th>Requester</th><th>Decision</th><th>By</th><th>Reason</th></tr></thead>
         <tbody>
           {history.map((a) => (
-            <tr key={a.id}><td>{a.runId}</td><td>{a.amount}</td><td>{a.requester}</td><td><Badge text={a.status} /></td><td>{a.decidedBy}</td><td>{a.reason}</td></tr>
+            <tr key={a.id}><td>{a.runId}</td><td>{a.tool}</td><td>{a.amount}</td><td>{a.requester}</td><td><Badge text={a.status} /></td><td>{a.decidedBy}</td><td>{a.reason}</td></tr>
           ))}
         </tbody>
       </table>
@@ -44,7 +44,9 @@ function ApprovalCard({ approval, onDone }: { approval: Approval; onDone: () => 
   };
   return (
     <div className="card">
-      <div><strong>Refund {approval.amount}</strong> for run <code>{approval.runId}</code></div>
+      <div><strong>{approval.tool ?? "Action"}</strong> for run <code>{approval.runId}</code></div>
+      {approval.toolDescription && <div className="muted">{approval.toolDescription}</div>}
+      <dl>{Object.entries(approval.summary ?? { amount: approval.amount }).map(([k, v]) => (<div key={k}><dt>{k}</dt><dd>{String(v)}</dd></div>))}</dl>
       <div className="muted">Requested by {approval.requester}</div>
       <input placeholder="Reason (optional)" value={reason} onChange={(e) => setReason(e.target.value)} />
       <div className="row">

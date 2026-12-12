@@ -25,10 +25,21 @@ export function AdminView() {
         {message && <span className="muted"> {message}</span>}
       </div>
       <h3>Agents</h3>
-      <table>
-        <thead><tr><th>Agent</th><th>Risk tier</th><th>Capabilities</th></tr></thead>
-        <tbody>{agents.data?.map((a) => (<tr key={a.id}><td>{a.name}</td><td>{a.riskTier}</td><td>{a.capabilities.join(", ")}</td></tr>))}</tbody>
-      </table>
+      {agents.data?.map((a) => (
+        <div className="card" key={a.id}>
+          <div><strong>{a.name}</strong> <span className="muted">{a.id} · risk tier {a.riskTier} · up to {a.limits.maxSteps} steps</span></div>
+          <div className="muted">{a.description}</div>
+          <table>
+            <thead><tr><th>Tool</th><th>Effect</th><th>Data</th><th>Capability</th><th>Description</th></tr></thead>
+            <tbody>
+              {a.tools.map((t) => (
+                <tr key={t.name}><td><code>{t.name}</code></td><td><span className={`badge badge-${t.sideEffect === "write" ? "pending" : "approved"}`}>{t.sideEffect}</span></td><td>{t.classification}</td><td>{t.capability}</td><td>{t.description}</td></tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="muted">Which calls need approval is decided by policy, not by the agent.</div>
+        </div>
+      ))}
     </section>
   );
 }
