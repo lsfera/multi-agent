@@ -30,6 +30,8 @@ export const AgentSpecSchema = Schema.Struct({
   output: Schema.Record(Schema.String, OutputFieldSchema),
   limits: Schema.Struct({ maxSteps: Positive, approvalTimeoutMs: Positive, maxTotalTokens: Schema.optional(Positive) }),
   model: Schema.Struct({
+    /** Which registered gateway serves this model (for example "anthropic"). Omit to use the deployment's default provider. */
+    provider: Schema.optional(Schema.NonEmptyString),
     id: Schema.NonEmptyString,
     maxTokens: Schema.optional(Positive),
     effort: Schema.optional(Schema.Literals(["low", "medium", "high", "xhigh", "max"])),

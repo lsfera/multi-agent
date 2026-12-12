@@ -43,6 +43,23 @@ LLM agent a spec. No per-use-case code beyond connectors. Items marked [Unverifi
 6. **Model default** `claude-sonnet-5-5` in the shipped specs (routine tool choice, lower cost). Opus 5.5 is a one-line spec
    change. The port is provider-neutral; the spec's model id is passed through.
 
+## Providers
+
+The port is provider-neutral. A spec may name `model.provider`; the deployment registers adapters by name (`routingGateway`)
+and sets `MODEL_PROVIDER` as the default; an unknown name fails closed. Only the Anthropic adapter exists. `effort` is an
+Anthropic-flavoured knob: other adapters may ignore it. Tool-use support and quality differ by model, so a spec is tested per model.
+
+| Adapter | Covers | Cons |
+|---|---|---|
+| Anthropic API (built) | Claude direct | Not a hyperscaler primitive; separate vendor contract and key management |
+| Bedrock (Claude, Nova, Llama) | AWS-native auth (IAM), data stays in the AWS account | Different client and model ids; some Claude features lag the first-party API |
+| Azure OpenAI / Foundry | Azure-native auth (Entra), OpenAI and Claude models | Tool-call shapes and limits differ per model; deployment-name indirection |
+| Vertex AI (Gemini, Claude) | GCP-native auth, Gemini | Tool schema dialect differences (Gemini rejects some JSON Schema keywords) |
+| OpenAI-compatible (one adapter) | OpenAI, Azure OpenAI, vLLM, Ollama, many gateways via `base_url` | Compatibility is partial: tool calling and parallel-call flags vary; small local models follow tool schemas poorly, so the spec needs a stronger model or tighter prompts |
+
+Lean [Unverified]: build the OpenAI-compatible adapter next (widest reach for the least code), and cloud-native adapters (Bedrock, Foundry, Vertex)
+only for the clouds a customer actually deploys on. No adapter besides Anthropic has been tried against a live endpoint.
+
 ## Prompt injection from tool results
 
 Defence is structural first, wording second:

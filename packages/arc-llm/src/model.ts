@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { Context, Data, type Effect } from "effect";
+import { Context, Data, Effect } from "effect";
 
 // The model gateway port. Provider-neutral: a request is one prompt plus the tools the model may call, a response
 // is at most one tool call. Adapters (Anthropic, a recorder, a replayer, a scripted test model) implement it.
@@ -9,6 +9,8 @@ export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export interface ModelTool { name: string; description: string; inputSchema: Record<string, unknown> }
 
 export interface ModelRequest {
+  /** Routing hint for `routingGateway`; adapters for one provider ignore it. Part of the recording key. */
+  provider?: string;
   model: string;
   system: string;
   user: string;
@@ -40,3 +42,12 @@ const sortKeys = (v: unknown): unknown =>
 /** Stable identity of a request: the key recordings are stored under. Any change to prompt, tools or model changes it. */
 export const requestKey = (req: ModelRequest): string =>
   createHash("sha256").update(JSON.stringify(sortKeys(req))).digest("hex").slice(0, 32);
+
+/** Serves each request from the gateway named by its provider, or the default. An unknown provider fails closed (non-retryable). */
+export const routingGateway = (defaultProvider: string, providers: Readonly<Record<string, ModelGatewayService>>): ModelGatewayService => ({
+  complete: (req) => {
+    const name = req.provider ?? defaultProvider;
+    const gw = providers[name];
+    return gw ? gw.complete(req) : Effect.fail(new ModelFailed({ cause: `no model provider named ${name}`, retryable: false }));
+  },
+});

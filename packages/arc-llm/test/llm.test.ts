@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
-import { buildRequest, dataJson, specHash, gatewayFor, requestKey, scriptedGateway, toolCall, validateOutput, decodeSpec, type ModelRequest } from "../src/index";
+import { buildRequest, dataJson, specHash, routingGateway, gatewayFor, requestKey, scriptedGateway, toolCall, validateOutput, decodeSpec, type ModelRequest } from "../src/index";
 
 const spec = await Effect.runPromise(decodeSpec({
   id: "a", name: "A", description: "d", riskTier: "standard", instructions: "Do the thing.", tools: ["t.get"],
@@ -62,5 +62,17 @@ describe("spec hash", () => {
   it("is stable, and changes with any instruction", () => {
     expect(specHash(spec)).toBe(specHash({ ...spec }));
     expect(specHash(spec)).not.toBe(specHash({ ...spec, instructions: "Do another thing." }));
+  });
+});
+
+describe("provider routing", () => {
+  it("sends a request to the provider it names, else the default, and fails closed on an unknown one", async () => {
+    const a = scriptedGateway(() => toolCall("a", {}));
+    const b = scriptedGateway(() => toolCall("b", {}));
+    const gw = routingGateway("a", { a, b });
+    expect((await Effect.runPromise(gw.complete(req()))).call?.name).toBe("a");
+    expect((await Effect.runPromise(gw.complete({ ...req(), provider: "b" }))).call?.name).toBe("b");
+    const err = await Effect.runPromise(Effect.flip(gw.complete({ ...req(), provider: "zzz" })));
+    expect(err).toMatchObject({ retryable: false });
   });
 });

@@ -67,6 +67,7 @@ export function buildRequest(r: {
   });
   lines.push("", `Step ${r.step + 1} of at most ${r.spec.limits.maxSteps}. Call the next tool.`);
   return {
+    ...(r.spec.model.provider ? { provider: r.spec.model.provider } : {}),
     model: r.spec.model.id,
     system: SYSTEM(r.spec.instructions),
     user: lines.join("\n"),
