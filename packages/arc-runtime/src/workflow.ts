@@ -1,5 +1,5 @@
 import {
-  CancellationScope, condition, defineSignal, isCancellation, proxyActivities, setHandler, workflowInfo,
+  ActivityFailure, ApplicationFailure, CancellationScope, condition, defineSignal, isCancellation, proxyActivities, setHandler, workflowInfo,
 } from "@temporalio/workflow";
 import type { RuntimeActivities } from "./activities";
 import type { ApprovalDecisionSignal } from "./signals";
@@ -13,6 +13,11 @@ const act = proxyActivities<RuntimeActivities>({
   startToCloseTimeout: "5 seconds",
   retry: { initialInterval: "50 milliseconds", backoffCoefficient: 1, maximumAttempts: 3, nonRetryableErrorTypes: ["PolicyViolation"] },
 });
+
+/** Cancellation must reach the outer handler; every other failure is handled where it happens. */
+function rethrowCancellation(e: unknown): void { if (isCancellation(e)) throw e; }
+const isPolicyViolation = (e: unknown) =>
+  e instanceof ActivityFailure && e.cause instanceof ApplicationFailure && e.cause.type === "PolicyViolation";
 
 /** The one workflow every agent runs. Use cases declare tools and a brain; they do not write workflows. */
 export async function agentRun(input: RunInput): Promise<RunResult> {
@@ -47,7 +52,8 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       let proposal;
       try {
         proposal = await act.nextStep({ agentId: agent.id, input: input.input, step, history });
-      } catch {
+      } catch (e) {
+        rethrowCancellation(e);
         return await finish("parked", undefined, "brain");
       }
       if (proposal.type === "finish") return await finish("succeeded", proposal.output);
@@ -56,9 +62,13 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       if (!tool) return await finish("denied", undefined, `unknown tool ${proposal.tool}`); // brains cannot invent tools
 
       // Policy decides; the brain only proposes. Unreachable policy means deny (fail closed).
-      const verdict = await act
-        .checkPolicy({ agentId: agent.id, tool: tool.name, args: proposal.args, budgetRemainingPct })
-        .catch(() => "deny" as const);
+      let verdict: "allow" | "deny" | "require_approval";
+      try {
+        verdict = await act.checkPolicy({ agentId: agent.id, tool: tool.name, args: proposal.args, budgetRemainingPct });
+      } catch (e) {
+        rethrowCancellation(e);
+        verdict = "deny";
+      }
       await audit(`policy:${tool.name}`, verdict);
       if (verdict === "deny") return await finish("denied", undefined, `policy:${tool.name}`);
 
@@ -91,7 +101,9 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         });
         await audit(`tool:${tool.name}`, "ok");
         history.push({ tool: tool.name, args: proposal.args, result });
-      } catch {
+      } catch (e) {
+        rethrowCancellation(e);
+        if (isPolicyViolation(e)) return await finish("denied", undefined, `tool:${tool.name}`); // the last gate said no
         // Bounded retries exhausted: a failed write goes to a human queue, a failed read parks the run.
         return await finish(tool.sideEffect === "write" ? "escalated" : "parked", undefined, `tool:${tool.name}`);
       }

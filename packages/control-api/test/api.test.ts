@@ -129,3 +129,13 @@ describe("reporters (how runs reach the console)", () => {
     await expect(bad.audit({ runId: "run-h", step: "x", outcome: "y" })).rejects.toThrow(/403/);
   });
 });
+
+describe("concurrent decisions", () => {
+  it("lets exactly one of two racing approvers decide", async () => {
+    await t.store.putSettings({ tenant: "acme", separationOfDuties: false }); // dave is the requester
+    const post = (u: string) => t.app.request("/api/approvals/appr-1/decision", { method: "POST", headers: t.as(u), body: JSON.stringify({ approved: true }) });
+    const [a, b] = await Promise.all([post("alice"), post("dave")]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect(t.controller.approvals.length).toBe(1);
+  });
+});

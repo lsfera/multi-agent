@@ -10,6 +10,8 @@ export interface Store {
   listApprovals(tenant: string, status?: Approval["status"]): Promise<Approval[]>;
   getApproval(id: string): Promise<Approval | undefined>;
   upsertApproval(a: Approval): Promise<void>;
+  /** Atomic compare-and-set: records the decision only if the approval is still pending. Returns false otherwise. */
+  decideApproval(decided: Approval): Promise<boolean>;
   listAgents(tenant: string): Promise<Agent[]>;
   upsertAgent(a: Agent): Promise<void>;
   getSettings(tenant: string): Promise<TenantSettings>;
@@ -35,6 +37,12 @@ export class MemoryStore implements Store {
     return [...this.approvals.values()].filter((a) => a.tenant === tenant && (!status || a.status === status));
   }
   async getApproval(id: string) { return this.approvals.get(id); }
+  async decideApproval(decided: Approval) {
+    const current = this.approvals.get(decided.id);
+    if (!current || current.status !== "pending") return false;
+    this.approvals.set(decided.id, decided);
+    return true;
+  }
   async upsertApproval(a: Approval) { this.approvals.set(a.id, a); }
   async listAgents(tenant: string) { return this.agents.filter((a) => a.tenant === tenant); }
   async upsertAgent(a: Agent) {

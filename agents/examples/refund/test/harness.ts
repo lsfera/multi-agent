@@ -19,10 +19,11 @@ export async function startRuntime(makeWiring: (client: Client) => Wiring) {
   const wiring = makeWiring(client);
   const nc = await NativeConnection.connect({ address });
   const taskQueue = `runtime-${randomUUID()}`;
-  const { activities, dispose } = createRuntimeActivities(runtimeLayer({
+  const { activities, dispose, ready } = createRuntimeActivities(runtimeLayer({
     registry: buildRegistry(wiring.services), policy: wiring.policy, brain: wiring.brain,
     reporter: reporterLayerFromPromises(wiring.reporter), notifier: wiring.notifier,
   }));
+  await ready;
   const startWorker = async () => {
     const worker = await Worker.create({ connection: nc, taskQueue, workflowsPath, activities });
     const running = worker.run();

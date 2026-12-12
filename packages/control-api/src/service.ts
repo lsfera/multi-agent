@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Schema } from "effect";
+import { Context, Effect, Layer, Schedule, Schema } from "effect";
 import type { Authenticator } from "./auth";
 import { isAllowed, type ConsoleAction, type ResourceRef } from "./authz";
 import type { RunController } from "./controller";
@@ -83,10 +83,16 @@ export const decideApproval = (user: User, id: string, body: unknown) => Effect.
   const decided: Approval = {
     ...approval, status: approved ? "approved" : "rejected", decidedBy: user.id, decidedAt: new Date().toISOString(), reason,
   };
-  yield* store((s) => s.upsertApproval(decided));
+  // Two approvers racing: only the first compare-and-set wins; the other gets a conflict.
+  const won = yield* store((s) => s.decideApproval(decided));
+  if (!won) return yield* Effect.fail(new Conflict({ reason: "already decided" }));
   yield* store((s) => s.appendAudit({ runId: approval.runId, ts: decided.decidedAt!, step: "approval.decided", outcome: `${decided.status} by ${user.id}` }));
   const controller = yield* ControllerTag;
-  yield* io(() => controller.deliverApproval(approval.runId, { approved, approver: user.id }));
+  // The decision is recorded; delivery to the run is retried so a brief outage does not strand it.
+  // A signal is idempotent for the workflow (first decision wins), so a repeat is safe.
+  yield* io(() => controller.deliverApproval(approval.runId, { approved, approver: user.id })).pipe(
+    Effect.retry({ times: 3, schedule: Schedule.exponential("100 millis") }),
+  );
   return decided;
 });
 
