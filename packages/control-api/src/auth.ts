@@ -1,12 +1,12 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Effect } from "effect";
-import { Unauthenticated } from "./errors";
+import { Unauthenticated, type Unavailable } from "./errors";
 import type { User } from "./types";
 
 // Authentication port. The dev authenticator (below) and the OIDC one (oidc.ts: Dex locally, the cloud
 // identity provider in the cloud) implement it. Verification may do I/O (key fetch), hence an Effect.
 export interface Authenticator {
-  authenticate(authorizationHeader: string | undefined): Effect.Effect<User, Unauthenticated>;
+  authenticate(authorizationHeader: string | undefined): Effect.Effect<User, Unauthenticated | Unavailable>;
 }
 
 export interface DevUser extends User { password?: never }

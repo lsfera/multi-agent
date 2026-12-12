@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { Effect } from "effect";
 import { SignJWT, exportJWK, generateKeyPair } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { OidcAuthenticator, createApp, directoryMapping, groupsMapping, MemoryStore, RecordingController, seedDemo } from "../src/index";
+import { OidcAuthenticator, createApp, discover, directoryMapping, groupsMapping, MemoryStore, RecordingController, seedDemo } from "../src/index";
 
 const issuer = "http://idp.test";
 const clientId = "console";
@@ -77,3 +77,42 @@ describe("OIDC authenticator", () => {
     await app.dispose();
   });
 });
+
+describe("identity provider outage", () => {
+  // A port nothing listens on: the JWKS fetch is refused, which is an outage, not a bad token.
+  const deadJwks = "http://127.0.0.1:9/keys";
+  const down = () => new OidcAuthenticator({ issuer, clientId, jwksUri: deadJwks, mapping: groupsMapping("email") });
+
+  it("reports Unavailable, not Unauthenticated, when the keys cannot be fetched", async () => {
+    const r = await Effect.runPromise(Effect.result(down().authenticate(`Bearer ${await sign(alice)}`)));
+    expect(r._tag).toBe("Failure");
+    if (r._tag === "Failure") expect(r.failure._tag).toBe("Unavailable");
+  });
+
+  it("answers 500 (not 401) over HTTP, so an outage is not mistaken for bad logins", async () => {
+    const app = createApp({ store: new MemoryStore(), auth: down(), controller: new RecordingController() });
+    const res = await app.request("/api/runs", { headers: { authorization: `Bearer ${await sign(alice)}` } });
+    expect(res.status).toBe(500);
+    await app.dispose();
+  });
+
+  it("still answers 401 for a garbage token even when the provider is down", async () => {
+    const r = await Effect.runPromise(Effect.result(down().authenticate("Bearer not-a-jwt")));
+    expect(r._tag).toBe("Failure");
+    if (r._tag === "Failure") expect(r.failure._tag).toBe("Unauthenticated");
+  });
+
+  it("discovery gives up on a hung provider instead of hanging startup", async () => {
+    const hung = createServer(() => { /* never answers */ });
+    await new Promise<void>((r) => hung.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(hung.address() as AddressInfo).port}`;
+    const started = Date.now();
+    const r = await Effect.runPromise(Effect.result(discover(url)));
+    hung.closeAllConnections();
+    hung.close();
+    expect(r._tag).toBe("Failure");
+    if (r._tag === "Failure") expect(r.failure._tag).toBe("Unavailable");
+    expect(Date.now() - started).toBeLessThan(9_000);
+  }, 15_000);
+});
+

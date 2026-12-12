@@ -1,4 +1,4 @@
-import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
+import { createRemoteJWKSet, errors as joseErrors, jwtVerify, type JWTPayload } from "jose";
 import { Effect, Schema } from "effect";
 import type { Authenticator } from "./auth";
 import { Unauthenticated, Unavailable } from "./errors";
@@ -58,19 +58,31 @@ export interface OidcOptions {
   mapping: ClaimsToUser;
 }
 
+/**
+ * A bad token is the caller's problem (Unauthenticated, 401). Not being able to check it, because the identity
+ * provider's keys could not be fetched or its key set is unusable, is ours (Unavailable, 5xx): otherwise an IdP
+ * outage looks like every user typing a wrong password, and nobody is paged or even told.
+ */
+export const classifyVerifyFailure = (cause: unknown): Unauthenticated | Unavailable =>
+  cause instanceof joseErrors.JOSEError && !(cause instanceof joseErrors.JWKSTimeout) && !(cause instanceof joseErrors.JWKSInvalid)
+    ? new Unauthenticated()
+    : new Unavailable({ cause });
+
 export class OidcAuthenticator implements Authenticator {
   private readonly keys;
   constructor(private readonly o: OidcOptions) {
-    this.keys = createRemoteJWKSet(new URL(o.jwksUri));
+    this.keys = createRemoteJWKSet(new URL(o.jwksUri), { timeoutDuration: 5_000 });
   }
 
-  authenticate(header: string | undefined): Effect.Effect<User, Unauthenticated> {
+  authenticate(header: string | undefined): Effect.Effect<User, Unauthenticated | Unavailable> {
     const token = header?.startsWith("Bearer ") ? header.slice(7) : undefined;
     if (!token) return Effect.fail(new Unauthenticated());
     return Effect.tryPromise({
       try: () => jwtVerify(token, this.keys, { issuer: this.o.issuer, audience: this.o.clientId, algorithms: ["RS256", "ES256"] }),
-      catch: () => new Unauthenticated(),
+      catch: classifyVerifyFailure,
     }).pipe(
+      // An outage must be visible: log it (no token content), and let the caller answer 5xx instead of 401.
+      Effect.tapError((e) => e._tag === "Unavailable" ? Effect.logError("OIDC verification unavailable (identity provider unreachable?)", e.cause) : Effect.void),
       Effect.flatMap(({ payload }) => {
         const user = this.o.mapping(payload);
         return user ? Effect.succeed(user) : Effect.fail(new Unauthenticated());
@@ -85,13 +97,16 @@ export type Discovery = typeof Discovery.Type;
 /** Reads the issuer's discovery document and checks that it names the same issuer (a mismatch means a wrong URL or a spoof). */
 export const discover = (issuer: string): Effect.Effect<Discovery, Unavailable> =>
   Effect.tryPromise({
-    try: async () => {
-      const res = await fetch(`${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`);
+    try: async (signal) => {
+      const res = await fetch(`${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`, { signal });
       if (!res.ok) throw new Error(`discovery failed: ${res.status}`);
       return res.json() as Promise<unknown>;
     },
     catch: (cause) => new Unavailable({ cause }),
   }).pipe(
+    // A hung identity provider must not hang startup: abort the request and fail with Unavailable.
+    Effect.timeout("5 seconds"),
+    Effect.mapError((e) => e._tag === "Unavailable" ? e : new Unavailable({ cause: e })),
     Effect.flatMap((raw) => Schema.decodeUnknownEffect(Discovery)(raw).pipe(Effect.mapError((cause) => new Unavailable({ cause })))),
     Effect.filterOrFail((d) => d.issuer === issuer, () => new Unavailable({ cause: "issuer in the discovery document differs from the configured issuer" })),
   );
