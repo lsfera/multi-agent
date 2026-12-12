@@ -31,5 +31,11 @@
    "operator",
    "tenant_admin"
   ]
+ },
+ "mia": {
+  "tenant": "acme",
+  "roles": [
+   "manager"
+  ]
  }
 }

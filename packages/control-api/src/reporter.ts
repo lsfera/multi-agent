@@ -49,7 +49,7 @@ type ReadonlyTool = Omit<Agent["tools"][number], "summaryFields"> & { readonly s
 /** Accepts the runtime's (readonly) declaration shape and stores plain copies. */
 export function registerAgent(
   store: Store, tenant: string,
-  d: { id: string; name: string; description: string; riskTier: string; capabilities?: readonly string[]; tools: readonly ReadonlyTool[]; limits: Agent["limits"] },
+  d: { id: string; name: string; description: string; riskTier: string; specHash?: string; capabilities?: readonly string[]; tools: readonly ReadonlyTool[]; limits: Agent["limits"] },
 ) {
   const tools = d.tools.map((t): Agent["tools"][number] => ({ ...t, summaryFields: t.summaryFields && [...t.summaryFields] }));
   return store.upsertAgent({ ...d, tenant, tools, capabilities: d.capabilities ? [...d.capabilities] : [...new Set(d.tools.map((t) => t.capability))] });

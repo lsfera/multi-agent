@@ -1,5 +1,6 @@
 // Shared with the console (type-only imports). DRAFT.
-export type Role = "approver" | "operator" | "tenant_admin";
+export const roleNames = ["approver", "operator", "tenant_admin", "manager"] as const;
+export type Role = (typeof roleNames)[number];
 
 export interface User { id: string; tenant: string; roles: Role[]; displayName: string }
 
@@ -13,15 +14,30 @@ export interface ToolInfo {
 
 export interface Agent {
   id: string; tenant: string; name: string; description: string; riskTier: string;
-  capabilities: string[]; tools: ToolInfo[]; limits: { maxSteps: number; approvalTimeoutMs: number };
+  capabilities: string[]; tools: ToolInfo[]; specHash?: string; limits: { maxSteps: number; approvalTimeoutMs: number };
 }
 
 export interface TenantSettings { tenant: string; separationOfDuties: boolean }
 
 export interface Me { user: User; settings: TenantSettings }
 
+/** Which roles may do what with an admitted job. */
+export interface JobGrants { view: Role[]; edit: Role[]; run: Role[] }
+
+/**
+ * A manager's approval that puts a job in the catalog, with the role assignments. It is bound to the exact definition
+ * (and the agent's spec, when known) that was approved: a change in git makes the admission stale until it is renewed.
+ */
+export interface JobAdmission {
+  tenant: string; jobId: string; definitionHash: string; agentSpecHash?: string;
+  grants: JobGrants; approvedBy: string; approvedAt: string;
+}
+
+export type AdmissionStatus = "not_admitted" | "admitted" | "stale";
+
 /** What the console shows for a job (see service.listJobs). */
 export interface JobView {
   id: string; name: string; description?: string; agentId: string; manual: boolean;
+  admission: { status: AdmissionStatus; grants?: JobGrants; approvedBy?: string; approvedAt?: string };
   schedule?: { cron?: string; every?: string; timezone?: string; overlap: string; paused?: boolean; nextRuns?: string[]; lastRunAt?: string };
 }

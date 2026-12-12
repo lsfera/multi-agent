@@ -5,11 +5,11 @@ import { Cedar } from "@agent-platform/cedar";
 import { ApprovalSchema, AuditEntrySchema, RunSchema } from "@agent-platform/contracts";
 import { isAllowed, type ConsoleAction, type ResourceRef } from "./authz";
 import type { RunController } from "./controller";
-import type { Job } from "./jobs";
+import { GrantsSchema, jobHash, type Job } from "./jobs";
 import { nowIso } from "./clock";
 import { BadRequest, Conflict, Forbidden, NotFound, Unavailable } from "./errors";
 import type { Store } from "./store";
-import type { Approval, AuditEntry, JobView, Run, TenantSettings, User } from "./types";
+import type { Agent, Approval, AdmissionStatus, AuditEntry, JobAdmission, JobGrants, JobView, Run, TenantSettings, User } from "./types";
 
 // Services are tags; programs below are pure descriptions. The HTTP edge (app.ts) runs them.
 export class StoreTag extends Context.Service<StoreTag, Store>()("api/Store") {}
@@ -40,7 +40,6 @@ const require_ = (user: User, action: ConsoleAction, resource: ResourceRef, ctx?
 
 const runRef = (r: Run): ResourceRef => ({ type: "Run", id: r.id, tenant: r.tenant });
 const approvalRef = (a: Approval): ResourceRef => ({ type: "Approval", id: a.id, tenant: a.tenant, requester: a.requester, amount: a.amount });
-const jobRef = (j: Job): ResourceRef => ({ type: "Job", id: j.id, tenant: j.tenant });
 const settingsRef = (u: User): ResourceRef => ({ type: "Settings", id: u.tenant, tenant: u.tenant });
 
 /** A run in another tenant looks like a run that does not exist. */
@@ -73,30 +72,76 @@ export const killRun = Effect.fn("api.killRun")(function* (user: User, id: strin
   return { ok: true };
 });
 
-// ---- Jobs: runs defined in git, started by a human or by a schedule ----
+// ---- Jobs (catalog): definitions in git, admitted by a manager with role assignments, then started by a human or a schedule ----
+
+const NO_GRANTS: JobGrants = { view: [], edit: [], run: [] };
+
+/** Is the manager's admission still about what is deployed now? Any change to the definition (or the agent's spec) makes it stale. */
+export const admissionStatus = (job: Job, admission: JobAdmission | undefined, agent: Agent | undefined): AdmissionStatus => {
+  if (!admission) return "not_admitted";
+  if (admission.definitionHash !== jobHash(job)) return "stale";
+  if (admission.agentSpecHash && agent?.specHash && admission.agentSpecHash !== agent.specHash) return "stale";
+  return "admitted";
+};
+
+/** Everything Cedar and the console need to know about one job. */
+const jobContext = (job: Job, admissions: readonly JobAdmission[], agents: readonly Agent[]) => {
+  const admission = admissions.find((a) => a.jobId === job.id && a.tenant === job.tenant);
+  const status = admissionStatus(job, admission, agents.find((a) => a.id === job.agentId));
+  const grants = status === "admitted" ? admission!.grants : NO_GRANTS;
+  const ref: ResourceRef = { type: "Job", id: job.id, tenant: job.tenant, job: { admitted: status === "admitted", ...grants } };
+  return { admission, status, grants, ref };
+};
+
+const tenantJobContexts = (user: User) => Effect.gen(function* () {
+  const mine = (yield* JobsTag).filter((j) => j.tenant === user.tenant);
+  const admissions = yield* store((s) => s.listAdmissions(user.tenant));
+  const agents = yield* store((s) => s.listAgents(user.tenant));
+  return mine.map((job) => ({ job, ...jobContext(job, admissions, agents) }));
+});
 
 const ownJob = (user: User, id: string) => Effect.gen(function* () {
-  const jobs = yield* JobsTag;
-  const job = jobs.find((j) => j.id === id && j.tenant === user.tenant); // a job of another tenant looks like a job that does not exist
-  return job ?? (yield* Effect.fail(new NotFound()));
+  const found = (yield* tenantJobContexts(user)).find((c) => c.job.id === id); // another tenant's job looks like one that does not exist
+  return found ?? (yield* Effect.fail(new NotFound()));
 });
 
 export const listJobs = (user: User) => Effect.gen(function* () {
-  const mine = (yield* JobsTag).filter((j) => j.tenant === user.tenant);
-  const visible = yield* filterAllowed(mine, (j) => allowed(user, "jobs/read", jobRef(j)));
+  const visible = yield* filterAllowed(yield* tenantJobContexts(user), (c) => allowed(user, "jobs/read", c.ref));
   const controller = yield* ControllerTag;
-  const states = yield* controller.scheduleStates(visible.filter((j) => j.schedule).map((j) => j.id));
-  return visible.map((j): JobView => ({
+  const states = yield* controller.scheduleStates(visible.filter((c) => c.job.schedule && c.status === "admitted").map((c) => c.job.id));
+  return visible.map(({ job: j, status, admission }): JobView => ({
     id: j.id, name: j.name, description: j.description, agentId: j.agentId, manual: j.manual,
+    admission: { status, grants: admission?.grants, approvedBy: admission?.approvedBy, approvedAt: admission?.approvedAt },
     schedule: j.schedule && { cron: j.schedule.cron, every: j.schedule.every, timezone: j.schedule.timezone, overlap: j.schedule.overlap, ...states[j.id] },
   }));
 });
 
-/** Manual trigger: the human becomes the requester, so separation of duties keeps them from approving their own run. */
+/** Jobs whose admission is current, across tenants: exactly the ones allowed to have a schedule. */
+const activeJobs = Effect.gen(function* () {
+  const jobs = yield* JobsTag;
+  const out: Job[] = [];
+  for (const tenant of new Set(jobs.map((j) => j.tenant))) {
+    const admissions = yield* store((s) => s.listAdmissions(tenant));
+    const agents = yield* store((s) => s.listAgents(tenant));
+    out.push(...jobs.filter((j) => j.tenant === tenant && jobContext(j, admissions, agents).status === "admitted"));
+  }
+  return out;
+});
+
+/** Makes Temporal's schedules match what is admitted (called at startup and after every admit or revoke). */
+export const reconcileSchedules = Effect.gen(function* () {
+  const controller = yield* ControllerTag;
+  yield* controller.syncSchedules(yield* activeJobs);
+});
+
+/**
+ * Manual trigger. Authorized by the manager's run grant, not by a per-run approval. The human becomes the requester,
+ * so separation of duties still keeps them from approving their own writes inside the run.
+ */
 export const runJob = Effect.fn("api.runJob")(function* (user: User, id: string) {
   yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id });
-  const job = yield* ownJob(user, id);
-  yield* require_(user, "jobs/run", jobRef(job));
+  const { job, ref } = yield* ownJob(user, id);
+  yield* require_(user, "jobs/run", ref);
   if (!job.manual) return yield* Effect.fail(new Conflict({ reason: "this job is not started by hand" }));
   const agents = yield* store((s) => s.listAgents(user.tenant));
   if (!agents.some((a) => a.id === job.agentId)) return yield* Effect.fail(new Conflict({ reason: "agent is not registered" }));
@@ -111,8 +156,8 @@ export const runJob = Effect.fn("api.runJob")(function* (user: User, id: string)
 const PauseBody = Schema.Struct({ paused: Schema.Boolean });
 export const setJobPaused = Effect.fn("api.setJobPaused")(function* (user: User, id: string, body: unknown) {
   yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id });
-  const job = yield* ownJob(user, id);
-  yield* require_(user, "jobs/pause", jobRef(job));
+  const { job, ref } = yield* ownJob(user, id);
+  yield* require_(user, "jobs/pause", ref);
   if (!job.schedule) return yield* Effect.fail(new Conflict({ reason: "this job has no schedule" }));
   const { paused } = yield* parse(PauseBody, body);
   const controller = yield* ControllerTag;
@@ -120,6 +165,35 @@ export const setJobPaused = Effect.fn("api.setJobPaused")(function* (user: User,
   const at = yield* nowIso;
   yield* store((s) => s.appendAudit({ runId: "-", ts: at, step: "job.schedule", outcome: `${job.id} ${paused ? "paused" : "resumed"} by ${user.id}` }));
   return { ok: true, paused };
+});
+
+/** A manager admits (or re-admits after a change) a job to the catalog and assigns who may view, edit and run it. */
+export const admitJob = Effect.fn("api.admitJob")(function* (user: User, id: string, body: unknown) {
+  yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id });
+  const { job, ref } = yield* ownJob(user, id);
+  yield* require_(user, "jobs/admit", ref);
+  const grants = yield* parse(GrantsSchema, body);
+  const agent = (yield* store((s) => s.listAgents(user.tenant))).find((a) => a.id === job.agentId);
+  const approvedAt = yield* nowIso;
+  const admission: JobAdmission = {
+    tenant: job.tenant, jobId: job.id, definitionHash: jobHash(job), agentSpecHash: agent?.specHash,
+    grants: { view: [...grants.view], edit: [...grants.edit], run: [...grants.run] }, approvedBy: user.id, approvedAt,
+  };
+  yield* store((s) => s.putAdmission(admission));
+  yield* store((s) => s.appendAudit({ runId: "-", ts: approvedAt, step: "job.admitted", outcome: `${job.id} by ${user.id}; view ${grants.view.join(",") || "-"}; edit ${grants.edit.join(",") || "-"}; run ${grants.run.join(",") || "-"}` }));
+  yield* reconcileSchedules;
+  return { ok: true };
+});
+
+export const revokeJob = Effect.fn("api.revokeJob")(function* (user: User, id: string) {
+  yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id });
+  const { job, ref } = yield* ownJob(user, id);
+  yield* require_(user, "jobs/admit", ref);
+  yield* store((s) => s.deleteAdmission(job.tenant, job.id));
+  const at = yield* nowIso;
+  yield* store((s) => s.appendAudit({ runId: "-", ts: at, step: "job.revoked", outcome: `${job.id} by ${user.id}` }));
+  yield* reconcileSchedules;
+  return { ok: true };
 });
 
 export const listApprovals = (user: User, status?: Approval["status"]) =>

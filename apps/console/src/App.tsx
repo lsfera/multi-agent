@@ -45,7 +45,7 @@ export function App() {
         {tabs.length === 0 && <p>Your account has no console role.</p>}
         {view === "approver" && <ApproverView />}
         {view === "operator" && <OperatorView />}
-        {view === "jobs" && <JobsView />}
+        {view === "jobs" && <JobsView user={me.user} />}
         {view === "admin" && <AdminView />}
       </main>
     </div>

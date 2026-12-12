@@ -1,0 +1,34 @@
+# Jobs: catalog, admission and triggers (DRAFT)
+
+Items marked [Unverified] or "lean" are not decisions.
+
+A **job** is a workflow that can be started: an agent id plus fixed input, defined in git (`jobs/*.job.json`, loaded with `JOBS_DIR`).
+It reaches people in three steps.
+
+1. **Deployment.** The definition (and the agent spec it names) is deployed from git. Nothing can run or be scheduled yet.
+2. **Admission.** A user with the `manager` role admits the job to the catalog and assigns roles to three grants:
+   **view** (see it), **run** (start it by hand), **edit** (pause or resume its schedule). The admission records who approved,
+   when, the grants, and the hash of the definition (and of the agent spec, when the agent reported one).
+3. **Use.** Runs are authorized by those grants through Cedar. There is no per-run approval. Writes inside a run still need a
+   human approval wherever policy says so (unchanged, separation of duties included).
+
+A change in git (definition, or agent spec) makes the admission **stale**: the job leaves the catalog and its schedule is
+removed until a manager admits it again. Staleness is checked when the API starts and after each admit or revoke [Unverified:
+a schedule that is already firing is not stopped between deployments if only the agent spec changes at runtime].
+
+## Triggers
+
+- `manual: true`: a human with the run grant starts it. The human is the run's requester.
+- `schedule`: Temporal Schedule, only while the job is admitted. `cron` (needs `timezone`) or `every` (`15m`, `2h`, `1d`),
+  `overlap` (`skip`, `buffer_one`, `allow_all`; stated explicitly, `skip` avoids a pile of pending approvals), optional `startPaused`.
+  Scheduled runs are requested by `schedule:<jobId>`. Pause state belongs to operators and survives a redeploy; re-admission
+  after revoke creates the schedule again, with its initial state.
+- `auto` (started by an event or condition): not built; waiting for what Luca means by it.
+
+## Known gaps
+
+- Roles are the platform's four (`approver`, `operator`, `tenant_admin`, `manager`), not custom per-catalog roles or per-user ACLs.
+- Agents must be registered with the control API for a manual start to pass the "agent is registered" check; the example
+  workers do not register themselves yet (only tests do).
+- Scheduled input is fixed. Work that changes per run must come from a connector the agent calls.
+- Admission is per definition, not a staged review: there is no draft/diff view for the manager yet.

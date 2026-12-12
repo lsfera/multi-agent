@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { Unavailable } from "./errors";
 import type { Store } from "./store";
-import type { Agent, Approval, AuditEntry, Run, TenantSettings } from "./types";
+import type { Agent, Approval, AuditEntry, JobAdmission, Run, TenantSettings } from "./types";
 
 import { migrate, migrations, type Queryable } from "./migrations";
 export type { Queryable } from "./migrations";
@@ -66,6 +66,19 @@ export class PostgresStore implements Store {
   upsertAgent = (a: Agent) => this.q(
     "INSERT INTO agents (tenant, id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, id) DO UPDATE SET doc = EXCLUDED.doc", [a.tenant, a.id, json(a)],
   ).pipe(Effect.asVoid);
+
+  listAdmissions = (tenant: string) => this.q("SELECT job_id, definition_hash, agent_spec_hash, grants, approved_by, approved_at FROM job_admissions WHERE tenant = $1 ORDER BY job_id", [tenant]).pipe(
+    Effect.map((rows) => rows.map((r): JobAdmission => ({
+      tenant, jobId: r.job_id, definitionHash: r.definition_hash, agentSpecHash: opt(r.agent_spec_hash), grants: r.grants,
+      approvedBy: r.approved_by, approvedAt: iso(r.approved_at),
+    }))));
+  putAdmission = (a: JobAdmission) => this.q(
+    `INSERT INTO job_admissions (tenant, job_id, definition_hash, agent_spec_hash, grants, approved_by, approved_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7)
+     ON CONFLICT (tenant, job_id) DO UPDATE SET definition_hash = EXCLUDED.definition_hash, agent_spec_hash = EXCLUDED.agent_spec_hash,
+       grants = EXCLUDED.grants, approved_by = EXCLUDED.approved_by, approved_at = EXCLUDED.approved_at`,
+    [a.tenant, a.jobId, a.definitionHash, a.agentSpecHash ?? null, json(a.grants), a.approvedBy, a.approvedAt],
+  ).pipe(Effect.asVoid);
+  deleteAdmission = (tenant: string, jobId: string) => this.q("DELETE FROM job_admissions WHERE tenant = $1 AND job_id = $2", [tenant, jobId]).pipe(Effect.asVoid);
 
   // A missing row means "never configured": the safe default is separation of duties ON.
   getSettings = (tenant: string) => this.q("SELECT separation_of_duties FROM tenant_settings WHERE tenant = $1", [tenant]).pipe(

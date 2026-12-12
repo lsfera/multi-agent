@@ -52,6 +52,9 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 ## Live updates
 - `GET /api/events` is server-sent events, authenticated by bearer. Events carry only a topic (`runs|approvals|agents|settings`) for the caller's tenant, never data; the console re-reads through the API (Cedar still authorizes). Published by the app's store decorator (`withChangeEvents`) only when a write took effect; in-process hub, so several API instances would need a shared bus [Unverified]. Console polls every 30 s as a safety net.
 
+## Jobs (catalog and triggers, see docs/jobs.md)
+- Jobs are `jobs/*.job.json` (`JOBS_DIR`). A manager admits a job with view/edit/run role grants (`jobs/admit`); runs are authorized by those grants via Cedar, no per-run approval, writes inside runs still follow policy. Admission is bound to the definition hash; a git change makes it stale and removes the schedule. Schedules are Temporal Schedules (cron+timezone or interval, explicit overlap), reconciled at startup and after admit/revoke.
+
 ## Contracts
 - Wire contract is JSON Schema (`contracts/schema/envelope.v1.schema.json`); protobuf is only a kept alternative. Version contracts; do not edit a released version in place.
 

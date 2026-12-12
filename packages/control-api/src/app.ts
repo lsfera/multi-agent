@@ -107,6 +107,8 @@ export function createApp(rawDeps: Deps) {
   api.get("/jobs", (c) => withUser(c, svc.listJobs));
   api.post("/jobs/:id/run", (c) => withUser(c, (u) => svc.runJob(u, c.req.param("id"))));
   api.post("/jobs/:id/pause", async (c) => { const body = await json(c); return withUser(c, (u) => svc.setJobPaused(u, c.req.param("id"), body)); });
+  api.post("/jobs/:id/admit", async (c) => { const body = await json(c); return withUser(c, (u) => svc.admitJob(u, c.req.param("id"), body)); });
+  api.delete("/jobs/:id/admit", (c) => withUser(c, (u) => svc.revokeJob(u, c.req.param("id"))));
   api.get("/approvals", (c) => withUser(c, (u) => svc.listApprovals(u, c.req.query("status") as Approval["status"] | undefined)));
   api.post("/approvals/:id/decision", async (c) => { const body = await json(c); return withUser(c, (u) => svc.decideApproval(u, c.req.param("id"), body)); });
   api.get("/agents", (c) => withUser(c, svc.listAgents));
@@ -115,5 +117,5 @@ export function createApp(rawDeps: Deps) {
 
   app.route("/api", api);
   // `ready` builds the layers now (bad policy or config fails at startup, not on the first request); `dispose` releases them.
-  return Object.assign(app, { ready: () => runtime.runPromise(Effect.void), dispose: () => runtime.dispose() });
+  return Object.assign(app, { ready: () => runtime.runPromise(svc.reconcileSchedules), dispose: () => runtime.dispose() });
 }

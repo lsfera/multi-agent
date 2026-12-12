@@ -37,7 +37,15 @@ entity Approval in [Tenant] {
 };
 entity Run in [Tenant] { tenant: Tenant };
 entity Settings in [Tenant] { tenant: Tenant };
-entity Job in [Tenant] { tenant: Tenant };
+// A job (catalog entry). `admitted` is true only while a manager's admission matches the current definition;
+// the role sets are that manager's assignments (who may see, edit, and run it). Empty when not admitted.
+entity Job in [Tenant] {
+  tenant: Tenant,
+  admitted: Bool,
+  view_roles: Set<String>,
+  edit_roles: Set<String>,
+  run_roles: Set<String>,
+};
 
 action "approvals/read" appliesTo { principal: [User], resource: [Approval], context: {} };
 action "approvals/decide" appliesTo {
@@ -53,3 +61,4 @@ action "settings/write" appliesTo { principal: [User], resource: [Settings], con
 action "jobs/read" appliesTo { principal: [User], resource: [Job], context: {} };
 action "jobs/run" appliesTo { principal: [User], resource: [Job], context: {} };
 action "jobs/pause" appliesTo { principal: [User], resource: [Job], context: {} };
+action "jobs/admit" appliesTo { principal: [User], resource: [Job], context: {} };   // admit, re-admit or revoke

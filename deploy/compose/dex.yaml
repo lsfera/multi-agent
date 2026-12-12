@@ -37,3 +37,7 @@ staticPasswords:
     hash: "$2b$10$fIpstnQDGJW1Xg9yRsjvX.WSrAT9QXDF75JCFomp.GqGfVCrynEW."
     username: zed
     userID: "zed"
+  - email: mia@acme.test
+    hash: "$2b$10$fIpstnQDGJW1Xg9yRsjvX.WSrAT9QXDF75JCFomp.GqGfVCrynEW."
+    username: mia
+    userID: "mia"
