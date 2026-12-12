@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { isAllowed } from "../src/authz";
+import { httpReporter, storeReporter } from "../src/index";
 import { createApp, DevAuthenticator, demoUsers, MemoryStore, RecordingController, seedDemo } from "../src/index";
 
 function setup() {
@@ -102,5 +103,29 @@ describe("cedar evaluation itself (errors would hide behind fail-closed 403s)", 
   it("lets a different approver decide in both modes", () => {
     const alice = demoUsers.find((u) => u.id === "alice")!;
     expect(isAllowed(alice, "approvals/decide", res, { separation_of_duties: true })).toBe(true);
+  });
+});
+
+describe("reporters (how runs reach the console)", () => {
+  const record = { id: "appr-x", runId: "run-x", tenant: "acme", requester: "dave", tool: "payments.refund", toolDescription: "Refund", amount: 50, summary: { orderId: "o1", amount: 50 } };
+
+  it("store reporter writes runs, audit and approvals, and ignores a repeated approval after a decision", async () => {
+    const r = storeReporter(t.store);
+    await r.approval(record);
+    await t.app.request("/api/approvals/appr-x/decision", { method: "POST", headers: t.as("alice"), body: JSON.stringify({ approved: false }) });
+    await r.approval(record); // activity retry
+    expect((await t.store.getApproval("appr-x"))?.status).toBe("rejected");
+  });
+
+  it("http reporter goes through the internal endpoints with the token", async () => {
+    const viaApp = (url: string, init: RequestInit) => t.app.request(url.replace("http://api", ""), init);
+    const r = httpReporter("http://api", "ingest", viaApp);
+    await r.run({ runId: "run-h", tenant: "acme", agentId: "refund-agent", requester: "dave", status: "running", startedAt: new Date().toISOString(), summary: {} });
+    await r.audit({ runId: "run-h", step: "x", outcome: "y" });
+    await r.approval({ ...record, id: "appr-h", runId: "run-h" });
+    expect((await t.store.getRun("run-h"))?.status).toBe("running");
+    expect((await t.store.listApprovals("acme", "pending")).some((a) => a.id === "appr-h")).toBe(true);
+    const bad = httpReporter("http://api", "wrong", viaApp);
+    await expect(bad.audit({ runId: "run-h", step: "x", outcome: "y" })).rejects.toThrow(/403/);
   });
 });

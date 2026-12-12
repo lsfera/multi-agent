@@ -40,7 +40,11 @@ export function createApp(deps: Deps) {
   });
   ingest.post("/runs", async (c) => { await store.upsertRun(await c.req.json<Run>()); return c.json({ ok: true }); });
   ingest.post("/audit", async (c) => { await store.appendAudit(await c.req.json<AuditEntry>()); return c.json({ ok: true }); });
-  ingest.post("/approvals", async (c) => { await store.upsertApproval(await c.req.json<Approval>()); return c.json({ ok: true }); });
+  ingest.post("/approvals", async (c) => {
+    const a = await c.req.json<Approval>();
+    if (!(await store.getApproval(a.id))) await store.upsertApproval(a); // retries must not reopen a decided approval
+    return c.json({ ok: true });
+  });
   app.route("/internal", ingest);
 
   // Everything below needs a user; every route asks Cedar. Deny by default.

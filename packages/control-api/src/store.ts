@@ -11,6 +11,7 @@ export interface Store {
   getApproval(id: string): Promise<Approval | undefined>;
   upsertApproval(a: Approval): Promise<void>;
   listAgents(tenant: string): Promise<Agent[]>;
+  upsertAgent(a: Agent): Promise<void>;
   getSettings(tenant: string): Promise<TenantSettings>;
   putSettings(s: TenantSettings): Promise<void>;
 }
@@ -36,6 +37,9 @@ export class MemoryStore implements Store {
   async getApproval(id: string) { return this.approvals.get(id); }
   async upsertApproval(a: Approval) { this.approvals.set(a.id, a); }
   async listAgents(tenant: string) { return this.agents.filter((a) => a.tenant === tenant); }
+  async upsertAgent(a: Agent) {
+    this.agents = [...this.agents.filter((x) => !(x.id === a.id && x.tenant === a.tenant)), a];
+  }
   async getSettings(tenant: string) {
     return this.settings.get(tenant) ?? { tenant, separationOfDuties: true }; // safe default: on
   }
@@ -46,9 +50,11 @@ export class MemoryStore implements Store {
 export function seedDemo(store: MemoryStore): void {
   const now = Date.now();
   const iso = (msAgo: number) => new Date(now - msAgo).toISOString();
+  const lookup = { name: "orders.get", description: "Read an order", sideEffect: "read" as const, classification: "internal", capability: "orders.read", summaryFields: ["orderId"] };
+  const refund = { name: "payments.refund", description: "Refund an order payment", sideEffect: "write" as const, classification: "confidential", capability: "payments.refund", idempotent: true, summaryFields: ["orderId", "amount", "reason"], amountField: "amount" };
   store.agents.push(
-    { id: "refund-agent", tenant: "acme", name: "Refund agent", riskTier: "standard", capabilities: ["orders.read", "payments.refund"] },
-    { id: "triage-agent", tenant: "acme", name: "Ticket triage agent", riskTier: "low_trust", capabilities: ["orders.read"] },
+    { id: "refund-agent", tenant: "acme", name: "Refund agent", description: "Refunds orders after approval", riskTier: "standard", capabilities: ["orders.read", "payments.refund"], tools: [lookup, refund], limits: { maxSteps: 6, approvalTimeoutMs: 3_600_000 } },
+    { id: "triage-agent", tenant: "acme", name: "Ticket triage agent", description: "Reads orders to triage tickets", riskTier: "low_trust", capabilities: ["orders.read"], tools: [lookup], limits: { maxSteps: 4, approvalTimeoutMs: 3_600_000 } },
   );
   store.runs.set("run-1", { id: "run-1", tenant: "acme", agentId: "refund-agent", status: "waiting_approval", startedAt: iso(120_000), requester: "dave", summary: { orderId: "order-123", amount: 120 } });
   store.runs.set("run-2", { id: "run-2", tenant: "acme", agentId: "refund-agent", status: "succeeded", startedAt: iso(3_600_000), requester: "erin", summary: { orderId: "order-98", amount: 45 } });
@@ -58,5 +64,5 @@ export function seedDemo(store: MemoryStore): void {
     { runId: "run-2", ts: iso(3_599_000), step: "approval.granted", outcome: "approved" },
     { runId: "run-2", ts: iso(3_598_000), step: "payment", outcome: "refunded" },
   );
-  store.approvals.set("appr-1", { id: "appr-1", runId: "run-1", tenant: "acme", requester: "dave", amount: 120, status: "pending" });
+  store.approvals.set("appr-1", { id: "appr-1", runId: "run-1", tenant: "acme", requester: "dave", amount: 120, status: "pending", tool: "payments.refund", toolDescription: "Refund an order payment", summary: { orderId: "order-123", amount: 120, reason: "damaged item" } });
 }

@@ -1,0 +1,51 @@
+import type { Store } from "./store";
+import type { Agent, Approval, AuditEntry, Run } from "./types";
+
+// Adapters for the runtime's Reporter port. Types are structural so the control API does not depend on the runtime.
+interface RunUpdate { runId: string; tenant: string; agentId: string; requester: string; status: Run["status"]; outcome?: string; startedAt: string; summary: Run["summary"] }
+interface AuditRecord { runId: string; step: string; outcome: string }
+interface ApprovalRecord { id: string; runId: string; tenant: string; requester: string; tool: string; toolDescription: string; amount: number; summary: Record<string, string | number> }
+
+const toRun = (u: RunUpdate): Run => ({
+  id: u.runId, tenant: u.tenant, agentId: u.agentId, status: u.status, outcome: u.outcome,
+  startedAt: u.startedAt, requester: u.requester, summary: u.summary,
+});
+const toApproval = (a: ApprovalRecord): Approval => ({
+  id: a.id, runId: a.runId, tenant: a.tenant, requester: a.requester, amount: a.amount, status: "pending",
+  tool: a.tool, toolDescription: a.toolDescription, summary: a.summary,
+});
+
+/** In-process: the runtime writes straight to the store (tests, single-process dev). */
+export function storeReporter(store: Store) {
+  return {
+    run: (u: RunUpdate) => store.upsertRun(toRun(u)),
+    audit: (e: AuditRecord) => store.appendAudit({ ...e, ts: new Date().toISOString() }),
+    approval: async (a: ApprovalRecord) => {
+      if (await store.getApproval(a.id)) return; // activity retries must not reopen a decided approval
+      await store.upsertApproval(toApproval(a));
+    },
+  };
+}
+
+/** Over HTTP to the control API's internal ingest endpoints (the deployed shape). */
+export function httpReporter(baseUrl: string, token: string, fetchImpl: (url: string, init: RequestInit) => Response | Promise<Response> = fetch) {
+  const post = async (path: string, body: unknown) => {
+    const res = await Promise.resolve(fetchImpl(`${baseUrl}/internal${path}`, {
+      method: "POST", headers: { "content-type": "application/json", "x-ingest-token": token }, body: JSON.stringify(body),
+    }));
+    if (!res.ok) throw new Error(`ingest ${path} failed: ${res.status}`);
+  };
+  return {
+    run: (u: RunUpdate) => post("/runs", toRun(u)),
+    audit: (e: AuditRecord) => post("/audit", { ...e, ts: new Date().toISOString() } satisfies AuditEntry),
+    approval: (a: ApprovalRecord) => post("/approvals", toApproval(a)),
+  };
+}
+
+/** Makes an agent declaration visible in the console for a tenant. */
+export async function registerAgent(
+  store: Store, tenant: string,
+  d: { id: string; name: string; description: string; riskTier: string; capabilities?: string[]; tools: Agent["tools"]; limits: Agent["limits"] },
+) {
+  await store.upsertAgent({ ...d, tenant, capabilities: d.capabilities ?? [...new Set(d.tools.map((t) => t.capability))] });
+}
