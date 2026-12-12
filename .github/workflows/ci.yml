@@ -50,7 +50,11 @@ jobs:
         run: timeout 90 bash -c 'until (echo > /dev/tcp/localhost/7233) 2>/dev/null; do sleep 1; done'
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Use case 01 scenarios
+      - name: Typecheck and build the console
+        run: |
+          pnpm -r typecheck
+          pnpm --filter @agent-platform/console build
+      - name: Tests (control API, console, use case 01 scenarios)
         env:
           TEMPORAL_ADDRESS: localhost:7233
         run: pnpm -r test
