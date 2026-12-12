@@ -1,4 +1,7 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "@playwright/test";
+
+const jobsDir = fileURLToPath(new URL("./e2e/jobs", import.meta.url));
 
 // Browser e2e: real control API (in-memory store, dev auth, recording controller) + Vite dev server.
 // The demo data is mutated by the tests, so they run serially in one worker, in file order.
@@ -26,8 +29,8 @@ export default defineConfig({
       url: "http://localhost:8787/auth/config",
       reuseExistingServer: !process.env.CI,
       env: oidc
-        ? { PORT: "8787", TEMPORAL_ADDRESS: "", OIDC_ISSUER: "http://localhost:5556", OIDC_CLIENT_ID: "console", OIDC_USER_CLAIM: "name" }
-        : { PORT: "8787", TEMPORAL_ADDRESS: "" },
+        ? { PORT: "8787", TEMPORAL_ADDRESS: "", JOBS_DIR: jobsDir, OIDC_ISSUER: "http://localhost:5556", OIDC_CLIENT_ID: "console", OIDC_USER_CLAIM: "name" }
+        : { PORT: "8787", TEMPORAL_ADDRESS: "", JOBS_DIR: jobsDir },
     },
     { command: "pnpm dev --strictPort", url: "http://localhost:5173", reuseExistingServer: !process.env.CI },
   ],

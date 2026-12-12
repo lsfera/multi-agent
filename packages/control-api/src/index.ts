@@ -7,3 +7,4 @@ export { storeReporter, httpReporter, registerAgent } from "./reporter";
 export { OidcAuthenticator, groupsMapping, directoryMapping, discover, type ClaimsToUser, type Discovery } from "./oidc";
 export { PostgresStore, type Queryable } from "./postgres";
 export { migrate, migrations, poolQueryable, type Migration } from "./migrations";
+export { loadJobs, decodeJob, JobSchema, type Job } from "./jobs";

@@ -6,10 +6,11 @@ import type { User } from "./types";
 
 export type ConsoleAction =
   | "approvals/read" | "approvals/decide" | "runs/read" | "runs/kill"
-  | "agents/read" | "settings/read" | "settings/write";
+  | "agents/read" | "settings/read" | "settings/write"
+  | "jobs/read" | "jobs/run" | "jobs/pause";
 
 export interface ResourceRef {
-  type: "Approval" | "Run" | "Settings";
+  type: "Approval" | "Run" | "Settings" | "Job";
   id: string;
   tenant: string;
   requester?: string;

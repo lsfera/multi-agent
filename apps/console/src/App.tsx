@@ -4,6 +4,7 @@ import { finishLogin, isCallback, startLogin } from "./oidc";
 import { visibleViews, type ViewId } from "./nav";
 import { ApproverView } from "./views/ApproverView";
 import { OperatorView } from "./views/OperatorView";
+import { JobsView } from "./views/JobsView";
 import { AdminView } from "./views/AdminView";
 import type { Me, User } from "@agent-platform/control-api/types";
 
@@ -44,6 +45,7 @@ export function App() {
         {tabs.length === 0 && <p>Your account has no console role.</p>}
         {view === "approver" && <ApproverView />}
         {view === "operator" && <OperatorView />}
+        {view === "jobs" && <JobsView />}
         {view === "admin" && <AdminView />}
       </main>
     </div>

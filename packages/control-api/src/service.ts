@@ -1,22 +1,25 @@
+import { randomUUID } from "node:crypto";
 import { Context, Effect, Layer, Schedule, Schema } from "effect";
 import type { Authenticator } from "./auth";
 import { Cedar } from "@agent-platform/cedar";
 import { ApprovalSchema, AuditEntrySchema, RunSchema } from "@agent-platform/contracts";
 import { isAllowed, type ConsoleAction, type ResourceRef } from "./authz";
 import type { RunController } from "./controller";
+import type { Job } from "./jobs";
 import { nowIso } from "./clock";
 import { BadRequest, Conflict, Forbidden, NotFound, Unavailable } from "./errors";
 import type { Store } from "./store";
-import type { Approval, AuditEntry, Run, TenantSettings, User } from "./types";
+import type { Approval, AuditEntry, JobView, Run, TenantSettings, User } from "./types";
 
 // Services are tags; programs below are pure descriptions. The HTTP edge (app.ts) runs them.
 export class StoreTag extends Context.Service<StoreTag, Store>()("api/Store") {}
 export class AuthTag extends Context.Service<AuthTag, Authenticator>()("api/Auth") {}
 export class ControllerTag extends Context.Service<ControllerTag, RunController>()("api/Controller") {}
-export type ApiServices = StoreTag | AuthTag | ControllerTag | Cedar;
+export class JobsTag extends Context.Service<JobsTag, readonly Job[]>()("api/Jobs") {}
+export type ApiServices = StoreTag | AuthTag | ControllerTag | JobsTag | Cedar;
 
-export const apiLayer = <E>(d: { store: Store; auth: Authenticator; controller: RunController; cedar: Layer.Layer<Cedar, E> }) =>
-  Layer.mergeAll(Layer.succeed(StoreTag, d.store), Layer.succeed(AuthTag, d.auth), Layer.succeed(ControllerTag, d.controller), d.cedar);
+export const apiLayer = <E>(d: { store: Store; auth: Authenticator; controller: RunController; jobs?: readonly Job[]; cedar: Layer.Layer<Cedar, E> }) =>
+  Layer.mergeAll(Layer.succeed(StoreTag, d.store), Layer.succeed(AuthTag, d.auth), Layer.succeed(ControllerTag, d.controller), Layer.succeed(JobsTag, d.jobs ?? []), d.cedar);
 
 /** Runs a store call; the port is Effect-native, so failures are already typed as Unavailable. */
 const store = <A>(f: (s: Store) => Effect.Effect<A, Unavailable>) => Effect.flatMap(StoreTag, f);
@@ -37,6 +40,7 @@ const require_ = (user: User, action: ConsoleAction, resource: ResourceRef, ctx?
 
 const runRef = (r: Run): ResourceRef => ({ type: "Run", id: r.id, tenant: r.tenant });
 const approvalRef = (a: Approval): ResourceRef => ({ type: "Approval", id: a.id, tenant: a.tenant, requester: a.requester, amount: a.amount });
+const jobRef = (j: Job): ResourceRef => ({ type: "Job", id: j.id, tenant: j.tenant });
 const settingsRef = (u: User): ResourceRef => ({ type: "Settings", id: u.tenant, tenant: u.tenant });
 
 /** A run in another tenant looks like a run that does not exist. */
@@ -67,6 +71,55 @@ export const killRun = Effect.fn("api.killRun")(function* (user: User, id: strin
   const entry: AuditEntry = { runId: run.id, ts: yield* nowIso, step: "kill", outcome: `requested by ${user.id}` };
   yield* store((s) => s.appendAudit(entry));
   return { ok: true };
+});
+
+// ---- Jobs: runs defined in git, started by a human or by a schedule ----
+
+const ownJob = (user: User, id: string) => Effect.gen(function* () {
+  const jobs = yield* JobsTag;
+  const job = jobs.find((j) => j.id === id && j.tenant === user.tenant); // a job of another tenant looks like a job that does not exist
+  return job ?? (yield* Effect.fail(new NotFound()));
+});
+
+export const listJobs = (user: User) => Effect.gen(function* () {
+  const mine = (yield* JobsTag).filter((j) => j.tenant === user.tenant);
+  const visible = yield* filterAllowed(mine, (j) => allowed(user, "jobs/read", jobRef(j)));
+  const controller = yield* ControllerTag;
+  const states = yield* controller.scheduleStates(visible.filter((j) => j.schedule).map((j) => j.id));
+  return visible.map((j): JobView => ({
+    id: j.id, name: j.name, description: j.description, agentId: j.agentId, manual: j.manual,
+    schedule: j.schedule && { cron: j.schedule.cron, every: j.schedule.every, timezone: j.schedule.timezone, overlap: j.schedule.overlap, ...states[j.id] },
+  }));
+});
+
+/** Manual trigger: the human becomes the requester, so separation of duties keeps them from approving their own run. */
+export const runJob = Effect.fn("api.runJob")(function* (user: User, id: string) {
+  yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id });
+  const job = yield* ownJob(user, id);
+  yield* require_(user, "jobs/run", jobRef(job));
+  if (!job.manual) return yield* Effect.fail(new Conflict({ reason: "this job is not started by hand" }));
+  const agents = yield* store((s) => s.listAgents(user.tenant));
+  if (!agents.some((a) => a.id === job.agentId)) return yield* Effect.fail(new Conflict({ reason: "agent is not registered" }));
+  const runId = `run-${job.id}-${yield* Effect.sync(() => randomUUID())}`;
+  const controller = yield* ControllerTag;
+  yield* controller.start(runId, { agentId: job.agentId, tenant: job.tenant, requester: user.id, input: job.input });
+  const startedAt = yield* nowIso;
+  yield* store((s) => s.appendAudit({ runId, ts: startedAt, step: "job.started", outcome: `${job.id} by ${user.id}` }));
+  return { runId };
+});
+
+const PauseBody = Schema.Struct({ paused: Schema.Boolean });
+export const setJobPaused = Effect.fn("api.setJobPaused")(function* (user: User, id: string, body: unknown) {
+  yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id });
+  const job = yield* ownJob(user, id);
+  yield* require_(user, "jobs/pause", jobRef(job));
+  if (!job.schedule) return yield* Effect.fail(new Conflict({ reason: "this job has no schedule" }));
+  const { paused } = yield* parse(PauseBody, body);
+  const controller = yield* ControllerTag;
+  yield* controller.setSchedulePaused(job.id, paused, `${paused ? "paused" : "resumed"} by ${user.id}`);
+  const at = yield* nowIso;
+  yield* store((s) => s.appendAudit({ runId: "-", ts: at, step: "job.schedule", outcome: `${job.id} ${paused ? "paused" : "resumed"} by ${user.id}` }));
+  return { ok: true, paused };
 });
 
 export const listApprovals = (user: User, status?: Approval["status"]) =>

@@ -1,0 +1,10 @@
+{
+  "id": "triage-daily",
+  "tenant": "acme",
+  "name": "Daily ticket triage",
+  "description": "Triages a ticket every weekday morning. A human still approves the routing.",
+  "agentId": "ticket-triage",
+  "input": { "ticketId": "T-100" },
+  "manual": true,
+  "schedule": { "cron": "0 9 * * 1-5", "timezone": "Europe/Rome", "overlap": "skip" }
+}

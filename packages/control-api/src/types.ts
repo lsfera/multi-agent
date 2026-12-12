@@ -19,3 +19,9 @@ export interface Agent {
 export interface TenantSettings { tenant: string; separationOfDuties: boolean }
 
 export interface Me { user: User; settings: TenantSettings }
+
+/** What the console shows for a job (see service.listJobs). */
+export interface JobView {
+  id: string; name: string; description?: string; agentId: string; manual: boolean;
+  schedule?: { cron?: string; every?: string; timezone?: string; overlap: string; paused?: boolean; nextRuns?: string[]; lastRunAt?: string };
+}
