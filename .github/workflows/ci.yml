@@ -46,8 +46,10 @@ jobs:
         run: docker compose -f deploy/compose/docker-compose.yml up -d --wait
       - name: Show status
         run: docker compose -f deploy/compose/docker-compose.yml ps
-      - name: Wait for Temporal
-        run: timeout 90 bash -c 'until (echo > /dev/tcp/localhost/7233) 2>/dev/null; do sleep 1; done'
+      - name: Wait for Temporal and Dex
+        run: |
+          timeout 90 bash -c 'until (echo > /dev/tcp/localhost/7233) 2>/dev/null; do sleep 1; done'
+          timeout 90 bash -c 'until curl -sf http://localhost:5556/dex/.well-known/openid-configuration >/dev/null; do sleep 1; done'
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Typecheck and build the console
@@ -57,6 +59,7 @@ jobs:
       - name: Tests (control API, console, use case 01 scenarios)
         env:
           TEMPORAL_ADDRESS: localhost:7233
+          DEX_ISSUER: http://localhost:5556/dex
         run: pnpm -r test
       - name: Logs on failure
         if: failure()
@@ -76,7 +79,7 @@ jobs:
       - name: Install Chromium
         run: pnpm --filter @agent-platform/console exec playwright install --with-deps chromium
       - name: Run e2e (control API with dev auth + Vite dev server, no Temporal needed)
-        run: pnpm --filter @agent-platform/console e2e
+        run: pnpm --filter @agent-platform/console e2e   # dev login, then the OIDC flow against a fake provider
       - name: Upload report on failure
         if: failure()
         uses: actions/upload-artifact@v4

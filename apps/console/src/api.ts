@@ -1,3 +1,4 @@
+import type { OidcConfig } from "./oidc";
 import type { Agent, Approval, AuditEntry, Me, Run, TenantSettings, User } from "@agent-platform/control-api/types";
 
 let token: string | undefined = sessionStorage.getItem("token") ?? undefined;
@@ -23,7 +24,10 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export type AuthConfig = { mode: "dev" } | ({ mode: "oidc" } & OidcConfig);
+
 export const api = {
+  authConfig: () => call<AuthConfig>("/auth/config"),
   devUsers: () => call<User[]>("/auth/dev-users"),
   devLogin: (userId: string) => call<{ token: string }>("/auth/dev-login", { method: "POST", body: JSON.stringify({ userId }) }),
   me: () => call<Me>("/api/me"),

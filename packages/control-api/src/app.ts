@@ -16,6 +16,8 @@ export interface Deps {
   controller: RunController;
   /** Present only in dev: enables POST /auth/dev-login. */
   devAuth?: DevAuthenticator;
+  /** Present when the console signs in through OpenID Connect (the console runs the code + PKCE flow itself). */
+  oidc?: { clientId: string; authorizationEndpoint: string; tokenEndpoint: string };
   /** Shared secret for the internal ingest endpoints used by the platform's own services. */
   ingestToken?: string;
   /** Cedar evaluation. Defaults to the repo policies (POLICY_DIR overrides); tests may supply another. */
@@ -41,6 +43,9 @@ export function createApp(deps: Deps) {
     return out.ok ? c.json(out.value as never) : c.json({ error: out.error }, out.status);
   };
   const json = (c: Context) => c.req.json().catch(() => undefined);
+
+  // Tells the console how to sign in. No secrets here: the OIDC client is public (PKCE).
+  app.get("/auth/config", (c) => c.json(deps.oidc ? { mode: "oidc", ...deps.oidc } : { mode: "dev" }));
 
   if (deps.devAuth) {
     const dev = deps.devAuth;

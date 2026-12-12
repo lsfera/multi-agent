@@ -3,11 +3,13 @@ import { defineConfig } from "@playwright/test";
 // Browser e2e: real control API (in-memory store, dev auth, recording controller) + Vite dev server.
 // The demo data is mutated by the tests, so they run serially in one worker, in file order.
 // PW_CHROMIUM_PATH points at a preinstalled Chromium; CI uses `playwright install chromium` instead.
+// E2E_MODE=oidc runs the sign-in flow against a fake OpenID Connect provider instead of dev login.
+const oidc = process.env.E2E_MODE === "oidc";
 const chromiumPath = process.env.PW_CHROMIUM_PATH;
 
 export default defineConfig({
   testDir: "./e2e",
-  testMatch: "**/*.e2e.ts",
+  testMatch: oidc ? "**/*.oidc.e2e.ts" : "**/console.e2e.ts",
   fullyParallel: false,
   workers: 1,
   retries: process.env.CI ? 1 : 0,
@@ -18,11 +20,14 @@ export default defineConfig({
     launchOptions: chromiumPath ? { executablePath: chromiumPath, args: ["--no-sandbox"] } : {},
   },
   webServer: [
+    ...(oidc ? [{ command: "pnpm exec tsx e2e/fake-idp.ts", url: "http://localhost:5556/keys", reuseExistingServer: !process.env.CI }] : []),
     {
       command: "pnpm --filter @agent-platform/control-api dev",
-      url: "http://localhost:8787/auth/dev-users",
+      url: "http://localhost:8787/auth/config",
       reuseExistingServer: !process.env.CI,
-      env: { PORT: "8787", TEMPORAL_ADDRESS: "" },
+      env: oidc
+        ? { PORT: "8787", TEMPORAL_ADDRESS: "", OIDC_ISSUER: "http://localhost:5556", OIDC_CLIENT_ID: "console", OIDC_USER_CLAIM: "name" }
+        : { PORT: "8787", TEMPORAL_ADDRESS: "" },
     },
     { command: "pnpm dev --strictPort", url: "http://localhost:5173", reuseExistingServer: !process.env.CI },
   ],

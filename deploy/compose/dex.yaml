@@ -1,0 +1,39 @@
+# Local OpenID Connect provider (Dex) for tier 1. DEV ONLY: every account has the password "password".
+# Dex's static password database carries no groups, so tenant and roles come from dev-directory.json
+# (control API setting OIDC_DIRECTORY_FILE). In the cloud the identity provider supplies a `groups` claim instead.
+issuer: http://localhost:5556/dex
+storage:
+  type: memory
+web:
+  http: 0.0.0.0:5556
+  allowedOrigins: ["http://localhost:5173"]   # the console exchanges the code from the browser (CORS)
+oauth2:
+  skipApprovalScreen: true
+  passwordConnector: local                    # enables the password grant, used by the integration test only
+enablePasswordDB: true
+staticClients:
+  - id: console
+    name: Agent platform console
+    public: true                              # PKCE, no client secret
+    redirectURIs: ["http://localhost:5173/callback"]
+staticPasswords:
+  - email: alice@acme.test
+    hash: "$2b$10$fIpstnQDGJW1Xg9yRsjvX.WSrAT9QXDF75JCFomp.GqGfVCrynEW."
+    username: alice
+    userID: "alice"
+  - email: bob@acme.test
+    hash: "$2b$10$fIpstnQDGJW1Xg9yRsjvX.WSrAT9QXDF75JCFomp.GqGfVCrynEW."
+    username: bob
+    userID: "bob"
+  - email: carol@acme.test
+    hash: "$2b$10$fIpstnQDGJW1Xg9yRsjvX.WSrAT9QXDF75JCFomp.GqGfVCrynEW."
+    username: carol
+    userID: "carol"
+  - email: dave@acme.test
+    hash: "$2b$10$fIpstnQDGJW1Xg9yRsjvX.WSrAT9QXDF75JCFomp.GqGfVCrynEW."
+    username: dave
+    userID: "dave"
+  - email: zed@globex.test
+    hash: "$2b$10$fIpstnQDGJW1Xg9yRsjvX.WSrAT9QXDF75JCFomp.GqGfVCrynEW."
+    username: zed
+    userID: "zed"

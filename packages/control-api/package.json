@@ -19,7 +19,8 @@
     "@hono/node-server": "^2.1.11",
     "@temporalio/client": "^1.28.0",
     "effect": "4.2.1",
-    "hono": "^5.0.1"
+    "hono": "^5.0.1",
+    "jose": "6.3.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

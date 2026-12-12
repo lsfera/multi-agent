@@ -3,7 +3,7 @@ import type { Authenticator } from "./auth";
 import { Cedar } from "@agent-platform/cedar";
 import { isAllowed, type ConsoleAction, type ResourceRef } from "./authz";
 import type { RunController } from "./controller";
-import { BadRequest, Conflict, Forbidden, NotFound, Unauthenticated, Unavailable } from "./errors";
+import { BadRequest, Conflict, Forbidden, NotFound, Unavailable } from "./errors";
 import type { Store } from "./store";
 import type { Approval, AuditEntry, Run, TenantSettings, User } from "./types";
 
@@ -23,10 +23,7 @@ export const apiLayer = <E>(d: { store: Store; auth: Authenticator; controller: 
 const store = <A>(f: (s: Store) => Effect.Effect<A, Unavailable>) => Effect.flatMap(StoreTag, f);
 
 export const authenticate = (header: string | undefined) =>
-  Effect.flatMap(AuthTag, (a) => {
-    const user = a.authenticate(header);
-    return user ? Effect.succeed(user) : Effect.fail(new Unauthenticated());
-  });
+  Effect.flatMap(AuthTag, (a) => a.authenticate(header));
 
 /** Cedar check. A Cedar error is a denial (fail closed), never a pass. */
 const allowed = (user: User, action: ConsoleAction, resource: ResourceRef, ctx?: Record<string, boolean>) =>

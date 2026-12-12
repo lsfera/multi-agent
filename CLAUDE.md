@@ -34,6 +34,11 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 - "Require approval" = allowed with `approval_granted=true` but not false. Console actions use the human as principal; tenant isolation via `principal.tenant == resource.tenant`; separation of duties is a `forbid` using tenant setting context.
 - Any policy change: keep the Cedar service validation test (`packages/cedar`) and Cedar CLI validation green; add a test for allow and deny.
 
+## Auth
+- Dev login (`DevAuthenticator`) is used unless `OIDC_ISSUER` is set; then only OIDC exists (no dev routes). The console runs code + PKCE itself and sends the ID token as bearer; the API verifies it with jose (issuer, audience = `OIDC_CLIENT_ID`, expiry, JWKS).
+- Tenant and roles: cloud = `groups` claim `<tenant>:<role>` (one tenant per user). Local Dex has no groups for static users, so `OIDC_DIRECTORY_FILE` (`deploy/compose/dev-directory.json`, keyed by `OIDC_USER_CLAIM`, `name` for Dex) is the stand-in. Anything unmapped is rejected.
+- Console e2e: `pnpm --filter @agent-platform/console e2e` runs dev login, then `E2E_MODE=oidc` against a fake provider (`e2e/fake-idp.ts`). Real Dex is covered by `dex.integration.test.ts` in CI only.
+
 ## Contracts
 - Wire contract is JSON Schema (`contracts/schema/envelope.v1.schema.json`); protobuf is only a kept alternative. Version contracts; do not edit a released version in place.
 

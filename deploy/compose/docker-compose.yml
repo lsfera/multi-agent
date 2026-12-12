@@ -1,5 +1,5 @@
 # DRAFT, untested. Local stand-ins for the ports (tier 1: Compose).
-# Pin image tags before use. Identity (Dex or Keycloak), the model gateway and the tool
+# Pin image tags before use. The model gateway and the tool
 # gateway/PEP (agentgateway or Envoy) are intentionally left as TODOs until chosen.
 name: agent-platform
 services:
@@ -44,7 +44,12 @@ services:
       COLLECTOR_OTLP_ENABLED: "true"
     ports: ["16686:16686"]
 
-  # TODO identity:   dex or keycloak (OIDC)
+  dex:                                   # OpenID Connect provider (dev accounts: alice@acme.test ... password "password")
+    image: ghcr.io/dexidp/dex:latest     # TODO pin
+    command: ["dex", "serve", "/etc/dex/config.yaml"]
+    volumes: ["./dex.yaml:/etc/dex/config.yaml:ro"]
+    ports: ["5556:5556"]
+
   # TODO gateway:    agentgateway (standalone binary or container) with a Cedar decision call
   # TODO model gw:   LiteLLM or mock-llm with recorded fixtures
 

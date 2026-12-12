@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, hasToken, setToken } from "./api";
+import { api, hasToken, setToken, type AuthConfig } from "./api";
+import { finishLogin, isCallback, startLogin } from "./oidc";
 import { visibleViews, type ViewId } from "./nav";
 import { ApproverView } from "./views/ApproverView";
 import { OperatorView } from "./views/OperatorView";
@@ -11,13 +12,24 @@ export function App() {
   const [view, setView] = useState<ViewId>();
   const [checking, setChecking] = useState(hasToken());
 
+  const [callbackError, setCallbackError] = useState<string>();
   useEffect(() => {
+    if (isCallback()) {
+      setChecking(true);
+      api.authConfig()
+        .then((cfg) => { if (cfg.mode !== "oidc") throw new Error("OpenID Connect is not configured"); return finishLogin(cfg); })
+        .then((token) => { setToken(token); return api.me(); })
+        .then((m) => { setMe(m); setView(visibleViews(m.user)[0]?.id); })
+        .catch((e: Error) => { setToken(undefined); setCallbackError(e.message); })
+        .finally(() => setChecking(false));
+      return;
+    }
     if (!hasToken()) return;
     api.me().then((m) => { setMe(m); setView(visibleViews(m.user)[0]?.id); }).catch(() => setToken(undefined)).finally(() => setChecking(false));
   }, []);
 
   if (checking) return <p className="muted pad">Loading</p>;
-  if (!me) return <Login onLoggedIn={(m) => { setMe(m); setView(visibleViews(m.user)[0]?.id); }} />;
+  if (!me) return <Login error={callbackError} onLoggedIn={(m) => { setMe(m); setView(visibleViews(m.user)[0]?.id); }} />;
 
   const tabs = visibleViews(me.user);
   return (
@@ -38,10 +50,25 @@ export function App() {
   );
 }
 
-function Login({ onLoggedIn }: { onLoggedIn: (m: Me) => void }) {
+function Login({ onLoggedIn, error: initialError }: { onLoggedIn: (m: Me) => void; error?: string }) {
+  const [config, setConfig] = useState<AuthConfig>();
   const [users, setUsers] = useState<User[]>([]);
-  const [error, setError] = useState<string>();
-  useEffect(() => { api.devUsers().then(setUsers).catch((e: Error) => setError(e.message)); }, []);
+  const [error, setError] = useState<string | undefined>(initialError);
+  useEffect(() => {
+    api.authConfig().then((c) => {
+      setConfig(c);
+      if (c.mode === "dev") return api.devUsers().then(setUsers);
+    }).catch((e: Error) => setError(e.message));
+  }, []);
+  if (config?.mode === "oidc") {
+    return (
+      <div className="login card">
+        <h2>Sign in</h2>
+        {error && <p className="error">{error}</p>}
+        <button className="primary" onClick={() => void startLogin(config)}>Sign in with your organization account</button>
+      </div>
+    );
+  }
   const login = async (id: string) => {
     const { token } = await api.devLogin(id);
     setToken(token);

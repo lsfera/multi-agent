@@ -1,0 +1,35 @@
+{
+ "alice": {
+  "tenant": "acme",
+  "roles": [
+   "approver"
+  ]
+ },
+ "bob": {
+  "tenant": "acme",
+  "roles": [
+   "operator"
+  ]
+ },
+ "carol": {
+  "tenant": "acme",
+  "roles": [
+   "tenant_admin"
+  ]
+ },
+ "dave": {
+  "tenant": "acme",
+  "roles": [
+   "approver",
+   "operator"
+  ]
+ },
+ "zed": {
+  "tenant": "globex",
+  "roles": [
+   "approver",
+   "operator",
+   "tenant_admin"
+  ]
+ }
+}

@@ -1,7 +1,10 @@
 import { serve } from "@hono/node-server";
 import { Cause, Config, Effect, Exit, Fiber, Option, Redacted } from "effect";
-import { createApp } from "./app";
+import { readFile } from "node:fs/promises";
+import { createApp, type Deps } from "./app";
 import { DevAuthenticator, demoUsers } from "./auth";
+import { OidcAuthenticator, directoryMapping, discover, groupsMapping } from "./oidc";
+import { Unavailable } from "./errors";
 import { RecordingController, temporalControllerScoped, type RunController } from "./controller";
 import { MemoryStore, seedDemo } from "./store";
 
@@ -16,14 +19,37 @@ const main = Effect.scoped(Effect.gen(function* () {
 
   const store = new MemoryStore();
   seedDemo(store);
-  const devAuth = new DevAuthenticator(Redacted.value(authSecret), demoUsers);
+  // OIDC when OIDC_ISSUER is set (then dev login is not mounted at all); otherwise dev auth.
+  const issuer = yield* Config.option(Config.String("OIDC_ISSUER"));
+  const auth: Pick<Deps, "auth" | "devAuth" | "oidc"> = yield* Option.match(issuer, {
+    onNone: () => {
+      const devAuth = new DevAuthenticator(Redacted.value(authSecret), demoUsers);
+      return Effect.succeed({ auth: devAuth, devAuth });
+    },
+    onSome: (iss) => Effect.gen(function* () {
+      const clientId = yield* Config.String("OIDC_CLIENT_ID");
+      const userClaim = yield* Config.String("OIDC_USER_CLAIM").pipe(Config.withDefault("email"));
+      const directoryFile = yield* Config.option(Config.String("OIDC_DIRECTORY_FILE"));
+      const found = yield* discover(iss);
+      const jwksUri = yield* Config.String("OIDC_JWKS_URI").pipe(Config.withDefault(found.jwks_uri)); // override when the server reaches the IdP by another name
+      const mapping = yield* Option.match(directoryFile, {
+        onNone: () => Effect.succeed(groupsMapping(userClaim)),
+        onSome: (file) => Effect.tryPromise({ try: async () => JSON.parse(await readFile(file, "utf8")) as unknown, catch: (cause) => new Unavailable({ cause }) })
+          .pipe(Effect.flatMap((raw) => directoryMapping(raw, userClaim))),
+      });
+      return {
+        auth: new OidcAuthenticator({ issuer: iss, clientId, jwksUri, mapping }),
+        oidc: { clientId, authorizationEndpoint: found.authorization_endpoint, tokenEndpoint: found.token_endpoint },
+      };
+    }),
+  });
   const controller: RunController = yield* Option.match(temporal, {
     onNone: () => Effect.succeed<RunController>(new RecordingController()),
     onSome: (address) => temporalControllerScoped(address),
   });
 
   const app = yield* Effect.acquireRelease(
-    Effect.sync(() => createApp({ store, auth: devAuth, devAuth, controller, ingestToken: Redacted.value(ingestToken) })),
+    Effect.sync(() => createApp({ store, ...auth, controller, ingestToken: Redacted.value(ingestToken) })),
     (a) => Effect.promise(() => a.dispose()),
   );
   yield* Effect.promise(() => app.ready()); // a bad policy or config fails here, before we accept traffic
@@ -32,7 +58,7 @@ const main = Effect.scoped(Effect.gen(function* () {
     Effect.sync(() => serve({ fetch: app.fetch, port })),
     (server) => Effect.callback<void>((resume) => { server.close(() => resume(Effect.void)); }),
   );
-  yield* Effect.logInfo(`control api on :${port} (dev auth, in-memory store, ${Option.isSome(temporal) ? "temporal" : "recording controller"})`);
+  yield* Effect.logInfo(`control api on :${port} (${Option.isSome(issuer) ? "oidc" : "dev auth"}, in-memory store, ${Option.isSome(temporal) ? "temporal" : "recording controller"})`);
   return yield* Effect.never;
 }));
 
