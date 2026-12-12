@@ -1,23 +1,30 @@
+import { Effect } from "effect";
+import type { Unavailable } from "./errors";
 import type { Agent, Approval, AuditEntry, Run, TenantSettings } from "./types";
 
-// Storage port. The in-memory adapter is for dev and tests; a Postgres adapter comes later.
+/**
+ * Storage port. Effect-native: adapters (in-memory, Postgres) map their own failures to `Unavailable`,
+ * so programs never see a Promise or an untyped rejection. Keep it small; add methods per use, not per table.
+ */
 export interface Store {
-  listRuns(tenant: string): Promise<Run[]>;
-  getRun(id: string): Promise<Run | undefined>;
-  upsertRun(run: Run): Promise<void>;
-  listAudit(runId: string): Promise<AuditEntry[]>;
-  appendAudit(entry: AuditEntry): Promise<void>;
-  listApprovals(tenant: string, status?: Approval["status"]): Promise<Approval[]>;
-  getApproval(id: string): Promise<Approval | undefined>;
-  upsertApproval(a: Approval): Promise<void>;
+  listRuns(tenant: string): Effect.Effect<Run[], Unavailable>;
+  getRun(id: string): Effect.Effect<Run | undefined, Unavailable>;
+  upsertRun(run: Run): Effect.Effect<void, Unavailable>;
+  listAudit(runId: string): Effect.Effect<AuditEntry[], Unavailable>;
+  appendAudit(entry: AuditEntry): Effect.Effect<void, Unavailable>;
+  listApprovals(tenant: string, status?: Approval["status"]): Effect.Effect<Approval[], Unavailable>;
+  getApproval(id: string): Effect.Effect<Approval | undefined, Unavailable>;
+  /** Insert unless it exists: an activity retry must not reopen a decided approval. Returns true if inserted. */
+  insertApprovalIfAbsent(a: Approval): Effect.Effect<boolean, Unavailable>;
   /** Atomic compare-and-set: records the decision only if the approval is still pending. Returns false otherwise. */
-  decideApproval(decided: Approval): Promise<boolean>;
-  listAgents(tenant: string): Promise<Agent[]>;
-  upsertAgent(a: Agent): Promise<void>;
-  getSettings(tenant: string): Promise<TenantSettings>;
-  putSettings(s: TenantSettings): Promise<void>;
+  decideApproval(decided: Approval): Effect.Effect<boolean, Unavailable>;
+  listAgents(tenant: string): Effect.Effect<Agent[], Unavailable>;
+  upsertAgent(a: Agent): Effect.Effect<void, Unavailable>;
+  getSettings(tenant: string): Effect.Effect<TenantSettings, Unavailable>;
+  putSettings(s: TenantSettings): Effect.Effect<void, Unavailable>;
 }
 
+/** In-memory adapter for dev and tests. Fields are public so tests can seed and inspect. */
 export class MemoryStore implements Store {
   runs = new Map<string, Run>();
   audit: AuditEntry[] = [];
@@ -25,33 +32,32 @@ export class MemoryStore implements Store {
   agents: Agent[] = [];
   settings = new Map<string, TenantSettings>();
 
-  async listRuns(tenant: string) {
-    return [...this.runs.values()].filter((r) => r.tenant === tenant)
-      .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-  }
-  async getRun(id: string) { return this.runs.get(id); }
-  async upsertRun(run: Run) { this.runs.set(run.id, run); }
-  async listAudit(runId: string) { return this.audit.filter((a) => a.runId === runId); }
-  async appendAudit(entry: AuditEntry) { this.audit.push(entry); }
-  async listApprovals(tenant: string, status?: Approval["status"]) {
-    return [...this.approvals.values()].filter((a) => a.tenant === tenant && (!status || a.status === status));
-  }
-  async getApproval(id: string) { return this.approvals.get(id); }
-  async decideApproval(decided: Approval) {
+  listRuns = (tenant: string) => Effect.sync(() => [...this.runs.values()].filter((r) => r.tenant === tenant)
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt)));
+  getRun = (id: string) => Effect.sync(() => this.runs.get(id));
+  upsertRun = (run: Run) => Effect.sync(() => { this.runs.set(run.id, run); });
+  listAudit = (runId: string) => Effect.sync(() => this.audit.filter((a) => a.runId === runId));
+  appendAudit = (entry: AuditEntry) => Effect.sync(() => { this.audit.push(entry); });
+  listApprovals = (tenant: string, status?: Approval["status"]) =>
+    Effect.sync(() => [...this.approvals.values()].filter((a) => a.tenant === tenant && (!status || a.status === status)));
+  getApproval = (id: string) => Effect.sync(() => this.approvals.get(id));
+  insertApprovalIfAbsent = (a: Approval) => Effect.sync(() => {
+    if (this.approvals.has(a.id)) return false;
+    this.approvals.set(a.id, a);
+    return true;
+  });
+  decideApproval = (decided: Approval) => Effect.sync(() => {
     const current = this.approvals.get(decided.id);
     if (!current || current.status !== "pending") return false;
     this.approvals.set(decided.id, decided);
     return true;
-  }
-  async upsertApproval(a: Approval) { this.approvals.set(a.id, a); }
-  async listAgents(tenant: string) { return this.agents.filter((a) => a.tenant === tenant); }
-  async upsertAgent(a: Agent) {
+  });
+  listAgents = (tenant: string) => Effect.sync(() => this.agents.filter((a) => a.tenant === tenant));
+  upsertAgent = (a: Agent) => Effect.sync(() => {
     this.agents = [...this.agents.filter((x) => !(x.id === a.id && x.tenant === a.tenant)), a];
-  }
-  async getSettings(tenant: string) {
-    return this.settings.get(tenant) ?? { tenant, separationOfDuties: true }; // safe default: on
-  }
-  async putSettings(s: TenantSettings) { this.settings.set(s.tenant, s); }
+  });
+  getSettings = (tenant: string) => Effect.sync(() => this.settings.get(tenant) ?? { tenant, separationOfDuties: true }); // safe default: on
+  putSettings = (s: TenantSettings) => Effect.sync(() => { this.settings.set(s.tenant, s); });
 }
 
 /** Demo data so the console has something to show in dev. Not used in tests unless asked. */

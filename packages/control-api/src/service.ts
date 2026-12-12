@@ -18,9 +18,8 @@ export type ApiServices = StoreTag | AuthTag | ControllerTag;
 export const apiLayer = (d: { store: Store; auth: Authenticator; controller: RunController }) =>
   Layer.mergeAll(Layer.succeed(StoreTag, d.store), Layer.succeed(AuthTag, d.auth), Layer.succeed(ControllerTag, d.controller));
 
-/** Adapts a promise-based backing call; any rejection is an Unavailable failure. */
-const io = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: (cause) => new Unavailable({ cause }) });
-const store = <A>(f: (s: Store) => Promise<A>) => Effect.flatMap(StoreTag, (s) => io(() => f(s)));
+/** Runs a store call; the port is Effect-native, so failures are already typed as Unavailable. */
+const store = <A>(f: (s: Store) => Effect.Effect<A, Unavailable>) => Effect.flatMap(StoreTag, f);
 
 export const authenticate = (header: string | undefined) =>
   Effect.flatMap(AuthTag, (a) => {
@@ -66,7 +65,7 @@ export const killRun = (user: User, id: string) => Effect.gen(function* () {
   const run = yield* ownRun(user, id);
   yield* require_(user, "runs/kill", runRef(run));
   const controller = yield* ControllerTag;
-  yield* io(() => controller.kill(run.id));
+  yield* controller.kill(run.id);
   const entry: AuditEntry = { runId: run.id, ts: yield* nowIso, step: "kill", outcome: `requested by ${user.id}` };
   yield* store((s) => s.appendAudit(entry));
   return { ok: true };
@@ -98,7 +97,7 @@ export const decideApproval = (user: User, id: string, body: unknown) => Effect.
   const controller = yield* ControllerTag;
   // The decision is recorded; delivery to the run is retried so a brief outage does not strand it.
   // A signal is idempotent for the workflow (first decision wins), so a repeat is safe.
-  yield* io(() => controller.deliverApproval(approval.runId, { approved, approver: user.id })).pipe(
+  yield* controller.deliverApproval(approval.runId, { approved, approver: user.id }).pipe(
     Effect.retry({ times: 3, schedule: Schedule.exponential("100 millis") }),
   );
   return decided;
@@ -141,4 +140,4 @@ const ApprovalBody = Schema.Struct({
 export const ingestRun = (body: unknown) => Effect.flatMap(parse(RunBody, body), (run) => store((s) => s.upsertRun(run as Run)));
 export const ingestAudit = (body: unknown) => Effect.flatMap(parse(AuditBody, body), (e) => store((s) => s.appendAudit(e as AuditEntry)));
 export const ingestApproval = (body: unknown) => Effect.flatMap(parse(ApprovalBody, body), (a) =>
-  store(async (s) => { if (!(await s.getApproval(a.id))) await s.upsertApproval(a as Approval); })); // retries must not reopen a decided approval
+  Effect.asVoid(store((s) => s.insertApprovalIfAbsent(a as Approval)))); // retries must not reopen a decided approval

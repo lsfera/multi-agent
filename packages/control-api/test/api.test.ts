@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { describe, it, expect, beforeEach } from "vitest";
 import { isAllowed } from "../src/authz";
 import { httpReporter, storeReporter } from "../src/index";
@@ -114,7 +115,7 @@ describe("reporters (how runs reach the console)", () => {
     await r.approval(record);
     await t.app.request("/api/approvals/appr-x/decision", { method: "POST", headers: t.as("alice"), body: JSON.stringify({ approved: false }) });
     await r.approval(record); // activity retry
-    expect((await t.store.getApproval("appr-x"))?.status).toBe("rejected");
+    expect((await Effect.runPromise(t.store.getApproval("appr-x")))?.status).toBe("rejected");
   });
 
   it("http reporter goes through the internal endpoints with the token", async () => {
@@ -123,8 +124,8 @@ describe("reporters (how runs reach the console)", () => {
     await r.run({ runId: "run-h", tenant: "acme", agentId: "refund-agent", requester: "dave", status: "running", startedAt: new Date().toISOString(), summary: {} });
     await r.audit({ runId: "run-h", step: "x", outcome: "y" });
     await r.approval({ ...record, id: "appr-h", runId: "run-h" });
-    expect((await t.store.getRun("run-h"))?.status).toBe("running");
-    expect((await t.store.listApprovals("acme", "pending")).some((a) => a.id === "appr-h")).toBe(true);
+    expect((await Effect.runPromise(t.store.getRun("run-h")))?.status).toBe("running");
+    expect((await Effect.runPromise(t.store.listApprovals("acme", "pending"))).some((a) => a.id === "appr-h")).toBe(true);
     const bad = httpReporter("http://api", "wrong", viaApp);
     await expect(bad.audit({ runId: "run-h", step: "x", outcome: "y" })).rejects.toThrow(/403/);
   });
@@ -132,7 +133,7 @@ describe("reporters (how runs reach the console)", () => {
 
 describe("concurrent decisions", () => {
   it("lets exactly one of two racing approvers decide", async () => {
-    await t.store.putSettings({ tenant: "acme", separationOfDuties: false }); // dave is the requester
+    await Effect.runPromise(t.store.putSettings({ tenant: "acme", separationOfDuties: false })); // dave is the requester
     const post = (u: string) => t.app.request("/api/approvals/appr-1/decision", { method: "POST", headers: t.as(u), body: JSON.stringify({ approved: true }) });
     const [a, b] = await Promise.all([post("alice"), post("dave")]);
     expect([a.status, b.status].sort()).toEqual([200, 409]);

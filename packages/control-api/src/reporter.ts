@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import type { Store } from "./store";
 import type { Agent, Approval, AuditEntry, Run } from "./types";
 
@@ -15,15 +16,16 @@ const toApproval = (a: ApprovalRecord): Approval => ({
   tool: a.tool, toolDescription: a.toolDescription, summary: a.summary,
 });
 
-/** In-process: the runtime writes straight to the store (tests, single-process dev). */
+/**
+ * In-process: the runtime writes straight to the store (tests, single-process dev).
+ * This is an edge bridge to the runtime's promise-based reporter adapter, so it is the one place that runs the store's Effects.
+ */
 export function storeReporter(store: Store) {
   return {
-    run: (u: RunUpdate) => store.upsertRun(toRun(u)),
-    audit: (e: AuditRecord) => store.appendAudit({ ...e, ts: new Date().toISOString() }),
-    approval: async (a: ApprovalRecord) => {
-      if (await store.getApproval(a.id)) return; // activity retries must not reopen a decided approval
-      await store.upsertApproval(toApproval(a));
-    },
+    run: (u: RunUpdate) => Effect.runPromise(store.upsertRun(toRun(u))),
+    audit: (e: AuditRecord) => Effect.runPromise(store.appendAudit({ ...e, ts: new Date().toISOString() })),
+    // activity retries must not reopen a decided approval
+    approval: (a: ApprovalRecord) => Effect.runPromise(Effect.asVoid(store.insertApprovalIfAbsent(toApproval(a)))),
   };
 }
 
@@ -43,9 +45,9 @@ export function httpReporter(baseUrl: string, token: string, fetchImpl: (url: st
 }
 
 /** Makes an agent declaration visible in the console for a tenant. */
-export async function registerAgent(
+export function registerAgent(
   store: Store, tenant: string,
   d: { id: string; name: string; description: string; riskTier: string; capabilities?: string[]; tools: Agent["tools"]; limits: Agent["limits"] },
 ) {
-  await store.upsertAgent({ ...d, tenant, capabilities: d.capabilities ?? [...new Set(d.tools.map((t) => t.capability))] });
+  return store.upsertAgent({ ...d, tenant, capabilities: d.capabilities ?? [...new Set(d.tools.map((t) => t.capability))] });
 }

@@ -1,5 +1,6 @@
 // Use case 01 end to end through the control API: a person decides, the real workflow signal arrives.
 // Needs a running Temporal (TEMPORAL_ADDRESS, default localhost:7233).
+import { Effect } from "effect";
 import { describe, it, expect, afterEach } from "vitest";
 import { createApp, createTemporalController, DevAuthenticator, demoUsers, MemoryStore, registerAgent, storeReporter } from "@agent-platform/control-api";
 import { createMocks, defaultFaults } from "../src/mocks";
@@ -11,7 +12,7 @@ afterEach(async () => { for (const c of cleanups.splice(0)) await c(); });
 
 async function setup() {
   const store = new MemoryStore();
-  await registerAgent(store, "acme", refundAgent);
+  await Effect.runPromise(registerAgent(store, "acme", refundAgent));
   const devAuth = new DevAuthenticator("test-secret", demoUsers);
   const app = createApp({ store, auth: devAuth, devAuth, controller: await createTemporalController(address) });
   let mocks!: ReturnType<typeof createMocks>;
@@ -24,7 +25,7 @@ async function setup() {
   const as = (id: string) => ({ authorization: `Bearer ${devAuth.issue(id)}`, "content-type": "application/json" });
   const waitForPending = async () => {
     for (let i = 0; i < 100; i++) {
-      const pending = await store.listApprovals("acme", "pending");
+      const pending = await Effect.runPromise(store.listApprovals("acme", "pending"));
       if (pending[0]) return pending[0];
       await new Promise((r) => setTimeout(r, 100));
     }
@@ -44,9 +45,9 @@ describe("use case 01 through the console API", () => {
     const r = await result(handle);
     expect(r.status).toBe("succeeded");
     expect(t.mocks.state.refunds.size).toBe(1);
-    const audit = await t.store.listAudit(handle.workflowId);
+    const audit = await Effect.runPromise(t.store.listAudit(handle.workflowId));
     expect(audit.map((a) => `${a.step}:${a.outcome}`)).toContain("approval.decided:approved by alice");
-    expect((await t.store.getRun(handle.workflowId))?.status).toBe("succeeded");
+    expect((await Effect.runPromise(t.store.getRun(handle.workflowId)))?.status).toBe("succeeded");
   }, 40_000);
 
   it("14 the requester cannot approve their own request while separation of duties is on", async () => {
