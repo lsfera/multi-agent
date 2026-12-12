@@ -14,6 +14,7 @@
     "dev": "node --experimental-strip-types src/server.ts"
   },
   "dependencies": {
+    "@agent-platform/cedar": "workspace:*",
     "@cedar-policy/cedar-wasm": "4.15.0",
     "@hono/node-server": "^2.1.11",
     "@temporalio/client": "^1.28.0",

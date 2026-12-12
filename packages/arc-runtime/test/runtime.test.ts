@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { Effect } from "effect";
-import { AgentRegistry, RegistryError, CedarPolicyLive, Policy, descriptorHash, validatePolicies } from "../src/index";
+import { AgentRegistry, RegistryError, CedarPolicyLive, Policy, descriptorHash } from "../src/index";
 import type { AgentDeclaration, PolicyRequest, ToolDescriptor } from "../src/index";
 
 const read: ToolDescriptor = { name: "tickets.get", description: "Read a ticket", sideEffect: "read", classification: "internal", capability: "tickets.read", summaryFields: ["ticketId"] };
@@ -44,7 +44,9 @@ describe("cedar policy driven by descriptors", () => {
     decide: (r: PolicyRequest) => Effect.runPromise(Policy.pipe(Effect.flatMap((p) => p.decide(r)), Effect.provide(CedarPolicyLive))),
     isAllowed: (r: PolicyRequest, g: boolean) => Effect.runPromise(Policy.pipe(Effect.flatMap((p) => p.isAllowed(r, g)), Effect.provide(CedarPolicyLive))),
   };
-  it("validates against the schema", () => validatePolicies());
+  it("builds only from policies that validate against the schema", async () => {
+    await Effect.runPromise(Policy.pipe(Effect.asVoid, Effect.provide(CedarPolicyLive)));
+  });
   it("allows reads, gates writes behind approval", async () => {
     expect(await policy.decide(req(read))).toBe("allow");
     expect(await policy.decide(req(write, { amount: 20 }))).toBe("require_approval");

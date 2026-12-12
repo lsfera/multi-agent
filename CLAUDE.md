@@ -32,7 +32,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 ## Cedar rules
 - Schema `policy/schema.cedarschema`, policies `policy/baseline.cedar`. Deny by default. Tool attributes come from tool descriptors, so new use cases need no policy code.
 - "Require approval" = allowed with `approval_granted=true` but not false. Console actions use the human as principal; tenant isolation via `principal.tenant == resource.tenant`; separation of duties is a `forbid` using tenant setting context.
-- Any policy change: keep `validatePolicies` test and Cedar CLI validation green; add a test for allow and deny.
+- Any policy change: keep the Cedar service validation test (`packages/cedar`) and Cedar CLI validation green; add a test for allow and deny.
 
 ## Contracts
 - Wire contract is JSON Schema (`contracts/schema/envelope.v1.schema.json`); protobuf is only a kept alternative. Version contracts; do not edit a released version in place.

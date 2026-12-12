@@ -10,6 +10,7 @@ seedDemo(store);
 const devAuth = new DevAuthenticator(process.env.DEV_AUTH_SECRET ?? "dev-only-secret", demoUsers);
 const controller = process.env.TEMPORAL_ADDRESS ? await createTemporalController() : new RecordingController();
 const app = createApp({ store, auth: devAuth, devAuth, controller, ingestToken: process.env.INGEST_TOKEN ?? "dev-ingest" });
+await app.ready();
 const port = Number(process.env.PORT ?? 8787);
 serve({ fetch: app.fetch, port });
 console.log(`control api on :${port} (dev auth, in-memory store)`);

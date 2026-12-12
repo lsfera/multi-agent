@@ -7,7 +7,7 @@ export * from "./schemas";
 export * as core from "./core";
 export { runtimeLayer, toolFromPromise, reporterLayerFromPromises } from "./layers";
 export { createRuntimeActivities, type RuntimeActivities, POLICY_VIOLATION } from "./activities";
-export { CedarPolicyLive, validatePolicies } from "./cedar-policy";
+export { CedarPolicyLive, PolicyFromCedar } from "./cedar-policy";
 export type { ApprovalDecisionSignal } from "./signals";
 
 /** Absolute path of the generic workflow, for Worker.create({ workflowsPath }). */

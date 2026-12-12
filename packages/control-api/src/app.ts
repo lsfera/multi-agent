@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { Effect, ManagedRuntime } from "effect";
+import { Cedar, CedarLive } from "@agent-platform/cedar";
+import { Effect, Layer, ManagedRuntime } from "effect";
 import type { Authenticator, DevAuthenticator } from "./auth";
 import type { RunController } from "./controller";
 import type { Store } from "./store";
@@ -16,12 +17,14 @@ export interface Deps {
   devAuth?: DevAuthenticator;
   /** Shared secret for the internal ingest endpoints used by the platform's own services. */
   ingestToken?: string;
+  /** Cedar evaluation. Defaults to the repo policies (POLICY_DIR overrides); tests may supply another. */
+  cedar?: Layer.Layer<Cedar, unknown>;
 }
 
 type Env = { Variables: Record<string, never> };
 
 export function createApp(deps: Deps) {
-  const runtime = ManagedRuntime.make(svc.apiLayer(deps));
+  const runtime = ManagedRuntime.make(svc.apiLayer({ ...deps, cedar: deps.cedar ?? CedarLive }));
   const app = new Hono<Env>();
 
   // The edge: the only place Effects run. Typed failures become status codes; defects become a bare 500.
@@ -74,5 +77,6 @@ export function createApp(deps: Deps) {
   api.put("/settings", async (c) => { const body = await json(c); return withUser(c, (u) => svc.putSettings(u, body)); });
 
   app.route("/api", api);
-  return app;
+  // `ready` builds the layers now (bad policy or config fails at startup, not on the first request); `dispose` releases them.
+  return Object.assign(app, { ready: () => runtime.runPromise(Effect.void), dispose: () => runtime.dispose() });
 }

@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import { describe, it, expect, beforeEach } from "vitest";
-import { isAllowed } from "../src/authz";
+import { CedarLive } from "@agent-platform/cedar";
+import { isAllowed as isAllowedEffect } from "../src/authz";
 import { httpReporter, storeReporter } from "../src/index";
 import { createApp, DevAuthenticator, demoUsers, MemoryStore, RecordingController, seedDemo } from "../src/index";
 
@@ -94,16 +95,18 @@ describe("internal ingest", () => {
   });
 });
 
+const isAllowed = (...a: Parameters<typeof isAllowedEffect>) => Effect.runPromise(isAllowedEffect(...a).pipe(Effect.provide(CedarLive)));
+
 describe("cedar evaluation itself (errors would hide behind fail-closed 403s)", () => {
   const dave = demoUsers.find((u) => u.id === "dave")!;
   const res = { type: "Approval" as const, id: "a", tenant: "acme", requester: "dave", amount: 1 };
-  it("forbids self-approval only when separation of duties is on", () => {
-    expect(isAllowed(dave, "approvals/decide", res, { separation_of_duties: true })).toBe(false);
-    expect(isAllowed(dave, "approvals/decide", res, { separation_of_duties: false })).toBe(true);
+  it("forbids self-approval only when separation of duties is on", async () => {
+    expect(await isAllowed(dave, "approvals/decide", res, { separation_of_duties: true })).toBe(false);
+    expect(await isAllowed(dave, "approvals/decide", res, { separation_of_duties: false })).toBe(true);
   });
-  it("lets a different approver decide in both modes", () => {
+  it("lets a different approver decide in both modes", async () => {
     const alice = demoUsers.find((u) => u.id === "alice")!;
-    expect(isAllowed(alice, "approvals/decide", res, { separation_of_duties: true })).toBe(true);
+    expect(await isAllowed(alice, "approvals/decide", res, { separation_of_duties: true })).toBe(true);
   });
 });
 

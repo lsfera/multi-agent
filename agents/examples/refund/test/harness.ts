@@ -8,7 +8,7 @@ import { buildRegistry, type RefundServices } from "../src/domain";
 export const address = process.env.TEMPORAL_ADDRESS ?? "localhost:7233";
 
 export interface Wiring {
-  services: RefundServices; brain: Layer.Layer<Brain>; policy: Layer.Layer<Policy>; notifier?: Layer.Layer<Notifier>;
+  services: RefundServices; brain: Layer.Layer<Brain, unknown>; policy: Layer.Layer<Policy, unknown>; notifier?: Layer.Layer<Notifier>;
   reporter: Parameters<typeof reporterLayerFromPromises>[0];
 }
 

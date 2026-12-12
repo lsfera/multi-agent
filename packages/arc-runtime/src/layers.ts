@@ -5,12 +5,12 @@ import { Brain, Notifier, NotifierNone, Policy, Registry, Reporter } from "./ser
 import type { ApprovalRecord, Args, AuditRecord, RunUpdate, ToolContext } from "./types";
 
 /** Wires the services for one use case. Anything not supplied (the notifier) gets a no-op default. */
-export function runtimeLayer(s: {
+export function runtimeLayer<E1 = never, R1 = never, E2 = never, R2 = never, E3 = never, R3 = never, E4 = never, R4 = never>(s: {
   registry: AgentRegistry;
-  policy: Layer.Layer<Policy>;
-  brain: Layer.Layer<Brain>;
-  reporter: Layer.Layer<Reporter>;
-  notifier?: Layer.Layer<Notifier>;
+  policy: Layer.Layer<Policy, E1, R1>;
+  brain: Layer.Layer<Brain, E2, R2>;
+  reporter: Layer.Layer<Reporter, E3, R3>;
+  notifier?: Layer.Layer<Notifier, E4, R4>;
 }) {
   return Layer.mergeAll(Layer.succeed(Registry, s.registry), s.policy, s.brain, s.reporter, s.notifier ?? NotifierNone);
 }

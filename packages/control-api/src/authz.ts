@@ -1,13 +1,8 @@
-import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
+import { Cedar, type AuthRequest, type CedarError } from "@agent-platform/cedar";
+import { Effect } from "effect";
 import type { User } from "./types";
 
-// Same Cedar policy files as the agent tool-call checks. The human is the principal.
-const require = createRequire(import.meta.url);
-const cedar = require("@cedar-policy/cedar-wasm/nodejs") as typeof import("@cedar-policy/cedar-wasm/nodejs");
-const policyDir = process.env.POLICY_DIR ?? new URL("../../../policy/", import.meta.url).pathname;
-const schema = readFileSync(`${policyDir}schema.cedarschema`, "utf8");
-const policies = readFileSync(`${policyDir}baseline.cedar`, "utf8");
+// Same Cedar policy files as the agent tool-call checks, via the shared Cedar service. The human is the principal.
 
 export type ConsoleAction =
   | "approvals/read" | "approvals/decide" | "runs/read" | "runs/kill"
@@ -21,25 +16,23 @@ export interface ResourceRef {
   amount?: number;
 }
 
-type CedarValue = import("@cedar-policy/cedar-wasm/nodejs").CedarValueJson;
+type CedarValue = NonNullable<AuthRequest["entities"][number]["attrs"][string]>;
 const ref = (type: string, id: string): CedarValue => ({ __entity: { type, id } });
 
-export function isAllowed(
+/** Is this user allowed to do this to this resource? Evaluation problems fail with CedarError (callers deny). */
+export const isAllowed = (
   user: User, action: ConsoleAction, resource: ResourceRef, context: Record<string, boolean> = {},
-): boolean {
+): Effect.Effect<boolean, CedarError, Cedar> => {
   const resourceAttrs: Record<string, CedarValue> = { tenant: ref("Tenant", resource.tenant) };
   if (resource.type === "Approval") {
     resourceAttrs.requester = ref("User", resource.requester ?? "unknown");
     resourceAttrs.amount = resource.amount ?? 0;
   }
-  const answer = cedar.isAuthorized({
+  return Effect.flatMap(Cedar, (cedar) => cedar.isAuthorized({
     principal: { type: "User", id: user.id },
     action: { type: "Action", id: action },
     resource: { type: resource.type, id: resource.id },
     context: action === "approvals/decide" ? { separation_of_duties: context.separation_of_duties ?? true } : {},
-    schema,
-    validateRequest: true,
-    policies: { staticPolicies: policies },
     entities: [
       { uid: { type: "Tenant", id: user.tenant }, attrs: {}, parents: [] },
       { uid: { type: "Tenant", id: resource.tenant }, attrs: {}, parents: [] },
@@ -49,7 +42,5 @@ export function isAllowed(
         : []),
       { uid: { type: resource.type, id: resource.id }, attrs: resourceAttrs, parents: [{ type: "Tenant", id: resource.tenant }] },
     ],
-  });
-  if (answer.type === "failure") throw new Error(`cedar error: ${JSON.stringify(answer.errors)}`); // fail closed: caller returns 500/deny
-  return answer.response.decision === "allow";
-}
+  }));
+};

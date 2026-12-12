@@ -20,7 +20,7 @@ function toTemporalError(e: unknown): Error {
  * runs one core program on a shared ManagedRuntime built from the Layers the use case supplies.
  * Workflow code stays plain TypeScript (deterministic) and never imports Effect.
  */
-export function createRuntimeActivities(layer: Layer.Layer<RuntimeServices>) {
+export function createRuntimeActivities<E>(layer: Layer.Layer<RuntimeServices, E>) {
   const runtime = ManagedRuntime.make(layer);
   const run = async <A, E>(program: Effect.Effect<A, E, RuntimeServices>): Promise<A> => {
     // Temporal cancels or times out an activity through this signal; passing it interrupts the fiber, so a
