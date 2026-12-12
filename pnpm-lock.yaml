@@ -12,6 +12,9 @@ importers:
 
   agents/examples/refund:
     dependencies:
+      '@cedar-policy/cedar-wasm':
+        specifier: 4.15.0
+        version: 4.15.0
       '@temporalio/activity':
         specifier: ^1.11.0
         version: 1.28.0(long@5.3.2)(protobufjs@8.8.1)
@@ -36,6 +39,9 @@ importers:
         version: 2.1.9(@types/node@22.20.8)(terser@5.51.4)
 
 packages:
+
+  '@cedar-policy/cedar-wasm@4.15.0':
+    resolution: {integrity: sha512-j/5dIUzaEy9MsCOGiFewmeptRTmS3lrnZSYIZlPKw6123725oLHFkIaxVSNJXkmxLNcOT/uMLYQl94RYf4i2og==}
 
   '@esbuild/aix-ppc64@0.21.5':
     resolution: {integrity: sha512-1SDgH6ZSPTlggy1yI6+Dbkiz8xzpHJEVAlF/AM1tHPLsf5STom9rwtjE4hKAF20FfXXNTFqEYXyJNWh1GiZedQ==}
@@ -1248,6 +1254,8 @@ packages:
     engines: {node: '>=12'}
 
 snapshots:
+
+  '@cedar-policy/cedar-wasm@4.15.0': {}
 
   '@esbuild/aix-ppc64@0.21.5':
     optional: true

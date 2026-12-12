@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { Client, Connection } from "@temporalio/client";
 import { NativeConnection, Worker } from "@temporalio/worker";
 import { createActivities } from "../src/activities";
+import { validatePolicies } from "../src/cedar-policy";
 import { createMocks, defaultFaults, type Faults } from "../src/mocks";
 import type { RefundResult } from "../src/types";
 
@@ -43,6 +44,8 @@ async function setup(overrides: Partial<Faults> = {}) {
 const result = (h: { result(): Promise<unknown> }) => h.result() as Promise<RefundResult>;
 
 describe("use case 01: refund agent", () => {
+  it("0 policy files validate against the schema", () => { validatePolicies(); });
+
   it("1 happy path: approved, one refund, audit trail", async () => {
     const t = await setup();
     const r = await result(await t.start());
@@ -64,7 +67,7 @@ describe("use case 01: refund agent", () => {
   }, 30_000);
 
   it("4 policy denies the write tool: no refund", async () => {
-    const t = await setup({ refundCap: 10 });
+    const t = await setup({ orderAmount: 5000 });
     expect((await result(await t.start())).status).toBe("denied");
     expect(t.mocks.state.refunds.size).toBe(0);
   }, 30_000);

@@ -1,7 +1,8 @@
 import type { Client } from "@temporalio/client";
 import type { AuditEntry, Ports } from "./types";
+import { createCedarPolicy } from "./cedar-policy";
 
-// DRAFT mocks with fault injection. The policy here is a stand-in function, not Cedar.
+// DRAFT mocks with fault injection. The policy is real Cedar (cedar-wasm) over the repo's policy/ files.
 export interface Faults {
   policyDown: boolean;
   modelDown: boolean;
@@ -11,12 +12,12 @@ export interface Faults {
   loseResponseTimes: number;
   approval: "approve" | "reject" | "delay" | "never";
   approvalDelayMs: number;
-  refundCap: number;
+  orderAmount: number;
 }
 
 export const defaultFaults = (): Faults => ({
   policyDown: false, modelDown: false, runawayModel: false, paymentsDown: false,
-  loseResponseTimes: 0, approval: "approve", approvalDelayMs: 300, refundCap: 1000,
+  loseResponseTimes: 0, approval: "approve", approvalDelayMs: 300, orderAmount: 120,
 });
 
 export function createMocks(client: Client, faults: Faults) {
@@ -25,7 +26,7 @@ export function createMocks(client: Client, faults: Faults) {
   let approvalRequests = 0;
 
   const ports: Ports = {
-    orders: { get: async (orderId) => ({ orderId, amount: 120, currency: "EUR" }) },
+    orders: { get: async (orderId) => ({ orderId, amount: faults.orderAmount, currency: "EUR" }) },
     model: {
       propose: async ({ amount, step }) => {
         if (faults.modelDown) throw new Error("model unavailable");
@@ -33,13 +34,15 @@ export function createMocks(client: Client, faults: Faults) {
         return { action: "refund", amount, reason: "damaged item" };
       },
     },
-    policy: {
-      decide: async ({ tool, amount }) => {
-        if (faults.policyDown) throw new Error("policy engine unreachable");
-        if (tool === "orders.read") return "allow";
-        return amount > faults.refundCap ? "deny" : "require_approval";
-      },
-    },
+    policy: (() => {
+      const cedar = createCedarPolicy();
+      return {
+        decide: async (req: Parameters<Ports["policy"]["decide"]>[0]) => {
+          if (faults.policyDown) throw new Error("policy engine unreachable");
+          return cedar.decide(req);
+        },
+      };
+    })(),
     payments: {
       refund: async ({ idempotencyKey }) => {
         if (faults.paymentsDown) throw new Error("payments API down");
