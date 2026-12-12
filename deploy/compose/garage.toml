@@ -1,0 +1,13 @@
+# DRAFT, untested single-node Garage config for local dev only. Check keys against the Garage docs.
+# First run: `garage layout assign -z dc1 -c 1G <node-id>` then `garage layout apply --version 1`,
+# then create a bucket and a key (`garage bucket create`, `garage key create`). Script this later.
+metadata_dir = "/var/lib/garage/meta"
+data_dir = "/var/lib/garage/data"
+db_engine = "sqlite"
+replication_factor = 1
+rpc_bind_addr = "[::]:3901"
+rpc_secret = "0000000000000000000000000000000000000000000000000000000000000000"  # local dev only
+
+[s3_api]
+s3_region = "garage"
+api_bind_addr = "[::]:3900"

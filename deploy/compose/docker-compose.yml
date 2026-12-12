@@ -1,0 +1,54 @@
+# DRAFT, untested. Local stand-ins for the ports (tier 1: Compose).
+# Pin image tags before use. Identity (Dex or Keycloak), the model gateway and the tool
+# gateway/PEP (agentgateway or Envoy) are intentionally left as TODOs until chosen.
+name: agent-platform
+services:
+  postgres:
+    image: pgvector/pgvector:pg16        # state, registry, approvals, audit (append-only table locally)
+    environment:
+      POSTGRES_USER: platform
+      POSTGRES_PASSWORD: platform
+      POSTGRES_DB: platform
+    ports: ["5432:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U platform"]
+      interval: 5s
+      retries: 10
+
+  temporal:                              # durable-step candidate A (the engine choice is still open)
+    image: temporalio/temporal:latest
+    command: ["server", "start-dev", "--ip", "0.0.0.0"]
+    ports: ["7233:7233", "8233:8233"]
+
+  # TODO event bus: removed for now (Temporal covers retries, timers and signals). Candidates if needed: NATS JetStream, or a Postgres outbox.
+
+  garage:                                # object store stand-in (S3 API; audit export, policy bundles)
+    image: dxflrs/garage:v2.0.0          # [Unverified] tag; TODO pin after checking releases
+    volumes:
+      - ./garage.toml:/etc/garage.toml:ro
+      - garage-meta:/var/lib/garage/meta
+      - garage-data:/var/lib/garage/data
+    ports: ["3900:3900"]                 # S3 API. First run needs a one-time layout assign (see garage.toml)
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    command: ["--config=/etc/otel/config.yaml"]
+    volumes: ["./otel-collector.yaml:/etc/otel/config.yaml:ro"]
+    ports: ["4317:4317"]
+    depends_on: [jaeger]
+
+  jaeger:
+    image: jaegertracing/all-in-one:latest  # v1 image; v2 is jaegertracing/jaeger. TODO pin
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports: ["16686:16686"]
+
+  # TODO identity:   dex or keycloak (OIDC)
+  # TODO gateway:    agentgateway (standalone binary or container) with a Cedar decision call
+  # TODO model gw:   LiteLLM or mock-llm with recorded fixtures
+
+volumes:
+  pgdata:
+  garage-meta:
+  garage-data:

@@ -1,0 +1,16 @@
+# DRAFT, untested. Adds the workspace container next to the stand-ins.
+services:
+  dev:
+    image: mcr.microsoft.com/devcontainers/base:ubuntu-24.04
+    command: sleep infinity
+    volumes:
+      # Relative paths resolve against the FIRST compose file (deploy/compose), hence ../..
+      - ../..:/workspaces/agent-platform:cached
+    environment:
+      DATABASE_URL: postgres://platform:platform@postgres:5432/platform
+      TEMPORAL_ADDRESS: temporal:7233
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+    depends_on:
+      - postgres
+      - temporal
+      - otel-collector
