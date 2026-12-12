@@ -1,8 +1,9 @@
 import type { Client } from "@temporalio/client";
-import type { AuditEntry, Ports } from "./types";
-import { createCedarPolicy } from "./cedar-policy";
+import { createCedarPolicy, type ApprovalNotifier, type AuditRecord, type Brain, type PolicyPort, type Reporter, type RunUpdate } from "@agent-platform/arc-runtime";
+import { scriptedRefundBrain } from "./brain";
+import type { RefundServices } from "./domain";
 
-// DRAFT mocks with fault injection. The policy is real Cedar (cedar-wasm) over the repo's policy/ files.
+// DRAFT mocks with fault injection for the scenario tests. Policy is real Cedar; the approver is a mock human.
 export interface Faults {
   policyDown: boolean;
   modelDown: boolean;
@@ -21,28 +22,12 @@ export const defaultFaults = (): Faults => ({
 });
 
 export function createMocks(client: Client, faults: Faults) {
-  const refunds = new Map<string, string>(); // idempotencyKey -> refundId (the mock payment system's own memory)
-  const audit: AuditEntry[] = [];
-  let approvalRequests = 0;
+  const refunds = new Map<string, string>(); // idempotencyKey -> refundId (the payment system's own memory)
+  const audit: AuditRecord[] = [];
+  const runs: RunUpdate[] = [];
 
-  const ports: Ports = {
+  const services: RefundServices = {
     orders: { get: async (orderId) => ({ orderId, amount: faults.orderAmount, currency: "EUR" }) },
-    model: {
-      propose: async ({ amount, step }) => {
-        if (faults.modelDown) throw new Error("model unavailable");
-        if (faults.runawayModel || step === 0) return { action: "lookup" };
-        return { action: "refund", amount, reason: "damaged item" };
-      },
-    },
-    policy: (() => {
-      const cedar = createCedarPolicy();
-      return {
-        decide: async (req: Parameters<Ports["policy"]["decide"]>[0]) => {
-          if (faults.policyDown) throw new Error("policy engine unreachable");
-          return cedar.decide(req);
-        },
-      };
-    })(),
     payments: {
       refund: async ({ idempotencyKey }) => {
         if (faults.paymentsDown) throw new Error("payments API down");
@@ -52,21 +37,39 @@ export function createMocks(client: Client, faults: Faults) {
         return { refundId };
       },
     },
-    approvals: {
-      request: async ({ workflowId }) => {
-        approvalRequests++;
-        if (faults.approval === "never") return;
-        const delay = faults.approval === "delay" ? faults.approvalDelayMs : 20;
-        const approved = faults.approval !== "reject";
-        setTimeout(() => {
-          client.workflow.getHandle(workflowId)
-            .signal("approval", { approved, approver: "mock-approver" })
-            .catch(() => undefined);
-        }, delay);
-      },
-    },
-    audit: { record: async (e) => { audit.push(e); } },
   };
 
-  return { ports, state: { refunds, audit, get approvalRequests() { return approvalRequests; } } };
+  const brain: Brain = {
+    next: async (ctx) => {
+      if (faults.modelDown) throw new Error("model unavailable");
+      if (faults.runawayModel) return { type: "tool", tool: "orders.get", args: { orderId: String(ctx.input.orderId) } };
+      return scriptedRefundBrain.next(ctx);
+    },
+  };
+
+  const cedar = createCedarPolicy();
+  const policy: PolicyPort = {
+    decide: async (req) => { if (faults.policyDown) throw new Error("policy engine unreachable"); return cedar.decide(req); },
+    isAllowed: async (req, granted) => { if (faults.policyDown) throw new Error("policy engine unreachable"); return cedar.isAllowed(req, granted); },
+  };
+
+  const reporter: Reporter = {
+    run: async (u) => { runs.push(u); },
+    audit: async (e) => { audit.push(e); },
+    approval: async () => undefined,
+  };
+
+  // Mock HITL: "a human" answers according to the scenario and the decision arrives as a signal.
+  const notifier: ApprovalNotifier = {
+    requested: async ({ runId }) => {
+      if (faults.approval === "never") return;
+      const delay = faults.approval === "delay" ? faults.approvalDelayMs : 20;
+      const approved = faults.approval !== "reject";
+      setTimeout(() => {
+        client.workflow.getHandle(runId).signal("approval", { approved, approver: "mock-approver" }).catch(() => undefined);
+      }, delay);
+    },
+  };
+
+  return { services, brain, policy, reporter, notifier, state: { refunds, audit, runs } };
 }

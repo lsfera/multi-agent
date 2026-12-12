@@ -1,0 +1,38 @@
+import { randomUUID } from "node:crypto";
+import { Client, Connection } from "@temporalio/client";
+import { NativeConnection, Worker } from "@temporalio/worker";
+import { createRuntimeActivities, workflowsPath, type ApprovalNotifier, type Brain, type PolicyPort, type Reporter, type RunResult } from "@agent-platform/arc-runtime";
+import { buildRegistry, type RefundServices } from "../src/domain";
+
+export const address = process.env.TEMPORAL_ADDRESS ?? "localhost:7233";
+
+export interface Wiring {
+  services: RefundServices; brain: Brain; policy: PolicyPort; reporter: Reporter; notifier?: ApprovalNotifier;
+}
+
+/** Starts a worker for the generic runtime wired to a use case's services. Returns helpers and a cleanup. */
+export async function startRuntime(makeWiring: (client: Client) => Wiring) {
+  const connection = await Connection.connect({ address });
+  const client = new Client({ connection });
+  const wiring = makeWiring(client);
+  const nc = await NativeConnection.connect({ address });
+  const taskQueue = `runtime-${randomUUID()}`;
+  const activities = createRuntimeActivities({ registry: buildRegistry(wiring.services), policy: wiring.policy, brain: wiring.brain, reporter: wiring.reporter, notifier: wiring.notifier });
+  const startWorker = async () => {
+    const worker = await Worker.create({ connection: nc, taskQueue, workflowsPath, activities });
+    const running = worker.run();
+    return { stop: async () => { worker.shutdown(); await running; } };
+  };
+  let w = await startWorker();
+  const start = (input: Partial<{ requester: string; approvalTimeoutMs: number }> = {}) =>
+    client.workflow.start("agentRun", {
+      taskQueue, workflowId: `run-${randomUUID()}`,
+      args: [{ agentId: "refund-agent", tenant: "acme", requester: "dave", input: { orderId: "order-123" }, ...input }],
+    });
+  return {
+    client, start, wiring,
+    restartWorker: async () => { await w.stop(); w = await startWorker(); },
+    close: async () => { await w.stop().catch(() => undefined); await nc.close(); await connection.close(); },
+  };
+}
+export const result = (h: { result(): Promise<unknown> }) => h.result() as Promise<RunResult>;
