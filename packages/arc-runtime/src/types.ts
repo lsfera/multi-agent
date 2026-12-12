@@ -33,18 +33,15 @@ export interface AgentDeclaration {
 export type Args = Record<string, string | number | boolean>;
 
 export interface ToolContext { runId: string; tenant: string; idempotencyKey: string }
-export type ToolImpl = (args: Args, ctx: ToolContext) => Promise<Record<string, unknown>>;
+import type { Effect } from "effect";
+import type { ToolFailed } from "./errors";
+export type ToolImpl = (args: Args, ctx: ToolContext) => Effect.Effect<Record<string, unknown>, ToolFailed>;
 
 export interface StepRecord { tool: string; args: Args; result: Record<string, unknown> }
 
 export type Proposal =
   | { type: "tool"; tool: string; args: Args }
   | { type: "finish"; output: Record<string, unknown> };
-
-/** The part that decides what to do next: a scripted function, a model call, or a framework adapter. */
-export interface Brain {
-  next(ctx: { agentId: string; input: Args; step: number; history: StepRecord[] }): Promise<Proposal>;
-}
 
 export type PolicyDecision = "allow" | "deny" | "require_approval";
 
@@ -54,12 +51,6 @@ export interface PolicyRequest {
   descriptorHash: string;
   amount: number;
   budgetRemainingPct: number;
-}
-
-export interface PolicyPort {
-  decide(req: PolicyRequest): Promise<PolicyDecision>;
-  /** Used inside the tool-call activity as the last gate, so a workflow bug cannot bypass policy. */
-  isAllowed(req: PolicyRequest, approvalGranted: boolean): Promise<boolean>;
 }
 
 export type RunStatus = "running" | "waiting_approval" | "succeeded" | "failed" | "cancelled";
@@ -78,16 +69,6 @@ export interface ApprovalRecord {
   id: string; runId: string; tenant: string; requester: string; agentId: string;
   tool: string; toolDescription: string; amount: number; summary: Record<string, string | number>;
 }
-
-/** Where runs, audit entries and approval requests go: the control API for the console, or memory in tests. */
-export interface Reporter {
-  run(u: RunUpdate): Promise<void>;
-  audit(e: AuditRecord): Promise<void>;
-  approval(a: ApprovalRecord): Promise<void>;
-}
-
-/** Optional extra notification when an approval is requested (the HITL mock in tests). */
-export interface ApprovalNotifier { requested(a: ApprovalRecord): Promise<void> }
 
 export interface RunInput {
   agentId: string;

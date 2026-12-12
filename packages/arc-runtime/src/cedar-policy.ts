@@ -1,7 +1,10 @@
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
+import { Effect, Layer } from "effect";
+import { PolicyUnavailable } from "./errors";
 import { agentCapabilities } from "./registry";
-import type { PolicyDecision, PolicyPort, PolicyRequest } from "./types";
+import { Policy } from "./services";
+import type { PolicyDecision, PolicyRequest } from "./types";
 
 // Real Cedar evaluation (official cedar-wasm) over the repo's policy/ files. Tool attributes come from
 // the tool descriptor, so a new use case needs no policy code. "Require approval" is derived from two
@@ -49,13 +52,14 @@ function evaluate(req: PolicyRequest, approvalGranted: boolean): boolean {
   return answer.response.decision === "allow";
 }
 
-export function createCedarPolicy(): PolicyPort {
-  return {
-    decide: async (req): Promise<PolicyDecision> => {
-      if (evaluate(req, false)) return "allow";
-      if (evaluate(req, true)) return "require_approval";
-      return "deny";
-    },
-    isAllowed: async (req, approvalGranted) => evaluate(req, approvalGranted),
-  };
-}
+const attempt = <A>(f: () => A) => Effect.try({ try: f, catch: (cause) => new PolicyUnavailable({ cause }) });
+
+/** Real Cedar as a Layer. Evaluation errors become PolicyUnavailable, which callers treat as deny. */
+export const CedarPolicyLive = Layer.succeed(Policy, {
+  decide: (req: PolicyRequest) => attempt((): PolicyDecision => {
+    if (evaluate(req, false)) return "allow";
+    if (evaluate(req, true)) return "require_approval";
+    return "deny";
+  }),
+  isAllowed: (req: PolicyRequest, approvalGranted: boolean) => attempt(() => evaluate(req, approvalGranted)),
+});

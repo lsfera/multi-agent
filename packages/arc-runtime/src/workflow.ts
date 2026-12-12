@@ -23,7 +23,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   setHandler(approvalSignal, (d) => { decision ??= d; });
   setHandler(killSignal, () => { killed = true; });
 
-  const agent = await act.loadAgent(input.agentId);
+  const agent = await act.startRun(input); // validates the input with Effect Schema, in an activity
   const tools = new Map(agent.tools.map((t) => [t.name, t]));
   const summary: RunUpdate["summary"] = {};
   const update = (status: RunUpdate["status"], outcome?: RunOutcome) =>

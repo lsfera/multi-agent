@@ -1,78 +1,44 @@
 import { ApplicationFailure } from "@temporalio/activity";
-import { descriptorHash, type AgentRegistry } from "./registry";
-import type {
-  AgentDeclaration, ApprovalNotifier, ApprovalRecord, Args, AuditRecord, Brain, PolicyDecision,
-  PolicyPort, PolicyRequest, Reporter, RunUpdate, StepRecord,
-} from "./types";
-
-export interface RuntimeDeps {
-  registry: AgentRegistry;
-  policy: PolicyPort;
-  brain: Brain;
-  reporter: Reporter;
-  notifier?: ApprovalNotifier;
-}
+import { Cause, Effect, Exit, Layer, ManagedRuntime } from "effect";
+import * as core from "./core";
+import type { RuntimeServices } from "./services";
+import type { Args, AuditRecord, RunUpdate, StepRecord } from "./types";
 
 export const POLICY_VIOLATION = "PolicyViolation";
 
-const amountOf = (args: Args, field?: string): number => {
-  const v = field ? args[field] : undefined;
-  return typeof v === "number" ? Math.round(v) : 0;
-};
-const summaryOf = (args: Args, fields: string[] = []): Record<string, string | number> => {
-  const out: Record<string, string | number> = {};
-  for (const f of fields) { const v = args[f]; if (typeof v === "string" || typeof v === "number") out[f] = v; }
-  return out;
-};
+/** Maps a typed runtime error to the failure Temporal should record. Policy violations are never retried. */
+function toTemporalError(e: unknown): Error {
+  const tagged = e as { _tag?: string; message?: string };
+  if (tagged?._tag === POLICY_VIOLATION) return ApplicationFailure.nonRetryable(`policy does not allow this call`, POLICY_VIOLATION);
+  if (tagged?._tag === "InvalidRun") return ApplicationFailure.nonRetryable(tagged.message ?? "invalid run", "InvalidRun");
+  return e instanceof Error ? e : new Error(`${tagged?._tag ?? "error"}: ${JSON.stringify(e)}`);
+}
 
-export function createRuntimeActivities(d: RuntimeDeps) {
-  const policyRequest = (agentId: string, tool: string, args: Args, budgetRemainingPct: number): PolicyRequest => {
-    const { descriptor } = d.registry.tool(agentId, tool);
-    return {
-      agent: d.registry.agent(agentId), tool: descriptor, descriptorHash: descriptorHash(descriptor),
-      amount: amountOf(args, descriptor.amountField), budgetRemainingPct,
-    };
+/**
+ * The edge. This is the only place the Effect runtime runs for agent execution: each Temporal activity
+ * runs one core program on a shared ManagedRuntime built from the Layers the use case supplies.
+ * Workflow code stays plain TypeScript (deterministic) and never imports Effect.
+ */
+export function createRuntimeActivities(layer: Layer.Layer<RuntimeServices>) {
+  const runtime = ManagedRuntime.make(layer);
+  const run = async <A, E>(program: Effect.Effect<A, E, RuntimeServices>): Promise<A> => {
+    const exit = await runtime.runPromiseExit(program);
+    if (Exit.isSuccess(exit)) return exit.value;
+    throw toTemporalError(Cause.squash(exit.cause));
   };
 
   return {
-    loadAgent: async (agentId: string): Promise<AgentDeclaration> => d.registry.agent(agentId),
-
-    nextStep: (ctx: { agentId: string; input: Args; step: number; history: StepRecord[] }) => d.brain.next(ctx),
-
-    checkPolicy: async (r: { agentId: string; tool: string; args: Args; budgetRemainingPct: number }): Promise<PolicyDecision> =>
-      d.policy.decide(policyRequest(r.agentId, r.tool, r.args, r.budgetRemainingPct)),
-
-    requestApproval: async (r: {
-      approvalId: string; runId: string; tenant: string; requester: string; agentId: string; tool: string; args: Args;
-    }): Promise<void> => {
-      const { descriptor } = d.registry.tool(r.agentId, r.tool);
-      const record: ApprovalRecord = {
-        id: r.approvalId, runId: r.runId, tenant: r.tenant, requester: r.requester, agentId: r.agentId,
-        tool: r.tool, toolDescription: descriptor.description,
-        amount: amountOf(r.args, descriptor.amountField), summary: summaryOf(r.args, descriptor.summaryFields),
-      };
-      await d.reporter.approval(record);
-      await d.notifier?.requested(record);
+    activities: {
+      startRun: (input: unknown) => run(core.startRun(input)),
+      nextStep: (ctx: { agentId: string; input: Args; step: number; history: StepRecord[] }) => run(core.nextStep(ctx)),
+      checkPolicy: (r: Parameters<typeof core.checkPolicy>[0]) => run(core.checkPolicy(r)),
+      requestApproval: (r: Parameters<typeof core.requestApproval>[0]) => run(core.requestApproval(r)),
+      callTool: (r: Parameters<typeof core.callTool>[0]) => run(core.callTool(r)),
+      describeTool: (r: Parameters<typeof core.describeTool>[0]) => run(core.describeTool(r)),
+      report: (u: RunUpdate) => run(core.report(u)),
+      audit: (e: AuditRecord) => run(core.audit(e)),
     },
-
-    /** The last gate: policy is checked again here, so no tool runs without an allow (or a granted approval). */
-    callTool: async (r: {
-      agentId: string; tool: string; args: Args; runId: string; tenant: string; idempotencyKey: string;
-      approved: boolean; budgetRemainingPct: number;
-    }): Promise<Record<string, unknown>> => {
-      const { impl } = d.registry.tool(r.agentId, r.tool);
-      const allowed = await d.policy.isAllowed(policyRequest(r.agentId, r.tool, r.args, r.budgetRemainingPct), r.approved);
-      if (!allowed) throw ApplicationFailure.nonRetryable(`policy does not allow ${r.tool}`, POLICY_VIOLATION);
-      return impl(r.args, { runId: r.runId, tenant: r.tenant, idempotencyKey: r.idempotencyKey });
-    },
-
-    describeTool: async (r: { agentId: string; tool: string; args: Args }) => {
-      const { descriptor } = d.registry.tool(r.agentId, r.tool);
-      return { sideEffect: descriptor.sideEffect, summary: summaryOf(r.args, descriptor.summaryFields) };
-    },
-
-    report: (u: RunUpdate) => d.reporter.run(u),
-    audit: (e: AuditRecord) => d.reporter.audit(e),
+    dispose: () => runtime.dispose(),
   };
 }
-export type RuntimeActivities = ReturnType<typeof createRuntimeActivities>;
+export type RuntimeActivities = ReturnType<typeof createRuntimeActivities>["activities"];

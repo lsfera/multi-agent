@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
+import { Schema } from "effect";
+import { RegistryError } from "./errors";
+import { AgentDeclarationSchema } from "./schemas";
 import type { AgentDeclaration, ToolDescriptor, ToolImpl } from "./types";
 
-export class RegistryError extends Error {}
 
 /** Canonical hash of a tool descriptor: pins what policy decided about. Changing a descriptor changes the hash. */
 export function descriptorHash(d: ToolDescriptor): string {
@@ -18,32 +20,34 @@ interface Entry { declaration: AgentDeclaration; impls: Record<string, ToolImpl>
 export class AgentRegistry {
   private agents = new Map<string, Entry>();
 
-  /** Registration is where the platform's standards are enforced, before anything runs. */
+  /** Registration runs at startup, at the edge: it throws RegistryError so a bad declaration never starts. */
   register(declaration: AgentDeclaration, impls: Record<string, ToolImpl>): this {
-    if (this.agents.has(declaration.id)) throw new RegistryError(`agent ${declaration.id} already registered`);
+    try { Schema.decodeUnknownSync(AgentDeclarationSchema)(declaration); }
+    catch (e) { throw new RegistryError({ reason: `invalid declaration: ${(e as Error).message}` }); }
+    if (this.agents.has(declaration.id)) throw new RegistryError({ reason: `agent ${declaration.id} already registered` });
     const names = new Set<string>();
     for (const t of declaration.tools) {
-      if (names.has(t.name)) throw new RegistryError(`duplicate tool ${t.name}`);
+      if (names.has(t.name)) throw new RegistryError({ reason: `duplicate tool ${t.name}` });
       names.add(t.name);
-      if (!impls[t.name]) throw new RegistryError(`tool ${t.name} has no implementation`);
+      if (!impls[t.name]) throw new RegistryError({ reason: `tool ${t.name} has no implementation` });
       if (t.sideEffect === "write" && !t.idempotent) {
-        throw new RegistryError(`write tool ${t.name} must be idempotent (honor the idempotency key) and say so`);
+        throw new RegistryError({ reason: `write tool ${t.name} must be idempotent (honor the idempotency key) and say so` });
       }
       if (t.amountField && !(t.summaryFields ?? []).includes(t.amountField)) {
-        throw new RegistryError(`tool ${t.name}: amountField must also be in summaryFields so approvers see it`);
+        throw new RegistryError({ reason: `tool ${t.name}: amountField must also be in summaryFields so approvers see it` });
       }
     }
     for (const name of Object.keys(impls)) {
-      if (!names.has(name)) throw new RegistryError(`implementation ${name} has no descriptor`);
+      if (!names.has(name)) throw new RegistryError({ reason: `implementation ${name} has no descriptor` });
     }
-    if (declaration.limits.maxSteps < 1) throw new RegistryError("maxSteps must be at least 1");
+    if (declaration.limits.maxSteps < 1) throw new RegistryError({ reason: "maxSteps must be at least 1" });
     this.agents.set(declaration.id, { declaration, impls });
     return this;
   }
 
   agent(id: string): AgentDeclaration {
     const e = this.agents.get(id);
-    if (!e) throw new RegistryError(`unknown agent ${id}`);
+    if (!e) throw new RegistryError({ reason: `unknown agent ${id}` });
     return e.declaration;
   }
 
@@ -51,7 +55,7 @@ export class AgentRegistry {
     const e = this.agents.get(agentId);
     const descriptor = e?.declaration.tools.find((t) => t.name === tool);
     const impl = e?.impls[tool];
-    if (!e || !descriptor || !impl) throw new RegistryError(`agent ${agentId} has no tool ${tool}`);
+    if (!e || !descriptor || !impl) throw new RegistryError({ reason: `agent ${agentId} has no tool ${tool}` });
     return { descriptor, impl, hash: descriptorHash(descriptor) };
   }
 

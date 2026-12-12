@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { AgentRegistry, RegistryError, createCedarPolicy, descriptorHash, validatePolicies } from "../src/index";
+import { Effect } from "effect";
+import { AgentRegistry, RegistryError, CedarPolicyLive, Policy, descriptorHash, validatePolicies } from "../src/index";
 import type { AgentDeclaration, PolicyRequest, ToolDescriptor } from "../src/index";
 
 const read: ToolDescriptor = { name: "tickets.get", description: "Read a ticket", sideEffect: "read", classification: "internal", capability: "tickets.read", summaryFields: ["ticketId"] };
@@ -10,7 +11,7 @@ const ticketAgent: AgentDeclaration = {
   id: "ticket-agent", name: "Ticket closer", description: "Closes resolved tickets", riskTier: "standard",
   tools: [read, write], limits: { maxSteps: 5, approvalTimeoutMs: 60_000 },
 };
-const impls = { "tickets.get": async () => ({}), "tickets.close": async () => ({}) };
+const impls = { "tickets.get": () => Effect.succeed({}), "tickets.close": () => Effect.succeed({}) };
 
 const req = (tool: ToolDescriptor, over: Partial<PolicyRequest> = {}): PolicyRequest => ({
   agent: ticketAgent, tool, descriptorHash: descriptorHash(tool), amount: 0, budgetRemainingPct: 100, ...over,
@@ -26,7 +27,7 @@ describe("registry standards", () => {
   });
   it("rejects a tool without an implementation, and an implementation without a descriptor", () => {
     expect(() => new AgentRegistry().register(ticketAgent, { "tickets.get": impls["tickets.get"] })).toThrow(/no implementation/);
-    expect(() => new AgentRegistry().register(ticketAgent, { ...impls, extra: async () => ({}) })).toThrow(/no descriptor/);
+    expect(() => new AgentRegistry().register(ticketAgent, { ...impls, extra: () => Effect.succeed({}) })).toThrow(/no descriptor/);
   });
   it("rejects an amount the approver would not see", () => {
     const bad = { ...ticketAgent, id: "y", tools: [read, { ...write, summaryFields: ["ticketId"] }] };
@@ -39,7 +40,10 @@ describe("registry standards", () => {
 });
 
 describe("cedar policy driven by descriptors", () => {
-  const policy = createCedarPolicy();
+  const policy = {
+    decide: (r: PolicyRequest) => Effect.runPromise(Policy.pipe(Effect.flatMap((p) => p.decide(r)), Effect.provide(CedarPolicyLive))),
+    isAllowed: (r: PolicyRequest, g: boolean) => Effect.runPromise(Policy.pipe(Effect.flatMap((p) => p.isAllowed(r, g)), Effect.provide(CedarPolicyLive))),
+  };
   it("validates against the schema", () => validatePolicies());
   it("allows reads, gates writes behind approval", async () => {
     expect(await policy.decide(req(read))).toBe("allow");
