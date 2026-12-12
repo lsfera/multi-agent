@@ -3,7 +3,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { Effect } from "effect";
 import pg from "pg";
 import { afterAll, describe, expect, it } from "vitest";
-import { MemoryStore, PostgresStore, type Agent, type Approval, type Run, type Store } from "../src/index";
+import { MemoryStore, PostgresStore, poolQueryable, type Agent, type Approval, type Run, type Store } from "../src/index";
 
 // The same contract runs against every adapter: memory, Postgres in-process (PGlite), and a real server when DATABASE_URL is set (CI).
 const run = <A>(e: Effect.Effect<A, unknown>) => Effect.runPromise(e);
@@ -19,7 +19,7 @@ const adapters: Array<[string, () => Promise<{ store: Store; sql?: (q: string) =
     return { store, sql: (q) => db.query(q) };
   }],
   ...(pool ? [["postgres (server)", async () => {
-    const store = new PostgresStore(pool);
+    const store = new PostgresStore(poolQueryable(pool));
     await run(store.ensureSchema());
     return { store, sql: (q: string) => pool.query(q) };
   }] as [string, () => Promise<{ store: Store; sql: (q: string) => Promise<unknown> }>]] : []),

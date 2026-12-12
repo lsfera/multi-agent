@@ -3,37 +3,8 @@ import { Unavailable } from "./errors";
 import type { Store } from "./store";
 import type { Agent, Approval, AuditEntry, Run, TenantSettings } from "./types";
 
-/** What the adapter needs from a driver. `pg.Pool` satisfies it; so does PGlite (real Postgres in-process, used in tests). */
-export interface Queryable {
-  query(text: string, params?: unknown[]): Promise<{ rows: any[] }>; // eslint-disable-line @typescript-eslint/no-explicit-any
-}
-
-/**
- * Schema. Every statement is idempotent and runs on its own (no migration tool yet [lean: add one before a second schema version]).
- * Audit is append-only at the database level: a trigger rejects UPDATE, DELETE and TRUNCATE, so immutability does not rest on app code alone.
- * Amounts are numeric (exact); selects cast to float8 because the API type is `number` (fine for display and policy thresholds).
- */
-export const schemaStatements: readonly string[] = [
-  `CREATE TABLE IF NOT EXISTS runs (
-     id text PRIMARY KEY, tenant text NOT NULL, agent_id text NOT NULL, status text NOT NULL, outcome text,
-     started_at timestamptz NOT NULL, requester text NOT NULL, summary jsonb NOT NULL)`,
-  `CREATE INDEX IF NOT EXISTS runs_tenant_started ON runs (tenant, started_at DESC)`,
-  `CREATE TABLE IF NOT EXISTS audit (
-     seq bigserial PRIMARY KEY, run_id text NOT NULL, ts timestamptz NOT NULL, step text NOT NULL, outcome text NOT NULL)`,
-  `CREATE INDEX IF NOT EXISTS audit_run ON audit (run_id, seq)`,
-  `CREATE OR REPLACE FUNCTION audit_is_append_only() RETURNS trigger LANGUAGE plpgsql AS
-     $$ BEGIN RAISE EXCEPTION 'audit is append-only'; END $$`,
-  `DROP TRIGGER IF EXISTS audit_no_change ON audit`,
-  `CREATE TRIGGER audit_no_change BEFORE UPDATE OR DELETE ON audit FOR EACH ROW EXECUTE FUNCTION audit_is_append_only()`,
-  `DROP TRIGGER IF EXISTS audit_no_truncate ON audit`,
-  `CREATE TRIGGER audit_no_truncate BEFORE TRUNCATE ON audit FOR EACH STATEMENT EXECUTE FUNCTION audit_is_append_only()`,
-  `CREATE TABLE IF NOT EXISTS approvals (
-     id text PRIMARY KEY, run_id text NOT NULL, tenant text NOT NULL, requester text NOT NULL, amount numeric NOT NULL,
-     status text NOT NULL, tool text, tool_description text, summary jsonb, decided_by text, decided_at timestamptz, reason text)`,
-  `CREATE INDEX IF NOT EXISTS approvals_tenant_status ON approvals (tenant, status)`,
-  `CREATE TABLE IF NOT EXISTS agents (tenant text NOT NULL, id text NOT NULL, doc jsonb NOT NULL, PRIMARY KEY (tenant, id))`,
-  `CREATE TABLE IF NOT EXISTS tenant_settings (tenant text PRIMARY KEY, separation_of_duties boolean NOT NULL)`,
-];
+import { migrate, migrations, type Queryable } from "./migrations";
+export type { Queryable } from "./migrations";
 
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v));
 const json = (v: unknown) => (v === undefined ? null : JSON.stringify(v));
@@ -54,9 +25,9 @@ const APPROVAL_COLS = "id, run_id, tenant, requester, amount::float8 AS amount, 
 export class PostgresStore implements Store {
   constructor(private readonly db: Queryable) {}
 
-  /** Creates the schema if needed. Run once at startup, before serving. */
+  /** Applies pending migrations (see migrations.ts). Run once at startup, before serving. */
   ensureSchema(): Effect.Effect<void, Unavailable> {
-    return Effect.forEach(schemaStatements, (sql) => this.q(sql), { discard: true });
+    return Effect.tryPromise({ try: () => migrate(this.db, migrations), catch: (cause) => new Unavailable({ cause }) });
   }
 
   private q(sql: string, params: unknown[] = []): Effect.Effect<any[], Unavailable> { // eslint-disable-line @typescript-eslint/no-explicit-any
