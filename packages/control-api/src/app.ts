@@ -28,7 +28,9 @@ export function createApp(deps: Deps) {
   const respond = async <A>(c: Context, program: Effect.Effect<A, ApiError, svc.ApiServices>) => {
     const out = await runtime.runPromise(program.pipe(
       Effect.map((value) => ({ ok: true as const, value })),
+      Effect.tapError((e) => e._tag === "Unavailable" ? Effect.logError("backing system failed", e.cause) : Effect.void),
       Effect.catch((e) => Effect.succeed({ ok: false as const, ...statusOf(e) })),
+      Effect.tapDefect((d) => Effect.logError("unexpected defect", d)),
       Effect.catchDefect(() => Effect.succeed({ ok: false as const, status: 500 as const, error: "internal error" })),
     ));
     return out.ok ? c.json(out.value as never) : c.json({ error: out.error }, out.status);

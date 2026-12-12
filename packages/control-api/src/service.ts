@@ -1,10 +1,13 @@
-import { Context, Effect, Layer, Schedule, Schema } from "effect";
+import { Clock, Context, Effect, Layer, Schedule, Schema } from "effect";
 import type { Authenticator } from "./auth";
 import { isAllowed, type ConsoleAction, type ResourceRef } from "./authz";
 import type { RunController } from "./controller";
 import { BadRequest, Conflict, Forbidden, NotFound, Unauthenticated, Unavailable } from "./errors";
 import type { Store } from "./store";
 import type { Approval, AuditEntry, Run, TenantSettings, User } from "./types";
+
+/** ISO timestamp from the Effect Clock, so programs stay deterministic under TestClock. */
+const nowIso = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms).toISOString());
 
 // Services are tags; programs below are pure descriptions. The HTTP edge (app.ts) runs them.
 export class StoreTag extends Context.Service<StoreTag, Store>()("api/Store") {}
@@ -27,7 +30,12 @@ export const authenticate = (header: string | undefined) =>
 
 /** Cedar check. A Cedar error is a denial (fail closed), never a pass. */
 const allowed = (user: User, action: ConsoleAction, resource: ResourceRef, ctx?: Record<string, boolean>) =>
-  Effect.try(() => isAllowed(user, action, resource, ctx)).pipe(Effect.orElseSucceed(() => false));
+  Effect.try(() => isAllowed(user, action, resource, ctx)).pipe(
+    // Fail closed, but never silently: a broken policy must be visible, not look like "everyone is forbidden".
+    Effect.tapError((e) => Effect.logWarning("cedar evaluation failed, denying").pipe(
+      Effect.annotateLogs({ action, userId: user.id, tenant: resource.tenant, cause: String(e) }))),
+    Effect.orElseSucceed(() => false),
+  );
 const require_ = (user: User, action: ConsoleAction, resource: ResourceRef, ctx?: Record<string, boolean>) =>
   Effect.filterOrFail(allowed(user, action, resource, ctx), (ok) => ok, () => new Forbidden());
 
@@ -41,7 +49,7 @@ const ownRun = (user: User, id: string) =>
     run && run.tenant === user.tenant ? Effect.succeed(run) : Effect.fail(new NotFound()));
 
 const filterAllowed = <T>(items: T[], check: (t: T) => Effect.Effect<boolean>) =>
-  Effect.filter(items, check, { concurrency: "unbounded" });
+  Effect.filter(items, check, { concurrency: 1 });
 
 export const me = (user: User) => Effect.map(store((s) => s.getSettings(user.tenant)), (settings) => ({ user, settings }));
 
@@ -59,7 +67,7 @@ export const killRun = (user: User, id: string) => Effect.gen(function* () {
   yield* require_(user, "runs/kill", runRef(run));
   const controller = yield* ControllerTag;
   yield* io(() => controller.kill(run.id));
-  const entry: AuditEntry = { runId: run.id, ts: new Date().toISOString(), step: "kill", outcome: `requested by ${user.id}` };
+  const entry: AuditEntry = { runId: run.id, ts: yield* nowIso, step: "kill", outcome: `requested by ${user.id}` };
   yield* store((s) => s.appendAudit(entry));
   return { ok: true };
 });
@@ -81,7 +89,7 @@ export const decideApproval = (user: User, id: string, body: unknown) => Effect.
   yield* require_(user, "approvals/decide", approvalRef(approval), { separation_of_duties: settings.separationOfDuties });
   const { approved, reason } = yield* parse(DecisionBody, body);
   const decided: Approval = {
-    ...approval, status: approved ? "approved" : "rejected", decidedBy: user.id, decidedAt: new Date().toISOString(), reason,
+    ...approval, status: approved ? "approved" : "rejected", decidedBy: user.id, decidedAt: yield* nowIso, reason,
   };
   // Two approvers racing: only the first compare-and-set wins; the other gets a conflict.
   const won = yield* store((s) => s.decideApproval(decided));
@@ -111,7 +119,8 @@ export const putSettings = (user: User, body: unknown) => Effect.gen(function* (
   const { separationOfDuties } = yield* parse(SettingsBody, body);
   const next: TenantSettings = { tenant: user.tenant, separationOfDuties };
   yield* store((s) => s.putSettings(next));
-  yield* store((s) => s.appendAudit({ runId: "-", ts: new Date().toISOString(), step: "settings.updated", outcome: `separationOfDuties=${separationOfDuties} by ${user.id}` }));
+  const ts = yield* nowIso;
+  yield* store((s) => s.appendAudit({ runId: "-", ts, step: "settings.updated", outcome: `separationOfDuties=${separationOfDuties} by ${user.id}` }));
   return next;
 });
 
