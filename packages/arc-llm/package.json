@@ -1,0 +1,25 @@
+{
+  "name": "@agent-platform/arc-llm",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Spec-driven LLM agents on the arc runtime: agent spec, provider-neutral model gateway (live, record, replay), LLM brain. DRAFT.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./anthropic": "./src/anthropic.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@agent-platform/arc-runtime": "workspace:*",
+    "@anthropic-ai/sdk": "^1.20.0",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

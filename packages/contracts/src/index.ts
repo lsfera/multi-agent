@@ -10,7 +10,7 @@ export const SummarySchema = Schema.Record(Schema.String, Schema.Union([Schema.S
 
 export const RunStatusSchema = Schema.Literals(["running", "waiting_approval", "succeeded", "failed", "cancelled"]);
 export const RunOutcomeSchema = Schema.Literals([
-  "succeeded", "rejected", "approval_timeout", "denied", "escalated", "parked", "step_limit", "cancelled",
+  "succeeded", "rejected", "approval_timeout", "denied", "escalated", "parked", "step_limit", "budget_exceeded", "cancelled",
 ]);
 export const ApprovalStatusSchema = Schema.Literals(["pending", "approved", "rejected"]);
 

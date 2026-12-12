@@ -101,3 +101,19 @@ describe("core programs with test layers", () => {
     });
   });
 });
+
+describe("enum parameters and usage", () => {
+  const routed: ToolDescriptor = { ...read, name: "t.route", parameters: { queue: { type: "string", enum: ["a", "b"] } } };
+  it("rejects a value outside the declared set before policy", async () => {
+    const ok = await Effect.runPromise(core.checkArgs(routed, { queue: "a" }));
+    expect(ok).toBeUndefined();
+    const err = await Effect.runPromise(Effect.flip(core.checkArgs(routed, { queue: "c" })));
+    expect(err).toMatchObject({ _tag: "InvalidArgs" });
+  });
+  it("a brain's proposal may carry token usage, and a negative count is invalid", async () => {
+    const h = harness({ proposal: { type: "finish", output: {}, usage: { inputTokens: 10, outputTokens: 2 } } });
+    expect(await Effect.runPromise(core.nextStep({ agentId: "a", input: {}, step: 0, history: [] }).pipe(Effect.provide(h.layer)))).toMatchObject({ usage: { inputTokens: 10 } });
+    const bad = harness({ proposal: { type: "finish", output: {}, usage: { inputTokens: -1, outputTokens: 0 } } });
+    await expect(Effect.runPromise(core.nextStep({ agentId: "a", input: {}, step: 0, history: [] }).pipe(Effect.provide(bad.layer)))).rejects.toMatchObject({ _tag: "BrainFailed" });
+  });
+});

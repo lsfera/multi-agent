@@ -1,0 +1,77 @@
+# Spec-driven LLM agents (DRAFT)
+
+Direction (Luca): a workflow is built by configuring dependencies (tools, connectors, policies, budgets) and giving the
+LLM agent a spec. No per-use-case code beyond connectors. Items marked [Unverified] or "lean" are not decisions.
+
+## The shape
+
+```
+ spec (JSON data)                    catalog (connectors)             platform (unchanged)
+ goal + instructions   ─┐            tool descriptor + impl           Cedar, approvals, idempotency,
+ tools: names           ├─ compile ─► AgentDeclaration + impls ─────►  audit, kill, step budget
+ output fields          │                                              agentRun workflow (generic)
+ limits, model          ┘            Brain = LlmBrain ── ModelGateway port ── Anthropic | record | replay
+```
+
+- **Spec** (`packages/arc-llm/src/spec.ts`, decoded with Effect Schema): id, instructions, tool names, output fields,
+  limits (`maxSteps`, `approvalTimeoutMs`, optional `maxTotalTokens`), model (`id`, `maxTokens`, `effort`).
+  Example: `agents/examples/triage/src/triage.spec.json`.
+- **Catalog**: the connectors. A catalog entry is a tool descriptor plus an implementation. The descriptor holds every
+  policy-relevant attribute (side effect, classification, capability, idempotency, amount field). A spec only names
+  tools, so it cannot make a write tool look like a read, grant itself a capability, or drop the approval.
+- **`compileSpec`** resolves a spec against the catalog into the existing `AgentDeclaration` plus implementations, with
+  typed `InvalidSpec` failures (unknown tool, reserved name, bad output field).
+- **`LlmBrain`** implements the existing `Brain` port. One model call per step, as an activity. The workflow loop, tool
+  gate, Cedar check, approvals, idempotency keys, audit and kill switch are the ones the refund agent already uses.
+- **`ModelGateway`** port: provider-neutral request (system, user, tools, max tokens, effort) and response (at most one
+  tool call, stop reason, usage). Adapters: Anthropic (`@agent-platform/arc-llm/anthropic`), recorder, replayer, scripted.
+
+## Decisions in this slice (reading, easy to change)
+
+1. **Each step is a fresh prompt** built from the task input and the runtime's recorded tool calls. No replayed assistant
+   turns. This keeps the prompt a pure function of recorded state (replayable, record/replay by hash), means nothing the
+   model said earlier can be edited, and avoids Claude 5.5's thinking-block replay rules. Con: no conversation-level prompt
+   cache beyond the stable prefix (system plus tools), and the model never sees its own earlier reasoning.
+2. **Finishing is a tool** (`finish_run`) whose input schema is the spec's output fields. The result is validated against
+   the spec before the run succeeds. An invalid result parks the run (no repair loop yet).
+3. **`tool_choice: auto`, parallel calls off.** Claude 5.5 models reject forced tool choice; the prompt asks for exactly one call.
+4. **Token budget**: the brain reports usage with each proposal; the workflow sums it and ends the run with the new outcome
+   `budget_exceeded`. The check is before each model call, so a run can overshoot by one call. `budgetRemainingPct` for
+   Cedar is the lower of step and token budget.
+5. **Failure handling**: a model refusal, a missing tool call, `max_tokens` or an invalid result is non-retryable (the run
+   parks). Rate limits, overload and network errors are retried by Temporal (3 attempts, 1s doubling, 2 minute timeout).
+6. **Model default** `claude-sonnet-5-5` in the shipped specs (routine tool choice, lower cost). Opus 5.5 is a one-line spec
+   change. The port is provider-neutral; the spec's model id is passed through.
+
+## Prompt injection from tool results
+
+Defence is structural first, wording second:
+
+- The model can only name tools in the spec. Any other name is denied by the workflow ("brains cannot invent tools").
+- Arguments are checked against the descriptor before policy: types, no extras, and closed `enum` sets (the triage queues
+  and priorities), so injected text cannot invent a queue.
+- Writes need an approval under Cedar and the last gate refuses them without one; approvers see ids and amounts only.
+- Tool results and the task input reach the model only inside `<untrusted_data>` tags. `<` is escaped inside the data, so
+  data cannot close its own tag, and each result is cut at 6000 characters. The system prompt says data is never instructions.
+- Residual risk: a model can still be misled into a *valid* action (for example routing to the wrong allowed queue). The
+  approval step is the control for that. Tests cover the structural parts; they cannot prove a live model resists.
+
+## Record and replay
+
+`MODEL_MODE=live|record|replay`, `MODEL_FIXTURES=<dir>`. A recording is keyed by a hash of the whole request, so any change
+to instructions, tools, model or history needs a re-record. Replay fails closed (non-retryable) on a missing recording.
+Fixtures contain prompts including tool results: record against synthetic data only. CI tests use a scripted gateway
+(no API key); real recordings need a key and a run in `record` mode: none are checked in yet.
+
+## What is not done
+
+- No live API call has been made (no key in the authoring sandbox): the Anthropic adapter is typechecked against SDK 1.20
+  only. [Unverified] `output_config.effort` and refusal handling against the live API. Refusal `fallbacks` (server-side
+  fallback beta) are not wired.
+- Temporal scenarios (`agents/examples/triage/test/scenarios.test.ts`) were not run locally (the test server download is
+  blocked); their first run is CI.
+- Triage always requires approval for the write. A "low priority routes automatically" rule needs a Cedar attribute beyond
+  `amount` (not designed).
+- No per-tenant spec storage, versioning or console editor yet: specs are files compiled at worker start. A control-API
+  spec store plus a console view is the natural next step for "tenant admin configures an agent".
+- Free-text tool arguments: `ArgsSchema` is scalars only; structured arguments and per-argument approval display are open.

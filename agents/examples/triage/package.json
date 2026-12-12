@@ -1,0 +1,28 @@
+{
+  "name": "@agent-platform/triage-example",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Use case 02: LLM-driven support-ticket triage, defined by a spec plus catalog tools (DRAFT).",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "worker": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@agent-platform/arc-runtime": "workspace:*",
+    "@agent-platform/control-api": "workspace:*",
+    "@agent-platform/telemetry": "workspace:*",
+    "@temporalio/client": "^1.28.0",
+    "@temporalio/worker": "^1.28.0",
+    "effect": "4.2.1",
+    "@agent-platform/arc-llm": "workspace:*"
+  },
+  "devDependencies": {
+    "@temporalio/testing": "^1.28.0",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

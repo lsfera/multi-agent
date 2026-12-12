@@ -1,0 +1,88 @@
+import { Data, Effect, Schema } from "effect";
+import type { AgentDeclaration, ToolDescriptor, ToolImpl } from "@agent-platform/arc-runtime";
+
+// An agent spec is data: what the agent is for, which catalog tools it may use, what it must return, and its budgets.
+// It carries no code and no policy attributes. Tool attributes (side effect, classification, capability, idempotency)
+// come from the catalog entry, so a spec cannot make a write tool look like a read.
+
+export const FINISH_TOOL = "finish_run";
+
+const Positive = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0));
+
+export const OutputFieldSchema = Schema.Struct({
+  type: Schema.Literals(["string", "number", "boolean"]),
+  description: Schema.String,
+  enum: Schema.optional(Schema.Array(Schema.String)),
+  required: Schema.optional(Schema.Boolean),
+});
+
+export const AgentSpecSchema = Schema.Struct({
+  id: Schema.NonEmptyString,
+  name: Schema.NonEmptyString,
+  description: Schema.String,
+  riskTier: Schema.NonEmptyString,
+  /** The operator's instructions: goal, how to work, when to stop. Written by the tenant admin, not by the model. */
+  instructions: Schema.NonEmptyString,
+  /** Names from the tool catalog. The agent can call these and nothing else. */
+  tools: Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1)),
+  /** What `finish_run` must contain. Validated before the run succeeds. */
+  output: Schema.Record(Schema.String, OutputFieldSchema),
+  limits: Schema.Struct({ maxSteps: Positive, approvalTimeoutMs: Positive, maxTotalTokens: Schema.optional(Positive) }),
+  model: Schema.Struct({
+    id: Schema.NonEmptyString,
+    maxTokens: Schema.optional(Positive),
+    effort: Schema.optional(Schema.Literals(["low", "medium", "high", "xhigh", "max"])),
+  }),
+});
+export type AgentSpec = typeof AgentSpecSchema.Type;
+export type OutputField = typeof OutputFieldSchema.Type;
+
+/** The dependencies a spec draws from: each entry is a connector (descriptor plus implementation). */
+export type ToolCatalog = Readonly<Record<string, { descriptor: ToolDescriptor; impl: ToolImpl }>>;
+
+export class InvalidSpec extends Data.TaggedError("InvalidSpec")<{ readonly spec: string; readonly reason: string }> {}
+
+export const decodeSpec = (raw: unknown) =>
+  Schema.decodeUnknownEffect(AgentSpecSchema)(raw).pipe(
+    Effect.mapError((e) => new InvalidSpec({ spec: "?", reason: e.message })),
+  );
+
+const NAME = /^[A-Za-z0-9_.-]{1,60}$/;
+
+/** Resolves a spec against the catalog. Fails with a typed error on anything the spec cannot be trusted with. */
+export const compileSpec = (spec: AgentSpec, catalog: ToolCatalog): Effect.Effect<{ declaration: AgentDeclaration; impls: Record<string, ToolImpl> }, InvalidSpec> =>
+  Effect.gen(function* () {
+    const bad = (reason: string) => Effect.fail(new InvalidSpec({ spec: spec.id, reason }));
+    const tools: ToolDescriptor[] = [];
+    const impls: Record<string, ToolImpl> = {};
+    for (const name of spec.tools) {
+      if (name === FINISH_TOOL) return yield* bad(`${FINISH_TOOL} is reserved`);
+      if (!NAME.test(name)) return yield* bad(`tool name ${name} is not usable by a model`);
+      const entry = catalog[name];
+      if (!entry) return yield* bad(`tool ${name} is not in the catalog`);
+      if (impls[name]) return yield* bad(`tool ${name} listed twice`);
+      tools.push(entry.descriptor);
+      impls[name] = entry.impl;
+    }
+    for (const [field, f] of Object.entries(spec.output)) {
+      if (!NAME.test(field)) return yield* bad(`output field ${field} has an unusable name`);
+      if (f.enum && f.type !== "string") return yield* bad(`output field ${field}: enum needs type string`);
+    }
+    const declaration: AgentDeclaration = {
+      id: spec.id, name: spec.name, description: spec.description, riskTier: spec.riskTier,
+      tools, limits: spec.limits,
+    };
+    return { declaration, impls };
+  });
+
+/** Checks `finish_run` input against the spec's output fields: no missing, mistyped, out-of-set or extra field. */
+export const validateOutput = (spec: AgentSpec, output: Record<string, unknown>): string | undefined => {
+  for (const [name, f] of Object.entries(spec.output)) {
+    const v = output[name];
+    if (v === undefined) { if (f.required !== false) return `${name} is required`; continue; }
+    if (typeof v !== f.type || (typeof v === "number" && !Number.isFinite(v))) return `${name} must be a ${f.type}`;
+    if (f.enum && !f.enum.includes(String(v))) return `${name} must be one of the allowed values`;
+  }
+  for (const name of Object.keys(output)) if (!(name in spec.output)) return `${name} is not an output field`;
+  return undefined;
+};

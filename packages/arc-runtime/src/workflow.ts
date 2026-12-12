@@ -14,6 +14,12 @@ const act = proxyActivities<RuntimeActivities>({
   retry: { initialInterval: "50 milliseconds", backoffCoefficient: 1, maximumAttempts: 3, nonRetryableErrorTypes: ["PolicyViolation"] },
 });
 
+// Model calls are slow and cost money: a longer timeout and a gentler backoff, and a refusal or invalid output is never retried.
+const think = proxyActivities<Pick<RuntimeActivities, "nextStep">>({
+  startToCloseTimeout: "2 minutes",
+  retry: { initialInterval: "1 second", backoffCoefficient: 2, maximumAttempts: 3, nonRetryableErrorTypes: ["BrainFailedFatal"] },
+});
+
 /** Cancellation must reach the outer handler; every other failure is handled where it happens. */
 function rethrowCancellation(e: unknown): void { if (isCancellation(e)) throw e; }
 const isPolicyViolation = (e: unknown) =>
@@ -45,18 +51,23 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
     await update("running");
     const history: StepRecord[] = [];
     const maxSteps = agent.limits.maxSteps;
+    const maxTokens = agent.limits.maxTotalTokens;
+    let tokensUsed = 0;
 
     for (let step = 0; step < maxSteps; step++) {
       if (killed) return await finish("cancelled");
-      const budgetRemainingPct = Math.round((100 * (maxSteps - step)) / maxSteps);
+      if (maxTokens !== undefined && tokensUsed >= maxTokens) return await finish("budget_exceeded", undefined, "tokens");
+      const stepPct = Math.round((100 * (maxSteps - step)) / maxSteps);
+      const budgetRemainingPct = maxTokens === undefined ? stepPct : Math.min(stepPct, Math.round((100 * (maxTokens - tokensUsed)) / maxTokens));
 
       let proposal;
       try {
-        proposal = await act.nextStep({ agentId: agent.id, input: input.input, step, history });
+        proposal = await think.nextStep({ agentId: agent.id, input: input.input, step, history });
       } catch (e) {
         rethrowCancellation(e);
         return await finish("parked", undefined, "brain");
       }
+      if (proposal.usage) tokensUsed += proposal.usage.inputTokens + proposal.usage.outputTokens;
       if (proposal.type === "finish") return await finish("succeeded", proposal.output);
 
       const tool = tools.get(proposal.tool);

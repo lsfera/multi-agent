@@ -5,12 +5,18 @@ import { Schema } from "effect";
 const Scalar = Schema.Union([Schema.String, Schema.Number, Schema.Boolean]);
 export const ArgsSchema = Schema.Record(Schema.String, Scalar);
 
-export const ProposalSchema = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("tool"), tool: Schema.NonEmptyString, args: ArgsSchema }),
-  Schema.Struct({ type: Schema.Literal("finish"), output: Schema.Record(Schema.String, Schema.Unknown) }),
-]);
-
 const Positive = Schema.Number.check(Schema.isGreaterThan(0));
+
+/** Model tokens a brain spent on one proposal. Scripted brains omit it; LLM brains report it so the run can enforce a token budget. */
+export const UsageSchema = Schema.Struct({
+  inputTokens: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  outputTokens: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+
+export const ProposalSchema = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("tool"), tool: Schema.NonEmptyString, args: ArgsSchema, usage: Schema.optional(UsageSchema) }),
+  Schema.Struct({ type: Schema.Literal("finish"), output: Schema.Record(Schema.String, Schema.Unknown), usage: Schema.optional(UsageSchema) }),
+]);
 
 export const RunInputSchema = Schema.Struct({
   agentId: Schema.NonEmptyString,
@@ -26,6 +32,10 @@ export const ClassificationSchema = Schema.Literals(["public", "internal", "conf
 export const ParamSpecSchema = Schema.Struct({
   type: Schema.Literals(["string", "number", "boolean"]),
   required: Schema.optional(Schema.Boolean),
+  /** Shown to a model that chooses the arguments. Never used for policy. */
+  description: Schema.optional(Schema.String),
+  /** Closed set of allowed values (string parameters). The runtime rejects any other value before policy runs. */
+  enum: Schema.optional(Schema.Array(Schema.String)),
 });
 
 /** Pure data, so the console, the policy engine and the audit trail can all read it. */
@@ -57,5 +67,10 @@ export const AgentDeclarationSchema = Schema.Struct({
   tools: Schema.Array(ToolDescriptorSchema),
   /** Defaults to the capabilities of all declared tools. Declare fewer to enforce least privilege. */
   capabilities: Schema.optional(Schema.Array(Schema.String)),
-  limits: Schema.Struct({ maxSteps: Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0)), approvalTimeoutMs: Positive }),
+  limits: Schema.Struct({
+    maxSteps: Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0)),
+    approvalTimeoutMs: Positive,
+    /** Optional cap on model tokens (input plus output) for the whole run. */
+    maxTotalTokens: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))),
+  }),
 });

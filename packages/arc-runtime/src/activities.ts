@@ -11,6 +11,9 @@ function toTemporalError(e: unknown): Error {
   const tagged = e as { _tag?: string; message?: string };
   if (tagged?._tag === POLICY_VIOLATION) return ApplicationFailure.nonRetryable(`policy does not allow this call`, POLICY_VIOLATION);
   if (tagged?._tag === "InvalidArgs" || tagged?._tag === "RegistryError") return ApplicationFailure.nonRetryable(tagged.message ?? tagged._tag, tagged._tag);
+  if (tagged?._tag === "BrainFailed" && (e as { retryable?: boolean }).retryable === false) {
+    return ApplicationFailure.nonRetryable(`brain failed: ${String((e as { cause?: unknown }).cause)}`, "BrainFailedFatal");
+  }
   if (tagged?._tag === "InvalidRun") return ApplicationFailure.nonRetryable(tagged.message ?? "invalid run", "InvalidRun");
   return e instanceof Error ? e : new Error(`${tagged?._tag ?? "error"}: ${JSON.stringify(e)}`);
 }

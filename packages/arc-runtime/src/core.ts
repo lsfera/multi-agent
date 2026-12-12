@@ -28,6 +28,8 @@ export const checkArgs = (descriptor: ToolDescriptor, args: Args): Effect.Effect
       if (spec.required !== false) return fail(`${name} is required`);
     } else if (typeof v !== spec.type || (typeof v === "number" && !Number.isFinite(v))) {
       return fail(`${name} must be a ${spec.type}`);
+    } else if (spec.enum && !spec.enum.includes(String(v))) {
+      return fail(`${name} must be one of the allowed values`);
     }
   }
   for (const name of Object.keys(args)) if (!(name in descriptor.parameters)) return fail(`${name} is not a parameter of this tool`);

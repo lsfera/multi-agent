@@ -10,6 +10,7 @@
     "worker": "tsx src/main.ts"
   },
   "dependencies": {
+    "@agent-platform/arc-llm": "workspace:*",
     "@agent-platform/arc-runtime": "workspace:*",
     "@agent-platform/control-api": "workspace:*",
     "@agent-platform/telemetry": "workspace:*",
