@@ -1,11 +1,9 @@
+import type { ApprovalRecord, AuditRecord, RunUpdate } from "@agent-platform/contracts";
 import { Effect } from "effect";
 import type { Store } from "./store";
 import type { Agent, Approval, AuditEntry, Run } from "./types";
 
-// Adapters for the runtime's Reporter port. Types are structural so the control API does not depend on the runtime.
-interface RunUpdate { runId: string; tenant: string; agentId: string; requester: string; status: Run["status"]; outcome?: string; startedAt: string; summary: Run["summary"] }
-interface AuditRecord { runId: string; step: string; outcome: string }
-interface ApprovalRecord { id: string; runId: string; tenant: string; requester: string; tool: string; toolDescription: string; amount: number; summary: Record<string, string | number> }
+// Adapters for the runtime's Reporter port. The report shapes come from the shared contracts.
 
 const toRun = (u: RunUpdate): Run => ({
   id: u.runId, tenant: u.tenant, agentId: u.agentId, status: u.status, outcome: u.outcome,

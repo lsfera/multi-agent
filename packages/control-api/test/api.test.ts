@@ -111,7 +111,7 @@ describe("cedar evaluation itself (errors would hide behind fail-closed 403s)", 
 });
 
 describe("reporters (how runs reach the console)", () => {
-  const record = { id: "appr-x", runId: "run-x", tenant: "acme", requester: "dave", tool: "payments.refund", toolDescription: "Refund", amount: 50, summary: { orderId: "o1", amount: 50 } };
+  const record = { id: "appr-x", runId: "run-x", tenant: "acme", requester: "dave", agentId: "refund-agent", tool: "payments.refund", toolDescription: "Refund", amount: 50, summary: { orderId: "o1", amount: 50 } };
 
   it("store reporter writes runs, audit and approvals, and ignores a repeated approval after a decision", async () => {
     const r = storeReporter(t.store);

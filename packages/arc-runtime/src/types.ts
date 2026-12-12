@@ -31,22 +31,9 @@ export interface PolicyRequest {
   budgetRemainingPct: number;
 }
 
-export type RunStatus = "running" | "waiting_approval" | "succeeded" | "failed" | "cancelled";
-export type RunOutcome =
-  | "succeeded" | "rejected" | "approval_timeout" | "denied" | "escalated" | "parked" | "step_limit" | "cancelled";
-
-export interface RunUpdate {
-  runId: string; tenant: string; agentId: string; requester: string;
-  status: RunStatus; outcome?: RunOutcome; startedAt: string;
-  summary: Record<string, string | number>;
-}
-
-export interface AuditRecord { runId: string; step: string; outcome: string }
-
-export interface ApprovalRecord {
-  id: string; runId: string; tenant: string; requester: string; agentId: string;
-  tool: string; toolDescription: string; amount: number; summary: Record<string, string | number>;
-}
+// Wire shapes live in @agent-platform/contracts (shared with the control API); type-only, so the workflow stays Effect-free.
+export type { ApprovalRecord, AuditRecord, RunOutcome, RunStatus, RunUpdate } from "@agent-platform/contracts";
+import type { RunOutcome } from "@agent-platform/contracts";
 
 /** `approvalTimeoutMs` is a test hook: it overrides the declared approval timeout. */
 export type RunInput = typeof RunInputSchema.Type;

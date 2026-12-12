@@ -1,0 +1,50 @@
+import { Schema } from "effect";
+
+// One definition of what crosses the runtime <-> control API boundary. The runtime reports `RunUpdate`,
+// `AuditRecord` and `ApprovalRecord`; the control API stores `Run`, `AuditEntry` and `Approval` and decodes the
+// stored shapes at its ingest endpoints. Types are derived (`typeof X.Type`), so shape and validator cannot drift.
+// Ids and amounts only, never payload content.
+
+/** Ids and amounts shown on a run or an approval. */
+export const SummarySchema = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number]));
+
+export const RunStatusSchema = Schema.Literals(["running", "waiting_approval", "succeeded", "failed", "cancelled"]);
+export const RunOutcomeSchema = Schema.Literals([
+  "succeeded", "rejected", "approval_timeout", "denied", "escalated", "parked", "step_limit", "cancelled",
+]);
+export const ApprovalStatusSchema = Schema.Literals(["pending", "approved", "rejected"]);
+
+// Reported by the runtime.
+export const RunUpdateSchema = Schema.Struct({
+  runId: Schema.String, tenant: Schema.String, agentId: Schema.String, requester: Schema.String,
+  status: RunStatusSchema, outcome: Schema.optional(RunOutcomeSchema), startedAt: Schema.String, summary: SummarySchema,
+});
+export const AuditRecordSchema = Schema.Struct({ runId: Schema.String, step: Schema.String, outcome: Schema.String });
+export const ApprovalRecordSchema = Schema.Struct({
+  id: Schema.String, runId: Schema.String, tenant: Schema.String, requester: Schema.String, agentId: Schema.String,
+  tool: Schema.String, toolDescription: Schema.String, amount: Schema.Number, summary: SummarySchema,
+});
+
+// Stored by the control API (and the body of its internal ingest endpoints).
+export const RunSchema = Schema.Struct({
+  id: Schema.NonEmptyString, tenant: Schema.NonEmptyString, agentId: Schema.String, status: RunStatusSchema,
+  outcome: Schema.optional(Schema.String), startedAt: Schema.String, requester: Schema.String, summary: SummarySchema,
+});
+export const AuditEntrySchema = Schema.Struct({ runId: Schema.String, ts: Schema.String, step: Schema.String, outcome: Schema.String });
+export const ApprovalSchema = Schema.Struct({
+  id: Schema.NonEmptyString, runId: Schema.String, tenant: Schema.NonEmptyString, requester: Schema.String, amount: Schema.Number,
+  /** Which tool call is waiting, and what an approver should see about it (from the tool descriptor). */
+  tool: Schema.optional(Schema.String), toolDescription: Schema.optional(Schema.String), summary: Schema.optional(SummarySchema),
+  status: ApprovalStatusSchema,
+  decidedBy: Schema.optional(Schema.String), decidedAt: Schema.optional(Schema.String), reason: Schema.optional(Schema.String),
+});
+
+export type RunStatus = typeof RunStatusSchema.Type;
+export type RunOutcome = typeof RunOutcomeSchema.Type;
+export type ApprovalStatus = typeof ApprovalStatusSchema.Type;
+export type RunUpdate = typeof RunUpdateSchema.Type;
+export type AuditRecord = typeof AuditRecordSchema.Type;
+export type ApprovalRecord = typeof ApprovalRecordSchema.Type;
+export type Run = typeof RunSchema.Type;
+export type AuditEntry = typeof AuditEntrySchema.Type;
+export type Approval = typeof ApprovalSchema.Type;

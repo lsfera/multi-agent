@@ -1,6 +1,7 @@
 import { Clock, Context, Effect, Layer, Schedule, Schema } from "effect";
 import type { Authenticator } from "./auth";
 import { Cedar } from "@agent-platform/cedar";
+import { ApprovalSchema, AuditEntrySchema, RunSchema } from "@agent-platform/contracts";
 import { isAllowed, type ConsoleAction, type ResourceRef } from "./authz";
 import type { RunController } from "./controller";
 import { BadRequest, Conflict, Forbidden, NotFound, Unavailable } from "./errors";
@@ -123,21 +124,8 @@ export const putSettings = (user: User, body: unknown) => Effect.gen(function* (
   return next;
 });
 
-// Internal ingest (platform services reporting in). Bodies are decoded, not cast.
-const Summary = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number]));
-const RunBody = Schema.Struct({
-  id: Schema.NonEmptyString, tenant: Schema.NonEmptyString, agentId: Schema.String,
-  status: Schema.Literals(["running", "waiting_approval", "succeeded", "failed", "cancelled"]),
-  outcome: Schema.optional(Schema.String), startedAt: Schema.String, requester: Schema.String, summary: Summary,
-});
-const AuditBody = Schema.Struct({ runId: Schema.String, ts: Schema.String, step: Schema.String, outcome: Schema.String });
-const ApprovalBody = Schema.Struct({
-  id: Schema.NonEmptyString, runId: Schema.String, tenant: Schema.NonEmptyString, requester: Schema.String, amount: Schema.Number,
-  tool: Schema.optional(Schema.String), toolDescription: Schema.optional(Schema.String), summary: Schema.optional(Summary),
-  status: Schema.Literals(["pending", "approved", "rejected"]),
-  decidedBy: Schema.optional(Schema.String), decidedAt: Schema.optional(Schema.String), reason: Schema.optional(Schema.String),
-});
-export const ingestRun = (body: unknown) => Effect.flatMap(parse(RunBody, body), (run) => store((s) => s.upsertRun(run as Run)));
-export const ingestAudit = (body: unknown) => Effect.flatMap(parse(AuditBody, body), (e) => store((s) => s.appendAudit(e as AuditEntry)));
-export const ingestApproval = (body: unknown) => Effect.flatMap(parse(ApprovalBody, body), (a) =>
-  Effect.asVoid(store((s) => s.insertApprovalIfAbsent(a as Approval)))); // retries must not reopen a decided approval
+// Internal ingest (platform services reporting in). Bodies are decoded with the shared contracts, not cast.
+export const ingestRun = (body: unknown) => Effect.flatMap(parse(RunSchema, body), (run) => store((s) => s.upsertRun(run)));
+export const ingestAudit = (body: unknown) => Effect.flatMap(parse(AuditEntrySchema, body), (e) => store((s) => s.appendAudit(e)));
+export const ingestApproval = (body: unknown) => Effect.flatMap(parse(ApprovalSchema, body), (a) =>
+  Effect.asVoid(store((s) => s.insertApprovalIfAbsent(a)))); // retries must not reopen a decided approval
