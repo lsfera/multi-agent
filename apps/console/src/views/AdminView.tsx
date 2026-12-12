@@ -3,8 +3,8 @@ import { api } from "../api";
 import { usePoll } from "../usePoll";
 
 export function AdminView() {
-  const settings = usePoll(api.settings, 10_000);
-  const agents = usePoll(api.agents, 10_000);
+  const settings = usePoll(api.settings, ["settings"]);
+  const agents = usePoll(api.agents, ["agents"]);
   const [sod, setSod] = useState<boolean>();
   const [message, setMessage] = useState<string>();
   useEffect(() => { if (settings.data && sod === undefined) setSod(settings.data.separationOfDuties); }, [settings.data, sod]);

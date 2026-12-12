@@ -44,6 +44,9 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 ## Storage
 - `Store` port adapters: `MemoryStore` (dev, default, seeded demo data) and `PostgresStore` (`DATABASE_URL`; schema is created idempotently at startup, no migration tool yet). The same contract test (`store.contract.test.ts`) runs on memory, PGlite (in-process Postgres) and a real server when `DATABASE_URL` is set (CI). Audit is append-only in the database (trigger), amounts are `numeric`.
 
+## Live updates
+- `GET /api/events` is server-sent events, authenticated by bearer. Events carry only a topic (`runs|approvals|agents|settings`) for the caller's tenant, never data; the console re-reads through the API (Cedar still authorizes). Published by the app's store decorator (`withChangeEvents`) only when a write took effect; in-process hub, so several API instances would need a shared bus [Unverified]. Console polls every 30 s as a safety net.
+
 ## Contracts
 - Wire contract is JSON Schema (`contracts/schema/envelope.v1.schema.json`); protobuf is only a kept alternative. Version contracts; do not edit a released version in place.
 
