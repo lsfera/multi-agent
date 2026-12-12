@@ -1,0 +1,74 @@
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Effect, Schema } from "effect";
+import { Unavailable } from "./errors";
+
+// A job is a run definition kept in git (like specs): which agent, with what fixed input, and how it may be started.
+// Triggers: `manual` (a human starts it from the console or API) and/or `schedule` (recurring, backed by a Temporal Schedule).
+// Every fired run is an ordinary run: same Cedar checks, same human approvals, spec hash recorded. A schedule never approves anything.
+
+const Name = Schema.NonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,62}$/));
+const Every = Schema.String.check(Schema.isPattern(/^[1-9][0-9]*(s|m|h|d)$/));
+// Five fields (minute hour day-of-month month day-of-week), Temporal syntax; Temporal validates the expression itself when the schedule is created.
+const Cron = Schema.String.check(Schema.isPattern(/^\S+( \S+){4}$/));
+
+export const ScheduleSchema = Schema.Struct({
+  cron: Schema.optional(Cron),
+  every: Schema.optional(Every),
+  /** IANA name, for example Europe/Rome. Required with `cron` so a schedule never silently runs in UTC. */
+  timezone: Schema.optional(Schema.NonEmptyString),
+  /** What to do when the previous run is still going. `skip` is the safe default: no pile-up of approvals. */
+  overlap: Schema.Literals(["skip", "buffer_one", "allow_all"]),
+  /** Initial state when the schedule is first created. Pausing later is a runtime action, not a git change. */
+  startPaused: Schema.optional(Schema.Boolean),
+}).check(
+  Schema.makeFilter((s) => (s.cron === undefined) !== (s.every === undefined) ? undefined : "give exactly one of cron or every"),
+  Schema.makeFilter((s) => s.cron !== undefined && s.timezone === undefined ? "cron needs a timezone" : undefined),
+  Schema.makeFilter((s) => s.timezone === undefined || validTimezone(s.timezone) ? undefined : "unknown timezone"),
+);
+
+function validTimezone(tz: string): boolean {
+  try { new Intl.DateTimeFormat("en", { timeZone: tz }); return true; } catch { return false; }
+}
+
+export const JobSchema = Schema.Struct({
+  id: Name,
+  tenant: Schema.NonEmptyString,
+  name: Schema.NonEmptyString,
+  description: Schema.optional(Schema.String),
+  agentId: Schema.NonEmptyString,
+  /** Fixed input for every run. Scalars only, like tool arguments. Dynamic work comes from connectors, not from here. */
+  input: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number, Schema.Boolean])),
+  /** May a human start it on demand? Stated explicitly. */
+  manual: Schema.Boolean,
+  schedule: Schema.optional(ScheduleSchema),
+});
+export type Job = typeof JobSchema.Type;
+export type JobSchedule = typeof ScheduleSchema.Type;
+
+/** Parses a duration like 15m into milliseconds. */
+export const everyMs = (every: string): number => {
+  const n = Number(every.slice(0, -1));
+  return n * ({ s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const)[every.slice(-1) as "s" | "m" | "h" | "d"];
+};
+
+export const decodeJob = (raw: unknown) => Schema.decodeUnknownEffect(JobSchema)(raw).pipe(Effect.mapError((cause) => new Unavailable({ cause })));
+
+/**
+ * Loads `*.job.json` files from a directory. A bad file fails startup: a job that silently did not load would look like a
+ * schedule that never fires. Ids must be unique.
+ */
+export const loadJobs = (dir: string): Effect.Effect<Job[], Unavailable> => Effect.gen(function* () {
+  const files = (yield* Effect.tryPromise({ try: () => readdir(dir), catch: (cause) => new Unavailable({ cause }) })).filter((f) => f.endsWith(".job.json")).sort();
+  const jobs: Job[] = [];
+  for (const f of files) {
+    const raw = yield* Effect.tryPromise({ try: async () => JSON.parse(await readFile(join(dir, f), "utf8")) as unknown, catch: (cause) => new Unavailable({ cause: `${f}: ${String(cause)}` }) });
+    jobs.push(yield* decodeJob(raw).pipe(Effect.mapError((e) => new Unavailable({ cause: `${f}: ${String(e.cause)}` }))));
+  }
+  const seen = new Set<string>();
+  for (const j of jobs) {
+    if (seen.has(j.id)) return yield* Effect.fail(new Unavailable({ cause: `duplicate job id ${j.id}` }));
+    seen.add(j.id);
+  }
+  return jobs;
+});

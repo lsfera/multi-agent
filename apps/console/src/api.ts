@@ -1,3 +1,4 @@
+import type { JobView } from "@agent-platform/control-api/types";
 import type { OidcConfig } from "./oidc";
 import type { Agent, Approval, AuditEntry, Me, Run, TenantSettings, User } from "@agent-platform/control-api/types";
 
@@ -38,6 +39,9 @@ export const api = {
   approvals: (status?: Approval["status"]) => call<Approval[]>(`/api/approvals${status ? `?status=${status}` : ""}`),
   decide: (id: string, approved: boolean, reason?: string) =>
     call<Approval>(`/api/approvals/${id}/decision`, { method: "POST", body: JSON.stringify({ approved, reason }) }),
+  jobs: () => call<JobView[]>("/api/jobs"),
+  runJob: (id: string) => call<{ runId: string }>(`/api/jobs/${id}/run`, { method: "POST" }),
+  pauseJob: (id: string, paused: boolean) => call<{ ok: true; paused: boolean }>(`/api/jobs/${id}/pause`, { method: "POST", body: JSON.stringify({ paused }) }),
   agents: () => call<Agent[]>("/api/agents"),
   settings: () => call<TenantSettings>("/api/settings"),
   putSettings: (s: Pick<TenantSettings, "separationOfDuties">) => call<TenantSettings>("/api/settings", { method: "PUT", body: JSON.stringify(s) }),

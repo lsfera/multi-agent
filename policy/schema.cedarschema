@@ -37,6 +37,7 @@ entity Approval in [Tenant] {
 };
 entity Run in [Tenant] { tenant: Tenant };
 entity Settings in [Tenant] { tenant: Tenant };
+entity Job in [Tenant] { tenant: Tenant };
 
 action "approvals/read" appliesTo { principal: [User], resource: [Approval], context: {} };
 action "approvals/decide" appliesTo {
@@ -49,3 +50,6 @@ action "runs/kill" appliesTo { principal: [User], resource: [Run], context: {} }
 action "agents/read" appliesTo { principal: [User], resource: [Settings], context: {} };
 action "settings/read" appliesTo { principal: [User], resource: [Settings], context: {} };
 action "settings/write" appliesTo { principal: [User], resource: [Settings], context: {} };
+action "jobs/read" appliesTo { principal: [User], resource: [Job], context: {} };
+action "jobs/run" appliesTo { principal: [User], resource: [Job], context: {} };
+action "jobs/pause" appliesTo { principal: [User], resource: [Job], context: {} };

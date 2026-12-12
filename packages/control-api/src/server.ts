@@ -10,6 +10,7 @@ import { RecordingController, temporalControllerScoped, type RunController } fro
 import pg from "pg";
 import { PostgresStore } from "./postgres";
 import { poolQueryable } from "./migrations";
+import { loadJobs, type Job } from "./jobs";
 import { MemoryStore, seedDemo, type Store } from "./store";
 
 // DRAFT dev server: in-memory store, dev auth, demo data. Not a production entry point.
@@ -67,8 +68,13 @@ const main = Effect.scoped(Effect.gen(function* () {
     onSome: (address) => temporalControllerScoped(address),
   });
 
+  // Jobs live in git. With Temporal, schedules are made to match them before we accept traffic (a failure stops startup).
+  const jobsDir = yield* Config.option(Config.String("JOBS_DIR"));
+  const jobs: readonly Job[] = yield* Option.match(jobsDir, { onNone: () => Effect.succeed<Job[]>([]), onSome: loadJobs });
+  yield* controller.syncSchedules(jobs);
+
   const app = yield* Effect.acquireRelease(
-    Effect.sync(() => createApp({ store, ...auth, controller, ingestToken: Redacted.value(ingestToken), telemetry: TelemetryLive("agent-control-api") })),
+    Effect.sync(() => createApp({ store, ...auth, controller, jobs, ingestToken: Redacted.value(ingestToken), telemetry: TelemetryLive("agent-control-api") })),
     (a) => Effect.promise(() => a.dispose()),
   );
   yield* Effect.promise(() => app.ready()); // a bad policy or config fails here, before we accept traffic

@@ -8,6 +8,7 @@ import { Cedar, CedarLive } from "@agent-platform/cedar";
 import { Effect, Layer, ManagedRuntime } from "effect";
 import type { Authenticator, DevAuthenticator } from "./auth";
 import type { RunController } from "./controller";
+import type { Job } from "./jobs";
 import type { Store } from "./store";
 import { statusOf, type ApiError } from "./errors";
 import * as svc from "./service";
@@ -21,6 +22,8 @@ export interface Deps {
   devAuth?: DevAuthenticator;
   /** Present when the console signs in through OpenID Connect (the console runs the code + PKCE flow itself). */
   oidc?: { clientId: string; authorizationEndpoint: string; tokenEndpoint: string };
+  /** Jobs loaded from git (see jobs.ts). The server also makes the Temporal schedules match them at startup. */
+  jobs?: readonly Job[];
   /** Shared secret for the internal ingest endpoints used by the platform's own services. */
   ingestToken?: string;
   /** Cedar evaluation. Defaults to the repo policies (POLICY_DIR overrides); tests may supply another. */
@@ -101,6 +104,9 @@ export function createApp(rawDeps: Deps) {
   api.get("/runs", (c) => withUser(c, svc.listRuns));
   api.get("/runs/:id", (c) => withUser(c, (u) => svc.getRun(u, c.req.param("id"))));
   api.post("/runs/:id/kill", (c) => withUser(c, (u) => svc.killRun(u, c.req.param("id"))));
+  api.get("/jobs", (c) => withUser(c, svc.listJobs));
+  api.post("/jobs/:id/run", (c) => withUser(c, (u) => svc.runJob(u, c.req.param("id"))));
+  api.post("/jobs/:id/pause", async (c) => { const body = await json(c); return withUser(c, (u) => svc.setJobPaused(u, c.req.param("id"), body)); });
   api.get("/approvals", (c) => withUser(c, (u) => svc.listApprovals(u, c.req.query("status") as Approval["status"] | undefined)));
   api.post("/approvals/:id/decision", async (c) => { const body = await json(c); return withUser(c, (u) => svc.decideApproval(u, c.req.param("id"), body)); });
   api.get("/agents", (c) => withUser(c, svc.listAgents));

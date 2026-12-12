@@ -1,0 +1,9 @@
+{
+  "id": "refund-check",
+  "tenant": "acme",
+  "name": "Nightly refund check",
+  "agentId": "refund-agent",
+  "input": { "orderId": "order-1" },
+  "manual": true,
+  "schedule": { "cron": "0 2 * * *", "timezone": "Europe/Rome", "overlap": "skip" }
+}
