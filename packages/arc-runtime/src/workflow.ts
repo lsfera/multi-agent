@@ -1,0 +1,107 @@
+import {
+  CancellationScope, condition, defineSignal, isCancellation, proxyActivities, setHandler, workflowInfo,
+} from "@temporalio/workflow";
+import type { RuntimeActivities } from "./activities";
+import type { ApprovalDecisionSignal } from "./signals";
+import type { RunInput, RunOutcome, RunResult, RunUpdate, StepRecord } from "./types";
+
+export const approvalSignal = defineSignal<[ApprovalDecisionSignal]>("approval");
+export const killSignal = defineSignal("kill");
+
+// Short bounded retries; exhausting them is handled below, never retried forever.
+const act = proxyActivities<RuntimeActivities>({
+  startToCloseTimeout: "5 seconds",
+  retry: { initialInterval: "50 milliseconds", backoffCoefficient: 1, maximumAttempts: 3, nonRetryableErrorTypes: ["PolicyViolation"] },
+});
+
+/** The one workflow every agent runs. Use cases declare tools and a brain; they do not write workflows. */
+export async function agentRun(input: RunInput): Promise<RunResult> {
+  const runId = workflowInfo().workflowId;
+  const startedAt = new Date(workflowInfo().startTime).toISOString();
+  let decision: ApprovalDecisionSignal | undefined;
+  let killed = false;
+  setHandler(approvalSignal, (d) => { decision ??= d; });
+  setHandler(killSignal, () => { killed = true; });
+
+  const agent = await act.loadAgent(input.agentId);
+  const tools = new Map(agent.tools.map((t) => [t.name, t]));
+  const summary: RunUpdate["summary"] = {};
+  const update = (status: RunUpdate["status"], outcome?: RunOutcome) =>
+    act.report({ runId, tenant: input.tenant, agentId: agent.id, requester: input.requester, status, outcome, startedAt, summary: { ...summary, ...(outcome ? { outcome } : {}) } });
+  const audit = (step: string, outcome: string) => act.audit({ runId, step, outcome });
+  const finish = async (status: RunOutcome, output?: RunResult["output"], step = "finish"): Promise<RunResult> => {
+    await audit(step, status);
+    await update(status === "succeeded" ? "succeeded" : status === "cancelled" ? "cancelled" : "failed", status);
+    return { status, output };
+  };
+
+  try {
+    await update("running");
+    const history: StepRecord[] = [];
+    const maxSteps = agent.limits.maxSteps;
+
+    for (let step = 0; step < maxSteps; step++) {
+      if (killed) return await finish("cancelled");
+      const budgetRemainingPct = Math.round((100 * (maxSteps - step)) / maxSteps);
+
+      let proposal;
+      try {
+        proposal = await act.nextStep({ agentId: agent.id, input: input.input, step, history });
+      } catch {
+        return await finish("parked", undefined, "brain");
+      }
+      if (proposal.type === "finish") return await finish("succeeded", proposal.output);
+
+      const tool = tools.get(proposal.tool);
+      if (!tool) return await finish("denied", undefined, `unknown tool ${proposal.tool}`); // brains cannot invent tools
+
+      // Policy decides; the brain only proposes. Unreachable policy means deny (fail closed).
+      const verdict = await act
+        .checkPolicy({ agentId: agent.id, tool: tool.name, args: proposal.args, budgetRemainingPct })
+        .catch(() => "deny" as const);
+      await audit(`policy:${tool.name}`, verdict);
+      if (verdict === "deny") return await finish("denied", undefined, `policy:${tool.name}`);
+
+      let approved = false;
+      if (verdict === "require_approval") {
+        const described = await act.describeTool({ agentId: agent.id, tool: tool.name, args: proposal.args });
+        Object.assign(summary, described.summary);
+        await act.requestApproval({
+          approvalId: `appr-${runId}-${step}`, runId, tenant: input.tenant, requester: input.requester,
+          agentId: agent.id, tool: tool.name, args: proposal.args,
+        });
+        await audit("approval.requested", tool.name);
+        await update("waiting_approval");
+        const timeout = input.approvalTimeoutMs ?? agent.limits.approvalTimeoutMs;
+        const answered = await condition(() => decision !== undefined || killed, timeout);
+        if (killed) return await finish("cancelled");
+        if (!answered) return await finish("approval_timeout", undefined, "approval"); // never act on timeout
+        if (!decision!.approved) return await finish("rejected", undefined, "approval");
+        await audit("approval.granted", decision!.approver);
+        approved = true;
+        decision = undefined; // a decision covers one call only
+        await update("running");
+      }
+
+      try {
+        // The key is stable across retries and worker crashes, so a repeated write is the same write.
+        const result = await act.callTool({
+          agentId: agent.id, tool: tool.name, args: proposal.args, runId, tenant: input.tenant,
+          idempotencyKey: `${runId}:${step}:${tool.name}`, approved, budgetRemainingPct,
+        });
+        await audit(`tool:${tool.name}`, "ok");
+        history.push({ tool: tool.name, args: proposal.args, result });
+      } catch {
+        // Bounded retries exhausted: a failed write goes to a human queue, a failed read parks the run.
+        return await finish(tool.sideEffect === "write" ? "escalated" : "parked", undefined, `tool:${tool.name}`);
+      }
+    }
+    return await finish("step_limit");
+  } catch (e) {
+    if (isCancellation(e)) {
+      await CancellationScope.nonCancellable(() => audit("finish", "cancelled"));
+      return { status: "cancelled" };
+    }
+    throw e;
+  }
+}

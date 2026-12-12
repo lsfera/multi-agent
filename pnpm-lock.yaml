@@ -12,19 +12,13 @@ importers:
 
   agents/examples/refund:
     dependencies:
-      '@cedar-policy/cedar-wasm':
-        specifier: 4.15.0
-        version: 4.15.0
-      '@temporalio/activity':
-        specifier: ^1.11.0
-        version: 1.28.0(long@5.3.2)(protobufjs@8.8.1)
+      '@agent-platform/arc-runtime':
+        specifier: workspace:*
+        version: link:../../../packages/arc-runtime
       '@temporalio/client':
         specifier: ^1.11.0
         version: 1.28.0(long@5.3.2)(protobufjs@8.8.1)
       '@temporalio/worker':
-        specifier: ^1.11.0
-        version: 1.28.0(long@5.3.2)(protobufjs@8.8.1)
-      '@temporalio/workflow':
         specifier: ^1.11.0
         version: 1.28.0(long@5.3.2)(protobufjs@8.8.1)
     devDependencies:
@@ -68,6 +62,28 @@ importers:
       vite:
         specifier: ^5.4.0
         version: 5.4.21(@types/node@22.20.8)(terser@5.51.4)
+      vitest:
+        specifier: ^2.1.0
+        version: 2.1.9(@types/node@22.20.8)(terser@5.51.4)
+
+  packages/arc-runtime:
+    dependencies:
+      '@cedar-policy/cedar-wasm':
+        specifier: 4.15.0
+        version: 4.15.0
+      '@temporalio/activity':
+        specifier: ^1.11.0
+        version: 1.28.0(long@5.3.2)(protobufjs@8.8.1)
+      '@temporalio/workflow':
+        specifier: ^1.11.0
+        version: 1.28.0(long@5.3.2)(protobufjs@8.8.1)
+    devDependencies:
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.8
+      typescript:
+        specifier: ^5.6.0
+        version: 5.9.3
       vitest:
         specifier: ^2.1.0
         version: 2.1.9(@types/node@22.20.8)(terser@5.51.4)

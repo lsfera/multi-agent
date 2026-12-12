@@ -1,0 +1,25 @@
+{
+  "name": "@agent-platform/arc-runtime",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Reusable agent runtime: declaration, policy-checked tool calls, approvals, idempotent writes, audit, budgets, kill. DRAFT.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./workflow": "./src/workflow.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@cedar-policy/cedar-wasm": "4.15.0",
+    "@temporalio/activity": "^1.11.0",
+    "@temporalio/workflow": "^1.11.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}
