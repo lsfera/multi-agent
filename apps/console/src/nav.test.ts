@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
+import type { Role } from "@agent-platform/control-api/types";
 import { visibleViews } from "./nav";
 
-const user = (roles: Array<"approver" | "operator" | "tenant_admin">) => ({ id: "u", tenant: "t", roles, displayName: "U" });
+const user = (roles: Role[]) => ({ id: "u", tenant: "t", roles, displayName: "U" });
 
 describe("visibleViews", () => {
   it("shows one view per role", () => {
