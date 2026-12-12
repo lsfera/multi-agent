@@ -6,17 +6,19 @@
   "description": "Use case 01: approval-gated refund agent. A thin example on the reusable runtime (DRAFT).",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "worker": "tsx src/main.ts"
   },
   "dependencies": {
     "@agent-platform/arc-runtime": "workspace:*",
+    "@agent-platform/control-api": "workspace:*",
     "@temporalio/client": "^1.28.0",
     "@temporalio/worker": "^1.28.0",
     "effect": "4.2.1"
   },
   "devDependencies": {
-    "@agent-platform/control-api": "workspace:*",
     "@types/node": "^26.6.12",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }

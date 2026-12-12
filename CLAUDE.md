@@ -14,6 +14,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 
 ## Commands
 - `pnpm install`, `pnpm -r typecheck`, `pnpm -r test`, `pnpm --filter @agent-platform/console build`.
+- `pnpm --filter @agent-platform/refund-example worker` runs the example worker (needs Temporal; reports to the control API at CONTROL_API_URL).
 - `just up|down` (Compose stand-ins; run from the host, not inside the devcontainer), `just check` (schema + Cedar validation), `just k3d-up` (manual tier 2).
 - Temporal-dependent tests (refund scenarios and console scenarios) need Temporal on :7233 and normally run only in CI (`.github/workflows/ci.yml`: static job, containers job). Without Docker, rely on typecheck plus Temporal-free tests.
 - pnpm config lives in `pnpm-workspace.yaml` (minimumReleaseAge, overrides, build allowlist). Overrides must not go in package.json. A new dependency younger than the release-age gate fails CI: pin or wait.
