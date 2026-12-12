@@ -6,8 +6,8 @@ import {
 } from "../src/index";
 
 // Core programs against in-memory test layers: no Temporal, no Cedar, no timers.
-const read: ToolDescriptor = { name: "t.get", description: "Read", sideEffect: "read", classification: "internal", capability: "t.read", summaryFields: ["id"] };
-const write: ToolDescriptor = { name: "t.put", description: "Write", sideEffect: "write", classification: "internal", capability: "t.write", idempotent: true, summaryFields: ["id", "amount"], amountField: "amount" };
+const read: ToolDescriptor = { name: "t.get", description: "Read", sideEffect: "read", classification: "internal", capability: "t.read", parameters: { id: { type: "string" } }, summaryFields: ["id"] };
+const write: ToolDescriptor = { name: "t.put", description: "Write", sideEffect: "write", classification: "internal", capability: "t.write", parameters: { id: { type: "string" }, amount: { type: "number" } }, idempotent: true, summaryFields: ["id", "amount"], amountField: "amount" };
 const agent = { id: "a", name: "A", description: "", riskTier: "standard", tools: [read, write], limits: { maxSteps: 3, approvalTimeoutMs: 1000 } };
 
 function harness(opts: { decision?: PolicyDecision; allowed?: boolean; policyDown?: boolean; proposal?: unknown } = {}) {
@@ -58,7 +58,7 @@ describe("core programs with test layers", () => {
 
   it("policy unavailable surfaces as PolicyUnavailable (callers deny)", async () => {
     const h = harness({ policyDown: true });
-    const e = await Effect.runPromise(Effect.flip(core.checkPolicy({ agentId: "a", tool: "t.get", args: {}, budgetRemainingPct: 100 }).pipe(Effect.provide(h.layer))));
+    const e = await Effect.runPromise(Effect.flip(core.checkPolicy({ agentId: "a", tool: "t.get", args: { id: "1" }, budgetRemainingPct: 100 }).pipe(Effect.provide(h.layer))));
     expect(e._tag).toBe("PolicyUnavailable");
   });
 
@@ -74,5 +74,30 @@ describe("core programs with test layers", () => {
     expect(h.approvals).toHaveLength(1);
     expect(h.approvals[0]).toMatchObject({ id: "ap1", amount: 42, summary: { id: "1", amount: 42 } });
     expect(h.notified).toHaveLength(1);
+  });
+
+  describe("declared parameters", () => {
+    const flip = (args: Record<string, string | number | boolean>, tool = "t.put") => {
+      const h = harness();
+      return Effect.runPromise(Effect.flip(core.checkPolicy({ agentId: "a", tool, args, budgetRemainingPct: 100 }).pipe(Effect.provide(h.layer))));
+    };
+    it("rejects a missing, mistyped, non-finite or undeclared argument before policy runs", async () => {
+      for (const args of <Array<Record<string, string | number | boolean>>>[{ id: "1" }, { id: 1, amount: 5 }, { id: "1", amount: "5" }, { id: "1", amount: Number.NaN }, { id: "1", amount: 5, extra: true }]) {
+        expect((await flip(args))._tag).toBe("InvalidArgs");
+      }
+    });
+    it("accepts exactly the declared arguments", async () => {
+      const h = harness({ decision: "require_approval" });
+      const v = await Effect.runPromise(core.checkPolicy({ agentId: "a", tool: "t.put", args: { id: "1", amount: 5 }, budgetRemainingPct: 100 }).pipe(Effect.provide(h.layer)));
+      expect(v).toBe("require_approval");
+    });
+    it("callTool and requestApproval enforce them too, so the tool never runs on bad arguments", async () => {
+      const h = harness();
+      const e = await Effect.runPromise(Effect.flip(core.callTool({ agentId: "a", tool: "t.get", args: {}, runId: "r", tenant: "t", idempotencyKey: "k", approved: true, budgetRemainingPct: 100 }).pipe(Effect.provide(h.layer))));
+      expect(e._tag).toBe("InvalidArgs");
+      expect(h.calls).toEqual([]);
+      const e2 = await Effect.runPromise(Effect.flip(core.requestApproval({ approvalId: "ap", runId: "r", tenant: "t", requester: "u", agentId: "a", tool: "t.put", args: { id: "1" } }).pipe(Effect.provide(h.layer))));
+      expect(e2._tag).toBe("InvalidArgs");
+    });
   });
 });

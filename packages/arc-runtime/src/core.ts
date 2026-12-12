@@ -4,7 +4,7 @@ import { Brain, Notifier, Policy, Registry, Reporter } from "./services";
 import { RunInputSchema, ProposalSchema } from "./schemas";
 import { descriptorHash } from "./registry";
 import type {
-  AgentDeclaration, ApprovalRecord, Args, AuditRecord, PolicyDecision, PolicyRequest, Proposal, RunInput, RunUpdate, StepRecord,
+  AgentDeclaration, ApprovalRecord, Args, AuditRecord, PolicyDecision, PolicyRequest, Proposal, RunInput, RunUpdate, StepRecord, ToolDescriptor,
 } from "./types";
 
 // Pure Effect programs: no I/O of their own, no runtime. Entrypoints (activities, tests) run them.
@@ -17,6 +17,21 @@ const amountOf = (tool: string, args: Args, field?: string): Effect.Effect<numbe
   return typeof v === "number" && Number.isFinite(v) && v >= 0
     ? Effect.succeed(Math.round(v))
     : Effect.fail(new InvalidArgs({ tool, reason: `${field} must be a finite non-negative number` }));
+};
+
+/** A call must match the tool's declared parameters exactly: no missing, mistyped, non-finite or undeclared arguments. */
+export const checkArgs = (descriptor: ToolDescriptor, args: Args): Effect.Effect<void, InvalidArgs> => {
+  const fail = (reason: string) => Effect.fail(new InvalidArgs({ tool: descriptor.name, reason }));
+  for (const [name, spec] of Object.entries(descriptor.parameters)) {
+    const v = args[name];
+    if (v === undefined) {
+      if (spec.required !== false) return fail(`${name} is required`);
+    } else if (typeof v !== spec.type || (typeof v === "number" && !Number.isFinite(v))) {
+      return fail(`${name} must be a ${spec.type}`);
+    }
+  }
+  for (const name of Object.keys(args)) if (!(name in descriptor.parameters)) return fail(`${name} is not a parameter of this tool`);
+  return Effect.void;
 };
 
 // Registry lookups throw; surface them as typed failures instead of defects.
@@ -32,6 +47,7 @@ const policyRequest = (agentId: string, tool: string, args: Args, budgetRemainin
     const registry = yield* Registry;
     const { descriptor } = yield* lookup(() => registry.tool(agentId, tool));
     const agent = yield* lookup(() => registry.agent(agentId));
+    yield* checkArgs(descriptor, args);
     const amount = yield* amountOf(tool, args, descriptor.amountField);
     return { agent, tool: descriptor, descriptorHash: descriptorHash(descriptor), amount, budgetRemainingPct } satisfies PolicyRequest;
   });
@@ -75,6 +91,7 @@ export const requestApproval = Effect.fn("arc.requestApproval")(
     const reporter = yield* Reporter;
     const notifier = yield* Notifier;
     const { descriptor } = yield* lookup(() => registry.tool(r.agentId, r.tool));
+    yield* checkArgs(descriptor, r.args);
     const amount = yield* amountOf(r.tool, r.args, descriptor.amountField);
     const record: ApprovalRecord = {
       id: r.approvalId, runId: r.runId, tenant: r.tenant, requester: r.requester, agentId: r.agentId,
@@ -109,6 +126,7 @@ export const describeTool = Effect.fn("arc.describeTool")(
   function* (r: { agentId: string; tool: string; args: Args }) {
     const registry = yield* Registry;
     const { descriptor } = yield* lookup(() => registry.tool(r.agentId, r.tool));
+    yield* checkArgs(descriptor, r.args);
     return { sideEffect: descriptor.sideEffect, summary: summaryOf(r.args, descriptor.summaryFields) };
   });
 

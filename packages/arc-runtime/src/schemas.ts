@@ -25,6 +25,10 @@ export const ToolDescriptorSchema = Schema.Struct({
   sideEffect: Schema.Literals(["none", "read", "write"]),
   classification: Schema.Literals(["public", "internal", "confidential", "restricted"]),
   capability: Schema.NonEmptyString,
+  parameters: Schema.Record(Schema.String, Schema.Struct({
+    type: Schema.Literals(["string", "number", "boolean"]),
+    required: Schema.optional(Schema.Boolean),
+  })),
   idempotent: Schema.optional(Schema.Boolean),
   summaryFields: Schema.optional(Schema.Array(Schema.String)),
   amountField: Schema.optional(Schema.String),

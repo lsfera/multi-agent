@@ -5,9 +5,16 @@ import { AgentDeclarationSchema } from "./schemas";
 import type { AgentDeclaration, ToolDescriptor, ToolImpl } from "./types";
 
 
+// Key order must not change the hash, at any depth (parameters is a nested object).
+const sortKeys = (v: unknown): unknown =>
+  Array.isArray(v) ? v.map(sortKeys)
+  : v !== null && typeof v === "object"
+    ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, x]) => [k, sortKeys(x)]))
+    : v;
+
 /** Canonical hash of a tool descriptor: pins what policy decided about. Changing a descriptor changes the hash. */
 export function descriptorHash(d: ToolDescriptor): string {
-  const canonical = JSON.stringify(Object.fromEntries(Object.entries(d).sort(([a], [b]) => a.localeCompare(b))));
+  const canonical = JSON.stringify(sortKeys(d));
   return `sha256:${createHash("sha256").update(canonical).digest("hex")}`;
 }
 
@@ -32,6 +39,12 @@ export class AgentRegistry {
       if (!impls[t.name]) throw new RegistryError({ reason: `tool ${t.name} has no implementation` });
       if (t.sideEffect === "write" && !t.idempotent) {
         throw new RegistryError({ reason: `write tool ${t.name} must be idempotent (honor the idempotency key) and say so` });
+      }
+      for (const f of [...(t.summaryFields ?? []), ...(t.amountField ? [t.amountField] : [])]) {
+        if (!(f in t.parameters)) throw new RegistryError({ reason: `tool ${t.name}: ${f} is used but not declared in parameters` });
+      }
+      if (t.amountField && t.parameters[t.amountField]?.type !== "number") {
+        throw new RegistryError({ reason: `tool ${t.name}: amountField ${t.amountField} must be a number parameter` });
       }
       if (t.amountField && !(t.summaryFields ?? []).includes(t.amountField)) {
         throw new RegistryError({ reason: `tool ${t.name}: amountField must also be in summaryFields so approvers see it` });

@@ -3,6 +3,10 @@
 export type SideEffect = "none" | "read" | "write";
 export type Classification = "public" | "internal" | "confidential" | "restricted";
 
+export type ParamType = "string" | "number" | "boolean";
+/** One declared argument of a tool. Required unless `required: false`. */
+export interface ParamSpec { type: ParamType; required?: boolean }
+
 /** Pure data, so the console, the policy engine and the audit trail can all read it. */
 export interface ToolDescriptor {
   name: string;
@@ -11,6 +15,11 @@ export interface ToolDescriptor {
   classification: Classification;
   /** Capability an agent must hold to call this tool. */
   capability: string;
+  /**
+   * The arguments this tool accepts, by name. The runtime rejects a call with a missing, mistyped or extra
+   * argument before policy runs, so tool code never sees `"undefined"` or `NaN` from a coerced value.
+   */
+  parameters: Record<string, ParamSpec>;
   /** Required for write tools: the implementation honors the idempotency key. */
   idempotent?: boolean;
   /** Argument names shown to approvers and reported on the run (ids and amounts only, never free text). */

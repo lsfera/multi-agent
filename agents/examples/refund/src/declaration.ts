@@ -9,11 +9,11 @@ export const refundAgent: AgentDeclaration = {
   tools: [
     {
       name: "orders.get", description: "Read an order", sideEffect: "read", classification: "internal",
-      capability: "orders.read", summaryFields: ["orderId"],
+      capability: "orders.read", parameters: { orderId: { type: "string" } }, summaryFields: ["orderId"],
     },
     {
       name: "payments.refund", description: "Refund an order payment", sideEffect: "write", classification: "confidential",
-      capability: "payments.refund", idempotent: true, summaryFields: ["orderId", "amount", "reason"], amountField: "amount",
+      capability: "payments.refund", parameters: { orderId: { type: "string" }, amount: { type: "number" }, reason: { type: "string" } }, idempotent: true, summaryFields: ["orderId", "amount", "reason"], amountField: "amount",
     },
   ],
   limits: { maxSteps: 6, approvalTimeoutMs: 3_600_000 },

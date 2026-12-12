@@ -3,8 +3,8 @@ import { Effect } from "effect";
 import { AgentRegistry, RegistryError, CedarPolicyLive, Policy, descriptorHash } from "../src/index";
 import type { AgentDeclaration, PolicyRequest, ToolDescriptor } from "../src/index";
 
-const read: ToolDescriptor = { name: "tickets.get", description: "Read a ticket", sideEffect: "read", classification: "internal", capability: "tickets.read", summaryFields: ["ticketId"] };
-const write: ToolDescriptor = { name: "tickets.close", description: "Close a ticket", sideEffect: "write", classification: "internal", capability: "tickets.close", idempotent: true, summaryFields: ["ticketId", "credit"], amountField: "credit" };
+const read: ToolDescriptor = { name: "tickets.get", description: "Read a ticket", sideEffect: "read", classification: "internal", capability: "tickets.read", parameters: { ticketId: { type: "string" } }, summaryFields: ["ticketId"] };
+const write: ToolDescriptor = { name: "tickets.close", description: "Close a ticket", sideEffect: "write", classification: "internal", capability: "tickets.close", parameters: { ticketId: { type: "string" }, credit: { type: "number" } }, idempotent: true, summaryFields: ["ticketId", "credit"], amountField: "credit" };
 
 // A second, unrelated use case: pure declaration, no runtime or policy code.
 const ticketAgent: AgentDeclaration = {
@@ -32,6 +32,16 @@ describe("registry standards", () => {
   it("rejects an amount the approver would not see", () => {
     const bad = { ...ticketAgent, id: "y", tools: [read, { ...write, summaryFields: ["ticketId"] }] };
     expect(() => new AgentRegistry().register(bad, impls)).toThrow(/amountField/);
+  });
+  it("rejects an amount or summary field that is not a declared parameter, or an amount that is not a number", () => {
+    const noParam = { ...ticketAgent, id: "p", tools: [read, { ...write, parameters: { ticketId: { type: "string" as const } } }] };
+    expect(() => new AgentRegistry().register(noParam, impls)).toThrow(/not declared in parameters/);
+    const wrongType = { ...ticketAgent, id: "q", tools: [read, { ...write, parameters: { ticketId: { type: "string" as const }, credit: { type: "string" as const } } }] };
+    expect(() => new AgentRegistry().register(wrongType, impls)).toThrow(/must be a number/);
+  });
+  it("hashes the same whatever the key order, including inside parameters", () => {
+    const reordered = { ...write, parameters: { credit: { type: "number" as const }, ticketId: { type: "string" as const } } };
+    expect(descriptorHash(reordered)).toBe(descriptorHash(write));
   });
   it("changes the descriptor hash when the descriptor changes", () => {
     expect(descriptorHash(write)).toBe(descriptorHash({ ...write }));
