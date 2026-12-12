@@ -9,6 +9,7 @@ import { Unavailable } from "./errors";
 import { RecordingController, temporalControllerScoped, type RunController } from "./controller";
 import pg from "pg";
 import { PostgresStore } from "./postgres";
+import { poolQueryable } from "./migrations";
 import { MemoryStore, seedDemo, type Store } from "./store";
 
 // DRAFT dev server: in-memory store, dev auth, demo data. Not a production entry point.
@@ -29,7 +30,7 @@ const main = Effect.scoped(Effect.gen(function* () {
         Effect.sync(() => new pg.Pool({ connectionString: Redacted.value(url), max: 10, connectionTimeoutMillis: 5_000 })),
         (p) => Effect.promise(() => p.end()),
       );
-      const pgStore = new PostgresStore(pool);
+      const pgStore = new PostgresStore(poolQueryable(pool));
       yield* pgStore.ensureSchema();
       return pgStore as Store;
     }),
