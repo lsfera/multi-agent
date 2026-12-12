@@ -46,7 +46,7 @@ LLM agent a spec. No per-use-case code beyond connectors. Items marked [Unverifi
 ## Providers
 
 The port is provider-neutral. A spec may name `model.provider`; the deployment registers adapters by name (`routingGateway`)
-and sets `MODEL_PROVIDER` as the default; an unknown name fails closed. Only the Anthropic adapter exists. `effort` is an
+and sets `MODEL_PROVIDER` as the default; an unknown name fails closed. Adapters built: Anthropic (SDK) and OpenAI-compatible (plain fetch, `OPENAI_BASE_URL`, optional `OPENAI_API_KEY`). `effort` is an
 Anthropic-flavoured knob: other adapters may ignore it. Tool-use support and quality differ by model, so a spec is tested per model.
 
 | Adapter | Covers | Cons |
@@ -55,10 +55,9 @@ Anthropic-flavoured knob: other adapters may ignore it. Tool-use support and qua
 | Bedrock (Claude, Nova, Llama) | AWS-native auth (IAM), data stays in the AWS account | Different client and model ids; some Claude features lag the first-party API |
 | Azure OpenAI / Foundry | Azure-native auth (Entra), OpenAI and Claude models | Tool-call shapes and limits differ per model; deployment-name indirection |
 | Vertex AI (Gemini, Claude) | GCP-native auth, Gemini | Tool schema dialect differences (Gemini rejects some JSON Schema keywords) |
-| OpenAI-compatible (one adapter) | OpenAI, Azure OpenAI, vLLM, Ollama, many gateways via `base_url` | Compatibility is partial: tool calling and parallel-call flags vary; small local models follow tool schemas poorly, so the spec needs a stronger model or tighter prompts |
+| OpenAI-compatible (built, `openai`) | OpenAI, Azure OpenAI, vLLM, Ollama, many gateways via `base_url` | Compatibility is partial: tool calling and parallel-call flags vary; small local models follow tool schemas poorly, so the spec needs a stronger model or tighter prompts |
 
-Lean [Unverified]: build the OpenAI-compatible adapter next (widest reach for the least code), and cloud-native adapters (Bedrock, Foundry, Vertex)
-only for the clouds a customer actually deploys on. No adapter besides Anthropic has been tried against a live endpoint.
+Lean [Unverified]: cloud-native adapters (Bedrock, Foundry, Vertex) only for the clouds a customer actually deploys on. Neither adapter has been tried against a live endpoint; the OpenAI-compatible one is tested against a local mock of the wire format (no key). A real Ollama or vLLM check is still open.
 
 ## Prompt injection from tool results
 
