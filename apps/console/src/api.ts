@@ -1,0 +1,39 @@
+import type { Agent, Approval, AuditEntry, Me, Run, TenantSettings, User } from "@agent-platform/control-api/types";
+
+let token: string | undefined = sessionStorage.getItem("token") ?? undefined;
+export const hasToken = () => Boolean(token);
+export function setToken(t: string | undefined) {
+  token = t;
+  if (t) sessionStorage.setItem("token", t); else sessionStorage.removeItem("token");
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(path, {
+    ...init,
+    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...init.headers },
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new ApiError(res.status, body.error ?? res.statusText);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  devUsers: () => call<User[]>("/auth/dev-users"),
+  devLogin: (userId: string) => call<{ token: string }>("/auth/dev-login", { method: "POST", body: JSON.stringify({ userId }) }),
+  me: () => call<Me>("/api/me"),
+  runs: () => call<Run[]>("/api/runs"),
+  run: (id: string) => call<{ run: Run; audit: AuditEntry[] }>(`/api/runs/${id}`),
+  kill: (id: string) => call<{ ok: true }>(`/api/runs/${id}/kill`, { method: "POST" }),
+  approvals: (status?: Approval["status"]) => call<Approval[]>(`/api/approvals${status ? `?status=${status}` : ""}`),
+  decide: (id: string, approved: boolean, reason?: string) =>
+    call<Approval>(`/api/approvals/${id}/decision`, { method: "POST", body: JSON.stringify({ approved, reason }) }),
+  agents: () => call<Agent[]>("/api/agents"),
+  settings: () => call<TenantSettings>("/api/settings"),
+  putSettings: (s: Pick<TenantSettings, "separationOfDuties">) => call<TenantSettings>("/api/settings", { method: "PUT", body: JSON.stringify(s) }),
+};
