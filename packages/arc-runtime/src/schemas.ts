@@ -64,6 +64,8 @@ export const AgentDeclarationSchema = Schema.Struct({
   name: Schema.NonEmptyString,
   description: Schema.String,
   riskTier: Schema.NonEmptyString,
+  /** Hash of the spec this declaration was compiled from. Reported on every run, so a run can be traced to the exact spec. */
+  specHash: Schema.optional(Schema.NonEmptyString),
   tools: Schema.Array(ToolDescriptorSchema),
   /** Defaults to the capabilities of all declared tools. Declare fewer to enforce least privilege. */
   capabilities: Schema.optional(Schema.Array(Schema.String)),

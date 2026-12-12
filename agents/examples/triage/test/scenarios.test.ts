@@ -76,6 +76,8 @@ describe("use case 02: spec-driven triage on the real workflow", () => {
       expect(t.result.output).toMatchObject({ queue: "billing", priority: "high" });
       expect(t.routed).toEqual(["T-100:billing:high"]);
       expect(t.audit.map((a) => a.step)).toContain("approval.granted");
+      expect(t.audit.find((a) => a.step === "spec")?.outcome).toMatch(/^sha256:/);
+      expect(t.runs.at(-1)?.summary.spec).toMatch(/^sha256:/);
     });
   }, 60_000);
 

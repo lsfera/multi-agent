@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Data, Effect, Schema } from "effect";
 import type { AgentDeclaration, ToolDescriptor, ToolImpl } from "@agent-platform/arc-runtime";
 
@@ -47,6 +48,15 @@ export const decodeSpec = (raw: unknown) =>
     Effect.mapError((e) => new InvalidSpec({ spec: "?", reason: e.message })),
   );
 
+/** Identity of a spec: same content, same hash, whatever the key order. Compiled into the declaration and reported on each run. */
+export const specHash = (spec: AgentSpec): string => {
+  const sort = (v: unknown): unknown =>
+    Array.isArray(v) ? v.map(sort)
+    : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, x]) => [k, sort(x)]))
+    : v;
+  return `sha256:${createHash("sha256").update(JSON.stringify(sort(spec))).digest("hex").slice(0, 16)}`;
+};
+
 const NAME = /^[A-Za-z0-9_.-]{1,60}$/;
 
 /** Resolves a spec against the catalog. Fails with a typed error on anything the spec cannot be trusted with. */
@@ -69,7 +79,7 @@ export const compileSpec = (spec: AgentSpec, catalog: ToolCatalog): Effect.Effec
       if (f.enum && f.type !== "string") return yield* bad(`output field ${field}: enum needs type string`);
     }
     const declaration: AgentDeclaration = {
-      id: spec.id, name: spec.name, description: spec.description, riskTier: spec.riskTier,
+      id: spec.id, name: spec.name, description: spec.description, riskTier: spec.riskTier, specHash: specHash(spec),
       tools, limits: spec.limits,
     };
     return { declaration, impls };

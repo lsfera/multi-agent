@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
-import { buildRequest, dataJson, gatewayFor, requestKey, scriptedGateway, toolCall, validateOutput, decodeSpec, type ModelRequest } from "../src/index";
+import { buildRequest, dataJson, specHash, gatewayFor, requestKey, scriptedGateway, toolCall, validateOutput, decodeSpec, type ModelRequest } from "../src/index";
 
 const spec = await Effect.runPromise(decodeSpec({
   id: "a", name: "A", description: "d", riskTier: "standard", instructions: "Do the thing.", tools: ["t.get"],
@@ -55,5 +55,12 @@ describe("record and replay", () => {
   });
   it("record and live modes need a live gateway", () => {
     expect(() => gatewayFor("record", "/tmp/x")).toThrow(/live model gateway/);
+  });
+});
+
+describe("spec hash", () => {
+  it("is stable, and changes with any instruction", () => {
+    expect(specHash(spec)).toBe(specHash({ ...spec }));
+    expect(specHash(spec)).not.toBe(specHash({ ...spec, instructions: "Do another thing." }));
   });
 });

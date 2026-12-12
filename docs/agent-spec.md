@@ -56,6 +56,10 @@ Defence is structural first, wording second:
 - Residual risk: a model can still be misled into a *valid* action (for example routing to the wrong allowed queue). The
   approval step is the control for that. Tests cover the structural parts; they cannot prove a live model resists.
 
+## Traceability
+
+`compileSpec` stamps the declaration with `specHash` (sha256 of the canonical spec). The workflow reports it as `summary.spec` on the run and writes an audit step `spec`, so any run can be traced to the exact spec without a spec store (option A: specs stay files in git).
+
 ## Record and replay
 
 `MODEL_MODE=live|record|replay`, `MODEL_FIXTURES=<dir>`. A recording is keyed by a hash of the whole request, so any change

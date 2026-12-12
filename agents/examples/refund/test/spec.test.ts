@@ -15,7 +15,9 @@ describe("use case 01 as a spec", () => {
   it("compiles to exactly the hand-written declaration", async () => {
     const spec = await Effect.runPromise(decodeSpec(raw));
     const { declaration } = await Effect.runPromise(compileSpec(spec, catalog));
-    expect(declaration).toEqual(refundAgent);
+    const { specHash, ...rest } = declaration;
+    expect(rest).toEqual(refundAgent);
+    expect(specHash).toMatch(/^sha256:/);
   });
 
   it("a model driving the spec follows the same flow: read, refund (needs approval), finish", async () => {

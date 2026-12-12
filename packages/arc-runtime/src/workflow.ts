@@ -37,7 +37,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
 
   const agent = await act.startRun(input); // validates the input with Effect Schema, in an activity
   const tools = new Map(agent.tools.map((t) => [t.name, t]));
-  const summary: RunUpdate["summary"] = {};
+  const summary: RunUpdate["summary"] = agent.specHash ? { spec: agent.specHash } : {};
   const update = (status: RunUpdate["status"], outcome?: RunOutcome) =>
     act.report({ runId, tenant: input.tenant, agentId: agent.id, requester: input.requester, status, outcome, startedAt, summary: { ...summary, ...(outcome ? { outcome } : {}) } });
   const audit = (step: string, outcome: string) => act.audit({ runId, step, outcome });
@@ -49,6 +49,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
 
   try {
     await update("running");
+    if (agent.specHash) await audit("spec", agent.specHash);
     const history: StepRecord[] = [];
     const maxSteps = agent.limits.maxSteps;
     const maxTokens = agent.limits.maxTotalTokens;
