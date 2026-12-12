@@ -47,6 +47,9 @@ const main = Effect.scoped(Effect.gen(function* () {
       const directoryFile = yield* Config.option(Config.String("OIDC_DIRECTORY_FILE"));
       const found = yield* discover(iss);
       const jwksUri = yield* Config.String("OIDC_JWKS_URI").pipe(Config.withDefault(found.jwks_uri)); // override when the server reaches the IdP by another name
+      if (Option.isSome(directoryFile)) {
+        yield* Effect.logWarning("OIDC_DIRECTORY_FILE is set: tenants and roles come from this local file, not from the identity provider's groups. Development only.");
+      }
       const mapping = yield* Option.match(directoryFile, {
         onNone: () => Effect.succeed(groupsMapping(userClaim)),
         onSome: (file) => Effect.tryPromise({ try: async () => JSON.parse(await readFile(file, "utf8")) as unknown, catch: (cause) => new Unavailable({ cause }) })

@@ -96,6 +96,25 @@ describe("internal ingest", () => {
     const ok = await t.app.request("/internal/audit", { method: "POST", headers: { "x-ingest-token": "ingest", "content-type": "application/json" }, body: JSON.stringify({ runId: "run-1", ts: "2026-12-12T00:00:00Z", step: "x", outcome: "y" }) });
     expect(ok.status).toBe(200);
   });
+  it("rejects a token of the wrong length, a near miss and a missing one without throwing", async () => {
+    for (const token of ["", "i", "ingestx", "inges", "a-very-long-token-that-is-not-the-secret-at-all"]) {
+      const res = await t.app.request("/internal/audit", { method: "POST", headers: { "x-ingest-token": token }, body: "{}" });
+      expect(res.status).toBe(403);
+    }
+  });
+});
+
+describe("dev tokens and the Effect clock", () => {
+  it("a token is valid until its expiry on the Effect clock, then rejected", async () => {
+    const { TestClock } = await import("effect/testing");
+    const devAuth = new DevAuthenticator("test-secret", demoUsers);
+    const token = devAuth.issue("alice", 60_000, 1_000_000)!;
+    const at = (ms: number) => Effect.runPromise(Effect.result(
+      Effect.provide(Effect.flatMap(TestClock.setTime(ms), () => devAuth.authenticate(`Bearer ${token}`)), TestClock.layer()),
+    ));
+    expect((await at(1_030_000))._tag).toBe("Success");
+    expect((await at(1_060_001))._tag).toBe("Failure");
+  });
 });
 
 const isAllowed = (...a: Parameters<typeof isAllowedEffect>) => Effect.runPromise(isAllowedEffect(...a).pipe(Effect.provide(CedarLive)));

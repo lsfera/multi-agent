@@ -1,15 +1,13 @@
-import { Clock, Context, Effect, Layer, Schedule, Schema } from "effect";
+import { Context, Effect, Layer, Schedule, Schema } from "effect";
 import type { Authenticator } from "./auth";
 import { Cedar } from "@agent-platform/cedar";
 import { ApprovalSchema, AuditEntrySchema, RunSchema } from "@agent-platform/contracts";
 import { isAllowed, type ConsoleAction, type ResourceRef } from "./authz";
 import type { RunController } from "./controller";
+import { nowIso } from "./clock";
 import { BadRequest, Conflict, Forbidden, NotFound, Unavailable } from "./errors";
 import type { Store } from "./store";
 import type { Approval, AuditEntry, Run, TenantSettings, User } from "./types";
-
-/** ISO timestamp from the Effect Clock, so programs stay deterministic under TestClock. */
-const nowIso = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms).toISOString());
 
 // Services are tags; programs below are pure descriptions. The HTTP edge (app.ts) runs them.
 export class StoreTag extends Context.Service<StoreTag, Store>()("api/Store") {}

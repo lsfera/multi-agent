@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 import { Unauthenticated, type Unavailable } from "./errors";
 import type { User } from "./types";
 
@@ -17,19 +17,22 @@ export class DevAuthenticator implements Authenticator {
 
   listUsers(): User[] { return this.users; }
 
-  issue(userId: string, ttlMs = 8 * 3600_000): string | undefined {
+  /** Mints a token at the edge (dev login), so the wall clock is read here; pass `nowMs` to control it. */
+  issue(userId: string, ttlMs = 8 * 3600_000, nowMs = Date.now()): string | undefined {
     const user = this.users.find((u) => u.id === userId);
     if (!user) return undefined;
-    const body = Buffer.from(JSON.stringify({ sub: user.id, exp: Date.now() + ttlMs })).toString("base64url");
+    const body = Buffer.from(JSON.stringify({ sub: user.id, exp: nowMs + ttlMs })).toString("base64url");
     return `${body}.${this.sign(body)}`;
   }
 
   authenticate(header: string | undefined): Effect.Effect<User, Unauthenticated> {
-    const user = this.verify(header);
-    return user ? Effect.succeed(user) : Effect.fail(new Unauthenticated());
+    return Effect.flatMap(Clock.currentTimeMillis, (now) => {
+      const user = this.verify(header, now);
+      return user ? Effect.succeed(user) : Effect.fail(new Unauthenticated());
+    });
   }
 
-  private verify(header: string | undefined): User | undefined {
+  private verify(header: string | undefined, nowMs: number): User | undefined {
     const token = header?.startsWith("Bearer ") ? header.slice(7) : undefined;
     if (!token) return undefined;
     const [body, sig] = token.split(".");
@@ -39,7 +42,7 @@ export class DevAuthenticator implements Authenticator {
     if (expected.length !== given.length || !timingSafeEqual(expected, given)) return undefined;
     try {
       const { sub, exp } = JSON.parse(Buffer.from(body, "base64url").toString()) as { sub: string; exp: number };
-      if (Date.now() > exp) return undefined;
+      if (nowMs > exp) return undefined;
       return this.users.find((u) => u.id === sub);
     } catch { return undefined; }
   }

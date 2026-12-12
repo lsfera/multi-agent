@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { routePath } from "hono/route";
@@ -27,6 +28,10 @@ export interface Deps {
 }
 
 type Env = { Variables: Record<string, never> };
+
+/** Constant-time comparison of two secrets of any length (both are hashed first, so lengths do not leak). */
+const sameSecret = (given: string | undefined, expected: string) =>
+  given !== undefined && timingSafeEqual(createHash("sha256").update(given).digest(), createHash("sha256").update(expected).digest());
 
 export function createApp(deps: Deps) {
   const runtime = ManagedRuntime.make(Layer.merge(svc.apiLayer({ ...deps, cedar: deps.cedar ?? CedarLive }), deps.telemetry ?? Layer.empty));
@@ -62,7 +67,7 @@ export function createApp(deps: Deps) {
   // Internal ingest: the platform's own services report runs, approvals and audit entries. Not for the console.
   const ingest = new Hono();
   ingest.use("*", async (c, next) => {
-    if (!deps.ingestToken || c.req.header("x-ingest-token") !== deps.ingestToken) return c.json({ error: "forbidden" }, 403);
+    if (!deps.ingestToken || !sameSecret(c.req.header("x-ingest-token"), deps.ingestToken)) return c.json({ error: "forbidden" }, 403);
     await next();
   });
   ingest.post("/runs", async (c) => respond(c, Effect.as(svc.ingestRun(await json(c)), { ok: true })));

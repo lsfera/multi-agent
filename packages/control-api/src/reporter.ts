@@ -1,5 +1,6 @@
 import type { ApprovalRecord, AuditRecord, RunUpdate } from "@agent-platform/contracts";
 import { Effect } from "effect";
+import { nowIso } from "./clock";
 import type { Store } from "./store";
 import type { Agent, Approval, AuditEntry, Run } from "./types";
 
@@ -21,7 +22,7 @@ const toApproval = (a: ApprovalRecord): Approval => ({
 export function storeReporter(store: Store) {
   return {
     run: (u: RunUpdate) => Effect.runPromise(store.upsertRun(toRun(u))),
-    audit: (e: AuditRecord) => Effect.runPromise(store.appendAudit({ ...e, ts: new Date().toISOString() })),
+    audit: (e: AuditRecord) => Effect.runPromise(Effect.flatMap(nowIso, (ts) => store.appendAudit({ ...e, ts }))),
     // activity retries must not reopen a decided approval
     approval: (a: ApprovalRecord) => Effect.runPromise(Effect.asVoid(store.insertApprovalIfAbsent(toApproval(a)))),
   };
