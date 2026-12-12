@@ -97,7 +97,7 @@ export const decideApproval = Effect.fn("api.decideApproval")(function* (user: U
   const controller = yield* ControllerTag;
   // The decision is recorded; delivery to the run is retried so a brief outage does not strand it.
   // A signal is idempotent for the workflow (first decision wins), so a repeat is safe.
-  yield* controller.deliverApproval(approval.runId, { approved, approver: user.id }).pipe(
+  yield* controller.deliverApproval(approval.runId, { approvalId: approval.id, approved, approver: user.id }).pipe(
     Effect.retry({ times: 3, schedule: Schedule.exponential("100 millis") }),
   );
   return decided;

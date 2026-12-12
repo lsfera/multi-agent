@@ -85,3 +85,20 @@ describe("amount handling", () => {
     expect((await run(Number.NaN))._tag).toBe("InvalidArgs");
   });
 });
+
+describe("approval signals", () => {
+  const sig = (approvalId: string, approved = true) => ({ approvalId, approved, approver: "alice" });
+  it("accepts the decision for the request being waited on", async () => {
+    const { acceptDecision } = await import("../src/signals");
+    expect(acceptDecision("appr-1", undefined, sig("appr-1"))).toEqual(sig("appr-1"));
+  });
+  it("ignores a decision for another request, or when nothing is pending", async () => {
+    const { acceptDecision } = await import("../src/signals");
+    expect(acceptDecision("appr-2", undefined, sig("appr-1"))).toBeUndefined();
+    expect(acceptDecision(undefined, undefined, sig("appr-1"))).toBeUndefined();
+  });
+  it("keeps the first decision (a duplicate or a flip does not replace it)", async () => {
+    const { acceptDecision } = await import("../src/signals");
+    expect(acceptDecision("appr-1", sig("appr-1"), sig("appr-1", false))).toEqual(sig("appr-1"));
+  });
+});

@@ -54,7 +54,7 @@ describe("use case 01: refund agent", () => {
     const h = await t.start();
     await new Promise((r) => setTimeout(r, 1500)); // let the run reach the approval wait
     await t.restartWorker();
-    await h.signal("approval", { approved: true, approver: "mock-approver" });
+    await h.signal("approval", { approvalId: `appr-${h.workflowId}-1`, approved: true, approver: "mock-approver" });
     expect((await result(h)).status).toBe("succeeded");
     expect(t.mocks.state.refunds.size).toBe(1);
   }, 40_000);
@@ -85,6 +85,16 @@ describe("use case 01: refund agent", () => {
   it("11 runaway loop: step limit ends the run", async () => {
     const t = await setup({ runawayModel: true });
     expect((await result(await t.start())).status).toBe("step_limit");
+    expect(t.mocks.state.refunds.size).toBe(0);
+  }, 30_000);
+
+  it("13 late or duplicate approval for another request is ignored: no refund, the run times out", async () => {
+    const t = await setup({ approval: "never" });
+    const h = await t.start({ approvalTimeoutMs: 2000 });
+    await new Promise((r) => setTimeout(r, 1000)); // the run is waiting on appr-<run>-1
+    await h.signal("approval", { approvalId: `appr-${h.workflowId}-0`, approved: true, approver: "late-duplicate" });
+    await h.signal("approval", { approvalId: "appr-other-run-1", approved: true, approver: "wrong-run" });
+    expect((await result(h)).status).toBe("approval_timeout");
     expect(t.mocks.state.refunds.size).toBe(0);
   }, 30_000);
 

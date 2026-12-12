@@ -4,7 +4,7 @@ import { Unavailable } from "./errors";
 
 // Port to the durable-step engine, so the API does not depend on Temporal directly.
 export interface RunController {
-  deliverApproval(runId: string, decision: { approved: boolean; approver: string }): Effect.Effect<void, Unavailable>;
+  deliverApproval(runId: string, decision: { approvalId: string; approved: boolean; approver: string }): Effect.Effect<void, Unavailable>;
   kill(runId: string): Effect.Effect<void, Unavailable>;
 }
 
@@ -34,8 +34,8 @@ export async function createTemporalController(address = process.env.TEMPORAL_AD
 }
 
 export class RecordingController implements RunController {
-  approvals: Array<{ runId: string; approved: boolean; approver: string }> = [];
+  approvals: Array<{ runId: string; approvalId: string; approved: boolean; approver: string }> = [];
   kills: string[] = [];
-  deliverApproval = (runId: string, d: { approved: boolean; approver: string }) => Effect.sync(() => { this.approvals.push({ runId, ...d }); });
+  deliverApproval = (runId: string, d: { approvalId: string; approved: boolean; approver: string }) => Effect.sync(() => { this.approvals.push({ runId, ...d }); });
   kill = (runId: string) => Effect.sync(() => { this.kills.push(runId); });
 }

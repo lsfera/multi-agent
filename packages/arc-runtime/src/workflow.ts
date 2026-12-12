@@ -2,7 +2,7 @@ import {
   ActivityFailure, ApplicationFailure, CancellationScope, condition, defineSignal, isCancellation, proxyActivities, setHandler, workflowInfo,
 } from "@temporalio/workflow";
 import type { RuntimeActivities } from "./activities";
-import type { ApprovalDecisionSignal } from "./signals";
+import { acceptDecision, type ApprovalDecisionSignal } from "./signals";
 import type { RunInput, RunOutcome, RunResult, RunUpdate, StepRecord } from "./types";
 
 export const approvalSignal = defineSignal<[ApprovalDecisionSignal]>("approval");
@@ -24,8 +24,9 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   const runId = workflowInfo().workflowId;
   const startedAt = new Date(workflowInfo().startTime).toISOString();
   let decision: ApprovalDecisionSignal | undefined;
+  let pendingApprovalId: string | undefined; // the request a decision may answer; anything else is ignored
   let killed = false;
-  setHandler(approvalSignal, (d) => { decision ??= d; });
+  setHandler(approvalSignal, (d) => { decision = acceptDecision(pendingApprovalId, decision, d); });
   setHandler(killSignal, () => { killed = true; });
 
   const agent = await act.startRun(input); // validates the input with Effect Schema, in an activity
@@ -76,14 +77,18 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       if (verdict === "require_approval") {
         const described = await act.describeTool({ agentId: agent.id, tool: tool.name, args: proposal.args });
         Object.assign(summary, described.summary);
+        const approvalId = `appr-${runId}-${step}`;
+        decision = undefined;
+        pendingApprovalId = approvalId;
         await act.requestApproval({
-          approvalId: `appr-${runId}-${step}`, runId, tenant: input.tenant, requester: input.requester,
+          approvalId, runId, tenant: input.tenant, requester: input.requester,
           agentId: agent.id, tool: tool.name, args: proposal.args,
         });
         await audit("approval.requested", tool.name);
         await update("waiting_approval");
         const timeout = input.approvalTimeoutMs ?? agent.limits.approvalTimeoutMs;
         const answered = await condition(() => decision !== undefined || killed, timeout);
+        pendingApprovalId = undefined; // from here on, a signal for this request is stale
         if (killed) return await finish("cancelled");
         if (!answered) return await finish("approval_timeout", undefined, "approval"); // never act on timeout
         if (!decision!.approved) return await finish("rejected", undefined, "approval");

@@ -30,7 +30,7 @@ describe("approver", () => {
     expect((await list.json()).length).toBe(1);
     const res = await t.app.request("/api/approvals/appr-1/decision", { method: "POST", headers: t.as("alice"), body: JSON.stringify({ approved: true, reason: "ok" }) });
     expect(res.status).toBe(200);
-    expect(t.controller.approvals).toEqual([{ runId: "run-1", approved: true, approver: "alice" }]);
+    expect(t.controller.approvals).toEqual([{ runId: "run-1", approvalId: "appr-1", approved: true, approver: "alice" }]);
     const again = await t.app.request("/api/approvals/appr-1/decision", { method: "POST", headers: t.as("alice"), body: JSON.stringify({ approved: true }) });
     expect(again.status).toBe(409);
   });

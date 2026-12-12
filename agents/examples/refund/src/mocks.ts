@@ -66,12 +66,12 @@ export function createMocks(client: Client, faults: Faults) {
 
   // Mock HITL: "a human" answers according to the scenario and the decision arrives as a signal.
   const notifier = Layer.succeed(Notifier, {
-    requested: ({ runId }) => Effect.sync(() => {
+    requested: ({ id, runId }) => Effect.sync(() => {
       if (faults.approval === "never") return;
       const delay = faults.approval === "delay" ? faults.approvalDelayMs : 20;
       const approved = faults.approval !== "reject";
       setTimeout(() => {
-        client.workflow.getHandle(runId).signal("approval", { approved, approver: "mock-approver" }).catch(() => undefined);
+        client.workflow.getHandle(runId).signal("approval", { approvalId: id, approved, approver: "mock-approver" }).catch(() => undefined);
       }, delay);
     }),
   });
