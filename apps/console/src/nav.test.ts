@@ -5,9 +5,10 @@ const user = (roles: Array<"approver" | "operator" | "tenant_admin">) => ({ id: 
 
 describe("visibleViews", () => {
   it("shows one view per role", () => {
-    expect(visibleViews(user(["approver"])).map((v) => v.id)).toEqual(["approver"]);
+    expect(visibleViews(user(["approver"])).map((v) => v.id)).toEqual(["approver", "jobs"]);
     expect(visibleViews(user(["operator"])).map((v) => v.id)).toEqual(["operator", "jobs"]);
     expect(visibleViews(user(["tenant_admin"])).map((v) => v.id)).toEqual(["jobs", "admin"]);
+    expect(visibleViews(user(["manager"])).map((v) => v.id)).toEqual(["jobs"]);
   });
   it("combines views for multi-role users", () => {
     expect(visibleViews(user(["approver", "operator"])).map((v) => v.id)).toEqual(["approver", "operator", "jobs"]);

@@ -53,6 +53,7 @@ export class DevAuthenticator implements Authenticator {
 export const demoUsers: User[] = [
   { id: "alice", tenant: "acme", roles: ["approver"], displayName: "Alice (approver)" },
   { id: "bob", tenant: "acme", roles: ["operator"], displayName: "Bob (operator)" },
+  { id: "mia", tenant: "acme", roles: ["manager"], displayName: "Mia (manager)" },
   { id: "carol", tenant: "acme", roles: ["tenant_admin"], displayName: "Carol (tenant admin)" },
   { id: "dave", tenant: "acme", roles: ["approver", "operator"], displayName: "Dave (approver and operator, also a requester)" },
   { id: "zed", tenant: "globex", roles: ["approver", "operator", "tenant_admin"], displayName: "Zed (other tenant)" },

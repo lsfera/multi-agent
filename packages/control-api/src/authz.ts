@@ -7,7 +7,7 @@ import type { User } from "./types";
 export type ConsoleAction =
   | "approvals/read" | "approvals/decide" | "runs/read" | "runs/kill"
   | "agents/read" | "settings/read" | "settings/write"
-  | "jobs/read" | "jobs/run" | "jobs/pause";
+  | "jobs/read" | "jobs/run" | "jobs/pause" | "jobs/admit";
 
 export interface ResourceRef {
   type: "Approval" | "Run" | "Settings" | "Job";
@@ -15,6 +15,8 @@ export interface ResourceRef {
   tenant: string;
   requester?: string;
   amount?: number;
+  /** Jobs only: is there a current admission, and the roles it grants. */
+  job?: { admitted: boolean; view: readonly string[]; edit: readonly string[]; run: readonly string[] };
 }
 
 type CedarValue = NonNullable<AuthRequest["entities"][number]["attrs"][string]>;
@@ -28,6 +30,13 @@ export const isAllowed = (
   if (resource.type === "Approval") {
     resourceAttrs.requester = ref("User", resource.requester ?? "unknown");
     resourceAttrs.amount = resource.amount ?? 0;
+  }
+  if (resource.type === "Job") {
+    const j = resource.job ?? { admitted: false, view: [], edit: [], run: [] };
+    resourceAttrs.admitted = j.admitted;
+    resourceAttrs.view_roles = [...j.view];
+    resourceAttrs.edit_roles = [...j.edit];
+    resourceAttrs.run_roles = [...j.run];
   }
   return Effect.flatMap(Cedar, (cedar) => cedar.isAuthorized({
     principal: { type: "User", id: user.id },

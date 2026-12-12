@@ -85,6 +85,20 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     expect((await run(store.listApprovals(t, "pending"))).map((a) => a.id)).toEqual([pending.id]);
   });
 
+  it("stores job admissions per tenant, replaces on re-admit, and deletes", async () => {
+    const { store } = await make();
+    const t = id(), other = id();
+    const admission = { tenant: t, jobId: "j1", definitionHash: "sha256:a", agentSpecHash: "sha256:s", grants: { view: ["operator" as const], edit: [], run: ["operator" as const] }, approvedBy: "mia", approvedAt: "2026-12-12T10:00:00.000Z" };
+    await run(store.putAdmission(admission));
+    await run(store.putAdmission({ ...admission, tenant: other, approvedBy: "zed" }));
+    expect(await run(store.listAdmissions(t))).toEqual([admission]);
+    await run(store.putAdmission({ ...admission, definitionHash: "sha256:b", agentSpecHash: undefined }));
+    expect(await run(store.listAdmissions(t))).toEqual([{ ...admission, definitionHash: "sha256:b", agentSpecHash: undefined }]);
+    await run(store.deleteAdmission(t, "j1"));
+    expect(await run(store.listAdmissions(t))).toEqual([]);
+    expect(await run(store.listAdmissions(other))).toHaveLength(1);
+  });
+
   it("replaces an agent on upsert and defaults separation of duties to ON", async () => {
     const { store } = await make();
     const t = id();

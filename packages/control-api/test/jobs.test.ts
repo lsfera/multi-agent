@@ -5,7 +5,7 @@ import { Effect } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
 import { CedarLive } from "@agent-platform/cedar";
 import { isAllowed as isAllowedEffect } from "../src/authz";
-import { createApp, decodeJob, DevAuthenticator, demoUsers, loadJobs, MemoryStore, RecordingController, seedDemo, type Job } from "../src/index";
+import { createApp, decodeJob, type RunController, DevAuthenticator, demoUsers, loadJobs, MemoryStore, RecordingController, seedDemo, type Job } from "../src/index";
 
 const job = (over: Record<string, unknown> = {}) => ({
   id: "refund-nightly", tenant: "acme", name: "Nightly refund check", agentId: "refund-agent", input: { orderId: "order-1" }, manual: true,
@@ -48,69 +48,164 @@ describe("job definitions", () => {
   });
 });
 
-function setup(jobs: Job[]) {
-  const store = new MemoryStore();
-  seedDemo(store);
+function setup(jobs: Job[], store = new MemoryStore()) {
+  if (store.agents.length === 0) seedDemo(store);
   const devAuth = new DevAuthenticator("test-secret", demoUsers);
   const controller = new RecordingController();
   const app = createApp({ store, auth: devAuth, devAuth, controller, jobs });
   const as = (userId: string) => ({ authorization: `Bearer ${devAuth.issue(userId)}`, "content-type": "application/json" });
-  return { app, store, controller, as };
+  const call = (method: string, path: string, userId: string, body?: unknown) =>
+    app.request(`/api/jobs${path}`, { method, headers: as(userId), body: body === undefined ? undefined : JSON.stringify(body) });
+  return { app, store, controller, as, call };
 }
 const decoded = async (raw: unknown) => Effect.runPromise(decodeJob(raw));
+const grants = { view: ["operator", "approver"], edit: ["tenant_admin"], run: ["operator"] };
+let jobs: Job[];
 let t: ReturnType<typeof setup>;
-beforeEach(async () => { t = setup([await decoded(job()), await decoded(job({ id: "manual-only", name: "Manual", schedule: undefined })), await decoded(job({ id: "sched-only", name: "S", manual: false })), await decoded(job({ id: "other-tenant", tenant: "globex" }))]); });
+beforeEach(async () => {
+  jobs = [await decoded(job()), await decoded(job({ id: "manual-only", name: "Manual", schedule: undefined })), await decoded(job({ id: "sched-only", name: "S", manual: false })), await decoded(job({ id: "other-tenant", tenant: "globex" }))];
+  t = setup(jobs);
+});
+const lastSynced = (c: InstanceType<typeof RecordingController>) => (c.synced.at(-1) ?? []).map((j) => j.id);
 
-describe("jobs API", () => {
-  it("lists a tenant's jobs with schedule state, only for operators and tenant admins", async () => {
+describe("catalog admission", () => {
+  it("keeps a job out of the catalog until a manager admits it: nobody but managers and tenant admins sees it, nobody runs it, no schedule exists", async () => {
+    expect(await (await t.call("GET", "", "bob")).json()).toEqual([]);
+    expect((await t.call("POST", "/refund-nightly/run", "bob")).status).toBe(403);
+    const seen = await (await t.call("GET", "", "mia")).json();
+    expect(seen.map((j: { id: string; admission: { status: string } }) => [j.id, j.admission.status])).toEqual([["refund-nightly", "not_admitted"], ["manual-only", "not_admitted"], ["sched-only", "not_admitted"]]);
+    expect((await (await t.call("GET", "", "carol")).json()).length).toBe(3);
+    await t.app.ready();
+    expect(lastSynced(t.controller)).toEqual([]);
+  });
+
+  it("only a manager of the tenant admits, and the grants are validated", async () => {
+    for (const who of ["bob", "carol", "alice", "dave"]) expect((await t.call("POST", "/refund-nightly/admit", who, grants)).status).toBe(403);
+    expect((await t.call("POST", "/refund-nightly/admit", "zed", grants)).status).toBe(404);
+    expect((await t.call("POST", "/other-tenant/admit", "mia", grants)).status).toBe(404);
+    expect((await t.call("POST", "/refund-nightly/admit", "mia", { view: ["wizard"], edit: [], run: [] })).status).toBe(400);
+    expect((await t.call("POST", "/refund-nightly/admit", "mia", { view: [] })).status).toBe(400);
+    expect(await t.store.listAdmissions("acme").pipe(Effect.runPromise)).toEqual([]);
+  });
+
+  it("admission applies the role assignments: view, run and edit are separate grants", async () => {
+    expect((await t.call("POST", "/refund-nightly/admit", "mia", grants)).status).toBe(200);
+    const [admission] = await t.store.listAdmissions("acme").pipe(Effect.runPromise);
+    expect(admission).toMatchObject({ jobId: "refund-nightly", approvedBy: "mia", grants });
+    expect(admission!.definitionHash).toMatch(/^sha256:/);
+
+    const view = async (u: string) => (await (await t.call("GET", "", u)).json()).map((j: { id: string }) => j.id);
+    expect(await view("bob")).toEqual(["refund-nightly"]);   // operator: view grant
+    expect(await view("alice")).toEqual(["refund-nightly"]); // approver: view grant
+    expect(await view("dave")).toEqual(["refund-nightly"]); // dave is also an operator
+
+    // run: operators only (no per-run approval is created)
+    expect((await t.call("POST", "/refund-nightly/run", "alice")).status).toBe(403);
+    const ran = await t.call("POST", "/refund-nightly/run", "bob");
+    expect(ran.status).toBe(200);
+    expect(t.controller.started.map((s) => s.requester)).toEqual(["bob"]);
+    expect(await t.store.listApprovals("acme", "pending").pipe(Effect.runPromise)).toHaveLength(1); // only the seeded one: the run itself needed none
+
+    // edit (pause): tenant admins only
+    const pause = (u: string, paused: boolean) => t.call("POST", "/refund-nightly/pause", u, { paused });
+    expect((await pause("bob", true)).status).toBe(403);
+    expect((await pause("carol", true)).status).toBe(200);
+    expect(t.controller.paused.get("refund-nightly")).toBe(true);
+    expect((await pause("carol", false)).status).toBe(200);
+    expect((await t.call("POST", "/manual-only/pause", "carol", { paused: true })).status).toBe(403); // not admitted
+  });
+
+  it("schedules exist only for admitted jobs; revoking removes them", async () => {
+    await t.call("POST", "/refund-nightly/admit", "mia", grants);
+    expect(lastSynced(t.controller)).toEqual(["refund-nightly"]);
+    await t.call("POST", "/manual-only/admit", "mia", grants);
+    expect(lastSynced(t.controller)).toEqual(["refund-nightly", "manual-only"]);
+    expect((await t.call("DELETE", "/refund-nightly/admit", "bob")).status).toBe(403);
+    expect((await t.call("DELETE", "/refund-nightly/admit", "mia")).status).toBe(200);
+    expect(lastSynced(t.controller)).toEqual(["manual-only"]);
+    expect((await t.call("POST", "/refund-nightly/run", "bob")).status).toBe(403);
+    expect((await (await t.call("GET", "", "mia")).json())[0].admission.status).toBe("not_admitted");
+  });
+
+  it("a change in git makes the admission stale until a manager renews it", async () => {
+    await t.call("POST", "/refund-nightly/admit", "mia", grants);
+    // The same database, a new deployment with a changed definition.
+    const changed = await decoded(job({ input: { orderId: "order-2" } }));
+    const next = setup([changed, ...jobs.slice(1)], t.store);
+    await next.app.ready();
+    expect(lastSynced(next.controller)).toEqual([]); // the schedule is gone, not silently kept
+    const mine = await (await next.call("GET", "", "mia")).json();
+    expect(mine[0].admission.status).toBe("stale");
+    expect((await next.call("POST", "/refund-nightly/run", "bob")).status).toBe(403);
+    expect(await (await next.call("GET", "", "bob")).json()).toEqual([]);
+    await next.call("POST", "/refund-nightly/admit", "mia", grants);
+    expect(lastSynced(next.controller)).toEqual(["refund-nightly"]);
+    expect((await next.call("POST", "/refund-nightly/run", "bob")).status).toBe(200);
+  });
+
+  it("a changed agent spec makes it stale too, when both hashes are known", async () => {
+    t.store.agents = t.store.agents.map((a) => (a.id === "refund-agent" ? { ...a, specHash: "sha256:one" } : a));
+    await t.call("POST", "/refund-nightly/admit", "mia", grants);
+    expect((await t.call("POST", "/refund-nightly/run", "bob")).status).toBe(200);
+    t.store.agents = t.store.agents.map((a) => (a.id === "refund-agent" ? { ...a, specHash: "sha256:two" } : a));
+    expect((await t.call("POST", "/refund-nightly/run", "bob")).status).toBe(403);
+  });
+
+  it("admission at startup: ready() restores schedules for admitted jobs", async () => {
+    await t.call("POST", "/refund-nightly/admit", "mia", grants);
+    const restarted = setup(jobs, t.store);
+    await restarted.app.ready();
+    expect(lastSynced(restarted.controller)).toEqual(["refund-nightly"]);
+  });
+
+  it("lists schedule state with the job, only for admitted ones", async () => {
+    await t.call("POST", "/refund-nightly/admit", "mia", grants);
     t.controller.states["refund-nightly"] = { paused: false, nextRuns: ["2026-12-13T01:00:00.000Z"] };
-    const list = await (await t.app.request("/api/jobs", { headers: t.as("bob") })).json();
-    expect(list.map((j: { id: string }) => j.id)).toEqual(["refund-nightly", "manual-only", "sched-only"]);
+    const list = await (await t.call("GET", "", "mia")).json();
     expect(list[0].schedule).toMatchObject({ cron: "0 2 * * *", timezone: "Europe/Rome", overlap: "skip", paused: false, nextRuns: ["2026-12-13T01:00:00.000Z"] });
-    expect((await (await t.app.request("/api/jobs", { headers: t.as("carol") })).json()).length).toBe(3);
-    expect(await (await t.app.request("/api/jobs", { headers: t.as("alice") })).json()).toEqual([]); // approvers do not see jobs
     expect((await t.app.request("/api/jobs")).status).toBe(401);
   });
 
-  it("starts a manual run as the human, so they cannot approve their own run", async () => {
-    const res = await t.app.request("/api/jobs/refund-nightly/run", { method: "POST", headers: t.as("bob") });
-    expect(res.status).toBe(200);
-    const { runId } = await res.json();
-    expect(t.controller.started).toEqual([{ runId, agentId: "refund-agent", tenant: "acme", requester: "bob", input: { orderId: "order-1" } }]);
-    expect((await t.store.listAudit(runId).pipe(Effect.runPromise)).map((a) => a.step)).toEqual(["job.started"]);
-  });
-
-  it("refuses: approvers, other tenants, scheduled-only jobs, unregistered agents", async () => {
-    const run = (id: string, as: string) => t.app.request(`/api/jobs/${id}/run`, { method: "POST", headers: t.as(as) });
-    expect((await run("refund-nightly", "alice")).status).toBe(403);
-    expect((await run("other-tenant", "bob")).status).toBe(404);
-    expect((await run("refund-nightly", "zed")).status).toBe(404);
-    expect((await run("sched-only", "bob")).status).toBe(409);
+  it("refuses to start: scheduled-only jobs, other tenants, unregistered agents", async () => {
+    for (const id of ["refund-nightly", "sched-only"]) await t.call("POST", `/${id}/admit`, "mia", grants);
+    expect((await t.call("POST", "/sched-only/run", "bob")).status).toBe(409);
+    expect((await t.call("POST", "/refund-nightly/run", "zed")).status).toBe(404);
     t.store.agents = [];
-    expect((await run("refund-nightly", "bob")).status).toBe(409);
+    expect((await t.call("POST", "/refund-nightly/run", "bob")).status).toBe(409);
     expect(t.controller.started).toEqual([]);
   });
 
-  it("pauses and resumes a schedule; a job without one cannot be paused", async () => {
-    const pause = (id: string, as: string, paused: boolean) => t.app.request(`/api/jobs/${id}/pause`, { method: "POST", headers: t.as(as), body: JSON.stringify({ paused }) });
-    expect((await pause("refund-nightly", "bob", true)).status).toBe(200);
-    expect(t.controller.paused.get("refund-nightly")).toBe(true);
-    expect((await pause("refund-nightly", "carol", false)).status).toBe(200);
-    expect(t.controller.paused.get("refund-nightly")).toBe(false);
-    expect((await pause("refund-nightly", "alice", true)).status).toBe(403);
-    expect((await pause("manual-only", "bob", true)).status).toBe(409);
-    expect((await t.app.request("/api/jobs/refund-nightly/pause", { method: "POST", headers: t.as("bob"), body: "{}" })).status).toBe(400);
+  it("audits admissions and revocations", async () => {
+    await t.call("POST", "/refund-nightly/admit", "mia", grants);
+    await t.call("DELETE", "/refund-nightly/admit", "mia");
+    const steps = (await t.store.listAudit("-").pipe(Effect.runPromise)).map((a) => a.step);
+    expect(steps).toEqual(["job.admitted", "job.revoked"]);
   });
 });
 
 describe("Cedar: job actions", () => {
   const isAllowed = (...a: Parameters<typeof isAllowedEffect>) => Effect.runPromise(isAllowedEffect(...a).pipe(Effect.provide(CedarLive)));
-  const res = { type: "Job" as const, id: "j", tenant: "acme" };
   const user = (id: string) => demoUsers.find((u) => u.id === id)!;
-  it.each(["jobs/read", "jobs/run", "jobs/pause"] as const)("%s: operators and tenant admins of the tenant only", async (action) => {
-    expect(await isAllowed(user("bob"), action, res)).toBe(true);
-    expect(await isAllowed(user("carol"), action, res)).toBe(true);
-    expect(await isAllowed(user("alice"), action, res)).toBe(false);
-    expect(await isAllowed(user("zed"), action, res)).toBe(false);
+  const admitted = { type: "Job" as const, id: "j", tenant: "acme", job: { admitted: true, view: ["operator"], edit: ["tenant_admin"], run: ["operator"] } };
+  const not = { type: "Job" as const, id: "j", tenant: "acme", job: { admitted: false, view: [], edit: [], run: [] } };
+
+  it("grants follow the assignments, within the tenant", async () => {
+    expect(await isAllowed(user("bob"), "jobs/run", admitted)).toBe(true);
+    expect(await isAllowed(user("alice"), "jobs/run", admitted)).toBe(false);
+    expect(await isAllowed(user("bob"), "jobs/pause", admitted)).toBe(false);
+    expect(await isAllowed(user("carol"), "jobs/pause", admitted)).toBe(true);
+    expect(await isAllowed(user("bob"), "jobs/read", admitted)).toBe(true);
+    expect(await isAllowed(user("alice"), "jobs/read", admitted)).toBe(false);
+    expect(await isAllowed(user("zed"), "jobs/read", admitted)).toBe(false);
+    expect(await isAllowed(user("zed"), "jobs/run", admitted)).toBe(false);
+  });
+  it("a job that is not admitted can be seen and admitted by managers only (and seen by tenant admins), never run", async () => {
+    expect(await isAllowed(user("bob"), "jobs/read", not)).toBe(false);
+    expect(await isAllowed(user("mia"), "jobs/read", not)).toBe(true);
+    expect(await isAllowed(user("carol"), "jobs/read", not)).toBe(true);
+    for (const u of ["bob", "carol", "mia", "dave"]) { expect(await isAllowed(user(u), "jobs/run", not)).toBe(false); expect(await isAllowed(user(u), "jobs/pause", not)).toBe(false); }
+    expect(await isAllowed(user("mia"), "jobs/admit", not)).toBe(true);
+    for (const u of ["bob", "carol", "alice", "dave"]) expect(await isAllowed(user(u), "jobs/admit", not)).toBe(false);
+    expect(await isAllowed(user("zed"), "jobs/admit", not)).toBe(false);
   });
 });

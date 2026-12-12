@@ -2,13 +2,12 @@ import { createRemoteJWKSet, errors as joseErrors, jwtVerify, type JWTPayload } 
 import { Effect, Schema } from "effect";
 import type { Authenticator } from "./auth";
 import { Unauthenticated, Unavailable } from "./errors";
-import type { Role, User } from "./types";
+import { roleNames, type Role, type User } from "./types";
 
 // OpenID Connect authenticator: verifies an ID token (signature via the issuer's JWKS, issuer, audience = client id,
 // expiry) and maps its claims to a platform user. Fail closed: any problem is Unauthenticated, never a default user.
 
-const roles: readonly Role[] = ["approver", "operator", "tenant_admin"];
-const isRole = (r: string): r is Role => (roles as readonly string[]).includes(r);
+const isRole = (r: string): r is Role => (roleNames as readonly string[]).includes(r);
 
 /** Claims to user. Undefined means "not a user of this platform" (no tenant), which is a rejection. */
 export type ClaimsToUser = (claims: JWTPayload) => User | undefined;
@@ -34,7 +33,7 @@ export const groupsMapping = (userClaim = "email"): ClaimsToUser => (claims) => 
 
 const Directory = Schema.Record(Schema.String, Schema.Struct({
   tenant: Schema.String,
-  roles: Schema.Array(Schema.Literals(roles)),
+  roles: Schema.Array(Schema.Literals(roleNames)),
 }));
 
 /**

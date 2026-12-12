@@ -2,7 +2,7 @@
 // bearer token can be sent). Events carry only a topic; views re-read through the API. Reconnects with a capped backoff.
 import { currentToken } from "./api";
 
-export type Topic = "runs" | "approvals" | "agents" | "settings";
+export type Topic = "runs" | "approvals" | "agents" | "settings" | "jobs";
 type Listener = (t: Topic) => void;
 
 const listeners = new Set<Listener>();
@@ -27,7 +27,7 @@ async function connect(signal: AbortSignal) {
         while ((i = buf.indexOf("\n\n")) >= 0) {
           const frame = buf.slice(0, i);
           buf = buf.slice(i + 2);
-          if (frame.includes("event: ready")) for (const t of ["runs", "approvals", "agents", "settings"] as const) listeners.forEach((l) => l(t)); // after a (re)connect, catch up on anything missed
+          if (frame.includes("event: ready")) for (const t of ["runs", "approvals", "agents", "settings", "jobs"] as const) listeners.forEach((l) => l(t)); // after a (re)connect, catch up on anything missed
           const m = /event: changed\ndata: (\w+)/.exec(frame);
           if (m) listeners.forEach((l) => l(m[1] as Topic));
         }

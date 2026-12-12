@@ -38,6 +38,14 @@ export const migrations: readonly Migration[] = [
   `CREATE TABLE IF NOT EXISTS agents (tenant text NOT NULL, id text NOT NULL, doc jsonb NOT NULL, PRIMARY KEY (tenant, id))`,
   `CREATE TABLE IF NOT EXISTS tenant_settings (tenant text PRIMARY KEY, separation_of_duties boolean NOT NULL)`,
 ] },
+  {
+    version: 2, name: "job admissions",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS job_admissions (
+         tenant text NOT NULL, job_id text NOT NULL, definition_hash text NOT NULL, agent_spec_hash text, grants jsonb NOT NULL,
+         approved_by text NOT NULL, approved_at timestamptz NOT NULL, PRIMARY KEY (tenant, job_id))`,
+    ],
+  },
 ];
 
 const checksum = (m: Migration) => createHash("sha256").update(JSON.stringify(m.statements)).digest("hex");

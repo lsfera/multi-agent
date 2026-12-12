@@ -60,24 +60,50 @@ test("tenant admin changes separation of duties and sees the agent registry", as
   await expect(page.getByText("Saved.")).toBeVisible();
 });
 
-test("operator sees a job, starts it by hand, and pauses and resumes its schedule", async ({ page }) => {
+test("catalog: a manager admits a job with role assignments, then each role can do only what it was given", async ({ page }) => {
+  // Before admission nobody but managers and tenant admins can even see the job.
   await signIn(page, "Bob (operator)");
   await page.getByRole("button", { name: "Jobs" }).click();
-  const card = page.getByLabel("job refund-check");
-  await expect(card).toContainText("Nightly refund check");
-  await expect(card).toContainText("cron 0 2 * * * (Europe/Rome)");
-  await card.getByRole("button", { name: "Run now" }).click();
-  await expect(card.getByText(/Started run-refund-check-/)).toBeVisible();
-  await card.getByRole("button", { name: "Pause schedule" }).click();
-  await expect(card.getByText("Paused.")).toBeVisible();
-  await expect(card.getByRole("button", { name: "Resume schedule" })).toBeVisible();
-  await card.getByRole("button", { name: "Resume schedule" }).click();
-  await expect(card.getByRole("button", { name: "Pause schedule" })).toBeVisible();
-});
+  await expect(page.getByText("No jobs are visible to you.")).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
 
-test("approvers do not get the Jobs tab", async ({ page }) => {
+  await signIn(page, "Mia (manager)");
+  await page.getByRole("button", { name: "Jobs" }).click();
+  const card = page.getByLabel("job refund-check");
+  await expect(card).toContainText("not admitted");
+  await expect(card).toContainText("not running until a manager admits this job");
+  await expect(card.getByRole("button", { name: "Run now" })).toHaveCount(0); // managers admit; they do not get run rights by being managers
+  await card.getByRole("button", { name: "Admit to catalog" }).click();
+  await card.getByLabel("view operator").check();
+  await card.getByLabel("run operator").check();
+  await card.getByLabel("edit tenant_admin").check();
+  await card.getByLabel("view tenant_admin").check();
+  await card.getByRole("button", { name: "Save assignments" }).click();
+  await expect(card).toContainText("admitted by mia");
+  await page.getByRole("button", { name: "Sign out" }).click();
+
+  await signIn(page, "Bob (operator)");
+  await page.getByRole("button", { name: "Jobs" }).click();
+  const bobCard = page.getByLabel("job refund-check");
+  await expect(bobCard).toContainText("cron 0 2 * * * (Europe/Rome)");
+  await expect(bobCard.getByRole("button", { name: "Pause schedule" })).toHaveCount(0); // edit was not granted to operators
+  await bobCard.getByRole("button", { name: "Run now" }).click();
+  await expect(bobCard.getByText(/Started run-refund-check-/)).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+
+  await signIn(page, "Carol (tenant admin)");
+  await page.getByRole("button", { name: "Jobs" }).click();
+  const carolCard = page.getByLabel("job refund-check");
+  await expect(carolCard.getByRole("button", { name: "Run now" })).toHaveCount(0); // run was not granted to tenant admins
+  await carolCard.getByRole("button", { name: "Pause schedule" }).click();
+  await expect(carolCard.getByRole("button", { name: "Resume schedule" })).toBeVisible();
+  await carolCard.getByRole("button", { name: "Resume schedule" }).click();
+  await expect(carolCard.getByRole("button", { name: "Pause schedule" })).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+
   await signIn(page, "Alice (approver)");
-  await expect(page.getByRole("navigation").getByRole("button", { name: "Jobs" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Jobs" }).click();
+  await expect(page.getByText("No jobs are visible to you.")).toBeVisible(); // approvers were not given view
 });
 
 test("another tenant sees none of acme's data", async ({ page }) => {

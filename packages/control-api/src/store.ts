@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import type { Unavailable } from "./errors";
-import type { Agent, Approval, AuditEntry, Run, TenantSettings } from "./types";
+import type { Agent, Approval, AuditEntry, JobAdmission, Run, TenantSettings } from "./types";
 
 /**
  * Storage port. Effect-native: adapters (in-memory, Postgres) map their own failures to `Unavailable`,
@@ -20,6 +20,10 @@ export interface Store {
   decideApproval(decided: Approval): Effect.Effect<boolean, Unavailable>;
   listAgents(tenant: string): Effect.Effect<Agent[], Unavailable>;
   upsertAgent(a: Agent): Effect.Effect<void, Unavailable>;
+  listAdmissions(tenant: string): Effect.Effect<JobAdmission[], Unavailable>;
+  /** Records a manager's admission of a job, replacing an earlier one for the same job. */
+  putAdmission(a: JobAdmission): Effect.Effect<void, Unavailable>;
+  deleteAdmission(tenant: string, jobId: string): Effect.Effect<void, Unavailable>;
   getSettings(tenant: string): Effect.Effect<TenantSettings, Unavailable>;
   putSettings(s: TenantSettings): Effect.Effect<void, Unavailable>;
 }
@@ -31,6 +35,7 @@ export class MemoryStore implements Store {
   approvals = new Map<string, Approval>();
   agents: Agent[] = [];
   settings = new Map<string, TenantSettings>();
+  admissions = new Map<string, JobAdmission>();
 
   listRuns = (tenant: string) => Effect.sync(() => [...this.runs.values()].filter((r) => r.tenant === tenant)
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt)));
@@ -56,6 +61,9 @@ export class MemoryStore implements Store {
   upsertAgent = (a: Agent) => Effect.sync(() => {
     this.agents = [...this.agents.filter((x) => !(x.id === a.id && x.tenant === a.tenant)), a];
   });
+  listAdmissions = (tenant: string) => Effect.sync(() => [...this.admissions.values()].filter((a) => a.tenant === tenant));
+  putAdmission = (a: JobAdmission) => Effect.sync(() => { this.admissions.set(`${a.tenant}/${a.jobId}`, a); });
+  deleteAdmission = (tenant: string, jobId: string) => Effect.sync(() => { this.admissions.delete(`${tenant}/${jobId}`); });
   getSettings = (tenant: string) => Effect.sync(() => this.settings.get(tenant) ?? { tenant, separationOfDuties: true }); // safe default: on
   putSettings = (s: TenantSettings) => Effect.sync(() => { this.settings.set(s.tenant, s); });
 }

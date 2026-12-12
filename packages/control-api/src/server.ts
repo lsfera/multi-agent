@@ -68,10 +68,9 @@ const main = Effect.scoped(Effect.gen(function* () {
     onSome: (address) => temporalControllerScoped(address),
   });
 
-  // Jobs live in git. With Temporal, schedules are made to match them before we accept traffic (a failure stops startup).
+  // Jobs live in git. `app.ready()` makes Temporal's schedules match the admitted ones before we accept traffic (a failure stops startup).
   const jobsDir = yield* Config.option(Config.String("JOBS_DIR"));
   const jobs: readonly Job[] = yield* Option.match(jobsDir, { onNone: () => Effect.succeed<Job[]>([]), onSome: loadJobs });
-  yield* controller.syncSchedules(jobs);
 
   const app = yield* Effect.acquireRelease(
     Effect.sync(() => createApp({ store, ...auth, controller, jobs, ingestToken: Redacted.value(ingestToken), telemetry: TelemetryLive("agent-control-api") })),

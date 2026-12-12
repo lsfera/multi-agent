@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect, Schema } from "effect";
 import { Unavailable } from "./errors";
+import { roleNames } from "./types";
 
 // A job is a run definition kept in git (like specs): which agent, with what fixed input, and how it may be started.
 // Triggers: `manual` (a human starts it from the console or API) and/or `schedule` (recurring, backed by a Temporal Schedule).
@@ -71,4 +73,18 @@ export const loadJobs = (dir: string): Effect.Effect<Job[], Unavailable> => Effe
     seen.add(j.id);
   }
   return jobs;
+});
+
+const canonical = (v: unknown): string =>
+  Array.isArray(v) ? `[${v.map(canonical).join(",")}]`
+  : v && typeof v === "object" ? `{${Object.entries(v as Record<string, unknown>).filter(([, x]) => x !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => `${JSON.stringify(k)}:${canonical(x)}`).join(",")}}`
+  : JSON.stringify(v);
+
+/** Identity of a definition: what a manager approves. Key order does not matter; any real change does. */
+export const jobHash = (job: Job): string => `sha256:${createHash("sha256").update(canonical(job)).digest("hex")}`;
+
+export const GrantsSchema = Schema.Struct({
+  view: Schema.Array(Schema.Literals(roleNames)),
+  edit: Schema.Array(Schema.Literals(roleNames)),
+  run: Schema.Array(Schema.Literals(roleNames)),
 });

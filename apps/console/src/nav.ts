@@ -5,7 +5,7 @@ export type ViewId = "approver" | "operator" | "jobs" | "admin";
 export const views: Array<{ id: ViewId; label: string; roles: Role[] }> = [
   { id: "approver", label: "Approvals", roles: ["approver"] },
   { id: "operator", label: "Runs", roles: ["operator"] },
-  { id: "jobs", label: "Jobs", roles: ["operator", "tenant_admin"] },
+  { id: "jobs", label: "Jobs", roles: ["operator", "tenant_admin", "manager", "approver"] },
   { id: "admin", label: "Tenant settings", roles: ["tenant_admin"] },
 ];
 

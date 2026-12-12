@@ -1,46 +1,85 @@
 import { useState } from "react";
 import { api } from "../api";
 import { usePoll } from "../usePoll";
-import type { JobView } from "@agent-platform/control-api/types";
+import type { JobGrants, JobView, Role, User } from "@agent-platform/control-api/types";
+import { roleNames } from "@agent-platform/control-api/types";
 
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString() : "none");
 const trigger = (j: JobView) => [
   j.manual ? "manual" : undefined,
   j.schedule ? (j.schedule.cron ? `cron ${j.schedule.cron} (${j.schedule.timezone})` : `every ${j.schedule.every}`) : undefined,
 ].filter(Boolean).join(" + ");
+const STATUS_TEXT = { admitted: "admitted", not_admitted: "not admitted", stale: "changed since admitted" } as const;
 
-export function JobsView() {
-  const jobs = usePoll(api.jobs, undefined, 5000);
+export function JobsView({ user }: { user: User }) {
+  const jobs = usePoll(api.jobs, ["jobs"]);
   return (
     <section>
       <h2>Jobs</h2>
-      <p className="muted">A job is a run defined in git. Starting one, by hand or by schedule, creates an ordinary run: writes still need a human approval.</p>
+      <p className="muted">
+        A job is a workflow defined in git. It enters the catalog when a manager admits it and assigns who may view, edit and run it.
+        Runs are then authorized by those assignments; writes inside a run still need a human approval wherever policy says so.
+      </p>
       {jobs.error && <p className="error">{jobs.error}</p>}
-      {jobs.data?.length === 0 && <p className="muted">No jobs are defined for your tenant.</p>}
-      {jobs.data?.map((j) => <JobCard key={j.id} job={j} onChanged={() => void jobs.refresh()} />)}
+      {jobs.data?.length === 0 && <p className="muted">No jobs are visible to you.</p>}
+      {jobs.data?.map((j) => <JobCard key={j.id} job={j} user={user} onChanged={() => void jobs.refresh()} />)}
     </section>
   );
 }
 
-function JobCard({ job, onChanged }: { job: JobView; onChanged: () => void }) {
+function JobCard({ job, user, onChanged }: { job: JobView; user: User; onChanged: () => void }) {
   const [message, setMessage] = useState<string>();
+  const [editing, setEditing] = useState(false);
   const act = async (f: () => Promise<string>) => {
     try { setMessage(await f()); onChanged(); } catch (e) { setMessage((e as Error).message); }
   };
   const s = job.schedule;
+  const { status, grants } = job.admission;
+  const admitted = status === "admitted";
+  const isManager = user.roles.includes("manager");
+  const has = (...r: Role[]) => r.some((x) => user.roles.includes(x));
   return (
     <div className="card" aria-label={`job ${job.id}`}>
-      <div><strong>{job.name}</strong> <span className="muted">{job.id} · agent {job.agentId}</span></div>
+      <div><strong>{job.name}</strong> <span className="muted">{job.id} · agent {job.agentId}</span> <span className={`badge badge-${admitted ? "approved" : "pending"}`}>{STATUS_TEXT[status]}</span></div>
       {job.description && <div className="muted">{job.description}</div>}
       <dl>
         <div><dt>Trigger</dt><dd>{trigger(job)}</dd></div>
-        {s && <div><dt>Schedule</dt><dd>{s.paused ? "paused" : "active"} · overlap {s.overlap} · next {when(s.nextRuns?.[0])} · last {when(s.lastRunAt)}</dd></div>}
+        {s && admitted && <div><dt>Schedule</dt><dd>{s.paused ? "paused" : "active"} · overlap {s.overlap} · next {when(s.nextRuns?.[0])} · last {when(s.lastRunAt)}</dd></div>}
+        {s && !admitted && <div><dt>Schedule</dt><dd>not running until a manager admits this job</dd></div>}
+        {grants && admitted && <div><dt>Assignments</dt><dd>view: {grants.view.join(", ") || "-"} · edit: {grants.edit.join(", ") || "-"} · run: {grants.run.join(", ") || "-"} · admitted by {job.admission.approvedBy}</dd></div>}
       </dl>
+      {status === "stale" && <p className="error">The definition changed after it was admitted. It is out of the catalog until a manager admits it again.</p>}
       <div className="row">
-        {job.manual && <button className="primary" onClick={() => void act(async () => `Started ${(await api.runJob(job.id)).runId}`)}>Run now</button>}
-        {s && <button onClick={() => void act(async () => { await api.pauseJob(job.id, !s.paused); return s.paused ? "Resumed." : "Paused."; })}>{s.paused ? "Resume schedule" : "Pause schedule"}</button>}
+        {admitted && job.manual && has(...(grants?.run ?? [])) && <button className="primary" onClick={() => void act(async () => `Started ${(await api.runJob(job.id)).runId}`)}>Run now</button>}
+        {admitted && s && has(...(grants?.edit ?? [])) && <button onClick={() => void act(async () => { await api.pauseJob(job.id, !s.paused); return s.paused ? "Resumed." : "Paused."; })}>{s.paused ? "Resume schedule" : "Pause schedule"}</button>}
+        {isManager && <button onClick={() => setEditing(!editing)}>{admitted ? "Change assignments" : "Admit to catalog"}</button>}
+        {isManager && status !== "not_admitted" && <button className="danger" onClick={() => void act(async () => { await api.revokeJob(job.id); return "Removed from the catalog."; })}>Remove from catalog</button>}
       </div>
+      {editing && isManager && <AdmitForm initial={grants} onSave={(g) => act(async () => { await api.admitJob(job.id, g); setEditing(false); return "Admitted."; })} />}
       {message && <p className="muted">{message}</p>}
+    </div>
+  );
+}
+
+const ASSIGNABLE: Role[] = roleNames.filter((r) => r !== "manager");
+
+function AdmitForm({ initial, onSave }: { initial?: JobGrants; onSave: (g: JobGrants) => Promise<void> }) {
+  const [g, setG] = useState<JobGrants>(initial ?? { view: [], edit: [], run: [] });
+  const toggle = (k: keyof JobGrants, r: Role) => setG({ ...g, [k]: g[k].includes(r) ? g[k].filter((x) => x !== r) : [...g[k], r] });
+  return (
+    <div className="card">
+      <p className="muted">Roles that may view, edit (pause or resume the schedule) and run this job. Nothing is granted unless ticked.</p>
+      <table>
+        <thead><tr><th>Role</th><th>View</th><th>Edit</th><th>Run</th></tr></thead>
+        <tbody>
+          {ASSIGNABLE.map((r) => (
+            <tr key={r}><td>{r}</td>{(["view", "edit", "run"] as const).map((k) => (
+              <td key={k}><input type="checkbox" aria-label={`${k} ${r}`} checked={g[k].includes(r)} onChange={() => toggle(k, r)} /></td>
+            ))}</tr>
+          ))}
+        </tbody>
+      </table>
+      <button className="primary" onClick={() => void onSave(g)}>Save assignments</button>
     </div>
   );
 }

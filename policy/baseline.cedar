@@ -71,19 +71,24 @@ when { principal.tenant == resource.tenant };
 permit (principal is User, action == Action::"settings/write", resource is Settings)
 when { principal.tenant == resource.tenant && principal.roles.contains("tenant_admin") };
 
-// Jobs: reading and running (manual trigger) and pausing a schedule are operator work. A run started this way still
-// needs the same human approvals for writes; nothing here approves anything.
+// ---- Jobs (catalog) ----
+// A job enters the catalog when a manager admits it, with role assignments (view, edit, run). Runs are authorized by
+// those grants, not approved one by one. Writes inside a run still need a human approval wherever the policy says so:
+// nothing here approves anything. Managers and tenant admins can always see jobs, so there is someone to admit them.
 permit (principal is User, action == Action::"jobs/read", resource is Job)
 when { principal.tenant == resource.tenant &&
-       (principal.roles.contains("operator") || principal.roles.contains("tenant_admin")) };
+       (principal.roles.contains("manager") || principal.roles.contains("tenant_admin") ||
+        (resource.admitted && principal.roles.containsAny(resource.view_roles))) };
 
 permit (principal is User, action == Action::"jobs/run", resource is Job)
-when { principal.tenant == resource.tenant &&
-       (principal.roles.contains("operator") || principal.roles.contains("tenant_admin")) };
+when { principal.tenant == resource.tenant && resource.admitted && principal.roles.containsAny(resource.run_roles) };
 
+// Pausing or resuming a schedule is editing how the job runs.
 permit (principal is User, action == Action::"jobs/pause", resource is Job)
-when { principal.tenant == resource.tenant &&
-       (principal.roles.contains("operator") || principal.roles.contains("tenant_admin")) };
+when { principal.tenant == resource.tenant && resource.admitted && principal.roles.containsAny(resource.edit_roles) };
+
+permit (principal is User, action == Action::"jobs/admit", resource is Job)
+when { principal.tenant == resource.tenant && principal.roles.contains("manager") };
 
 // Separation of duties: a configurable tenant policy, not hardcoded. When on, nobody approves their own request.
 forbid (principal is User, action == Action::"approvals/decide", resource is Approval)
