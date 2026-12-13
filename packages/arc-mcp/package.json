@@ -1,0 +1,28 @@
+{
+  "name": "@agent-platform/arc-mcp",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "MCP servers as catalog connectors: reviewed catalog entries, client adapter and installer. DRAFT.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@agent-platform/arc-llm": "workspace:*",
+    "@agent-platform/arc-runtime": "workspace:*",
+    "@agent-platform/arc-config": "workspace:*",
+    "@modelcontextprotocol/client": "^2.5.0",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/node": "^2.1.2",
+    "@modelcontextprotocol/server": "^2.5.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

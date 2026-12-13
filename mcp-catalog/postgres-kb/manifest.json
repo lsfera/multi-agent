@@ -1,0 +1,20 @@
+{
+  "server": { "id": "postgres-kb", "name": "Toolbox", "version": "1.20.0" },
+  "tools": [
+    {
+      "name": "kb.search",
+      "remoteName": "search_articles",
+      "inputSchemaDigest": "sha256:e71358035199042767e3d54633c17386e11ace62eed2b1b7e76e7056c426b06d",
+      "description": "Search the knowledge base for articles.",
+      "sideEffect": "read",
+      "classification": "public",
+      "capability": "kb.read",
+      "parameters": { "query": { "type": "string", "description": "A few keywords" } },
+      "result": {
+        "kind": "rows",
+        "key": "articles",
+        "fields": { "articleId": { "type": "string" }, "title": { "type": "string" } }
+      }
+    }
+  ]
+}
