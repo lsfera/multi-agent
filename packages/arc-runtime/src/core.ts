@@ -1,4 +1,5 @@
 import { Effect, Schema } from "effect"
+import { captureContent } from "./content"
 import {
   BrainFailed,
   InvalidArgs,
@@ -101,6 +102,7 @@ export const startRun = Effect.fn("arc.startRun")(
       requester: input.requester,
       "arc.spec_hash": agent.specHash ?? "none"
     })
+    yield* captureContent({ "arc.content.run.input": input.input })
     return agent
   }
 )
@@ -120,6 +122,7 @@ export const nextStep = Effect.fn("arc.nextStep")(
       "arc.proposal": proposal.type,
       ...(proposal.type !== "finish" && proposal.tool ? { tool: proposal.tool } : {})
     })
+    yield* captureContent({ "arc.content.proposal": proposal }) // scripted brains have no model span
     return proposal
   }
 )
@@ -127,6 +130,8 @@ export const nextStep = Effect.fn("arc.nextStep")(
 export const checkPolicy = Effect.fn("arc.checkPolicy")(
   function*(r: { agentId: string; tool: string; args: Args; budgetRemainingPct: number }) {
     yield* Effect.annotateCurrentSpan({ agentId: r.agentId, tool: r.tool })
+    // Here as well as at the call: a denied call never gets that far.
+    yield* captureContent({ "arc.content.tool.arguments": r.args })
     const policy = yield* Policy
     const req = yield* policyRequest(r.agentId, r.tool, r.args, r.budgetRemainingPct)
     const decision: PolicyDecision = yield* policy.decide(req)
@@ -163,6 +168,7 @@ export const requestApproval = Effect.fn("arc.requestApproval")(
     const { descriptor } = yield* lookup(() => registry.tool(r.agentId, r.tool))
     yield* checkArgs(descriptor, r.args)
     const amount = yield* amountOf(r.tool, r.args, descriptor.amountField)
+    yield* captureContent({ "arc.content.tool.arguments": r.args })
     const record: ApprovalRecord = {
       id: r.approvalId,
       runId: r.runId,
@@ -195,7 +201,7 @@ export const callTool = Effect.fn("arc.callTool")(
     PolicyViolation | ToolFailed | InvalidArgs | RegistryError | PolicyUnavailable,
     Registry | Policy
   > {
-    // Ids only, never argument values: audit and traces must not carry payload content.
+    // Audit entries carry ids only. Spans also carry the content, unless TELEMETRY_CONTENT=off.
     yield* Effect.annotateCurrentSpan({
       runId: r.runId,
       tenant: r.tenant,
@@ -213,13 +219,15 @@ export const callTool = Effect.fn("arc.callTool")(
       yield* Effect.logWarning("tool call denied at the last gate")
       return yield* Effect.fail(new PolicyViolation({ tool: r.tool }))
     }
-    // Hashes, not values: enough to prove what was sent and returned against a copy held elsewhere.
+    // Hashes always, so a copy can be checked even where content capture is off.
     yield* Effect.annotateCurrentSpan({
       "arc.tool.side_effect": req.tool.sideEffect,
       "arc.tool.args_hash": canonicalHash(r.args)
     })
+    yield* captureContent({ "arc.content.tool.arguments": r.args })
     const result = yield* impl(r.args, { runId: r.runId, tenant: r.tenant, idempotencyKey: r.idempotencyKey })
     yield* Effect.annotateCurrentSpan({ "arc.tool.result_hash": canonicalHash(result) })
+    yield* captureContent({ "arc.content.tool.result": result })
     return result
   }
 )

@@ -1,5 +1,6 @@
 export { createRuntimeActivities, POLICY_VIOLATION, type RuntimeActivities } from "./activities"
 export { CedarPolicyLive, PolicyFromCedar } from "./cedar-policy"
+export { CaptureContent, captureContent, CaptureContentFromEnv } from "./content"
 export * as core from "./core"
 export * from "./errors"
 export { reporterLayerFromPromises, runtimeLayer, toolFromPromise } from "./layers"

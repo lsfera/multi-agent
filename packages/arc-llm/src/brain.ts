@@ -1,4 +1,11 @@
-import { Brain, type BrainContext, BrainFailed, canonicalHash, type ToolDescriptor } from "@agent-platform/arc-runtime"
+import {
+  Brain,
+  type BrainContext,
+  BrainFailed,
+  canonicalHash,
+  captureContent,
+  type ToolDescriptor
+} from "@agent-platform/arc-runtime"
 import { Effect, Layer } from "effect"
 import { type Credential, ModelGateway, requestKey } from "./model"
 import { buildRequest, wireName } from "./prompt"
@@ -54,8 +61,18 @@ export const LlmBrain = (
             })
           }
 
-          // One span per model call: what was asked and answered is identified by hash, never copied into telemetry.
-          const res = yield* gateway.complete(request, credential).pipe(
+          // One span per model call, with hashes of what was asked and answered, and the content itself unless that is off.
+          // The credential is not part of the request, so it cannot end up here.
+          const message = (role: string, content: string) => [{ role, parts: [{ type: "text", content }] }]
+          const res = yield* captureContent({
+            "gen_ai.system_instructions": request.system,
+            "gen_ai.input.messages": message("user", request.user),
+            "gen_ai.tool.definitions": request.tools
+          }).pipe(
+            Effect.andThen(gateway.complete(request, credential)),
+            Effect.tap((r) =>
+              captureContent({ "gen_ai.output.messages": { role: "assistant", text: r.text, call: r.call } })
+            ),
             Effect.tap((r) =>
               Effect.annotateCurrentSpan({
                 "gen_ai.usage.input_tokens": r.usage.inputTokens,

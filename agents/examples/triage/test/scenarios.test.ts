@@ -69,6 +69,8 @@ async function withRun(
     maxTotalTokens?: number
     /** How many times reading a ticket fails before it works. */
     ticketFailures?: number
+    /** TELEMETRY_CONTENT for this worker; unset means the default. */
+    content?: "off"
     /** OTLP endpoint to export the run's spans and logs to. */
     otlp?: string
   },
@@ -140,7 +142,10 @@ async function withRun(
       approval: async () => undefined
     })
   })
-  const { activities, dispose, ready } = createRuntimeActivities(Layer.merge(services_, telemetry))
+  const config = opts.content
+    ? ConfigProvider.layer(ConfigProvider.fromUnknown({ TELEMETRY_CONTENT: opts.content }))
+    : Layer.empty
+  const { activities, dispose, ready } = createRuntimeActivities(Layer.mergeAll(services_, telemetry, config))
   await ready
   const taskQueue = `triage-${randomUUID()}`
   const worker = await Worker.create({ connection: env.nativeConnection, taskQueue, workflowsPath, activities })
@@ -309,7 +314,7 @@ const collector = async () => {
 }
 
 describe("traceability on the real workflow", () => {
-  it("puts a whole run in one trace, with audit logs, and leaves content out", async () => {
+  it("puts a whole run in one trace, with audit logs, with its content readable", async () => {
     const otlp = await collector()
     let runId = ""
     await withRun({
@@ -342,10 +347,34 @@ describe("traceability on the real workflow", () => {
     const steps = audits.map((l) => l.attributes.find((a: any) => a.key === "step").value.stringValue)
     expect(steps).toEqual(expect.arrayContaining(["spec", "approval.requested", "approval.granted", "finish"]))
 
-    // Neither the model's note, nor what the tools returned or failed with, is in any span or log.
+    // Content is on the spans: what the model was asked and answered, and what tools were sent and returned.
+    const values = (key: string) =>
+      spans.flatMap((s) =>
+        s.attributes.filter((x: any) => x.key === key).map((x: any) => x.value.stringValue as string)
+      )
+    expect(values("gen_ai.system_instructions")[0]).toContain("Triage the support ticket")
+    expect(values("gen_ai.output.messages").join()).toContain("PRIVATE-NOTE")
+    expect(values("arc.content.tool.arguments").join()).toContain("T-100")
+    expect(values("arc.content.tool.result").join()).toContain("C-1")
+    // Error causes are still removed, and the audit logs carry no content.
+    expect(JSON.stringify(otlp.bodies)).not.toContain("secret-host-17")
+    expect(JSON.stringify(otlp.logs())).not.toContain("PRIVATE-NOTE")
+  }, 60_000)
+
+  it("leaves content out when TELEMETRY_CONTENT is off", async () => {
+    const otlp = await collector()
+    await withRun({
+      model: (req, n) =>
+        n === 0
+          ? toolCall("tickets__get", { note_to_self: "PRIVATE-NOTE", ticketId: "T-100" })
+          : goodModel(req),
+      approve: true,
+      content: "off",
+      otlp: otlp.url
+    }, (t) => expect(t.result.status).toBe("succeeded"))
+    otlp.close()
     const sent = JSON.stringify(otlp.bodies)
-    expect(sent).not.toContain("PRIVATE-NOTE")
-    expect(sent).not.toContain("secret-host-17")
-    expect(sent).not.toContain("double charge")
+    expect(sent).toContain("arc.model.request_hash")
+    expect(sent).not.toMatch(/PRIVATE-NOTE|double charge|arc\.content|gen_ai\.input/)
   }, 60_000)
 })

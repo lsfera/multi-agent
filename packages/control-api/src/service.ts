@@ -1,3 +1,4 @@
+import { captureContent } from "@agent-platform/arc-runtime"
 import { Cedar } from "@agent-platform/cedar"
 import { AgentRegistrationSchema, ApprovalSchema, AuditEntrySchema, RunSchema } from "@agent-platform/contracts"
 import { Context, Effect, Layer, Schedule, Schema } from "effect"
@@ -708,6 +709,7 @@ export const decideApproval = Effect.fn("api.decideApproval")(function*(user: Us
     separation_of_duties: settings.separationOfDuties
   })
   const { approved, reason } = yield* parse(DecisionBody, body)
+  if (reason) yield* captureContent({ "arc.content.approval.reason": reason })
   const decided: Approval = {
     ...approval,
     status: approved ? "approved" : "rejected",

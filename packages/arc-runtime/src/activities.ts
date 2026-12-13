@@ -1,5 +1,6 @@
 import { ApplicationFailure, Context } from "@temporalio/activity"
 import { Cause, Effect, Exit, Layer, ManagedRuntime } from "effect"
+import { CaptureContentFromEnv } from "./content"
 import * as core from "./core"
 import type { BrainContext, RuntimeServices } from "./services"
 import { runTrace } from "./trace"
@@ -34,7 +35,8 @@ function toTemporalError(e: unknown): Error {
  * Workflow code stays plain TypeScript (deterministic) and never imports Effect.
  */
 export function createRuntimeActivities<E>(layer: Layer.Layer<RuntimeServices, E>) {
-  const runtime = ManagedRuntime.make(layer)
+  // provideMerge, so a ConfigProvider the use case's layers supply also decides content capture.
+  const runtime = ManagedRuntime.make(CaptureContentFromEnv.pipe(Layer.provideMerge(layer)))
   const run = async <A, E>(name: string, program: Effect.Effect<A, E, RuntimeServices>): Promise<A> => {
     // Temporal cancels or times out an activity through this signal; passing it interrupts the fiber, so a
     // cancelled call does not keep running (a payment call, for example) after the activity is gone.
