@@ -107,6 +107,6 @@ assessment** and is the **grantor**: nothing runs until they sign off, and the s
 
 1. Build order: pull first (connectors), push first (webhook), or a thin slice of each?
 2. Answered (Luca): the administrator who installs a plugin performs a security assessment and is the grantor of the MCP server. See "Installing a plugin" above. Still open: MCP adapter first or hand-written connectors.
-3. Push authentication: HMAC first, JWT first, or both? Is CloudEvents the envelope?
+3. Answered (Luca, 2026-12-13): push authentication is **HMAC first** (per-hook secret, signature over timestamp + body, 5 minute window, two active secrets for rotation), **CloudEvents as the envelope** (its `id` is the workflow id, so redelivery is idempotent). OIDC client-credentials JWT later for callers in the same organization; mTLS only on a customer's request.
 4. Hook runs: share the schedule waivers, or no waivers for hooks until asked?
 5. Answered (see above): plugin manifest, admin binding wizard, hierarchical config for managers, inherit and override by role. Still to confirm: levels (organization, tenant, team, job) and whether a SecretStore port with env/file first is acceptable.
