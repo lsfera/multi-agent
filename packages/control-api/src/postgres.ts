@@ -135,7 +135,7 @@ export class PostgresStore implements Store {
 
   listAdmissions = (tenant: string) =>
     this.q(
-      "SELECT job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at, bindings_hash FROM job_admissions WHERE tenant = $1 ORDER BY job_id",
+      "SELECT job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at, bindings_hash, integrations_hash FROM job_admissions WHERE tenant = $1 ORDER BY job_id",
       [tenant]
     ).pipe(
       Effect.map((rows) => rows.map((r): JobAdmission => ({
@@ -147,14 +147,15 @@ export class PostgresStore implements Store {
         waivedTools: r.waived_tools,
         approvedBy: r.approved_by,
         approvedAt: iso(r.approved_at),
-        ...(r.bindings_hash ? { bindingsHash: r.bindings_hash as string } : {})
+        ...(r.bindings_hash ? { bindingsHash: r.bindings_hash as string } : {}),
+        ...(r.integrations_hash ? { integrationsHash: r.integrations_hash as string } : {})
       })))
     )
   putAdmission = (a: JobAdmission) =>
     this.q(
-      `INSERT INTO job_admissions (tenant, job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at, bindings_hash) VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9)
+      `INSERT INTO job_admissions (tenant, job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at, bindings_hash, integrations_hash) VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9,$10)
      ON CONFLICT (tenant, job_id) DO UPDATE SET definition_hash = EXCLUDED.definition_hash, agent_spec_hash = EXCLUDED.agent_spec_hash,
-       grants = EXCLUDED.grants, waived_tools = EXCLUDED.waived_tools, approved_by = EXCLUDED.approved_by, approved_at = EXCLUDED.approved_at, bindings_hash = EXCLUDED.bindings_hash`,
+       grants = EXCLUDED.grants, waived_tools = EXCLUDED.waived_tools, approved_by = EXCLUDED.approved_by, approved_at = EXCLUDED.approved_at, bindings_hash = EXCLUDED.bindings_hash, integrations_hash = EXCLUDED.integrations_hash`,
       [
         a.tenant,
         a.jobId,
@@ -164,7 +165,8 @@ export class PostgresStore implements Store {
         json(a.waivedTools),
         a.approvedBy,
         a.approvedAt,
-        a.bindingsHash ?? null
+        a.bindingsHash ?? null,
+        a.integrationsHash ?? null
       ]
     ).pipe(Effect.asVoid)
   deleteAdmission = (tenant: string, jobId: string) =>

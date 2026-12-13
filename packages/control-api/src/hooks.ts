@@ -108,6 +108,7 @@ const handle = (
       job,
       admissions.find((a) => a.jobId === job.id),
       agents.find((a) => a.id === job.agentId),
+      yield* d.store.listIntegrations(job.tenant),
       jobBindingsHash(d.scopes ?? noScopes, yield* d.store.listBindings(job.tenant), job)
     )
     if (status !== "admitted") return reject(404, "not found")

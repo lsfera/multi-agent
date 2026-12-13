@@ -11,7 +11,7 @@ import { Effect, Schema } from "effect"
 import type { ResourceRef } from "./authz"
 import { nowIso } from "./clock"
 import { BadRequest, Conflict, NotFound } from "./errors"
-import { allowed, parse, PluginsTag, require_, ScopesTag, store } from "./service"
+import { allowed, parse, PluginsTag, reconcileSchedules, require_, ScopesTag, store } from "./service"
 import type { ApiIntegration, ApiPreview, IntegrationsView, User } from "./types"
 
 // REST APIs an administrator turns into tools: read the OpenAPI document, keep only the chosen operations. Nothing here
@@ -44,6 +44,19 @@ export const listIntegrations = (user: User) => Effect.gen(function*() {
     keys
   } satisfies IntegrationsView
 })
+
+/**
+ * For a worker: its tenant's saved integrations. A key that may no longer be sent to the host is reported as such, and
+ * the worker must not send it.
+ */
+export const workerIntegrations = (tenant: string) =>
+  Effect.gen(function*() {
+    const keys = yield* keysOf(tenant)
+    return (yield* store((s) => s.listIntegrations(tenant))).map((i) => ({
+      ...i,
+      keyPermitted: !i.subscription || permitted(keys, i.subscription.secret, new URL(i.baseUrl).hostname)
+    }))
+  })
 
 const PreviewBody = Schema.Struct({ document: Schema.Unknown })
 
@@ -122,6 +135,7 @@ export const createIntegration = Effect.fn("api.createIntegration")(function*(us
   }
   const key = q.subscription ? `key ${q.subscription.secret}` : "no key"
   yield* audit(user, `${saved.id} created (${tools.length} operations of ${address.host}, ${key})`, at)
+  yield* reconcileSchedules // a job whose API changed is out of the catalog until admitted again
   return { ok: true }
 })
 
@@ -131,5 +145,6 @@ export const deleteIntegration = Effect.fn("api.deleteIntegration")(function*(us
   if (!saved.some((i) => i.id === id)) return yield* Effect.fail(new NotFound())
   yield* store((s) => s.deleteIntegration(user.tenant, id))
   yield* audit(user, `${id} deleted`, yield* nowIso)
+  yield* reconcileSchedules
   return { ok: true }
 })

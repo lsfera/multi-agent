@@ -84,6 +84,25 @@ const post = (body: unknown, headers?: Record<string, string>) => {
 }
 beforeEach(() => setup())
 
+describe("hook ingress: what was admitted", () => {
+  it("is closed once its agent reads an API that the admission did not cover", async () => {
+    store.agents = store.agents.map((a) =>
+      a.id === "refund-agent" ? { ...a, tools: [{ ...a.tools[0]!, name: "parcels.getParcel" }] } : a
+    )
+    await Effect.runPromise(store.insertIntegration({
+      tenant: "acme",
+      id: "parcels",
+      title: "Parcels",
+      baseUrl: "https://api.parcels.example",
+      tools: [],
+      createdBy: "carol",
+      createdAt: "2026-12-13T10:00:00.000Z"
+    }))
+    expect((await post(event())).status).toBe(404)
+    expect(controller.started).toEqual([])
+  })
+})
+
 describe("hook ingress: accepting", () => {
   it("starts a run from a signed CloudEvent: declared fields only, fixed input kept, requester is the hook, no waivers", async () => {
     const res = await post(event())

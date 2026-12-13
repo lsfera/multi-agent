@@ -66,6 +66,8 @@ export interface JobAdmission {
   approvedAt: string
   /** Which keys the job's runs used when admitted (names and levels). Another binding makes the admission stale. */
   bindingsHash?: string
+  /** The API integrations the agent read when admitted (addresses, keys, operations). Any change to them is stale. */
+  integrationsHash?: string
   /** Write tools whose human approval is waived for SCHEDULED runs of this job (never for runs started by hand). */
   waivedTools: string[]
 }

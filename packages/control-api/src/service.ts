@@ -1,7 +1,7 @@
 import { captureContent } from "@agent-platform/arc-runtime"
 import { Cedar } from "@agent-platform/cedar"
 import { AgentRegistrationSchema, ApprovalSchema, AuditEntrySchema, RunSchema } from "@agent-platform/contracts"
-import { Context, Effect, Layer, Schedule, Schema } from "effect"
+import { Context, Effect, Layer, Ref, Schedule, Schema, Semaphore } from "effect"
 import { createHash, randomUUID } from "node:crypto"
 import type { Authenticator } from "./auth"
 import { type ConsoleAction, isAllowed, type ResourceRef } from "./authz"
@@ -16,6 +16,7 @@ import type { Store } from "./store"
 import type {
   AdmissionStatus,
   Agent,
+  ApiIntegration,
   Approval,
   AuditEntry,
   Binding,
@@ -38,7 +39,15 @@ export class ControllerTag extends Context.Service<ControllerTag, RunController>
 export class JobsTag extends Context.Service<JobsTag, readonly Job[]>()("api/Jobs") {}
 export class ScopesTag extends Context.Service<ScopesTag, Scopes>()("api/Scopes") {}
 export class PluginsTag extends Context.Service<PluginsTag, PluginCatalog>()("api/Plugins") {}
-export type ApiServices = StoreTag | AuthTag | ControllerTag | JobsTag | ScopesTag | PluginsTag | Cedar
+/**
+ * One schedule reconcile at a time, so the last to run has read the latest state. `owed` stays set while schedules may
+ * not match what is admitted. Per process [Unverified for several API instances].
+ */
+export class SchedulesTag extends Context.Service<SchedulesTag, {
+  readonly lock: Semaphore.Semaphore
+  readonly owed: Ref.Ref<boolean>
+}>()("api/Schedules") {}
+export type ApiServices = StoreTag | AuthTag | ControllerTag | JobsTag | ScopesTag | PluginsTag | SchedulesTag | Cedar
 
 export const apiLayer = <E>(
   d: {
@@ -58,6 +67,7 @@ export const apiLayer = <E>(
     Layer.succeed(JobsTag, d.jobs ?? []),
     Layer.succeed(ScopesTag, d.scopes ?? noScopes),
     Layer.succeed(PluginsTag, d.plugins ?? noPlugins),
+    Layer.effect(SchedulesTag, Effect.all({ lock: Semaphore.make(1), owed: Ref.make(false) })),
     d.cedar
   )
 
@@ -146,17 +156,39 @@ export const killRun = Effect.fn("api.killRun")(function*(user: User, id: string
 
 const NO_GRANTS: JobGrants = { view: [], edit: [], run: [] }
 
-/** Is the manager's admission still about what is deployed now? Any change to the definition (or the agent's spec) makes it stale. */
+/**
+ * What a manager approves about the REST APIs the agent reads. A tool named `<integration>.<operation>` comes from the
+ * saved integration of that id: where it calls, with which key, and every operation as the administrator described it.
+ * Saving the same definition again gives the same hash. Absent when the agent reads none.
+ */
+export const jobIntegrationsHash = (
+  agent: Agent | undefined,
+  integrations: readonly ApiIntegration[]
+): string | undefined => {
+  const read = new Set((agent?.tools ?? []).map((t) => t.name.split(".")[0]))
+  const inForce = integrations.filter((i) => read.has(i.id))
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map(({ id, baseUrl, subscription, tools }) => ({ id, baseUrl, subscription, tools }))
+  return inForce.length === 0 ? undefined : `sha256:${createHash("sha256").update(canonical(inForce)).digest("hex")}`
+}
+
+/**
+ * Is the manager's admission still about what is deployed now? A change to the definition, the agent's spec, the keys or
+ * an API the agent reads makes it stale.
+ */
 export const admissionStatus = (
   job: Job,
   admission: JobAdmission | undefined,
   agent: Agent | undefined,
+  integrations: readonly ApiIntegration[],
   currentBindings?: string
 ): AdmissionStatus => {
   if (!admission) return "not_admitted"
   if (admission.definitionHash !== jobHash(job)) return "stale"
   if (admission.agentSpecHash && agent?.specHash && admission.agentSpecHash !== agent.specHash) return "stale"
   if (admission.bindingsHash && currentBindings && admission.bindingsHash !== currentBindings) return "stale"
+  // Strict, unlike the two above: an API that has gone, or one that appeared since, is as much a change as a new address.
+  if (admission.integrationsHash !== jobIntegrationsHash(agent, integrations)) return "stale"
   return "admitted"
 }
 
@@ -180,10 +212,12 @@ const jobContext = (
   job: Job,
   admissions: readonly JobAdmission[],
   agents: readonly Agent[],
+  integrations: readonly ApiIntegration[],
   currentBindings: string
 ) => {
   const admission = admissions.find((a) => a.jobId === job.id && a.tenant === job.tenant)
-  const status = admissionStatus(job, admission, agents.find((a) => a.id === job.agentId), currentBindings)
+  const agent = agents.find((a) => a.id === job.agentId)
+  const status = admissionStatus(job, admission, agent, integrations, currentBindings)
   const grants = status === "admitted" ? admission!.grants : NO_GRANTS
   const ref: ResourceRef = {
     type: "Job",
@@ -198,11 +232,12 @@ const tenantJobContexts = (user: User) => Effect.gen(function*() {
   const mine = (yield* JobsTag).filter((j) => j.tenant === user.tenant)
   const admissions = yield* store((s) => s.listAdmissions(user.tenant))
   const agents = yield* store((s) => s.listAgents(user.tenant))
+  const integrations = yield* store((s) => s.listIntegrations(user.tenant))
   const bindings = yield* store((s) => s.listBindings(user.tenant))
   const scopes = yield* ScopesTag
   return mine.map((job) => ({
     job,
-    ...jobContext(job, admissions, agents, jobBindingsHash(scopes, bindings, job))
+    ...jobContext(job, admissions, agents, integrations, jobBindingsHash(scopes, bindings, job))
   }))
 })
 
@@ -254,20 +289,25 @@ const activeJobs = Effect.gen(function*() {
   for (const tenant of new Set(jobs.map((j) => j.tenant))) {
     const admissions = yield* store((s) => s.listAdmissions(tenant))
     const agents = yield* store((s) => s.listAgents(tenant))
+    const integrations = yield* store((s) => s.listIntegrations(tenant))
     const bindings = yield* store((s) => s.listBindings(tenant))
     const scopes = yield* ScopesTag
     for (const j of jobs.filter((x) => x.tenant === tenant)) {
-      const c = jobContext(j, admissions, agents, jobBindingsHash(scopes, bindings, j))
+      const c = jobContext(j, admissions, agents, integrations, jobBindingsHash(scopes, bindings, j))
       if (c.status === "admitted") out.push({ job: j, approvalWaivers: c.admission!.waivedTools })
     }
   }
   return out
 })
 
-/** Makes Temporal's schedules match what is admitted (called at startup and after every admit or revoke). */
+/** Makes Temporal's schedules match what is admitted: at startup and after anything that can change that. */
 export const reconcileSchedules = Effect.gen(function*() {
   const controller = yield* ControllerTag
-  yield* controller.syncSchedules(yield* activeJobs)
+  const { lock, owed } = yield* SchedulesTag
+  yield* Effect.gen(function*() {
+    yield* Ref.set(owed, false)
+    yield* controller.syncSchedules(yield* activeJobs)
+  }).pipe(Effect.onError(() => Ref.set(owed, true)), Semaphore.withPermit(lock))
 })
 
 /**
@@ -337,6 +377,7 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: stri
       return yield* Effect.fail(new BadRequest({ reason: `not a write tool of this agent: ${bad.join(", ")}` }))
     }
   }
+  const integrations = yield* store((s) => s.listIntegrations(job.tenant))
   const approvedAt = yield* nowIso
   const admission: JobAdmission = {
     tenant: job.tenant,
@@ -347,7 +388,8 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: stri
     waivedTools: waived,
     approvedBy: user.id,
     approvedAt,
-    bindingsHash: jobBindingsHash(yield* ScopesTag, yield* store((s) => s.listBindings(job.tenant)), job)
+    bindingsHash: jobBindingsHash(yield* ScopesTag, yield* store((s) => s.listBindings(job.tenant)), job),
+    integrationsHash: jobIntegrationsHash(agent, integrations)
   }
   yield* store((s) => s.putAdmission(admission))
   yield* store((s) =>
@@ -783,15 +825,23 @@ export const ingestAudit = (body: unknown) =>
 export const ingestApproval = (body: unknown) =>
   Effect.flatMap(parse(ApprovalSchema, body), (a) => Effect.asVoid(store((s) => s.insertApprovalIfAbsent(a)))) // retries must not reopen a decided approval
 
-/** A worker announces its agent. Written and audited only when something changed, since workers repeat it. */
+/**
+ * A worker announces its agent. Written and audited only when something changed, since workers repeat it. A change can
+ * make a job stale, so schedules are checked again; if that fails, the next announcement tries once more.
+ */
 export const ingestAgent = (body: unknown) =>
   Effect.gen(function*() {
     const agent = toAgent(yield* parse(AgentRegistrationSchema, body))
     const known = (yield* store((s) => s.listAgents(agent.tenant))).find((a) => a.id === agent.id)
-    if (known && canonical(known) === canonical(agent)) return
-    yield* store((s) => s.upsertAgent(agent))
-    const ts = yield* nowIso
-    yield* store((s) =>
-      s.appendAudit({ runId: "-", ts, step: "agent.registered", outcome: `${agent.id} for ${agent.tenant}` })
-    )
+    const changed = !known || canonical(known) !== canonical(agent)
+    const { owed } = yield* SchedulesTag
+    if (changed) {
+      yield* Ref.set(owed, true) // before the write, so a repeat still finishes the job if anything below fails
+      yield* store((s) => s.upsertAgent(agent))
+      const ts = yield* nowIso
+      yield* store((s) =>
+        s.appendAudit({ runId: "-", ts, step: "agent.registered", outcome: `${agent.id} for ${agent.tenant}` })
+      )
+    }
+    if (changed || (yield* Ref.get(owed))) yield* reconcileSchedules
   })

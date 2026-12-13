@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { beforeEach, describe, expect, it } from "vitest"
 import { isAllowed as isAllowedEffect } from "../src/authz"
+import { Unavailable } from "../src/errors"
 import {
   createApp,
   decodeJob,
@@ -75,7 +76,7 @@ function setup(jobs: Job[], store = new MemoryStore()) {
   if (store.agents.length === 0) seedDemo(store)
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const controller = new RecordingController()
-  const app = createApp({ store, auth: devAuth, devAuth, controller, jobs })
+  const app = createApp({ store, auth: devAuth, devAuth, controller, jobs, ingestToken: "ingest" })
   const as = (userId: string) => ({
     authorization: `Bearer ${devAuth.issue(userId)}`,
     "content-type": "application/json"
@@ -86,7 +87,16 @@ function setup(jobs: Job[], store = new MemoryStore()) {
       headers: as(userId),
       body: body === undefined ? undefined : JSON.stringify(body)
     })
-  return { app, store, controller, as, call }
+  /** What a worker sends: the agent as the store knows it, with what changed. */
+  const register = (over: Record<string, unknown> = {}) => {
+    const { capabilities, ...agent } = store.agents.find((a) => a.id === "refund-agent")!
+    return app.request("/internal/agents", {
+      method: "POST",
+      headers: { "x-ingest-token": "ingest", "content-type": "application/json" },
+      body: JSON.stringify({ ...agent, capabilities, ...over })
+    })
+  }
+  return { app, store, controller, as, call, register }
 }
 const decoded = async (raw: unknown) => Effect.runPromise(decodeJob(raw))
 const grants = { view: ["operator", "approver"], edit: ["tenant_admin"], run: ["operator"] }
@@ -192,6 +202,45 @@ describe("catalog admission", () => {
     expect((await t.call("POST", "/refund-nightly/run", "bob")).status).toBe(200)
     t.store.agents = t.store.agents.map((a) => (a.id === "refund-agent" ? { ...a, specHash: "sha256:two" } : a))
     expect((await t.call("POST", "/refund-nightly/run", "bob")).status).toBe(403)
+  })
+
+  it("a worker registering a changed agent removes the schedule at once; an unchanged one touches nothing", async () => {
+    t.store.agents = t.store.agents.map((a) => (a.id === "refund-agent" ? { ...a, specHash: "sha256:one" } : a))
+    await t.call("POST", "/refund-nightly/admit", "mia", grants)
+    expect((await t.register()).status).toBe(200)
+    const syncs = t.controller.synced.length
+    expect((await t.register()).status).toBe(200)
+    expect([t.controller.synced.length, lastSynced(t.controller)]).toEqual([syncs, ["refund-nightly"]])
+    expect((await t.register({ specHash: "sha256:two" })).status).toBe(200)
+    expect([t.controller.synced.length, lastSynced(t.controller)]).toEqual([syncs + 1, []])
+  })
+
+  it("checks schedules again on the next announcement when the check failed", async () => {
+    t.store.agents = t.store.agents.map((a) => (a.id === "refund-agent" ? { ...a, specHash: "sha256:one" } : a))
+    await t.call("POST", "/refund-nightly/admit", "mia", grants)
+    const working = t.controller.syncSchedules
+    t.controller.syncSchedules = () => Effect.fail(new Unavailable({ cause: "temporal is down" }))
+    expect((await t.register({ specHash: "sha256:two" })).status).toBe(500)
+    expect(lastSynced(t.controller)).toEqual(["refund-nightly"])
+    t.controller.syncSchedules = working
+    expect((await t.register()).status).toBe(200) // nothing new to write, but the check is still owed
+    expect(lastSynced(t.controller)).toEqual([])
+    const syncs = t.controller.synced.length
+    await t.register()
+    expect(t.controller.synced.length).toBe(syncs)
+  })
+
+  it("never runs two schedule checks at once", async () => {
+    let running = 0
+    let most = 0
+    t.controller.syncSchedules = () =>
+      Effect.gen(function*() {
+        most = Math.max(most, ++running)
+        yield* Effect.sleep("20 millis")
+        running--
+      })
+    await Promise.all(["a", "b", "c"].map((id) => t.register({ id })))
+    expect(most).toBe(1)
   })
 
   it("admission at startup: ready() restores schedules for admitted jobs", async () => {

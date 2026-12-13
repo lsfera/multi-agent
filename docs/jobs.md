@@ -8,7 +8,8 @@ It reaches people in three steps.
 1. **Deployment.** The definition (and the agent spec it names) is deployed from git. Nothing can run or be scheduled yet.
 2. **Admission.** A user with the `manager` role admits the job to the catalog and assigns roles to three grants:
    **view** (see it), **run** (start it by hand), **edit** (pause or resume its schedule). The admission records who approved,
-   when, the grants, and the hash of the definition (and of the agent spec, when the agent reported one).
+   when, the grants, and the hash of the definition (and of the agent spec, when the agent reported one), of the keys in
+   force and of the API integrations the agent reads.
    A manager may also **waive human approval for named write tools of scheduled runs** (Cedar `jobs/waive`, manager only).
    It applies to schedule-fired runs only, never to runs started by hand; it is recorded in the admission, the audit trail
    and each run (`approval.waived`), and it lifts nothing else: hard caps, classification and budget rules still deny.
@@ -16,8 +17,15 @@ It reaches people in three steps.
    human approval wherever policy says so (unchanged, separation of duties included).
 
 A change in git (definition, or agent spec) makes the admission **stale**: the job leaves the catalog and its schedule is
-removed until a manager admits it again. Staleness is checked when the API starts and after each admit or revoke [Unverified:
-a schedule that is already firing is not stopped between deployments if only the agent spec changes at runtime].
+removed until a manager admits it again. Staleness is checked when the API starts and after each admit, revoke, key
+binding, integration change, and new or changed agent registration. If the check fails when an agent registers (Temporal
+unreachable), the next registration retries it; workers repeat theirs every 15 s. Removing a schedule does not stop a run
+already under way. [Unverified for several API instances: each checks only after what it received itself.]
+
+So does a change to an **API integration** the agent reads (a tool named `<integration>.<operation>`): deleting it, or
+saving it again with another address, key or operation, description and sensitivity included. Saving the same definition
+again changes nothing. Admit after the agent is registered: until then the API does not know what it reads, so the job
+turns stale when it registers.
 
 A job may name a `team` (from `config/scopes.json`). The admission also records which keys applied to the job; binding
 another one makes it stale (see [config-scopes.md](config-scopes.md)).

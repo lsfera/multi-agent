@@ -1,6 +1,16 @@
+import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController } from "../src/index"
-import type { ApiPreview, IntegrationsView } from "../src/types"
+import {
+  createApp,
+  decodeJob,
+  demoUsers,
+  DevAuthenticator,
+  type Job,
+  MemoryStore,
+  RecordingController,
+  seedDemo
+} from "../src/index"
+import type { ApiPreview, IntegrationsView, JobView } from "../src/types"
 
 const document = {
   openapi: "3.0.3",
@@ -25,7 +35,7 @@ const body = (over: Record<string, unknown> = {}) => ({
   ...over
 })
 
-const setup = () => {
+const setup = (jobs: Job[] = []) => {
   const store = new MemoryStore()
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const scopes = {
@@ -35,7 +45,8 @@ const setup = () => {
       acme: { teams: [], secrets: ["llm-acme"], apiKeys: { "api-acme-parcels": ["api.parcels.example"] } }
     }
   }
-  const app = createApp({ store, auth: devAuth, devAuth, controller: new RecordingController(), scopes })
+  const controller = new RecordingController()
+  const app = createApp({ store, auth: devAuth, devAuth, controller, scopes, jobs })
   const call = (method: string, path: string, user: string, sent?: unknown) =>
     app.request(path, {
       method,
@@ -47,7 +58,7 @@ const setup = () => {
   const view = async (user = "carol") =>
     (await (await call("GET", "/api/integrations", user)).json()) as IntegrationsView
   const reason = async (r: Response) => ((await r.json()) as { error: string }).error
-  return { store, scopes, call, create, view, reason }
+  return { store, scopes, controller, call, create, view, reason }
 }
 
 describe("API integrations", () => {
@@ -138,5 +149,74 @@ describe("API integrations", () => {
     expect((await t.create({ subscription: { header: "Host", secret: "api-acme-parcels" } })).status).toBe(400)
     expect((await t.create()).status).toBe(200)
     expect((await t.create()).status).toBe(409)
+  })
+})
+
+describe("a job whose agent reads an API", () => {
+  const admitted = async () => {
+    const job = await Effect.runPromise(decodeJob({
+      id: "parcels-daily",
+      tenant: "acme",
+      name: "Daily parcels",
+      agentId: "refund-agent",
+      input: {},
+      manual: true,
+      schedule: { every: "1d", overlap: "skip" }
+    }))
+    const t = setup([job])
+    seedDemo(t.store)
+    t.store.agents = t.store.agents.map((a) =>
+      a.id === "refund-agent" ? { ...a, tools: [{ ...a.tools[0]!, name: "parcels.getParcel" }] } : a
+    )
+    await t.create()
+    const admit = () =>
+      t.call("POST", "/api/jobs/parcels-daily/admit", "mia", { view: ["operator"], edit: [], run: ["operator"] })
+    expect((await admit()).status).toBe(200)
+    const status = async () =>
+      ((await (await t.call("GET", "/api/jobs", "mia")).json()) as JobView[])[0]!.admission.status
+    const scheduled = () => t.controller.synced.at(-1)!.map((s) => s.job.id)
+    const run = async () => (await t.call("POST", "/api/jobs/parcels-daily/run", "bob")).status
+    const remove = (id = "parcels") => t.call("DELETE", `/api/integrations/${id}`, "carol")
+    return { ...t, admit, status, scheduled, run, remove }
+  }
+
+  it("leaves the catalog when the integration is deleted, and stays out when it comes back different", async () => {
+    const t = await admitted()
+    expect([await t.status(), t.scheduled()]).toEqual(["admitted", ["parcels-daily"]])
+    await t.remove()
+    expect([await t.status(), t.scheduled(), await t.run()]).toEqual(["stale", [], 403])
+    await t.create({ baseUrl: "https://api.parcels.example/v2" })
+    expect([await t.status(), t.scheduled()]).toEqual(["stale", []])
+    await t.admit()
+    expect([await t.status(), t.scheduled(), await t.run()]).toEqual(["admitted", ["parcels-daily"], 200])
+  })
+
+  it.each([
+    ["another description", { operations: [{ id: "getParcel", description: "Other", classification: "internal" }] }],
+    ["another sensitivity", {
+      operations: [{ id: "getParcel", description: "Where one parcel is", classification: "public" }]
+    }],
+    ["another operation", {
+      operations: [
+        { id: "getParcel", description: "Where one parcel is", classification: "internal" },
+        { id: "listParcels", description: "All parcels", classification: "internal" }
+      ]
+    }],
+    ["no key", { subscription: undefined }]
+  ])("is stale when the integration is saved again with %s", async (_, over) => {
+    const t = await admitted()
+    await t.remove()
+    expect((await t.create(over)).status).toBe(200)
+    expect(await t.status()).toBe("stale")
+  })
+
+  it("stays admitted when the same definition is saved again, or another API changes", async () => {
+    const t = await admitted()
+    await t.create({ id: "unrelated" })
+    await t.remove("unrelated")
+    expect(await t.status()).toBe("admitted")
+    await t.remove()
+    await t.create()
+    expect([await t.status(), t.scheduled()]).toEqual(["admitted", ["parcels-daily"]])
   })
 })

@@ -18,7 +18,7 @@ const trigger = (j: JobView) =>
 const STATUS_TEXT = { admitted: "admitted", not_admitted: "not admitted", stale: "changed since admitted" } as const
 
 export function JobsView({ user }: { user: User }) {
-  const jobs = usePoll(api.jobs, ["jobs"])
+  const jobs = usePoll(api.jobs, ["jobs", "integrations"])
   return (
     <section>
       <h2>Jobs</h2>
@@ -97,7 +97,8 @@ function JobCard({ job, user, onChanged }: { job: JobView; user: User; onChanged
       </dl>
       {status === "stale" && (
         <p className="error">
-          The definition changed after it was admitted. It is out of the catalog until a manager admits it again.
+          Something changed after it was admitted: the job, its agent, the keys it uses or an API it reads. It is out of
+          the catalog until a manager admits it again.
         </p>
       )}
       <div className="row">
