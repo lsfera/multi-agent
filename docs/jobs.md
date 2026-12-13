@@ -26,7 +26,7 @@ a schedule that is already firing is not stopped between deployments if only the
   `overlap` (`skip`, `buffer_one`, `allow_all`; stated explicitly, `skip` avoids a pile of pending approvals), optional `startPaused`.
   Scheduled runs are requested by `schedule:<jobId>`. Pause state belongs to operators and survives a redeploy; re-admission
   after revoke creates the schedule again, with its initial state.
-- `auto` (started by an event or condition): not built; waiting for what Luca means by it.
+- `auto` trigger: dropped (Luca, 2026-12-13). Event-driven starts are the push mode in docs/job-input-modes.md.
 
 ## Scheduled input: pull and push [Unverified, awaiting Luca]
 
