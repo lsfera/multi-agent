@@ -89,7 +89,7 @@ assessment** and is the **grantor**: nothing runs until they sign off, and the s
 - **Binding wizard** for the administrator, driven by auto-discovery where possible: from the manifest the wizard lists the slots
   and proposes matches it can find (existing entries in the configured secret store, endpoints already known in the
   tenant, a connection test button). The administrator confirms; nothing is guessed silently.
-- **Hierarchical space** for config and secrets: organization, then tenant, then team (or folder), then job. Managers fill values at
+- **Hierarchical space** for config and secrets: organization, then tenant, then team (or folder), then job. **The levels are chosen per customer when onboarding** (Luca): an enterprise can use the full hierarchy, a less structured customer can use only organization and job. So the level list is data on the customer, not code, and resolution walks whatever levels that customer has. Managers fill values at
   their level. A lower level **inherits** from the one above and may **override** only if its role is granted that right
   (Cedar `config/override`, per key or per secret slot, so a team can set its own queue name but not swap the credential).
 - Resolution at run time: the most specific binding wins; the resolved set is part of what a manager approves at admission
@@ -109,4 +109,4 @@ assessment** and is the **grantor**: nothing runs until they sign off, and the s
 2. Answered (Luca): the administrator who installs a plugin performs a security assessment and is the grantor of the MCP server. See "Installing a plugin" above. Still open: MCP adapter first or hand-written connectors.
 3. Answered (Luca, 2026-12-13): push authentication is **HMAC first** (per-hook secret, signature over timestamp + body, 5 minute window, two active secrets for rotation), **CloudEvents as the envelope** (its `id` is the workflow id, so redelivery is idempotent). OIDC client-credentials JWT later for callers in the same organization; mTLS only on a customer's request.
 4. Hook runs: share the schedule waivers, or no waivers for hooks until asked?
-5. Answered (see above): plugin manifest, admin binding wizard, hierarchical config for managers, inherit and override by role. Still to confirm: levels (organization, tenant, team, job) and whether a SecretStore port with env/file first is acceptable.
+5. Answered (see above): plugin manifest, admin binding wizard, hierarchical config for managers, inherit and override by role. Levels are decided per customer at onboarding (full hierarchy for enterprises, organization and job for simpler customers). Still to confirm: whether a SecretStore port with env/file first is acceptable.
