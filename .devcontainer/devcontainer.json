@@ -19,10 +19,10 @@
   },
   // Runs before the IDE connects, so Claude Code writes memory and history into the workspace.
   "onCreateCommand": "bash .devcontainer/link-claude-state.sh",
-  // SSH commit signing: the host exports its public signing key, the container points git at it.
+  // Git over the forwarded SSH agent (pushes to GitHub and commit signing). For signing the host exports its public signing key, the container points git at it.
   // The private key stays in the host SSH agent, which VS Code forwards.
   "initializeCommand": "bash .devcontainer/export-signing-key.sh",
-  "postAttachCommand": "bash .devcontainer/git-signing.sh",
+  "postAttachCommand": "bash .devcontainer/git-setup.sh",
   "postCreateCommand": "bash .devcontainer/post-create.sh",
   // Stand-ins are separate containers: forward them by service name.
   "forwardPorts": ["postgres:5432", "temporal:7233", "temporal:8233", "otel-collector:4317", "jaeger:16686", "garage:3900"],

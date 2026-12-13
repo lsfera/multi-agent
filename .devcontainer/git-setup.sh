@@ -4,11 +4,15 @@
 # the host; signing goes through the forwarded SSH agent.
 set -euo pipefail
 
+# Push to GitHub over SSH: the copied gitconfig may name a host-only HTTPS credential helper.
+# pushInsteadOf leaves fetches on HTTPS, and the remote in .git/config (shared with the host) as is.
+git config --global "url.git@github.com:.pushInsteadOf" https://github.com/
+
 pub="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/.signing-key.pub"
 [ -f "$pub" ] || exit 0
 
 git config --global user.signingkey "$pub"
 # -F: match the key type and body, ignoring the comment.
 if ! ssh-add -L 2>/dev/null | grep -qF "$(cut -d' ' -f1,2 "$pub")"; then
-  echo "git-signing: the SSH agent does not hold your signing key. On the host run: ssh-add <signing key>" >&2
+  echo "git-setup: the SSH agent does not hold your signing key. On the host run: ssh-add <signing key>" >&2
 fi
