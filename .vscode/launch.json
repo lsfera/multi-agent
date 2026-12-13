@@ -1,5 +1,6 @@
 {
-  // Debug configurations. TypeScript runs through tsx, so breakpoints work without a build.
+  // Debug configurations. They run the pnpm package scripts; the debugger attaches to the child
+  // processes, and tsx means breakpoints work without a build.
   // "Demo" needs no services: in-memory store with demo data, recording controller, dev login.
   // "Stand-ins" uses the devcontainer's Postgres and Temporal (DATABASE_URL, TEMPORAL_ADDRESS from the container).
   "version": "0.2.0",
@@ -9,8 +10,8 @@
       "type": "node",
       "request": "launch",
       "cwd": "${workspaceFolder}/packages/control-api",
-      "runtimeArgs": ["--import", "tsx"],
-      "program": "${workspaceFolder}/packages/control-api/src/server.ts",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["run", "dev"],
       // Empty values switch off what the container sets.
       "env": {
         "DATABASE_URL": "",
@@ -26,8 +27,8 @@
       "type": "node",
       "request": "launch",
       "cwd": "${workspaceFolder}/packages/control-api",
-      "runtimeArgs": ["--import", "tsx"],
-      "program": "${workspaceFolder}/packages/control-api/src/server.ts",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["run", "dev"],
       "env": { "JOBS_DIR": "${workspaceFolder}/jobs" },
       "console": "integratedTerminal",
       "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
@@ -38,14 +39,15 @@
       "type": "node",
       "request": "launch",
       "cwd": "${workspaceFolder}/apps/console",
-      "program": "${workspaceFolder}/apps/console/node_modules/vite/bin/vite.js",
-      "args": ["--strictPort"],
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["run", "dev", "--strictPort"],
       "console": "integratedTerminal",
       "skipFiles": ["<node_internals>/**", "**/node_modules/**"],
       "serverReadyAction": {
         "action": "debugWithChrome",
-        "pattern": "Local:.*?(http://localhost:[0-9]+)",
-        "uriFormat": "%s",
+        // Vite colours the port, so match only the address. --strictPort keeps the port fixed.
+        "pattern": "Local.*?127\\.0\\.0\\.1",
+        "uriFormat": "http://localhost:5173",
         "webRoot": "${workspaceFolder}/apps/console"
       }
     },
@@ -55,8 +57,8 @@
       "type": "node",
       "request": "launch",
       "cwd": "${workspaceFolder}/agents/examples/refund",
-      "runtimeArgs": ["--import", "tsx"],
-      "program": "${workspaceFolder}/agents/examples/refund/src/main.ts",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["run", "worker"],
       "console": "integratedTerminal",
       "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
     },
@@ -66,8 +68,8 @@
       "type": "node",
       "request": "launch",
       "cwd": "${workspaceFolder}/agents/examples/triage",
-      "runtimeArgs": ["--import", "tsx"],
-      "program": "${workspaceFolder}/agents/examples/triage/src/main.ts",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["run", "worker"],
       "envFile": "${workspaceFolder}/.env",
       "console": "integratedTerminal",
       "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
