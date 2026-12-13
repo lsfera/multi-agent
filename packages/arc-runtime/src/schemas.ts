@@ -24,6 +24,11 @@ export const RunInputSchema = Schema.Struct({
   requester: Schema.NonEmptyString,
   input: ArgsSchema,
   approvalTimeoutMs: Schema.optional(Positive),
+  /**
+   * Write tools whose human approval a manager waived for this run (scheduled runs of an admitted job only). Policy still
+   * decides everything else: hard caps, classification and budget forbids apply, and the last gate checks again.
+   */
+  approvalWaivers: Schema.optional(Schema.Array(Schema.NonEmptyString)),
 });
 
 export const SideEffectSchema = Schema.Literals(["none", "read", "write"]);

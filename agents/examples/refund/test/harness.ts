@@ -30,7 +30,7 @@ export async function startRuntime(makeWiring: (client: Client) => Wiring) {
     return { stop: async () => { worker.shutdown(); await running; } };
   };
   let w = await startWorker();
-  const start = (input: Partial<{ requester: string; approvalTimeoutMs: number }> = {}) =>
+  const start = (input: Partial<{ requester: string; approvalTimeoutMs: number; approvalWaivers: string[] }> = {}) =>
     client.workflow.start("agentRun", {
       taskQueue, workflowId: `run-${randomUUID()}`,
       args: [{ agentId: "refund-agent", tenant: "acme", requester: "dave", input: { orderId: "order-123" }, ...input }],

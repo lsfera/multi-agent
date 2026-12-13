@@ -4,13 +4,16 @@ import { Unavailable } from "./errors";
 import { everyMs, type Job } from "./jobs";
 
 // Port to the durable-step engine, so the API does not depend on Temporal directly.
+/** A job that may have a schedule, with the approvals its admission waived for scheduled runs. */
+export interface ScheduledJob { job: Job; approvalWaivers: readonly string[] }
+
 export interface ScheduleState { paused: boolean; nextRuns: string[]; lastRunAt?: string }
 
 export interface RunController {
   /** Starts an agent run. Run id == workflow id. `requester` is the human who asked, or `schedule:<jobId>` for a scheduled run. */
   start(runId: string, input: { agentId: string; tenant: string; requester: string; input: Record<string, string | number | boolean> }): Effect.Effect<void, Unavailable>;
   /** Makes the schedules match the jobs (create or update; schedules of removed jobs are deleted). Never changes a paused/running state. */
-  syncSchedules(jobs: readonly Job[]): Effect.Effect<void, Unavailable>;
+  syncSchedules(jobs: readonly ScheduledJob[]): Effect.Effect<void, Unavailable>;
   scheduleStates(jobIds: readonly string[]): Effect.Effect<Record<string, ScheduleState>, Unavailable>;
   setSchedulePaused(jobId: string, paused: boolean, note: string): Effect.Effect<void, Unavailable>;
   deliverApproval(runId: string, decision: { approvalId: string; approved: boolean; approver: string }): Effect.Effect<void, Unavailable>;
@@ -25,13 +28,13 @@ const overlap = { skip: ScheduleOverlapPolicy.SKIP, buffer_one: ScheduleOverlapP
 /** A scheduled run is requested by the schedule itself, never by a human, so separation of duties still applies to whoever approves it. */
 export const scheduleRequester = (jobId: string) => `schedule:${jobId}`;
 
-const scheduleDefinition = (job: Job, taskQueue: string) => {
+const scheduleDefinition = ({ job, approvalWaivers }: ScheduledJob, taskQueue: string) => {
   const s = job.schedule!;
   return {
     spec: s.cron !== undefined ? { cronExpressions: [s.cron], timezone: s.timezone } : { intervals: [{ every: everyMs(s.every!) }], timezone: s.timezone },
     action: {
       type: "startWorkflow" as const, workflowType: "agentRun", taskQueue, workflowId: `${SCHEDULE_PREFIX}${job.id}`,
-      args: [{ agentId: job.agentId, tenant: job.tenant, requester: scheduleRequester(job.id), input: job.input }],
+      args: [{ agentId: job.agentId, tenant: job.tenant, requester: scheduleRequester(job.id), input: job.input, approvalWaivers: [...approvalWaivers] }],
     },
     policies: { overlap: overlap[s.overlap] },
   };
@@ -42,9 +45,10 @@ const fromClient = (client: Client, taskQueue: string): RunController => ({
   kill: (runId) => attempt(() => client.workflow.getHandle(runId).signal("kill")),
   start: (runId, input) => attempt(() => client.workflow.start("agentRun", { taskQueue, workflowId: runId, args: [input] })),
   syncSchedules: (jobs) => attempt(async () => {
-    const wanted = new Map(jobs.filter((j) => j.schedule).map((j) => [`${SCHEDULE_PREFIX}${j.id}`, j]));
-    for (const [id, job] of wanted) {
-      const def = scheduleDefinition(job, taskQueue);
+    const wanted = new Map(jobs.filter((j) => j.job.schedule).map((j) => [`${SCHEDULE_PREFIX}${j.job.id}`, j]));
+    for (const [id, scheduled] of wanted) {
+      const { job } = scheduled;
+      const def = scheduleDefinition(scheduled, taskQueue);
       const handle = client.schedule.getHandle(id);
       try {
         await handle.update((prev) => ({ ...def, state: prev.state })); // keep paused/running as the operators left it
@@ -99,7 +103,7 @@ export class RecordingController implements RunController {
   approvals: Array<{ runId: string; approvalId: string; approved: boolean; approver: string }> = [];
   kills: string[] = [];
   started: Array<{ runId: string; agentId: string; tenant: string; requester: string; input: Record<string, string | number | boolean> }> = [];
-  synced: Job[][] = [];
+  synced: ScheduledJob[][] = [];
   paused = new Map<string, boolean>();
   states: Record<string, ScheduleState> = {};
   start: RunController["start"] = (runId, input) => Effect.sync(() => { this.started.push({ runId, ...input }); });

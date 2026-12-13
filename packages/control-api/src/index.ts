@@ -8,3 +8,4 @@ export { OidcAuthenticator, groupsMapping, directoryMapping, discover, type Clai
 export { PostgresStore, type Queryable } from "./postgres";
 export { migrate, migrations, poolQueryable, type Migration } from "./migrations";
 export { loadJobs, decodeJob, JobSchema, type Job } from "./jobs";
+export type { ScheduledJob } from "./controller";

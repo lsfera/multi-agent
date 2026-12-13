@@ -86,7 +86,11 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       if (verdict === "deny") return await finish("denied", undefined, `policy:${tool.name}`);
 
       let approved = false;
-      if (verdict === "require_approval") {
+      if (verdict === "require_approval" && input.approvalWaivers?.includes(tool.name)) {
+        // Waived by the manager's admission, for this tool only. Recorded, and the last gate still enforces every other rule.
+        await audit("approval.waived", tool.name);
+        approved = true;
+      } else if (verdict === "require_approval") {
         const described = await act.describeTool({ agentId: agent.id, tool: tool.name, args: proposal.args });
         Object.assign(summary, described.summary);
         const approvalId = `appr-${runId}-${step}`;

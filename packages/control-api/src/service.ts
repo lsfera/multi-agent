@@ -4,8 +4,8 @@ import type { Authenticator } from "./auth";
 import { Cedar } from "@agent-platform/cedar";
 import { ApprovalSchema, AuditEntrySchema, RunSchema } from "@agent-platform/contracts";
 import { isAllowed, type ConsoleAction, type ResourceRef } from "./authz";
-import type { RunController } from "./controller";
-import { GrantsSchema, jobHash, type Job } from "./jobs";
+import type { RunController, ScheduledJob } from "./controller";
+import { AdmitBodySchema, jobHash, type Job } from "./jobs";
 import { nowIso } from "./clock";
 import { BadRequest, Conflict, Forbidden, NotFound, Unavailable } from "./errors";
 import type { Store } from "./store";
@@ -109,9 +109,11 @@ export const listJobs = (user: User) => Effect.gen(function* () {
   const visible = yield* filterAllowed(yield* tenantJobContexts(user), (c) => allowed(user, "jobs/read", c.ref));
   const controller = yield* ControllerTag;
   const states = yield* controller.scheduleStates(visible.filter((c) => c.job.schedule && c.status === "admitted").map((c) => c.job.id));
+  const agents = yield* store((s) => s.listAgents(user.tenant));
   return visible.map(({ job: j, status, admission }): JobView => ({
     id: j.id, name: j.name, description: j.description, agentId: j.agentId, manual: j.manual,
-    admission: { status, grants: admission?.grants, approvedBy: admission?.approvedBy, approvedAt: admission?.approvedAt },
+    admission: { status, grants: admission?.grants, approvedBy: admission?.approvedBy, approvedAt: admission?.approvedAt, waivedTools: admission?.waivedTools },
+    writeTools: (agents.find((a) => a.id === j.agentId)?.tools ?? []).filter((t) => t.sideEffect === "write").map((t) => t.name),
     schedule: j.schedule && { cron: j.schedule.cron, every: j.schedule.every, timezone: j.schedule.timezone, overlap: j.schedule.overlap, ...states[j.id] },
   }));
 });
@@ -119,11 +121,14 @@ export const listJobs = (user: User) => Effect.gen(function* () {
 /** Jobs whose admission is current, across tenants: exactly the ones allowed to have a schedule. */
 const activeJobs = Effect.gen(function* () {
   const jobs = yield* JobsTag;
-  const out: Job[] = [];
+  const out: ScheduledJob[] = [];
   for (const tenant of new Set(jobs.map((j) => j.tenant))) {
     const admissions = yield* store((s) => s.listAdmissions(tenant));
     const agents = yield* store((s) => s.listAgents(tenant));
-    out.push(...jobs.filter((j) => j.tenant === tenant && jobContext(j, admissions, agents).status === "admitted"));
+    for (const j of jobs.filter((x) => x.tenant === tenant)) {
+      const c = jobContext(j, admissions, agents);
+      if (c.status === "admitted") out.push({ job: j, approvalWaivers: c.admission!.waivedTools });
+    }
   }
   return out;
 });
@@ -172,15 +177,23 @@ export const admitJob = Effect.fn("api.admitJob")(function* (user: User, id: str
   yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id });
   const { job, ref } = yield* ownJob(user, id);
   yield* require_(user, "jobs/admit", ref);
-  const grants = yield* parse(GrantsSchema, body);
+  const { waiveApproval = [], ...grants } = yield* parse(AdmitBodySchema, body);
   const agent = (yield* store((s) => s.listAgents(user.tenant))).find((a) => a.id === job.agentId);
+  const waived = [...new Set(waiveApproval)];
+  if (waived.length > 0) {
+    yield* require_(user, "jobs/waive", ref); // a narrower power than admitting
+    const writeTools = new Set((agent?.tools ?? []).filter((t) => t.sideEffect === "write").map((t) => t.name));
+    if (!agent) return yield* Effect.fail(new BadRequest({ reason: "agent is not registered, so approvals cannot be waived" }));
+    const bad = waived.filter((t) => !writeTools.has(t));
+    if (bad.length > 0) return yield* Effect.fail(new BadRequest({ reason: `not a write tool of this agent: ${bad.join(", ")}` }));
+  }
   const approvedAt = yield* nowIso;
   const admission: JobAdmission = {
     tenant: job.tenant, jobId: job.id, definitionHash: jobHash(job), agentSpecHash: agent?.specHash,
-    grants: { view: [...grants.view], edit: [...grants.edit], run: [...grants.run] }, approvedBy: user.id, approvedAt,
+    grants: { view: [...grants.view], edit: [...grants.edit], run: [...grants.run] }, waivedTools: waived, approvedBy: user.id, approvedAt,
   };
   yield* store((s) => s.putAdmission(admission));
-  yield* store((s) => s.appendAudit({ runId: "-", ts: approvedAt, step: "job.admitted", outcome: `${job.id} by ${user.id}; view ${grants.view.join(",") || "-"}; edit ${grants.edit.join(",") || "-"}; run ${grants.run.join(",") || "-"}` }));
+  yield* store((s) => s.appendAudit({ runId: "-", ts: approvedAt, step: "job.admitted", outcome: `${job.id} by ${user.id}; view ${grants.view.join(",") || "-"}; edit ${grants.edit.join(",") || "-"}; run ${grants.run.join(",") || "-"}; approval waived for scheduled runs: ${waived.join(",") || "-"}` }));
   yield* reconcileSchedules;
   return { ok: true };
 });

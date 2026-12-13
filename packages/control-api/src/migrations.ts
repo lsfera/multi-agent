@@ -46,6 +46,10 @@ export const migrations: readonly Migration[] = [
          approved_by text NOT NULL, approved_at timestamptz NOT NULL, PRIMARY KEY (tenant, job_id))`,
     ],
   },
+  {
+    version: 3, name: "approval waivers on job admissions",
+    statements: [`ALTER TABLE job_admissions ADD COLUMN IF NOT EXISTS waived_tools jsonb NOT NULL DEFAULT '[]'::jsonb`],
+  },
 ];
 
 const checksum = (m: Migration) => createHash("sha256").update(JSON.stringify(m.statements)).digest("hex");

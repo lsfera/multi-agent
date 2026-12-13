@@ -67,16 +67,16 @@ export class PostgresStore implements Store {
     "INSERT INTO agents (tenant, id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, id) DO UPDATE SET doc = EXCLUDED.doc", [a.tenant, a.id, json(a)],
   ).pipe(Effect.asVoid);
 
-  listAdmissions = (tenant: string) => this.q("SELECT job_id, definition_hash, agent_spec_hash, grants, approved_by, approved_at FROM job_admissions WHERE tenant = $1 ORDER BY job_id", [tenant]).pipe(
+  listAdmissions = (tenant: string) => this.q("SELECT job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at FROM job_admissions WHERE tenant = $1 ORDER BY job_id", [tenant]).pipe(
     Effect.map((rows) => rows.map((r): JobAdmission => ({
-      tenant, jobId: r.job_id, definitionHash: r.definition_hash, agentSpecHash: opt(r.agent_spec_hash), grants: r.grants,
+      tenant, jobId: r.job_id, definitionHash: r.definition_hash, agentSpecHash: opt(r.agent_spec_hash), grants: r.grants, waivedTools: r.waived_tools,
       approvedBy: r.approved_by, approvedAt: iso(r.approved_at),
     }))));
   putAdmission = (a: JobAdmission) => this.q(
-    `INSERT INTO job_admissions (tenant, job_id, definition_hash, agent_spec_hash, grants, approved_by, approved_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7)
+    `INSERT INTO job_admissions (tenant, job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8)
      ON CONFLICT (tenant, job_id) DO UPDATE SET definition_hash = EXCLUDED.definition_hash, agent_spec_hash = EXCLUDED.agent_spec_hash,
-       grants = EXCLUDED.grants, approved_by = EXCLUDED.approved_by, approved_at = EXCLUDED.approved_at`,
-    [a.tenant, a.jobId, a.definitionHash, a.agentSpecHash ?? null, json(a.grants), a.approvedBy, a.approvedAt],
+       grants = EXCLUDED.grants, waived_tools = EXCLUDED.waived_tools, approved_by = EXCLUDED.approved_by, approved_at = EXCLUDED.approved_at`,
+    [a.tenant, a.jobId, a.definitionHash, a.agentSpecHash ?? null, json(a.grants), json(a.waivedTools), a.approvedBy, a.approvedAt],
   ).pipe(Effect.asVoid);
   deleteAdmission = (tenant: string, jobId: string) => this.q("DELETE FROM job_admissions WHERE tenant = $1 AND job_id = $2", [tenant, jobId]).pipe(Effect.asVoid);
 

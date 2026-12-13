@@ -87,6 +87,11 @@ when { principal.tenant == resource.tenant && resource.admitted && principal.rol
 permit (principal is User, action == Action::"jobs/pause", resource is Job)
 when { principal.tenant == resource.tenant && resource.admitted && principal.roles.containsAny(resource.edit_roles) };
 
+// Waiving human approval for scheduled runs is a separate, narrower power than admitting: managers only, per tool, and
+// it never lifts hard caps (the amount, classification and budget rules above still apply at every call).
+permit (principal is User, action == Action::"jobs/waive", resource is Job)
+when { principal.tenant == resource.tenant && principal.roles.contains("manager") };
+
 permit (principal is User, action == Action::"jobs/admit", resource is Job)
 when { principal.tenant == resource.tenant && principal.roles.contains("manager") };
 

@@ -78,8 +78,11 @@ test("catalog: a manager admits a job with role assignments, then each role can 
   await card.getByLabel("run operator").check();
   await card.getByLabel("edit tenant_admin").check();
   await card.getByLabel("view tenant_admin").check();
+  await card.getByLabel("waive approval payments.refund").check();
   await card.getByRole("button", { name: "Save assignments" }).click();
   await expect(card).toContainText("admitted by mia");
+  await expect(card).toContainText("Approval waived");
+  await expect(card).toContainText("payments.refund (scheduled runs only");
   await page.getByRole("button", { name: "Sign out" }).click();
 
   await signIn(page, "Bob (operator)");
