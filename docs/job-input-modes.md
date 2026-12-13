@@ -1,4 +1,7 @@
-# Scheduled job input: pull and push (DRAFT proposal, nothing built)
+# Scheduled job input: pull and push (DRAFT proposal)
+
+Built since: the MCP adapter, a catalog with grant and install, and scoped bindings (see [mcp.md](mcp.md) and
+[config-scopes.md](config-scopes.md)). The text below is the original proposal.
 
 Items marked [Unverified] or "lean" are not decisions. Luca's requirements so far: scheduled input can be **pull** or **push**;
 pull needs connectors developed or adopted; push needs an integration hook (webhook) that takes care of **authentication,

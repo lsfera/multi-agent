@@ -10,6 +10,10 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 - `packages/control-api`: Hono API for the console; every route authorized by Cedar with the human as principal.
 - `apps/console`: React/Vite console (approver, operator, tenant admin views). Mandatory in v1.
 - `packages/arc-llm`: spec-driven LLM agents (agent spec, tool catalog, `ModelGateway` port with Anthropic/record/replay adapters, `LlmBrain`). See `docs/agent-spec.md`.
+- `packages/arc-config`: `SecretStore` and `ConfigSource` ports; `SECRETS_PROVIDER` (env|file|postgres) and `CONFIG_PROVIDER` (file|env|postgres) pick the provider; postgres writes go through `pnpm --filter @agent-platform/arc-config platform-config` (secrets encrypted with `SECRETS_KEY`). Read secrets, `scopes.json` and jobs only through them.
+- `packages/arc-mcp`: MCP servers as catalog connectors (manifest, adapter, install logic). Only it imports `@modelcontextprotocol/*`. See `docs/mcp.md`.
+- `apps/installer`: installs granted servers with Docker, apart from the web API (own token, `INSTALLER_TOKEN`); also the `mcp-catalog` command.
+- `mcp-catalog/<id>/`: reviewed server entries. `config/scopes.json`: levels, teams and permitted secret names (`docs/config-scopes.md`).
 - `agents/examples/triage`: use case 02 = LLM-driven ticket triage: a JSON spec plus catalog connectors, no workflow or brain code.
 - `agents/examples/refund`: use case 01 = declaration + domain tools + brain + mocks + scenario tests.
 - `policy/` (Cedar schema and baseline), `contracts/schema/` (JSON Schema envelope), `deploy/compose/` (local stand-ins), `docs/`.
@@ -20,6 +24,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 - `pnpm lint` (oxlint): only the architecture rules in `.oxlintrc.json` (workflow imports, Anthropic SDK import, `Effect.run*` at edges). A new edge file must be added to its list.
 - `pnpm --filter @agent-platform/refund-example worker` runs the example worker (needs Temporal; reports to the control API at CONTROL_API_URL).
 - Telemetry: set `OTEL_EXPORTER_OTLP_ENDPOINT` (Compose collector: http://localhost:4318) and `OTEL_TRACES_EXPORTER=otlp` (also `OTEL_LOGS_EXPORTER`, `OTEL_METRICS_EXPORTER`) on the control API or the worker; with none set nothing is exported. Trace context is not yet propagated across Temporal or HTTP calls.
+- `pnpm --filter @agent-platform/installer mcp-catalog install postgres-kb` (needs `SECRET_KB_READER`), or `... serve` to install what the console grants. Workers: `MCP_CATALOG=<id>|granted`; `LLM_KEY_SCOPES=on` for keys by scope (off by default).
 - `just up|down` (Compose stand-ins; run from the host, not inside the devcontainer), `just check` (schema + Cedar validation), `just k3d-up` (manual tier 2).
 - Temporal-dependent tests (refund scenarios and console scenarios) need Temporal on :7233 and normally run only in CI (`.github/workflows/ci.yml`: static job, containers job). Without Docker, rely on typecheck plus Temporal-free tests.
 - pnpm config lives in `pnpm-workspace.yaml` (minimumReleaseAge, overrides, build allowlist). Overrides must not go in package.json. A new dependency younger than the release-age gate fails CI: pin or wait.
@@ -55,7 +60,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 - `GET /api/events` is server-sent events, authenticated by bearer. Events carry only a topic (`runs|approvals|agents|settings`) for the caller's tenant, never data; the console re-reads through the API (Cedar still authorizes). Published by the app's store decorator (`withChangeEvents`) only when a write took effect; in-process hub, so several API instances would need a shared bus [Unverified]. Console polls every 30 s as a safety net.
 
 ## Jobs (catalog and triggers, see docs/jobs.md)
-- Push jobs (`push` in a job file) are served by a separate hook port (`HOOK_PORT`), HMAC-signed CloudEvents, secrets via `SECRET_<NAME>` env (SecretStore port); hook runs never get approval waivers.
+- Push jobs (`push` in a job file) are served by a separate hook port (`HOOK_PORT`), HMAC-signed CloudEvents, secrets via the `SecretStore` port (`SECRET_<NAME>` env by default); hook runs never get approval waivers.
 - Jobs are `jobs/*.job.json` (`JOBS_DIR`). A manager admits a job with view/edit/run role grants (`jobs/admit`); runs are authorized by those grants via Cedar, no per-run approval, writes inside runs still follow policy. Admission is bound to the definition hash; a git change makes it stale and removes the schedule. Schedules are Temporal Schedules (cron+timezone or interval, explicit overlap), reconciled at startup and after admit/revoke.
 
 ## Contracts

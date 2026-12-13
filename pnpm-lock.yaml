@@ -1693,8 +1693,8 @@ packages:
     resolution: {integrity: sha512-vSeC58QEzdcmDijzh+YIqE7wdBW1N8nvIhu8sRqc6y4RHu6fooNSu1vQZBn3m0oauhEC50n/dsExYusahhjtbA==}
     engines: {node: '>=10.0.0'}
 
-  hono@4.13.26:
-    resolution: {integrity: sha512-VHFrQfA69ha3J0bpxZ0P0GgoKVv6vMH6kmhYC5jmWfRrDt3z5GspR7UrCSyDAc63reI9VvsfdWvPUXjzNU3xYQ==}
+  hono@4.13.24:
+    resolution: {integrity: sha512-p981GJXImXdtToFBi2P9SiopUeDDqGiFYj/J29F0bNw9QiiTS/pyU5MwA2VhJCOdg0BD9rCamVrxVSv23PxPeg==}
     engines: {node: '>=16.9.0'}
 
   hono@5.0.1:
@@ -2468,9 +2468,9 @@ snapshots:
       protobufjs: 7.6.6
       yargs: 17.7.3
 
-  '@hono/node-server@2.1.11(hono@4.13.26)':
+  '@hono/node-server@2.1.11(hono@4.13.24)':
     dependencies:
-      hono: 4.13.26
+      hono: 4.13.24
 
   '@hono/node-server@2.1.11(hono@5.0.1)':
     dependencies:
@@ -2642,9 +2642,9 @@ snapshots:
 
   '@modelcontextprotocol/node@2.1.2(@modelcontextprotocol/server@2.5.0)':
     dependencies:
-      '@hono/node-server': 2.1.11(hono@4.13.26)
+      '@hono/node-server': 2.1.11(hono@4.13.24)
       '@modelcontextprotocol/server': 2.5.0
-      hono: 4.13.26
+      hono: 4.13.24
 
   '@modelcontextprotocol/server@2.5.0':
     dependencies:
@@ -3339,7 +3339,7 @@ snapshots:
 
   heap-js@2.7.3: {}
 
-  hono@4.13.26: {}
+  hono@4.13.24: {}
 
   hono@5.0.1: {}
 
