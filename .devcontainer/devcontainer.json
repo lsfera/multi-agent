@@ -33,7 +33,8 @@
         "redhat.vscode-yaml",
         "ms-azuretools.vscode-docker",
         "ms-kubernetes-tools.vscode-kubernetes-tools",
-        "EffectTS.effect-vscode"  // [Unverified] extension id; check in the marketplace
+        "EffectTS.effect-vscode",  // [Unverified] extension id; check in the marketplace
+        "anthropic.claude-code"
       ]
     }
   }
