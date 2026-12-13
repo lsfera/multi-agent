@@ -1,3 +1,4 @@
+import { CaptureContentFromEnv } from "@agent-platform/arc-runtime"
 import { Cedar, CedarLive } from "@agent-platform/cedar"
 import { Effect, Layer, ManagedRuntime } from "effect"
 import type { Context } from "hono"
@@ -53,7 +54,11 @@ export function createApp(rawDeps: Deps) {
   const hub = new ChangeHub()
   const deps: Deps = { ...rawDeps, store: withAuditLog(withChangeEvents(rawDeps.store, hub)) }
   const runtime = ManagedRuntime.make(
-    Layer.merge(svc.apiLayer({ ...deps, cedar: deps.cedar ?? CedarLive }), deps.telemetry ?? Layer.empty)
+    Layer.mergeAll(
+      svc.apiLayer({ ...deps, cedar: deps.cedar ?? CedarLive }),
+      deps.telemetry ?? Layer.empty,
+      CaptureContentFromEnv
+    )
   )
   const app = new Hono<Env>()
 

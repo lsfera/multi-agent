@@ -37,19 +37,34 @@ The root span `agent.run` covers only the start of the run, so its duration is n
 | log `authorization` (control API) | who was allowed or refused which console action (allowed reads are debug only) |
 | log `run status` | each change of a run's status |
 
-## Content is left out
+## Content is captured by default
 
-Spans and the logs above carry ids, outcomes, amounts and hashes: no prompts, model notes, tool arguments, tool results
-or approval reasons. Error messages are removed from spans, leaving the kind of error. A hash of a short or guessable
-value can be reversed by trying values.
+Spans also carry what was said and done, so a run can be read back. Set `TELEMETRY_CONTENT=off` on the worker and the
+control API to keep only ids, outcomes, amounts and hashes.
+
+| Attribute | Content |
+| --- | --- |
+| `gen_ai.system_instructions`, `gen_ai.input.messages`, `gen_ai.tool.definitions` | the prompt, including ticket text and tool results |
+| `gen_ai.output.messages` | the model's reply, its chosen call and note |
+| `arc.content.run.input`, `arc.content.proposal` | the task input and each proposed step |
+| `arc.content.tool.arguments`, `arc.content.tool.result` | what a tool was sent (also for denied calls) and returned |
+| `arc.content.approval.reason` | the approver's reason |
+
+Each value is cut at 100,000 characters.
+
+**This is customer data in the trace store.** The Compose Jaeger has no sign-in, so anyone who can reach it can read it.
+Before real data: put traces in a store with access control and retention, or turn capture off. A collector can also
+drop or reroute the attributes above by name.
+
+Logs, audit entries and run summaries never carry content. Error messages are removed from spans, leaving the kind of
+error, because they can quote credentials.
 
 ## Limits
 
 - **Not the audit record.** Export is best effort: buffered, dropped if the collector is down or the process is killed.
   The append-only audit table is the record; telemetry is for following and correlating.
-- Content still exists elsewhere, unencrypted: Temporal history (arguments, results, notes, error causes) and the worker's
+- Content also exists elsewhere, unencrypted: Temporal history (arguments, results, notes, error causes) and the worker's
   console output (error causes).
 - Older error logs in the control API (backing system failures) still include the cause.
-- The exact prompt and reply are not stored anywhere, only their hashes (and, with `MODEL_MODE=record`, the fixtures).
 - Requests from the worker to the control API, and MCP server calls, are not linked by trace context headers.
 - Not covered: the installer.
