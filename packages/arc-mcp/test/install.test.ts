@@ -73,6 +73,18 @@ describe("install", () => {
     expect(d.commands).toEqual([])
   })
 
+  it("changes nothing when the issuer gives no token, and says so", async () => {
+    const d = fakeDocker()
+    const secrets = staticSecrets({ ...client, "kb-reader": ["pw"] })
+    const out = await failureOf(
+      install({ ...options, loaded: await load(), secrets, ...d }).pipe(
+        configured({ MCP_OIDC_ISSUER: "http://127.0.0.1:1/dex" })
+      )
+    )
+    expect(out).toMatch(/no token for mcp-postgres-kb-acme from http:\/\/127.0.0.1:1\/dex/)
+    expect(d.commands.every((c) => c.args[0] === "ps")).toBe(true)
+  })
+
   it("never touches a container it did not install", async () => {
     const d = fakeDocker("mcp-postgres-kb-acme|")
     const secrets = staticSecrets({ ...client, "kb-reader": ["pw"] })

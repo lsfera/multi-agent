@@ -50,6 +50,8 @@ platform gets them with the client credentials grant and renews them before they
   tenant's token is refused by another's server. Its secret comes from the `SecretStore` under the same name.
 - The worker, installer and control API need `MCP_OIDC_ISSUER` and the client secrets; the server container gets only
   the issuer and audience. Without them nothing is installed or connected.
+  The installer asks for a token before it changes anything, so an issuer that is down or does not know the client is
+  named as the failure.
 - Locally the issuer is a second Dex, `dex-mcp` (`deploy/compose/dex-mcp.yaml`), apart from the console's login. A new
   tenant or server needs a client there. From the host, map `dex-mcp` to 127.0.0.1.
 - It runs Dex v2.46.1, pinned by digest. The client credentials grant first shipped in v2.46.0. Dex enables grants for

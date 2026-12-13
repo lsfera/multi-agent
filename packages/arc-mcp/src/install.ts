@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { mcpCatalog, McpSetupError } from "./catalog"
 import type { LoadedEntry } from "./entry"
 import { type Connection, Slug } from "./manifest"
+import { clientCredentials } from "./oauth"
 
 // Installs a reviewed catalog entry with Docker: one container per tenant on the platform's network, no published port.
 // Secrets reach containers as environment variables passed through from this process, never on a command line or disk.
@@ -123,6 +124,17 @@ const existing = (docker: Docker, name: string) =>
     return true
   })
 
+/** Asks for a token with this installation's client, which needs the issuer up and the client known to it. */
+const checkIssuer = (client: { issuer: string; clientId: string; clientSecret: string }) =>
+  Effect.tryPromise({
+    try: () => clientCredentials(client).token(),
+    catch: (e) =>
+      new InstallError({
+        step: "token issuer",
+        reason: `no token for ${client.clientId} from ${client.issuer}: ${e instanceof Error ? e.message : "failed"}`
+      })
+  })
+
 const tenantName = (tenant: string) =>
   Schema.decodeUnknownEffect(Slug)(tenant).pipe(
     Effect.mapError(() => new InstallError({ step: "tenant", reason: "not a usable tenant name" }))
@@ -149,8 +161,10 @@ export const install = (o: InstallOptions) =>
       Effect.mapError((e) => new InstallError({ step: "auth", reason: e.message }))
     )
     const authEnv: Record<string, string> = {}
+    let clientSecret = ""
     if (connection.oauth) {
-      yield* requireSecret(o.secrets, connection.oauth.clientSecret).pipe(
+      clientSecret = yield* requireSecret(o.secrets, connection.oauth.clientSecret).pipe(
+        Effect.map(Redacted.value),
         Effect.mapError((e) => new InstallError({ step: "secrets", reason: e.message }))
       )
       authEnv.MCP_OIDC_ISSUER = connection.oauth.issuer
@@ -158,6 +172,8 @@ export const install = (o: InstallOptions) =>
     }
     const secrets = yield* resolveSecrets(o)
     const replacing = yield* existing(docker, name)
+    // Otherwise the server fails to start, or refuses us, and all that shows is that it cannot be reached.
+    if (connection.oauth) yield* checkIssuer({ ...connection.oauth, clientSecret })
 
     if (entry.seed && seed) {
       const env: Record<string, string> = {}
