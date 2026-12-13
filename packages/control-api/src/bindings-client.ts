@@ -1,0 +1,60 @@
+import { Effect, Schema } from "effect"
+import { Unavailable } from "./errors"
+
+const GrantsAnswer = Schema.Array(Schema.Struct({
+  serverId: Schema.String,
+  entryHash: Schema.String,
+  tools: Schema.Array(Schema.String),
+  url: Schema.String
+}))
+
+/** The catalog servers a worker may connect to for its tenant. */
+export const fetchGrants = (
+  apiUrl: string,
+  ingestToken: string,
+  tenant: string,
+  fetchImpl: typeof fetch = fetch
+) =>
+  Effect.tryPromise({
+    try: async (signal) => {
+      const res = await fetchImpl(`${apiUrl}/internal/plugins/grants?tenant=${encodeURIComponent(tenant)}`, {
+        signal,
+        headers: { "x-ingest-token": ingestToken }
+      })
+      if (!res.ok) throw new Error(`control api returned ${res.status}`)
+      return await res.json() as unknown
+    },
+    catch: (cause) => new Unavailable({ cause })
+  }).pipe(
+    Effect.flatMap((raw) =>
+      Schema.decodeUnknownEffect(GrantsAnswer)(raw).pipe(Effect.mapError((cause) => new Unavailable({ cause })))
+    )
+  )
+
+const Answer = Schema.Struct({ secret: Schema.optional(Schema.String), level: Schema.optional(Schema.String) })
+
+/** Asks the control API which secret name applies to a tenant (and job) for a slot. */
+export const fetchBinding = (
+  apiUrl: string,
+  ingestToken: string,
+  query: { tenant: string; jobId?: string | undefined; slot: string },
+  fetchImpl: typeof fetch = fetch
+): Effect.Effect<string | undefined, Unavailable> =>
+  Effect.tryPromise({
+    try: async (signal) => {
+      const res = await fetchImpl(`${apiUrl}/internal/bindings/resolve`, {
+        method: "POST",
+        signal,
+        headers: { "content-type": "application/json", "x-ingest-token": ingestToken },
+        body: JSON.stringify(query)
+      })
+      if (!res.ok) throw new Error(`control api returned ${res.status}`)
+      return await res.json() as unknown
+    },
+    catch: (cause) => new Unavailable({ cause })
+  }).pipe(
+    Effect.flatMap((raw) =>
+      Schema.decodeUnknownEffect(Answer)(raw).pipe(Effect.mapError((cause) => new Unavailable({ cause })))
+    ),
+    Effect.map((a) => a.secret)
+  )

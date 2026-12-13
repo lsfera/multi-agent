@@ -1,0 +1,11 @@
+{
+  "levels": ["organization", "tenant", "team", "job"],
+  "organization": {
+    "llm.anthropic.apiKey": { "secret": "llm-default", "allowOverride": true },
+    "mcp.postgres-kb.password": { "secret": "kb-reader", "allowOverride": true }
+  },
+  "tenants": {
+    "acme": { "teams": ["support"], "secrets": ["llm-acme", "llm-acme-support", "kb-reader"] },
+    "globex": { "teams": [], "secrets": ["llm-globex"] }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "@agent-platform/installer",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Installs granted MCP servers with Docker, apart from the web API; also the mcp-catalog command. DRAFT.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "mcp-catalog": "tsx src/main.ts",
+    "serve": "tsx src/main.ts serve"
+  },
+  "dependencies": {
+    "@agent-platform/arc-mcp": "workspace:*",
+    "@agent-platform/arc-config": "workspace:*",
+    "@agent-platform/control-api": "workspace:*",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

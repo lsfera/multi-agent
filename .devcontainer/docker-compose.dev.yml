@@ -10,6 +10,8 @@ services:
       DATABASE_URL: postgres://platform:platform@postgres:5432/platform
       TEMPORAL_ADDRESS: temporal:7233
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      # Demo secret of the SELECT-only role behind the postgres-kb MCP server (pnpm mcp-catalog install postgres-kb).
+      SECRET_KB_READER: dev-kb-reader
     depends_on:
       - postgres
       - temporal

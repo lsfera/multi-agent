@@ -95,6 +95,33 @@ when { principal.tenant == resource.tenant && principal.roles.contains("manager"
 permit (principal is User, action == Action::"jobs/admit", resource is Job)
 when { principal.tenant == resource.tenant && principal.roles.contains("manager") };
 
+// ---- Keys and settings by scope ----
+// The tenant level belongs to the tenant admin, team and job levels to managers. Replacing something a wider level set
+// also needs config/override, which the wider binding can withhold from everyone below it.
+permit (principal is User, action == Action::"config/read", resource is ConfigScope)
+when { principal.tenant == resource.tenant &&
+       (principal.roles.contains("tenant_admin") || principal.roles.contains("manager")) };
+
+permit (principal is User, action == Action::"config/write", resource is ConfigScope)
+when { principal.tenant == resource.tenant &&
+       ((resource.level == "tenant" && principal.roles.contains("tenant_admin")) ||
+        ((resource.level == "team" || resource.level == "job") && principal.roles.contains("manager"))) };
+
+permit (principal is User, action == Action::"config/override", resource is ConfigScope)
+when { principal.tenant == resource.tenant && resource.override_allowed &&
+       ((resource.level == "tenant" && principal.roles.contains("tenant_admin")) ||
+        ((resource.level == "team" || resource.level == "job") && principal.roles.contains("manager"))) };
+
+// ---- Catalog servers ----
+// Installing third-party software is the tenant admin's decision; operators and managers can see what runs.
+permit (principal is User, action == Action::"plugins/read", resource is Plugin)
+when { principal.tenant == resource.tenant &&
+       (principal.roles.contains("tenant_admin") || principal.roles.contains("operator") ||
+        principal.roles.contains("manager")) };
+
+permit (principal is User, action in [Action::"plugins/grant", Action::"plugins/try"], resource is Plugin)
+when { principal.tenant == resource.tenant && principal.roles.contains("tenant_admin") };
+
 // Separation of duties: a configurable tenant policy, not hardcoded. When on, nobody approves their own request.
 forbid (principal is User, action == Action::"approvals/decide", resource is Approval)
 when { context.separation_of_duties && principal == resource.requester };

@@ -64,6 +64,8 @@ export interface JobAdmission {
   grants: JobGrants
   approvedBy: string
   approvedAt: string
+  /** Which keys the job's runs used when admitted (names and levels). Another binding makes the admission stale. */
+  bindingsHash?: string
   /** Write tools whose human approval is waived for SCHEDULED runs of this job (never for runs started by hand). */
   waivedTools: string[]
 }
@@ -96,4 +98,98 @@ export interface JobView {
     nextRuns?: string[]
     lastRunAt?: string
   }
+}
+
+export type ScopeLevel = "organization" | "tenant" | "team" | "job"
+
+/** A slot bound to a secret name at a level below the organization (which lives in git, see scopes.ts). */
+export interface Binding {
+  tenant: string
+  level: Exclude<ScopeLevel, "organization">
+  /** "" for the tenant level, the team name, or the job id. */
+  scopeId: string
+  slot: string
+  secret: string
+  allowOverride: boolean
+  setBy: string
+  setAt: string
+}
+
+/** One slot as one scope sees it. */
+export interface SlotView {
+  slot: string
+  /** What applies here, and where it was set. Absent: nothing is bound, so anything needing it fails. */
+  effective?: { level: ScopeLevel; secret: string }
+  /** The binding made at exactly this scope, if any. */
+  own?: { secret: string; allowOverride: boolean; setBy: string; setAt: string }
+  canSet: boolean
+}
+export interface ScopeView {
+  level: Exclude<ScopeLevel, "organization">
+  scopeId: string
+  slots: SlotView[]
+}
+export interface ConfigView {
+  levels: ScopeLevel[]
+  /** Secret names this tenant may bind. Never values. */
+  secrets: string[]
+  scopes: ScopeView[]
+}
+
+export type GrantPhase = "pending" | "installing" | "ready" | "failed"
+
+/** A tenant administrator's decision to run a catalog server, and what the installer has done about it. */
+export interface Grant {
+  tenant: string
+  serverId: string
+  /** The catalog entry that was reviewed. Anything else is not installed. */
+  entryHash: string
+  /** The tools agents may use, a subset of the entry's. */
+  tools: string[]
+  reason: string
+  grantedBy: string
+  grantedAt: string
+  desired: "installed" | "removed"
+  /** Bumped by every administrator decision, so a late report about an earlier one is refused. */
+  revision: number
+  phase: GrantPhase
+  steps: string[]
+  detail?: string
+  url?: string
+  healthy?: boolean
+  updatedAt: string
+}
+
+export interface PluginToolInfo {
+  name: string
+  description: string
+  sideEffect: "none" | "read"
+  classification: string
+  capability: string
+  parameters: Record<string, { type: "string" | "number" | "boolean"; description?: string; required?: boolean }>
+}
+
+/** What a catalog entry is, for review before anything runs. */
+export interface PluginInfo {
+  id: string
+  title: string
+  publisher: string
+  description: string
+  license: string
+  version: string
+  image: string
+  source: string
+  hash: string
+  assessment: string[]
+  secrets: Array<{ slot: string; description: string }>
+  tools: PluginToolInfo[]
+}
+
+export interface PluginView extends PluginInfo {
+  grant?: Grant
+  /** The catalog changed since the grant: it needs a new one. */
+  stale: boolean
+  /** Agents of this tenant that declare one of its tools. */
+  usedBy: string[]
+  canGrant: boolean
 }

@@ -1,0 +1,100 @@
+import { type ConfigSource, SecretName } from "@agent-platform/arc-config"
+import { Effect, Option, Schema } from "effect"
+import { Unavailable } from "./errors"
+import type { Binding, ScopeLevel } from "./types"
+
+// Where a setting (an API key, a server password) comes from. A slot is bound to a secret NAME at a level; values stay in
+// the secret store. The organization's levels, teams and permitted names live in git; narrower bindings are made in the
+// console. The most specific binding wins, unless a wider one does not allow override.
+
+const ORDER = ["organization", "tenant", "team", "job"] as const
+export const SlotSchema = Schema.String.check(
+  Schema.isPattern(/^(llm\.[a-z0-9-]+\.apiKey|mcp\.[a-z0-9-]+\.[a-z0-9_-]+)$/)
+)
+export const ScopesSchema = Schema.Struct({
+  /** Which levels this customer uses, widest first. `organization` is always one. */
+  levels: Schema.Array(Schema.Literals(ORDER)).check(
+    Schema.makeFilter((levels) =>
+      levels[0] === "organization" &&
+        levels.every((l, i) => i === 0 || ORDER.indexOf(l) > ORDER.indexOf(levels[i - 1]!))
+        ? undefined
+        : "levels must start with organization and go from wider to narrower"
+    )
+  ),
+  organization: Schema.Record(SlotSchema, Schema.Struct({ secret: SecretName, allowOverride: Schema.Boolean })),
+  /** Per tenant: its teams, and the only secret names it may bind (so one tenant cannot borrow another's key). */
+  tenants: Schema.Record(
+    Schema.String,
+    Schema.Struct({ teams: Schema.Array(Schema.NonEmptyString), secrets: Schema.Array(SecretName) })
+  )
+})
+export type Scopes = typeof ScopesSchema.Type
+
+export const noScopes: Scopes = { levels: ["organization", "tenant"], organization: {}, tenants: {} }
+
+export const loadScopes = (source: ConfigSource) =>
+  source.read("scopes.json").pipe(
+    Effect.mapError((cause) => new Unavailable({ cause })),
+    // No scopes document is a fault: without it nothing says which secret names a tenant may use.
+    Effect.flatMap(Option.match({
+      onNone: () => Effect.fail(new Unavailable({ cause: "no scopes.json" })),
+      onSome: (text) =>
+        Schema.decodeUnknownEffect(Schema.fromJsonString(ScopesSchema))(text).pipe(
+          Effect.mapError((cause) => new Unavailable({ cause }))
+        )
+    }))
+  )
+
+export const isLlmSlot = (slot: string) => slot.startsWith("llm.")
+
+/** A running server cannot change its password per call, so server slots stop at tenant level. */
+export const levelsFor = (scopes: Scopes, slot: string): readonly ScopeLevel[] =>
+  isLlmSlot(slot) ? scopes.levels : scopes.levels.filter((l) => l === "organization" || l === "tenant")
+
+export interface Target {
+  tenant: string
+  team?: string | undefined
+  jobId?: string | undefined
+}
+
+export interface Resolution {
+  /** The binding in force, if any. */
+  effective?: { level: ScopeLevel; scopeId: string; secret: string } | undefined
+  /** May a level narrower than the ones looked at set its own? */
+  open: boolean
+}
+
+/** The scope id a target has at a level; undefined when the target has nothing at that level. */
+const scopeId = (target: Target, level: ScopeLevel): string | undefined =>
+  level === "organization" || level === "tenant" ? "" : level === "team" ? target.team : target.jobId
+
+export function resolve(
+  scopes: Scopes,
+  bindings: readonly Binding[],
+  target: Target,
+  slot: string,
+  /** Stop before this level: what a binding made at it would inherit. */
+  before?: ScopeLevel
+): Resolution {
+  let out: Resolution = { open: true }
+  const allowed = new Set(scopes.tenants[target.tenant]?.secrets ?? [])
+  for (const level of levelsFor(scopes, slot)) {
+    if (level === before) break
+    const id = scopeId(target, level)
+    if (id === undefined || !out.open) continue
+    if (level === "organization") {
+      const b = scopes.organization[slot]
+      if (b) out = { effective: { level, scopeId: id, secret: b.secret }, open: b.allowOverride }
+      continue
+    }
+    const b = bindings.find((x) =>
+      x.tenant === target.tenant && x.level === level && x.scopeId === id && x.slot === slot
+    )
+    if (!b) continue
+    // A name that is no longer permitted stops the search: fail closed rather than fall back to a wider key.
+    out = allowed.has(b.secret)
+      ? { effective: { level, scopeId: id, secret: b.secret }, open: b.allowOverride }
+      : { open: false }
+  }
+  return out
+}

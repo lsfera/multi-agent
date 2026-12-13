@@ -1,7 +1,6 @@
-import { Effect, Schema } from "effect"
+import { type ConfigSource, SecretName } from "@agent-platform/arc-config"
+import { Effect, Option, Schema } from "effect"
 import { createHash } from "node:crypto"
-import { readdir, readFile } from "node:fs/promises"
-import { join } from "node:path"
 import { Unavailable } from "./errors"
 import { roleNames } from "./types"
 
@@ -50,7 +49,7 @@ export const PushSchema = Schema.Struct({
   /** Only events of this CloudEvents `type` are accepted. */
   eventType: Schema.NonEmptyString,
   /** Name of the signing secret in the secret store (never the value). */
-  secret: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Za-z0-9._-]+$/)),
+  secret: SecretName,
   /** Fields taken from the event's `data` into the run input: name and type. Everything else in `data` is dropped. */
   input: Schema.Record(Schema.String, Schema.Literals(["string", "number", "boolean"])),
   maxStringLength: Schema.optional(PositiveInt),
@@ -67,6 +66,8 @@ export const JobSchema = Schema.Struct({
   name: Schema.NonEmptyString,
   description: Schema.optional(Schema.String),
   agentId: Schema.NonEmptyString,
+  /** Which of the tenant's teams owns it; keys bound to that team apply to its runs. */
+  team: Schema.optional(Schema.NonEmptyString),
   /** Fixed input for every run. Scalars only, like tool arguments. Dynamic work comes from connectors, not from here. */
   input: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number, Schema.Boolean])),
   /** May a human start it on demand? Stated explicitly. */
@@ -96,17 +97,19 @@ export const decodeJob = (raw: unknown) =>
  * Loads `*.job.json` files from a directory. A bad file fails startup: a job that silently did not load would look like a
  * schedule that never fires. Ids must be unique.
  */
-export const loadJobs = (dir: string): Effect.Effect<Job[], Unavailable> => Effect.gen(function*() {
-  const files = (yield* Effect.tryPromise({ try: () => readdir(dir), catch: (cause) => new Unavailable({ cause }) }))
-    .filter((f) => f.endsWith(".job.json")).sort()
+export const loadJobs = (source: ConfigSource): Effect.Effect<Job[], Unavailable> => Effect.gen(function*() {
+  const unavailable = (cause: unknown) => new Unavailable({ cause })
+  const files = (yield* source.list("jobs").pipe(Effect.mapError(unavailable))).filter((f) => f.endsWith(".job.json"))
   const jobs: Job[] = []
   for (const f of files) {
-    const raw = yield* Effect.tryPromise({
-      try: async () => JSON.parse(await readFile(join(dir, f), "utf8")) as unknown,
-      catch: (cause) => new Unavailable({ cause: `${f}: ${String(cause)}` })
+    const text = yield* source.read(`jobs/${f}`).pipe(Effect.mapError(unavailable))
+    if (Option.isNone(text)) return yield* Effect.fail(unavailable(`${f}: listed but not there`))
+    const raw = yield* Effect.try({
+      try: () => JSON.parse(text.value) as unknown,
+      catch: (cause) => unavailable(`${f}: ${String(cause)}`)
     })
     jobs.push(
-      yield* decodeJob(raw).pipe(Effect.mapError((e) => new Unavailable({ cause: `${f}: ${String(e.cause)}` })))
+      yield* decodeJob(raw).pipe(Effect.mapError((e) => unavailable(`${f}: ${String(e.cause)}`)))
     )
   }
   const seen = new Set<string>()

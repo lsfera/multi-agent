@@ -59,6 +59,26 @@ export const migrations: readonly Migration[] = [
     version: 3,
     name: "approval waivers on job admissions",
     statements: [`ALTER TABLE job_admissions ADD COLUMN IF NOT EXISTS waived_tools jsonb NOT NULL DEFAULT '[]'::jsonb`]
+  },
+  {
+    version: 4,
+    name: "scoped secret bindings",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS bindings (
+         tenant text NOT NULL, level text NOT NULL, scope_id text NOT NULL, slot text NOT NULL, secret text NOT NULL,
+         allow_override boolean NOT NULL, set_by text NOT NULL, set_at timestamptz NOT NULL,
+         PRIMARY KEY (tenant, level, scope_id, slot))`,
+      `ALTER TABLE job_admissions ADD COLUMN IF NOT EXISTS bindings_hash text`
+    ]
+  },
+  {
+    version: 5,
+    name: "plugin grants",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS plugin_grants (
+         tenant text NOT NULL, server_id text NOT NULL, revision int NOT NULL, doc jsonb NOT NULL,
+         PRIMARY KEY (tenant, server_id))`
+    ]
   }
 ]
 

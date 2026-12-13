@@ -1,3 +1,4 @@
+import { fileConfig } from "@agent-platform/arc-config"
 import { CedarLive } from "@agent-platform/cedar"
 import { Effect } from "effect"
 import { mkdtemp, writeFile } from "node:fs/promises"
@@ -56,12 +57,17 @@ describe("job definitions", () => {
     const dir = await mkdtemp(join(tmpdir(), "jobs-"))
     await writeFile(join(dir, "a.job.json"), JSON.stringify(job()))
     await writeFile(join(dir, "ignored.txt"), "not a job")
-    expect((await Effect.runPromise(loadJobs(dir))).map((j) => j.id)).toEqual(["refund-nightly"])
+    expect((await Effect.runPromise(loadJobs(fileConfig({ documents: {}, folders: { jobs: dir } })))).map((j) => j.id))
+      .toEqual(["refund-nightly"])
     await writeFile(join(dir, "b.job.json"), JSON.stringify(job({ name: "copy" })))
-    expect((await Effect.runPromise(Effect.result(loadJobs(dir))))._tag).toBe("Failure")
+    expect(
+      (await Effect.runPromise(Effect.result(loadJobs(fileConfig({ documents: {}, folders: { jobs: dir } })))))._tag
+    ).toBe("Failure")
     const bad = await mkdtemp(join(tmpdir(), "jobs-"))
     await writeFile(join(bad, "x.job.json"), JSON.stringify(job({ manual: "yes" })))
-    expect((await Effect.runPromise(Effect.result(loadJobs(bad))))._tag).toBe("Failure")
+    expect(
+      (await Effect.runPromise(Effect.result(loadJobs(fileConfig({ documents: {}, folders: { jobs: bad } })))))._tag
+    ).toBe("Failure")
   })
 })
 

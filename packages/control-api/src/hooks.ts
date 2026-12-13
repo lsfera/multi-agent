@@ -1,10 +1,11 @@
+import type { SecretStore } from "@agent-platform/arc-config"
 import { Effect, Redacted, Schema } from "effect"
 import { Hono } from "hono"
 import { createHash, createHmac, timingSafeEqual } from "node:crypto"
 import type { RunController } from "./controller"
 import type { Job, JobPush } from "./jobs"
-import type { SecretStore } from "./secrets"
-import { admissionStatus } from "./service"
+import { noScopes, type Scopes } from "./scopes"
+import { admissionStatus, jobBindingsHash } from "./service"
 import type { Store } from "./store"
 import { TokenBuckets } from "./throttle"
 
@@ -26,6 +27,7 @@ export interface HookDeps {
   store: Store
   controller: RunController
   secrets: SecretStore
+  scopes?: Scopes
   /** Seconds since the epoch; injectable for tests. */
   nowSeconds?: () => number
   buckets?: TokenBuckets
@@ -103,7 +105,8 @@ const handle = (
     const status = admissionStatus(
       job,
       admissions.find((a) => a.jobId === job.id),
-      agents.find((a) => a.id === job.agentId)
+      agents.find((a) => a.id === job.agentId),
+      jobBindingsHash(d.scopes ?? noScopes, yield* d.store.listBindings(job.tenant), job)
     )
     if (status !== "admitted") return reject(404, "not found")
 
@@ -152,7 +155,8 @@ const handle = (
       agentId: job.agentId,
       tenant: job.tenant,
       requester,
-      input: { ...job.input, ...input }
+      input: { ...job.input, ...input },
+      jobId: job.id
     })
     if (started) {
       yield* d.store.appendAudit({

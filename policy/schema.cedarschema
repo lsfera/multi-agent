@@ -47,6 +47,22 @@ entity Job in [Tenant] {
   run_roles: Set<String>,
 };
 
+// Where keys and passwords are bound: the tenant, one of its teams, or one of its jobs.
+entity ConfigScope in [Tenant] {
+  tenant: Tenant,
+  level: String,              // "tenant" | "team" | "job"
+  override_allowed: Bool,     // false when a wider binding forbids narrower ones
+};
+
+action "config/read" appliesTo { principal: [User], resource: [ConfigScope], context: {} };
+action "config/write" appliesTo { principal: [User], resource: [ConfigScope], context: {} };
+action "config/override" appliesTo { principal: [User], resource: [ConfigScope], context: {} };
+// An MCP server from the catalog, as one tenant sees it.
+entity Plugin in [Tenant] { tenant: Tenant };
+
+action "plugins/read" appliesTo { principal: [User], resource: [Plugin], context: {} };
+action "plugins/grant" appliesTo { principal: [User], resource: [Plugin], context: {} };   // install or remove
+action "plugins/try" appliesTo { principal: [User], resource: [Plugin], context: {} };     // call a read tool by hand
 action "approvals/read" appliesTo { principal: [User], resource: [Approval], context: {} };
 action "approvals/decide" appliesTo {
   principal: [User],

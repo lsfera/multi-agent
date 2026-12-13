@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import type { Unavailable } from "./errors"
-import type { Agent, Approval, AuditEntry, JobAdmission, Run, TenantSettings } from "./types"
+import type { Agent, Approval, AuditEntry, Binding, Grant, JobAdmission, Run, TenantSettings } from "./types"
 
 /**
  * Storage port. Effect-native: adapters (in-memory, Postgres) map their own failures to `Unavailable`,
@@ -24,9 +24,25 @@ export interface Store {
   /** Records a manager's admission of a job, replacing an earlier one for the same job. */
   putAdmission(a: JobAdmission): Effect.Effect<void, Unavailable>
   deleteAdmission(tenant: string, jobId: string): Effect.Effect<void, Unavailable>
+  listBindings(tenant: string): Effect.Effect<Binding[], Unavailable>
+  /** Sets the binding of one slot at one scope, replacing an earlier one. */
+  putBinding(b: Binding): Effect.Effect<void, Unavailable>
+  deleteBinding(b: Pick<Binding, "tenant" | "level" | "scopeId" | "slot">): Effect.Effect<void, Unavailable>
+  /** Every tenant's grants: the installer serves them all. */
+  listGrants(): Effect.Effect<Grant[], Unavailable>
+  /** Records an administrator's decision, replacing an earlier one for the same tenant and server. */
+  putGrant(g: Grant): Effect.Effect<void, Unavailable>
+  /** Writes progress only if no newer decision replaced the grant (same revision). Returns false otherwise. */
+  updateGrant(g: Grant): Effect.Effect<boolean, Unavailable>
+  deleteGrant(g: Pick<Grant, "tenant" | "serverId" | "revision">): Effect.Effect<void, Unavailable>
   getSettings(tenant: string): Effect.Effect<TenantSettings, Unavailable>
   putSettings(s: TenantSettings): Effect.Effect<void, Unavailable>
 }
+
+const bindingKey = (b: Pick<Binding, "tenant" | "level" | "scopeId" | "slot">) =>
+  JSON.stringify([b.tenant, b.level, b.scopeId, b.slot])
+
+const grantKey = (g: Pick<Grant, "tenant" | "serverId">) => JSON.stringify([g.tenant, g.serverId])
 
 /** In-memory adapter for dev and tests. Fields are public so tests can seed and inspect. */
 export class MemoryStore implements Store {
@@ -36,6 +52,34 @@ export class MemoryStore implements Store {
   agents: Agent[] = []
   settings = new Map<string, TenantSettings>()
   admissions = new Map<string, JobAdmission>()
+  bindings = new Map<string, Binding>()
+  grants = new Map<string, Grant>()
+
+  listGrants = () => Effect.sync(() => [...this.grants.values()])
+  putGrant = (g: Grant) =>
+    Effect.sync(() => {
+      this.grants.set(grantKey(g), g)
+    })
+  updateGrant = (g: Grant) =>
+    Effect.sync(() => {
+      if (this.grants.get(grantKey(g))?.revision !== g.revision) return false
+      this.grants.set(grantKey(g), g)
+      return true
+    })
+  deleteGrant = (g: Pick<Grant, "tenant" | "serverId" | "revision">) =>
+    Effect.sync(() => {
+      if (this.grants.get(grantKey(g))?.revision === g.revision) this.grants.delete(grantKey(g))
+    })
+
+  listBindings = (tenant: string) => Effect.sync(() => [...this.bindings.values()].filter((b) => b.tenant === tenant))
+  putBinding = (b: Binding) =>
+    Effect.sync(() => {
+      this.bindings.set(bindingKey(b), b)
+    })
+  deleteBinding = (b: Pick<Binding, "tenant" | "level" | "scopeId" | "slot">) =>
+    Effect.sync(() => {
+      this.bindings.delete(bindingKey(b))
+    })
 
   listRuns = (tenant: string) => Effect.sync(() =>
     [...this.runs.values()].filter((r) => r.tenant === tenant)
