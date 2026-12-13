@@ -1,4 +1,4 @@
-import { Client, Connection, ScheduleNotFoundError, ScheduleOverlapPolicy } from "@temporalio/client";
+import { Client, Connection, ScheduleNotFoundError, ScheduleOverlapPolicy, WorkflowExecutionAlreadyStartedError, WorkflowIdReusePolicy } from "@temporalio/client";
 import { Effect, type Scope } from "effect";
 import { Unavailable } from "./errors";
 import { everyMs, type Job } from "./jobs";
@@ -11,7 +11,7 @@ export interface ScheduleState { paused: boolean; nextRuns: string[]; lastRunAt?
 
 export interface RunController {
   /** Starts an agent run. Run id == workflow id. `requester` is the human who asked, or `schedule:<jobId>` for a scheduled run. */
-  start(runId: string, input: { agentId: string; tenant: string; requester: string; input: Record<string, string | number | boolean> }): Effect.Effect<void, Unavailable>;
+  start(runId: string, input: { agentId: string; tenant: string; requester: string; input: Record<string, string | number | boolean> }): Effect.Effect<{ started: boolean }, Unavailable>;
   /** Makes the schedules match the jobs (create or update; schedules of removed jobs are deleted). Never changes a paused/running state. */
   syncSchedules(jobs: readonly ScheduledJob[]): Effect.Effect<void, Unavailable>;
   scheduleStates(jobIds: readonly string[]): Effect.Effect<Record<string, ScheduleState>, Unavailable>;
@@ -43,7 +43,19 @@ const scheduleDefinition = ({ job, approvalWaivers }: ScheduledJob, taskQueue: s
 const fromClient = (client: Client, taskQueue: string): RunController => ({
   deliverApproval: (runId, d) => attempt(() => client.workflow.getHandle(runId).signal("approval", d)),
   kill: (runId) => attempt(() => client.workflow.getHandle(runId).signal("kill")),
-  start: (runId, input) => attempt(() => client.workflow.start("agentRun", { taskQueue, workflowId: runId, args: [input] })),
+  // REJECT_DUPLICATE: a second start with the same id is not run again, even after the first finished (retention permitting).
+  start: (runId, input) => Effect.tryPromise({
+    try: async () => {
+      try {
+        await client.workflow.start("agentRun", { taskQueue, workflowId: runId, args: [input], workflowIdReusePolicy: WorkflowIdReusePolicy.REJECT_DUPLICATE });
+        return { started: true };
+      } catch (e) {
+        if (e instanceof WorkflowExecutionAlreadyStartedError) return { started: false };
+        throw e;
+      }
+    },
+    catch: (cause) => new Unavailable({ cause }),
+  }),
   syncSchedules: (jobs) => attempt(async () => {
     const wanted = new Map(jobs.filter((j) => j.job.schedule).map((j) => [`${SCHEDULE_PREFIX}${j.job.id}`, j]));
     for (const [id, scheduled] of wanted) {
@@ -106,7 +118,11 @@ export class RecordingController implements RunController {
   synced: ScheduledJob[][] = [];
   paused = new Map<string, boolean>();
   states: Record<string, ScheduleState> = {};
-  start: RunController["start"] = (runId, input) => Effect.sync(() => { this.started.push({ runId, ...input }); });
+  start: RunController["start"] = (runId, input) => Effect.sync(() => {
+    if (this.started.some((s) => s.runId === runId)) return { started: false }; // same id, same as Temporal's REJECT_DUPLICATE
+    this.started.push({ runId, ...input });
+    return { started: true };
+  });
   syncSchedules: RunController["syncSchedules"] = (jobs) => Effect.sync(() => { this.synced.push([...jobs]); });
   scheduleStates: RunController["scheduleStates"] = (ids) => Effect.sync(() => Object.fromEntries(ids.flatMap((id) => {
     const base = this.states[id];

@@ -33,6 +33,27 @@ function validTimezone(tz: string): boolean {
   try { new Intl.DateTimeFormat("en", { timeZone: tz }); return true; } catch { return false; }
 }
 
+const PositiveInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0));
+
+/**
+ * Push mode: an external system starts the run by calling the hook ingress (`POST /hooks/{jobId}`) with a CloudEvent.
+ * Limits are required, not defaulted: an absent limit would be an unlimited hook.
+ */
+export const PushSchema = Schema.Struct({
+  /** Only events of this CloudEvents `type` are accepted. */
+  eventType: Schema.NonEmptyString,
+  /** Name of the signing secret in the secret store (never the value). */
+  secret: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Za-z0-9._-]+$/)),
+  /** Fields taken from the event's `data` into the run input: name and type. Everything else in `data` is dropped. */
+  input: Schema.Record(Schema.String, Schema.Literals(["string", "number", "boolean"])),
+  maxStringLength: Schema.optional(PositiveInt),
+  ratePerMinute: PositiveInt,
+  /** Runs of this hook that may be running or waiting for approval at once; over it, the hook answers 429. */
+  maxConcurrent: PositiveInt,
+  maxBodyBytes: Schema.optional(PositiveInt),
+});
+export type JobPush = typeof PushSchema.Type;
+
 export const JobSchema = Schema.Struct({
   id: Name,
   tenant: Schema.NonEmptyString,
@@ -44,7 +65,10 @@ export const JobSchema = Schema.Struct({
   /** May a human start it on demand? Stated explicitly. */
   manual: Schema.Boolean,
   schedule: Schema.optional(ScheduleSchema),
-});
+  push: Schema.optional(PushSchema),
+}).check(
+  Schema.makeFilter((j) => j.push && Object.keys(j.push.input).some((k) => k in j.input) ? "push input fields must not collide with fixed input" : undefined),
+);
 export type Job = typeof JobSchema.Type;
 export type JobSchedule = typeof ScheduleSchema.Type;
 
