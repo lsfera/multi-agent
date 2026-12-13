@@ -46,6 +46,7 @@ describe.skipIf(!address)("Temporal schedules and manual starts", () => {
       tenant: "acme",
       requester: `schedule:${job.id}`,
       input: { x: 1 },
+      jobId: job.id,
       approvalWaivers: []
     })
     expect(first.state.paused).toBe(false)

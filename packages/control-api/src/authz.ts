@@ -17,15 +17,23 @@ export type ConsoleAction =
   "jobs/pause" |
   "jobs/admit" |
   "jobs/waive"
+  | "config/read" |
+  "config/write" |
+  "config/override"
+  | "plugins/read" |
+  "plugins/grant" |
+  "plugins/try"
 
 export interface ResourceRef {
-  type: "Approval" | "Run" | "Settings" | "Job"
+  type: "Approval" | "Run" | "Settings" | "Job" | "ConfigScope" | "Plugin"
   id: string
   tenant: string
   requester?: string
   amount?: number
   /** Jobs only: is there a current admission, and the roles it grants. */
   job?: { admitted: boolean; view: readonly string[]; edit: readonly string[]; run: readonly string[] }
+  /** Config scopes only: the level, and whether the wider binding (if any) lets this level override it. */
+  scope?: { level: string; overrideAllowed: boolean }
 }
 
 type CedarValue = NonNullable<AuthRequest["entities"][number]["attrs"][string]>
@@ -49,6 +57,10 @@ export const isAllowed = (
     resourceAttrs.view_roles = [...j.view]
     resourceAttrs.edit_roles = [...j.edit]
     resourceAttrs.run_roles = [...j.run]
+  }
+  if (resource.type === "ConfigScope") {
+    resourceAttrs.level = resource.scope?.level ?? "unknown"
+    resourceAttrs.override_allowed = resource.scope?.overrideAllowed ?? false
   }
   return Effect.flatMap(Cedar, (cedar) => cedar.isAuthorized({
     principal: { type: "User", id: user.id },

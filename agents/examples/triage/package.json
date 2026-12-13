@@ -10,13 +10,15 @@
     "worker": "tsx src/main.ts"
   },
   "dependencies": {
+    "@agent-platform/arc-llm": "workspace:*",
+    "@agent-platform/arc-mcp": "workspace:*",
     "@agent-platform/arc-runtime": "workspace:*",
+    "@agent-platform/arc-config": "workspace:*",
     "@agent-platform/control-api": "workspace:*",
     "@agent-platform/telemetry": "workspace:*",
     "@temporalio/client": "^1.28.0",
     "@temporalio/worker": "^1.28.0",
-    "effect": "4.2.1",
-    "@agent-platform/arc-llm": "workspace:*"
+    "effect": "4.2.1"
   },
   "devDependencies": {
     "@temporalio/testing": "^1.28.0",

@@ -1,3 +1,4 @@
+import { staticSecrets } from "@agent-platform/arc-config"
 import { Effect } from "effect"
 import { createHmac } from "node:crypto"
 import { beforeEach, describe, expect, it } from "vitest"
@@ -10,7 +11,6 @@ import {
   MemoryStore,
   RecordingController,
   seedDemo,
-  staticSecrets,
   TokenBuckets
 } from "../src/index"
 
@@ -96,6 +96,7 @@ describe("hook ingress: accepting", () => {
       agentId: "refund-agent",
       tenant: "acme",
       requester: "hook:ticket-hook",
+      jobId: "ticket-hook",
       input: { channel: "hook", ticketId: "T-100", priority: 2 }
     }])
     expect(controller.started[0]).not.toHaveProperty("approvalWaivers")

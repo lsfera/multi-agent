@@ -1,3 +1,4 @@
+import { secretsProvider } from "@agent-platform/arc-config"
 import {
   compileSpec,
   gatewayLayer,
@@ -14,6 +15,8 @@ import { TelemetryLive } from "@agent-platform/telemetry"
 import { Config, Effect, Layer, Option, Redacted } from "effect"
 import { triageCatalog } from "./catalog"
 import { demoServices } from "./demo-services"
+import { withMcpTools } from "./mcp-tools"
+import { scopedModelKey } from "./model-keys"
 import { triageSpec } from "./spec"
 
 // Example worker for use case 02. The only use-case code is the catalog (connectors) and the spec file.
@@ -32,7 +35,20 @@ export const program = Effect.scoped(Effect.gen(function*() {
   const fixtures = yield* Config.String("MODEL_FIXTURES").pipe(Config.withDefault("./fixtures"))
 
   const spec = yield* triageSpec
-  const catalog = triageCatalog(demoServices())
+  // MCP_CATALOG: a catalog id installed by hand, or `granted` for what was granted in the console (mcp-tools.ts).
+  // Read at startup: a worker picks up a new grant when it restarts.
+  const builtIn = triageCatalog(demoServices())
+  const mcpMode = yield* Config.option(Config.String("MCP_CATALOG"))
+  const mcpUrl = yield* Config.option(Config.String("MCP_URL"))
+  const catalog = Option.isSome(mcpMode)
+    ? yield* withMcpTools(builtIn, {
+      mode: mcpMode.value,
+      tenant,
+      url: Option.getOrUndefined(mcpUrl),
+      apiUrl,
+      ingestToken: Redacted.value(ingestToken)
+    })
+    : builtIn
   const { declaration, impls } = yield* compileSpec(spec, catalog)
 
   // Providers are registered here, at deployment; a spec picks one with model.provider or gets MODEL_PROVIDER.
@@ -51,7 +67,26 @@ export const program = Effect.scoped(Effect.gen(function*() {
       }
       : {})
   })
-  const brain = LlmBrain([spec], catalog).pipe(Layer.provide(gatewayLayer(mode, fixtures, live)))
+  // LLM_KEY_SCOPES=on: the key follows the tenant and job (config/scopes.json and the console). Off: one key from the
+  // environment, as before. Replay calls no model, so it needs no key.
+  const scoped = yield* Config.Literals(["on", "off"], "LLM_KEY_SCOPES").pipe(
+    Config.withDefault("off" as "on" | "off")
+  )
+  const secrets = yield* secretsProvider()
+  const brain = LlmBrain(
+    [spec],
+    catalog,
+    scoped === "on" && mode !== "replay"
+      ? {
+        credential: scopedModelKey({
+          apiUrl,
+          ingestToken: Redacted.value(ingestToken),
+          defaultProvider,
+          secrets
+        })
+      }
+      : {}
+  ).pipe(Layer.provide(gatewayLayer(mode, fixtures, live)))
   const services = runtimeLayer({
     registry: new AgentRegistry().register(declaration, impls),
     policy: CedarPolicyLive,

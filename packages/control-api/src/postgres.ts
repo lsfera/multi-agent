@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { Unavailable } from "./errors"
 import type { Store } from "./store"
-import type { Agent, Approval, AuditEntry, JobAdmission, Run, TenantSettings } from "./types"
+import type { Agent, Approval, AuditEntry, Binding, Grant, JobAdmission, Run, TenantSettings } from "./types"
 
 import { migrate, migrations, type Queryable } from "./migrations"
 export type { Queryable } from "./migrations"
@@ -125,7 +125,7 @@ export class PostgresStore implements Store {
 
   listAdmissions = (tenant: string) =>
     this.q(
-      "SELECT job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at FROM job_admissions WHERE tenant = $1 ORDER BY job_id",
+      "SELECT job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at, bindings_hash FROM job_admissions WHERE tenant = $1 ORDER BY job_id",
       [tenant]
     ).pipe(
       Effect.map((rows) => rows.map((r): JobAdmission => ({
@@ -136,14 +136,15 @@ export class PostgresStore implements Store {
         grants: r.grants,
         waivedTools: r.waived_tools,
         approvedBy: r.approved_by,
-        approvedAt: iso(r.approved_at)
+        approvedAt: iso(r.approved_at),
+        ...(r.bindings_hash ? { bindingsHash: r.bindings_hash as string } : {})
       })))
     )
   putAdmission = (a: JobAdmission) =>
     this.q(
-      `INSERT INTO job_admissions (tenant, job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8)
+      `INSERT INTO job_admissions (tenant, job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at, bindings_hash) VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9)
      ON CONFLICT (tenant, job_id) DO UPDATE SET definition_hash = EXCLUDED.definition_hash, agent_spec_hash = EXCLUDED.agent_spec_hash,
-       grants = EXCLUDED.grants, waived_tools = EXCLUDED.waived_tools, approved_by = EXCLUDED.approved_by, approved_at = EXCLUDED.approved_at`,
+       grants = EXCLUDED.grants, waived_tools = EXCLUDED.waived_tools, approved_by = EXCLUDED.approved_by, approved_at = EXCLUDED.approved_at, bindings_hash = EXCLUDED.bindings_hash`,
       [
         a.tenant,
         a.jobId,
@@ -152,11 +153,65 @@ export class PostgresStore implements Store {
         json(a.grants),
         json(a.waivedTools),
         a.approvedBy,
-        a.approvedAt
+        a.approvedAt,
+        a.bindingsHash ?? null
       ]
     ).pipe(Effect.asVoid)
   deleteAdmission = (tenant: string, jobId: string) =>
     this.q("DELETE FROM job_admissions WHERE tenant = $1 AND job_id = $2", [tenant, jobId]).pipe(Effect.asVoid)
+
+  listBindings = (tenant: string) =>
+    this.q(
+      "SELECT level, scope_id, slot, secret, allow_override, set_by, set_at FROM bindings WHERE tenant = $1 ORDER BY level, scope_id, slot",
+      [tenant]
+    ).pipe(
+      Effect.map((rows) => rows.map((r): Binding => ({
+        tenant,
+        level: r.level,
+        scopeId: r.scope_id,
+        slot: r.slot,
+        secret: r.secret,
+        allowOverride: r.allow_override,
+        setBy: r.set_by,
+        setAt: iso(r.set_at)
+      })))
+    )
+  putBinding = (b: Binding) =>
+    this.q(
+      `INSERT INTO bindings (tenant, level, scope_id, slot, secret, allow_override, set_by, set_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+     ON CONFLICT (tenant, level, scope_id, slot) DO UPDATE SET secret = EXCLUDED.secret, allow_override = EXCLUDED.allow_override,
+       set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at`,
+      [b.tenant, b.level, b.scopeId, b.slot, b.secret, b.allowOverride, b.setBy, b.setAt]
+    ).pipe(Effect.asVoid)
+  deleteBinding = (b: Pick<Binding, "tenant" | "level" | "scopeId" | "slot">) =>
+    this.q("DELETE FROM bindings WHERE tenant = $1 AND level = $2 AND scope_id = $3 AND slot = $4", [
+      b.tenant,
+      b.level,
+      b.scopeId,
+      b.slot
+    ]).pipe(Effect.asVoid)
+
+  listGrants = () =>
+    this.q("SELECT doc FROM plugin_grants ORDER BY tenant, server_id").pipe(
+      Effect.map((rows) => rows.map((r): Grant => r.doc))
+    )
+  putGrant = (g: Grant) =>
+    this.q(
+      `INSERT INTO plugin_grants (tenant, server_id, revision, doc) VALUES ($1,$2,$3,$4::jsonb)
+     ON CONFLICT (tenant, server_id) DO UPDATE SET revision = EXCLUDED.revision, doc = EXCLUDED.doc`,
+      [g.tenant, g.serverId, g.revision, json(g)]
+    ).pipe(Effect.asVoid)
+  updateGrant = (g: Grant) =>
+    this.q(
+      "UPDATE plugin_grants SET doc = $4::jsonb WHERE tenant = $1 AND server_id = $2 AND revision = $3 RETURNING tenant",
+      [g.tenant, g.serverId, g.revision, json(g)]
+    ).pipe(Effect.map((rows) => rows.length === 1))
+  deleteGrant = (g: Pick<Grant, "tenant" | "serverId" | "revision">) =>
+    this.q("DELETE FROM plugin_grants WHERE tenant = $1 AND server_id = $2 AND revision = $3", [
+      g.tenant,
+      g.serverId,
+      g.revision
+    ]).pipe(Effect.asVoid)
 
   // A missing row means "never configured": the safe default is separation of duties ON.
   getSettings = (tenant: string) =>

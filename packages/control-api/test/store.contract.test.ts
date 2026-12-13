@@ -162,6 +162,56 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     expect(await run(store.listAdmissions(other))).toHaveLength(1)
   })
 
+  it("sets, replaces and removes a binding per scope and slot, per tenant", async () => {
+    const { store } = await make()
+    const t = id(), other = id()
+    const binding = {
+      tenant: t,
+      level: "job" as const,
+      scopeId: "j1",
+      slot: "llm.anthropic.apiKey",
+      secret: "llm-a",
+      allowOverride: true,
+      setBy: "mia",
+      setAt: "2026-12-12T10:00:00.000Z"
+    }
+    await run(store.putBinding(binding))
+    await run(store.putBinding({ ...binding, tenant: other }))
+    await run(store.putBinding({ ...binding, secret: "llm-b", allowOverride: false }))
+    expect(await run(store.listBindings(t))).toEqual([{ ...binding, secret: "llm-b", allowOverride: false }])
+    await run(store.deleteBinding(binding))
+    expect(await run(store.listBindings(t))).toEqual([])
+    expect(await run(store.listBindings(other))).toHaveLength(1)
+  })
+
+  it("writes a grant's progress only while no newer decision replaced it", async () => {
+    const { store } = await make()
+    const t = id()
+    const grant = {
+      tenant: t,
+      serverId: "s",
+      entryHash: "sha256:a",
+      tools: ["kb.search"],
+      reason: "r",
+      grantedBy: "carol",
+      grantedAt: "2026-12-13T00:00:00.000Z",
+      desired: "installed" as const,
+      revision: 1,
+      phase: "pending" as const,
+      steps: [],
+      updatedAt: "2026-12-13T00:00:00.000Z"
+    }
+    const mine = async () => (await run(store.listGrants())).filter((g) => g.tenant === t)
+    await run(store.putGrant(grant))
+    await run(store.putGrant({ ...grant, revision: 2, desired: "removed" }))
+    expect(await run(store.updateGrant({ ...grant, phase: "ready" }))).toBe(false)
+    await run(store.deleteGrant(grant))
+    expect(await mine()).toEqual([{ ...grant, revision: 2, desired: "removed" }])
+    expect(await run(store.updateGrant({ ...grant, revision: 2, phase: "failed" }))).toBe(true)
+    await run(store.deleteGrant({ ...grant, revision: 2 }))
+    expect(await mine()).toEqual([])
+  })
+
   it("replaces an agent on upsert and defaults separation of duties to ON", async () => {
     const { store } = await make()
     const t = id()
