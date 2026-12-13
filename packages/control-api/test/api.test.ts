@@ -5,7 +5,7 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { beforeEach, describe, expect, it } from "vitest"
 import { isAllowed as isAllowedEffect } from "../src/authz"
-import { httpReporter, storeReporter } from "../src/index"
+import { httpReporter, postAgentRegistration, storeReporter } from "../src/index"
 import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src/index"
 
 function setup() {
@@ -284,5 +284,54 @@ describe("telemetry", () => {
     collector.closeAllConnections()
     collector.close()
     expect(received.join("")).toContain("http.request")
+  })
+})
+
+describe("agent registration by workers", () => {
+  const registration = {
+    tenant: "acme",
+    id: "new-agent",
+    name: "New agent",
+    description: "Registered by a worker",
+    riskTier: "standard",
+    specHash: "sha256:abc",
+    tools: [{
+      name: "orders.get",
+      description: "Read an order",
+      sideEffect: "read" as const,
+      classification: "internal",
+      capability: "orders.read"
+    }],
+    limits: { maxSteps: 3, approvalTimeoutMs: 1000 }
+  }
+  const setup = () => {
+    const store = new MemoryStore()
+    const devAuth = new DevAuthenticator("s", demoUsers)
+    const app = createApp({
+      store,
+      auth: devAuth,
+      devAuth,
+      controller: new RecordingController(),
+      ingestToken: "ingest"
+    })
+    const viaApp = (url: string, init: RequestInit) => app.request(url.replace("http://api", ""), init)
+    const agents = () => Effect.runPromise(store.listAgents("acme"))
+    return { store, viaApp, agents }
+  }
+
+  it("stores the agent once, however often the worker repeats it", async () => {
+    const { store, viaApp, agents } = setup()
+    await postAgentRegistration("http://api", "ingest", registration, viaApp)
+    await postAgentRegistration("http://api", "ingest", registration, viaApp)
+    expect(await agents()).toMatchObject([{ id: "new-agent", capabilities: ["orders.read"] }])
+    expect(store.audit.filter((a) => a.step === "agent.registered")).toHaveLength(1)
+  })
+
+  it("refuses a wrong token and a malformed body", async () => {
+    const { viaApp, agents } = setup()
+    await expect(postAgentRegistration("http://api", "wrong", registration, viaApp)).rejects.toThrow(/403/)
+    const bad = { ...registration, limits: { maxSteps: 0, approvalTimeoutMs: 1000 } }
+    await expect(postAgentRegistration("http://api", "ingest", bad, viaApp)).rejects.toThrow(/400/)
+    expect(await agents()).toEqual([])
   })
 })

@@ -88,3 +88,27 @@ export type ApprovalRecord = typeof ApprovalRecordSchema.Type
 export type Run = typeof RunSchema.Type
 export type AuditEntry = typeof AuditEntrySchema.Type
 export type Approval = typeof ApprovalSchema.Type
+
+// A worker announcing the agent it runs, so the console knows it (body of the control API's agent ingest endpoint).
+const PositiveInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
+export const AgentRegistrationSchema = Schema.Struct({
+  tenant: Schema.NonEmptyString,
+  id: Schema.NonEmptyString,
+  name: Schema.NonEmptyString,
+  description: Schema.String,
+  riskTier: Schema.NonEmptyString,
+  specHash: Schema.optional(Schema.NonEmptyString),
+  capabilities: Schema.optional(Schema.Array(Schema.String)),
+  tools: Schema.Array(Schema.Struct({
+    name: Schema.NonEmptyString,
+    description: Schema.String,
+    sideEffect: Schema.Literals(["none", "read", "write"]),
+    classification: Schema.NonEmptyString,
+    capability: Schema.NonEmptyString,
+    idempotent: Schema.optional(Schema.Boolean),
+    summaryFields: Schema.optional(Schema.Array(Schema.String)),
+    amountField: Schema.optional(Schema.String)
+  })),
+  limits: Schema.Struct({ maxSteps: PositiveInt, approvalTimeoutMs: PositiveInt })
+})
+export type AgentRegistration = typeof AgentRegistrationSchema.Type

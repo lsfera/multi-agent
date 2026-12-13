@@ -1,4 +1,4 @@
-import type { ApprovalRecord, AuditRecord, RunUpdate } from "@agent-platform/contracts"
+import type { AgentRegistration, ApprovalRecord, AuditRecord, RunUpdate } from "@agent-platform/contracts"
 import { Effect } from "effect"
 import { nowIso } from "./clock"
 import type { Store } from "./store"
@@ -62,32 +62,39 @@ export function httpReporter(
   }
 }
 
-/** Makes an agent declaration visible in the console for a tenant. */
-type ReadonlyTool = Omit<Agent["tools"][number], "summaryFields"> & { readonly summaryFields?: readonly string[] }
-
-/** Accepts the runtime's (readonly) declaration shape and stores plain copies. */
-export function registerAgent(
-  store: Store,
-  tenant: string,
-  d: {
-    id: string
-    name: string
-    description: string
-    riskTier: string
-    specHash?: string
-    capabilities?: readonly string[]
-    tools: readonly ReadonlyTool[]
-    limits: Agent["limits"]
-  }
-) {
+/** The registration shape (and the runtime's readonly declaration) as a stored agent, in plain copies. */
+export function toAgent({ tenant, ...d }: AgentRegistration): Agent {
   const tools = d.tools.map((t): Agent["tools"][number] => ({
     ...t,
     summaryFields: t.summaryFields && [...t.summaryFields]
   }))
-  return store.upsertAgent({
+  return {
     ...d,
     tenant,
     tools,
+    limits: { maxSteps: d.limits.maxSteps, approvalTimeoutMs: d.limits.approvalTimeoutMs },
     capabilities: d.capabilities ? [...d.capabilities] : [...new Set(d.tools.map((t) => t.capability))]
-  })
+  }
+}
+
+/** Makes an agent declaration visible in the console for a tenant (in-process: tests, single-process dev). */
+export function registerAgent(store: Store, tenant: string, declaration: Omit<AgentRegistration, "tenant">) {
+  return store.upsertAgent(toAgent({ ...declaration, tenant }))
+}
+
+/** Over HTTP: what a worker calls to announce its agent. The control API drops fields it does not need. */
+export async function postAgentRegistration(
+  baseUrl: string,
+  token: string,
+  registration: AgentRegistration,
+  fetchImpl: (url: string, init: RequestInit) => Response | Promise<Response> = fetch,
+  signal: AbortSignal = AbortSignal.timeout(10_000)
+): Promise<void> {
+  const res = await Promise.resolve(fetchImpl(`${baseUrl}/internal/agents`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-ingest-token": token },
+    body: JSON.stringify(registration),
+    signal
+  }))
+  if (!res.ok) throw new Error(`agent registration failed: ${res.status}`)
 }

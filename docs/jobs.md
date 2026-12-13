@@ -44,7 +44,6 @@ unassigned ticket); **push** = a producer hands the run its input (an event, a q
 ## Known gaps
 
 - Roles are the platform's four (`approver`, `operator`, `tenant_admin`, `manager`), not custom per-catalog roles or per-user ACLs.
-- Agents must be registered with the control API for a manual start to pass the "agent is registered" check; the example
-  workers do not register themselves yet (only tests do).
+- A manual start needs the agent to be registered. Workers register theirs at startup (`POST /internal/agents`, ingest token) and repeat it every 15 s, for the tenant in `TENANT` (default `acme`). The ingest token is not tied to a tenant, and agents are never unregistered when a worker stops.
 - Scheduled input is fixed. Work that changes per run must come from a connector the agent calls.
 - Admission is per definition, not a staged review: there is no draft/diff view for the manager yet.

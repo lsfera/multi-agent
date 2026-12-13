@@ -1,5 +1,5 @@
 import { Cedar } from "@agent-platform/cedar"
-import { ApprovalSchema, AuditEntrySchema, RunSchema } from "@agent-platform/contracts"
+import { AgentRegistrationSchema, ApprovalSchema, AuditEntrySchema, RunSchema } from "@agent-platform/contracts"
 import { Context, Effect, Layer, Schedule, Schema } from "effect"
 import { randomUUID } from "node:crypto"
 import type { Authenticator } from "./auth"
@@ -7,7 +7,8 @@ import { type ConsoleAction, isAllowed, type ResourceRef } from "./authz"
 import { nowIso } from "./clock"
 import type { RunController, ScheduledJob } from "./controller"
 import { BadRequest, Conflict, Forbidden, NotFound, Unavailable } from "./errors"
-import { AdmitBodySchema, type Job, jobHash } from "./jobs"
+import { AdmitBodySchema, canonical, type Job, jobHash } from "./jobs"
+import { toAgent } from "./reporter"
 import type { Store } from "./store"
 import type {
   AdmissionStatus,
@@ -393,3 +394,16 @@ export const ingestAudit = (body: unknown) =>
   Effect.flatMap(parse(AuditEntrySchema, body), (e) => store((s) => s.appendAudit(e)))
 export const ingestApproval = (body: unknown) =>
   Effect.flatMap(parse(ApprovalSchema, body), (a) => Effect.asVoid(store((s) => s.insertApprovalIfAbsent(a)))) // retries must not reopen a decided approval
+
+/** A worker announces its agent. Written and audited only when something changed, since workers repeat it. */
+export const ingestAgent = (body: unknown) =>
+  Effect.gen(function*() {
+    const agent = toAgent(yield* parse(AgentRegistrationSchema, body))
+    const known = (yield* store((s) => s.listAgents(agent.tenant))).find((a) => a.id === agent.id)
+    if (known && canonical(known) === canonical(agent)) return
+    yield* store((s) => s.upsertAgent(agent))
+    const ts = yield* nowIso
+    yield* store((s) =>
+      s.appendAudit({ runId: "-", ts, step: "agent.registered", outcome: `${agent.id} for ${agent.tenant}` })
+    )
+  })
