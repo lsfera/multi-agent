@@ -1,76 +1,94 @@
-import { createHash } from "node:crypto";
-import { Schema } from "effect";
-import { RegistryError } from "./errors";
-import { AgentDeclarationSchema } from "./schemas";
-import type { AgentDeclaration, ToolDescriptor, ToolImpl } from "./types";
-
+import { Schema } from "effect"
+import { createHash } from "node:crypto"
+import { RegistryError } from "./errors"
+import { AgentDeclarationSchema } from "./schemas"
+import type { AgentDeclaration, ToolDescriptor, ToolImpl } from "./types"
 
 // Key order must not change the hash, at any depth (parameters is a nested object).
 const sortKeys = (v: unknown): unknown =>
-  Array.isArray(v) ? v.map(sortKeys)
-  : v !== null && typeof v === "object"
-    ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, x]) => [k, sortKeys(x)]))
-    : v;
+  Array.isArray(v) ?
+    v.map(sortKeys)
+    : v !== null && typeof v === "object"
+    ? Object.fromEntries(
+      Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, x]) => [k, sortKeys(x)])
+    )
+    : v
 
 /** Canonical hash of a tool descriptor: pins what policy decided about. Changing a descriptor changes the hash. */
 export function descriptorHash(d: ToolDescriptor): string {
-  const canonical = JSON.stringify(sortKeys(d));
-  return `sha256:${createHash("sha256").update(canonical).digest("hex")}`;
+  const canonical = JSON.stringify(sortKeys(d))
+  return `sha256:${createHash("sha256").update(canonical).digest("hex")}`
 }
 
 export function agentCapabilities(a: AgentDeclaration): readonly string[] {
-  return a.capabilities ?? [...new Set(a.tools.map((t) => t.capability))];
+  return a.capabilities ?? [...new Set(a.tools.map((t) => t.capability))]
 }
 
-interface Entry { declaration: AgentDeclaration; impls: Record<string, ToolImpl> }
+interface Entry {
+  declaration: AgentDeclaration
+  impls: Record<string, ToolImpl>
+}
 
 export class AgentRegistry {
-  private agents = new Map<string, Entry>();
+  private agents = new Map<string, Entry>()
 
   /** Registration runs at startup, at the edge: it throws RegistryError so a bad declaration never starts. */
   register(declaration: AgentDeclaration, impls: Record<string, ToolImpl>): this {
-    try { Schema.decodeUnknownSync(AgentDeclarationSchema)(declaration); }
-    catch (e) { throw new RegistryError({ reason: `invalid declaration: ${(e as Error).message}` }); }
-    if (this.agents.has(declaration.id)) throw new RegistryError({ reason: `agent ${declaration.id} already registered` });
-    const names = new Set<string>();
+    try {
+      Schema.decodeUnknownSync(AgentDeclarationSchema)(declaration)
+    } catch (e) {
+      throw new RegistryError({ reason: `invalid declaration: ${(e as Error).message}` })
+    }
+    if (this.agents.has(declaration.id)) {
+      throw new RegistryError({ reason: `agent ${declaration.id} already registered` })
+    }
+    const names = new Set<string>()
     for (const t of declaration.tools) {
-      if (names.has(t.name)) throw new RegistryError({ reason: `duplicate tool ${t.name}` });
-      names.add(t.name);
-      if (!impls[t.name]) throw new RegistryError({ reason: `tool ${t.name} has no implementation` });
+      if (names.has(t.name)) throw new RegistryError({ reason: `duplicate tool ${t.name}` })
+      names.add(t.name)
+      if (!impls[t.name]) throw new RegistryError({ reason: `tool ${t.name} has no implementation` })
       if (t.sideEffect === "write" && !t.idempotent) {
-        throw new RegistryError({ reason: `write tool ${t.name} must be idempotent (honor the idempotency key) and say so` });
+        throw new RegistryError({
+          reason: `write tool ${t.name} must be idempotent (honor the idempotency key) and say so`
+        })
       }
       for (const f of [...(t.summaryFields ?? []), ...(t.amountField ? [t.amountField] : [])]) {
-        if (!(f in t.parameters)) throw new RegistryError({ reason: `tool ${t.name}: ${f} is used but not declared in parameters` });
+        if (!(f in t.parameters)) {
+          throw new RegistryError({ reason: `tool ${t.name}: ${f} is used but not declared in parameters` })
+        }
       }
       if (t.amountField && t.parameters[t.amountField]?.type !== "number") {
-        throw new RegistryError({ reason: `tool ${t.name}: amountField ${t.amountField} must be a number parameter` });
+        throw new RegistryError({ reason: `tool ${t.name}: amountField ${t.amountField} must be a number parameter` })
       }
       if (t.amountField && !(t.summaryFields ?? []).includes(t.amountField)) {
-        throw new RegistryError({ reason: `tool ${t.name}: amountField must also be in summaryFields so approvers see it` });
+        throw new RegistryError({
+          reason: `tool ${t.name}: amountField must also be in summaryFields so approvers see it`
+        })
       }
     }
     for (const name of Object.keys(impls)) {
-      if (!names.has(name)) throw new RegistryError({ reason: `implementation ${name} has no descriptor` });
+      if (!names.has(name)) throw new RegistryError({ reason: `implementation ${name} has no descriptor` })
     }
-    if (declaration.limits.maxSteps < 1) throw new RegistryError({ reason: "maxSteps must be at least 1" });
-    this.agents.set(declaration.id, { declaration, impls });
-    return this;
+    if (declaration.limits.maxSteps < 1) throw new RegistryError({ reason: "maxSteps must be at least 1" })
+    this.agents.set(declaration.id, { declaration, impls })
+    return this
   }
 
   agent(id: string): AgentDeclaration {
-    const e = this.agents.get(id);
-    if (!e) throw new RegistryError({ reason: `unknown agent ${id}` });
-    return e.declaration;
+    const e = this.agents.get(id)
+    if (!e) throw new RegistryError({ reason: `unknown agent ${id}` })
+    return e.declaration
   }
 
   tool(agentId: string, tool: string): { descriptor: ToolDescriptor; impl: ToolImpl; hash: string } {
-    const e = this.agents.get(agentId);
-    const descriptor = e?.declaration.tools.find((t) => t.name === tool);
-    const impl = e?.impls[tool];
-    if (!e || !descriptor || !impl) throw new RegistryError({ reason: `agent ${agentId} has no tool ${tool}` });
-    return { descriptor, impl, hash: descriptorHash(descriptor) };
+    const e = this.agents.get(agentId)
+    const descriptor = e?.declaration.tools.find((t) => t.name === tool)
+    const impl = e?.impls[tool]
+    if (!e || !descriptor || !impl) throw new RegistryError({ reason: `agent ${agentId} has no tool ${tool}` })
+    return { descriptor, impl, hash: descriptorHash(descriptor) }
   }
 
-  list(): AgentDeclaration[] { return [...this.agents.values()].map((e) => e.declaration); }
+  list(): AgentDeclaration[] {
+    return [...this.agents.values()].map((e) => e.declaration)
+  }
 }

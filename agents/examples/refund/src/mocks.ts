@@ -1,80 +1,111 @@
-import type { Client } from "@temporalio/client";
-import { Effect, Layer } from "effect";
-import { BrainFailed, Brain, CedarPolicyLive, Notifier, Policy, PolicyUnavailable, type AuditRecord, type RunUpdate } from "@agent-platform/arc-runtime";
-import { scriptedRefundNext } from "./brain";
-import type { RefundServices } from "./domain";
+import {
+  type AuditRecord,
+  Brain,
+  BrainFailed,
+  CedarPolicyLive,
+  Notifier,
+  Policy,
+  PolicyUnavailable,
+  type RunUpdate
+} from "@agent-platform/arc-runtime"
+import type { Client } from "@temporalio/client"
+import { Effect, Layer } from "effect"
+import { scriptedRefundNext } from "./brain"
+import type { RefundServices } from "./domain"
 
 // DRAFT mocks with fault injection for the scenario tests. Policy is real Cedar; the approver is a mock human.
 export interface Faults {
-  policyDown: boolean;
-  modelDown: boolean;
-  runawayModel: boolean;
-  paymentsDown: boolean;
+  policyDown: boolean
+  modelDown: boolean
+  runawayModel: boolean
+  paymentsDown: boolean
   /** Payment succeeds server-side but the response is lost this many times (worker crash or timeout after success). */
-  loseResponseTimes: number;
-  approval: "approve" | "reject" | "delay" | "never";
-  approvalDelayMs: number;
-  orderAmount: number;
+  loseResponseTimes: number
+  approval: "approve" | "reject" | "delay" | "never"
+  approvalDelayMs: number
+  orderAmount: number
 }
 
 export const defaultFaults = (): Faults => ({
-  policyDown: false, modelDown: false, runawayModel: false, paymentsDown: false,
-  loseResponseTimes: 0, approval: "approve", approvalDelayMs: 300, orderAmount: 120,
-});
+  policyDown: false,
+  modelDown: false,
+  runawayModel: false,
+  paymentsDown: false,
+  loseResponseTimes: 0,
+  approval: "approve",
+  approvalDelayMs: 300,
+  orderAmount: 120
+})
 
 export function createMocks(client: Client, faults: Faults) {
-  const refunds = new Map<string, string>(); // idempotencyKey -> refundId (the payment system's own memory)
-  const audit: AuditRecord[] = [];
-  const runs: RunUpdate[] = [];
+  const refunds = new Map<string, string>() // idempotencyKey -> refundId (the payment system's own memory)
+  const audit: AuditRecord[] = []
+  const runs: RunUpdate[] = []
 
   const services: RefundServices = {
     orders: { get: async (orderId) => ({ orderId, amount: faults.orderAmount, currency: "EUR" }) },
     payments: {
       refund: async ({ idempotencyKey }) => {
-        if (faults.paymentsDown) throw new Error("payments API down");
-        let refundId = refunds.get(idempotencyKey);
-        if (!refundId) { refundId = `rf_${refunds.size + 1}`; refunds.set(idempotencyKey, refundId); }
-        if (faults.loseResponseTimes > 0) { faults.loseResponseTimes--; throw new Error("response lost after success"); }
-        return { refundId };
-      },
-    },
-  };
+        if (faults.paymentsDown) throw new Error("payments API down")
+        let refundId = refunds.get(idempotencyKey)
+        if (!refundId) {
+          refundId = `rf_${refunds.size + 1}`
+          refunds.set(idempotencyKey, refundId)
+        }
+        if (faults.loseResponseTimes > 0) {
+          faults.loseResponseTimes--
+          throw new Error("response lost after success")
+        }
+        return { refundId }
+      }
+    }
+  }
 
   const brain = Layer.succeed(Brain, {
     next: (ctx) => Effect.suspend((): Effect.Effect<unknown, BrainFailed> => {
-      if (faults.modelDown) return Effect.fail(new BrainFailed({ cause: "model unavailable" }));
-      if (faults.runawayModel) return Effect.succeed({ type: "tool", tool: "orders.get", args: { orderId: String(ctx.input.orderId) } });
-      return Effect.succeed(scriptedRefundNext(ctx));
-    }),
-  });
+      if (faults.modelDown) return Effect.fail(new BrainFailed({ cause: "model unavailable" }))
+      if (faults.runawayModel) {
+        return Effect.succeed({ type: "tool", tool: "orders.get", args: { orderId: String(ctx.input.orderId) } })
+      }
+      return Effect.succeed(scriptedRefundNext(ctx))
+    })
+  })
 
   // Real Cedar behind a switch that simulates the policy engine being unreachable.
-  const policy = Layer.effect(Policy, Effect.gen(function* () {
-    const cedar = yield* Policy;
-    const down = Effect.fail(new PolicyUnavailable({ cause: "policy engine unreachable" }));
-    return Policy.of({
-      decide: (req) => faults.policyDown ? down : cedar.decide(req),
-      isAllowed: (req, granted) => faults.policyDown ? down : cedar.isAllowed(req, granted),
-    });
-  })).pipe(Layer.provide(CedarPolicyLive));
+  const policy = Layer.effect(
+    Policy,
+    Effect.gen(function*() {
+      const cedar = yield* Policy
+      const down = Effect.fail(new PolicyUnavailable({ cause: "policy engine unreachable" }))
+      return Policy.of({
+        decide: (req) => faults.policyDown ? down : cedar.decide(req),
+        isAllowed: (req, granted) => faults.policyDown ? down : cedar.isAllowed(req, granted)
+      })
+    })
+  ).pipe(Layer.provide(CedarPolicyLive))
 
   const reporter = {
-    run: async (u: RunUpdate) => { runs.push(u); },
-    audit: async (e: AuditRecord) => { audit.push(e); },
-    approval: async () => undefined,
-  };
+    run: async (u: RunUpdate) => {
+      runs.push(u)
+    },
+    audit: async (e: AuditRecord) => {
+      audit.push(e)
+    },
+    approval: async () => undefined
+  }
 
   // Mock HITL: "a human" answers according to the scenario and the decision arrives as a signal.
   const notifier = Layer.succeed(Notifier, {
     requested: ({ id, runId }) => Effect.sync(() => {
-      if (faults.approval === "never") return;
-      const delay = faults.approval === "delay" ? faults.approvalDelayMs : 20;
-      const approved = faults.approval !== "reject";
+      if (faults.approval === "never") return
+      const delay = faults.approval === "delay" ? faults.approvalDelayMs : 20
+      const approved = faults.approval !== "reject"
       setTimeout(() => {
-        client.workflow.getHandle(runId).signal("approval", { approvalId: id, approved, approver: "mock-approver" }).catch(() => undefined);
-      }, delay);
-    }),
-  });
+        client.workflow.getHandle(runId).signal("approval", { approvalId: id, approved, approver: "mock-approver" })
+          .catch(() => undefined)
+      }, delay)
+    })
+  })
 
-  return { services, brain, policy, reporter, notifier, state: { refunds, audit, runs } };
+  return { services, brain, policy, reporter, notifier, state: { refunds, audit, runs } }
 }

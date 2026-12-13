@@ -1,30 +1,38 @@
-import { readFileSync } from "node:fs";
-import { Effect } from "effect";
-import { describe, expect, it } from "vitest";
-import { OidcAuthenticator, directoryMapping, discover } from "../src/index";
+import { Effect } from "effect"
+import { readFileSync } from "node:fs"
+import { describe, expect, it } from "vitest"
+import { directoryMapping, discover, OidcAuthenticator } from "../src/index"
 
 // Runs only against the Compose stand-in (DEX_ISSUER=http://localhost:5556/dex), so it executes in CI, not locally.
-const issuer = process.env.DEX_ISSUER;
+const issuer = process.env.DEX_ISSUER
 
 describe.skipIf(!issuer)("Dex (real identity provider)", () => {
   const login = async (username: string) => {
-    const found = await Effect.runPromise(discover(issuer!));
+    const found = await Effect.runPromise(discover(issuer!))
     const res = await fetch(found.token_endpoint, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ grant_type: "password", client_id: "console", username: `${username}@acme.test`, password: "password", scope: "openid email profile" }),
-    });
-    expect(res.status).toBe(200);
-    const { id_token } = (await res.json()) as { id_token: string };
-    return { found, token: id_token };
-  };
+      body: new URLSearchParams({
+        grant_type: "password",
+        client_id: "console",
+        username: `${username}@acme.test`,
+        password: "password",
+        scope: "openid email profile"
+      })
+    })
+    expect(res.status).toBe(200)
+    const { id_token } = (await res.json()) as { id_token: string }
+    return { found, token: id_token }
+  }
 
   it("verifies a real ID token and maps the user through the dev directory", async () => {
-    const { found, token } = await login("dave");
-    const directory = JSON.parse(readFileSync(new URL("../../../deploy/compose/dev-directory.json", import.meta.url), "utf8")) as unknown;
-    const mapping = await Effect.runPromise(directoryMapping(directory, "name"));
-    const auth = new OidcAuthenticator({ issuer: issuer!, clientId: "console", jwksUri: found.jwks_uri, mapping });
-    const user = await Effect.runPromise(auth.authenticate(`Bearer ${token}`));
-    expect(user).toMatchObject({ id: "dave", tenant: "acme", roles: ["approver", "operator"] });
-  });
-});
+    const { found, token } = await login("dave")
+    const directory = JSON.parse(
+      readFileSync(new URL("../../../deploy/compose/dev-directory.json", import.meta.url), "utf8")
+    ) as unknown
+    const mapping = await Effect.runPromise(directoryMapping(directory, "name"))
+    const auth = new OidcAuthenticator({ issuer: issuer!, clientId: "console", jwksUri: found.jwks_uri, mapping })
+    const user = await Effect.runPromise(auth.authenticate(`Bearer ${token}`))
+    expect(user).toMatchObject({ id: "dave", tenant: "acme", roles: ["approver", "operator"] })
+  })
+})

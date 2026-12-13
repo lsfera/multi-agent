@@ -1,130 +1,140 @@
 // DRAFT acceptance scenarios for docs/use-case-01.md, now running on the generic runtime.
 // Needs a running Temporal (TEMPORAL_ADDRESS, default localhost:7233).
-import { describe, it, expect, afterEach } from "vitest";
-import { createMocks, defaultFaults, type Faults } from "../src/mocks";
-import { result, startRuntime } from "./harness";
+import { afterEach, describe, expect, it } from "vitest"
+import { createMocks, defaultFaults, type Faults } from "../src/mocks"
+import { result, startRuntime } from "./harness"
 
-const cleanups: Array<() => Promise<void>> = [];
-afterEach(async () => { for (const c of cleanups.splice(0)) await c(); });
+const cleanups: Array<() => Promise<void>> = []
+afterEach(async () => {
+  for (const c of cleanups.splice(0)) await c()
+})
 
 async function setup(overrides: Partial<Faults> = {}) {
-  const faults = { ...defaultFaults(), ...overrides };
-  let mocks!: ReturnType<typeof createMocks>;
-  const rt = await startRuntime((client) => { mocks = createMocks(client, faults); return mocks; });
-  cleanups.push(rt.close);
-  return { faults, mocks, start: rt.start, restartWorker: rt.restartWorker };
+  const faults = { ...defaultFaults(), ...overrides }
+  let mocks!: ReturnType<typeof createMocks>
+  const rt = await startRuntime((client) => {
+    mocks = createMocks(client, faults)
+    return mocks
+  })
+  cleanups.push(rt.close)
+  return { faults, mocks, start: rt.start, restartWorker: rt.restartWorker }
 }
 
 describe("use case 01: refund agent", () => {
-  
   it("1 happy path: approved, one refund, audit trail", async () => {
-    const t = await setup();
-    const r = await result(await t.start());
-    expect(r.status).toBe("succeeded");
-    expect(t.mocks.state.refunds.size).toBe(1);
-    expect(t.mocks.state.audit.map((a) => a.step)).toContain("approval.granted");
-  }, 30_000);
+    const t = await setup()
+    const r = await result(await t.start())
+    expect(r.status).toBe("succeeded")
+    expect(t.mocks.state.refunds.size).toBe(1)
+    expect(t.mocks.state.audit.map((a) => a.step)).toContain("approval.granted")
+  }, 30_000)
 
   it("2 approval rejected: no refund", async () => {
-    const t = await setup({ approval: "reject" });
-    expect((await result(await t.start())).status).toBe("rejected");
-    expect(t.mocks.state.refunds.size).toBe(0);
-  }, 30_000);
+    const t = await setup({ approval: "reject" })
+    expect((await result(await t.start())).status).toBe("rejected")
+    expect(t.mocks.state.refunds.size).toBe(0)
+  }, 30_000)
 
   it("3 approval never answers: timeout, no refund", async () => {
-    const t = await setup({ approval: "never" });
-    expect((await result(await t.start({ approvalTimeoutMs: 500 }))).status).toBe("approval_timeout");
-    expect(t.mocks.state.refunds.size).toBe(0);
-  }, 30_000);
+    const t = await setup({ approval: "never" })
+    expect((await result(await t.start({ approvalTimeoutMs: 500 }))).status).toBe("approval_timeout")
+    expect(t.mocks.state.refunds.size).toBe(0)
+  }, 30_000)
 
   it("4 policy denies the write tool: no refund", async () => {
-    const t = await setup({ orderAmount: 5000 });
-    expect((await result(await t.start())).status).toBe("denied");
-    expect(t.mocks.state.refunds.size).toBe(0);
-  }, 30_000);
+    const t = await setup({ orderAmount: 5000 })
+    expect((await result(await t.start())).status).toBe("denied")
+    expect(t.mocks.state.refunds.size).toBe(0)
+  }, 30_000)
 
   it("5 policy engine unreachable: deny (fail closed)", async () => {
-    const t = await setup({ policyDown: true });
-    expect((await result(await t.start())).status).toBe("denied");
-    expect(t.mocks.state.refunds.size).toBe(0);
-  }, 30_000);
+    const t = await setup({ policyDown: true })
+    expect((await result(await t.start())).status).toBe("denied")
+    expect(t.mocks.state.refunds.size).toBe(0)
+  }, 30_000)
 
   it("6 worker killed during the approval wait: resumes and completes once", async () => {
-    const t = await setup({ approval: "never" });
-    const h = await t.start();
-    await new Promise((r) => setTimeout(r, 1500)); // let the run reach the approval wait
-    await t.restartWorker();
-    await h.signal("approval", { approvalId: `appr-${h.workflowId}-1`, approved: true, approver: "mock-approver" });
-    expect((await result(h)).status).toBe("succeeded");
-    expect(t.mocks.state.refunds.size).toBe(1);
-  }, 40_000);
+    const t = await setup({ approval: "never" })
+    const h = await t.start()
+    await new Promise((r) => setTimeout(r, 1500)) // let the run reach the approval wait
+    await t.restartWorker()
+    await h.signal("approval", { approvalId: `appr-${h.workflowId}-1`, approved: true, approver: "mock-approver" })
+    expect((await result(h)).status).toBe("succeeded")
+    expect(t.mocks.state.refunds.size).toBe(1)
+  }, 40_000)
 
   it("7 crash after payment succeeded but before the step was recorded: one refund", async () => {
-    const t = await setup({ loseResponseTimes: 1 });
-    expect((await result(await t.start())).status).toBe("succeeded");
-    expect(t.mocks.state.refunds.size).toBe(1);
-  }, 30_000);
+    const t = await setup({ loseResponseTimes: 1 })
+    expect((await result(await t.start())).status).toBe("succeeded")
+    expect(t.mocks.state.refunds.size).toBe(1)
+  }, 30_000)
 
   it("8 payment times out after success twice: retry returns the original result, one refund", async () => {
-    const t = await setup({ loseResponseTimes: 2 });
-    expect((await result(await t.start())).status).toBe("succeeded");
-    expect(t.mocks.state.refunds.size).toBe(1);
-  }, 30_000);
+    const t = await setup({ loseResponseTimes: 2 })
+    expect((await result(await t.start())).status).toBe("succeeded")
+    expect(t.mocks.state.refunds.size).toBe(1)
+  }, 30_000)
 
   it("9 payments API down: bounded retries, escalated to a human queue", async () => {
-    const t = await setup({ paymentsDown: true });
-    expect((await result(await t.start())).status).toBe("escalated");
-    expect(t.mocks.state.refunds.size).toBe(0);
-  }, 30_000);
+    const t = await setup({ paymentsDown: true })
+    expect((await result(await t.start())).status).toBe("escalated")
+    expect(t.mocks.state.refunds.size).toBe(0)
+  }, 30_000)
 
   it("10 model unavailable: run is parked", async () => {
-    const t = await setup({ modelDown: true });
-    expect((await result(await t.start())).status).toBe("parked");
-  }, 30_000);
+    const t = await setup({ modelDown: true })
+    expect((await result(await t.start())).status).toBe("parked")
+  }, 30_000)
 
   it("11 runaway loop: step limit ends the run", async () => {
-    const t = await setup({ runawayModel: true });
-    expect((await result(await t.start())).status).toBe("step_limit");
-    expect(t.mocks.state.refunds.size).toBe(0);
-  }, 30_000);
+    const t = await setup({ runawayModel: true })
+    expect((await result(await t.start())).status).toBe("step_limit")
+    expect(t.mocks.state.refunds.size).toBe(0)
+  }, 30_000)
 
   it("13 late or duplicate approval for another request is ignored: no refund, the run times out", async () => {
-    const t = await setup({ approval: "never" });
-    const h = await t.start({ approvalTimeoutMs: 2000 });
-    await new Promise((r) => setTimeout(r, 1000)); // the run is waiting on appr-<run>-1
-    await h.signal("approval", { approvalId: `appr-${h.workflowId}-0`, approved: true, approver: "late-duplicate" });
-    await h.signal("approval", { approvalId: "appr-other-run-1", approved: true, approver: "wrong-run" });
-    expect((await result(h)).status).toBe("approval_timeout");
-    expect(t.mocks.state.refunds.size).toBe(0);
-  }, 30_000);
+    const t = await setup({ approval: "never" })
+    const h = await t.start({ approvalTimeoutMs: 2000 })
+    await new Promise((r) => setTimeout(r, 1000)) // the run is waiting on appr-<run>-1
+    await h.signal("approval", { approvalId: `appr-${h.workflowId}-0`, approved: true, approver: "late-duplicate" })
+    await h.signal("approval", { approvalId: "appr-other-run-1", approved: true, approver: "wrong-run" })
+    expect((await result(h)).status).toBe("approval_timeout")
+    expect(t.mocks.state.refunds.size).toBe(0)
+  }, 30_000)
 
   it("12 kill switch during the wait: cancelled, no refund", async () => {
-    const t = await setup({ approval: "never" });
-    const h = await t.start();
-    await new Promise((r) => setTimeout(r, 1500));
-    await h.signal("kill");
-    expect((await result(h)).status).toBe("cancelled");
-    expect(t.mocks.state.refunds.size).toBe(0);
-  }, 30_000);
+    const t = await setup({ approval: "never" })
+    const h = await t.start()
+    await new Promise((r) => setTimeout(r, 1500))
+    await h.signal("kill")
+    expect((await result(h)).status).toBe("cancelled")
+    expect(t.mocks.state.refunds.size).toBe(0)
+  }, 30_000)
 
-  it("14 approval waived for the write tool (scheduled run of an admitted job): refund without a human, waiver audited", async () => {
-    const t = await setup({ approval: "never" }); // nobody would ever answer
-    expect((await result(await t.start({ approvalWaivers: ["payments.refund"] }))).status).toBe("succeeded");
-    expect(t.mocks.state.refunds.size).toBe(1);
-    const steps = t.mocks.state.audit.map((a) => a.step);
-    expect(steps).toContain("approval.waived");
-    expect(steps).not.toContain("approval.requested");
-  }, 30_000);
+  it(
+    "14 approval waived for the write tool (scheduled run of an admitted job): refund without a human, waiver audited",
+    async () => {
+      const t = await setup({ approval: "never" }) // nobody would ever answer
+      expect((await result(await t.start({ approvalWaivers: ["payments.refund"] }))).status).toBe("succeeded")
+      expect(t.mocks.state.refunds.size).toBe(1)
+      const steps = t.mocks.state.audit.map((a) => a.step)
+      expect(steps).toContain("approval.waived")
+      expect(steps).not.toContain("approval.requested")
+    },
+    30_000
+  )
 
   it("15 a waiver for another tool changes nothing: the refund still waits for a human", async () => {
-    const t = await setup({ approval: "never" });
-    expect((await result(await t.start({ approvalWaivers: ["orders.get"], approvalTimeoutMs: 500 }))).status).toBe("approval_timeout");
-    expect(t.mocks.state.refunds.size).toBe(0);
-  }, 30_000);
+    const t = await setup({ approval: "never" })
+    expect((await result(await t.start({ approvalWaivers: ["orders.get"], approvalTimeoutMs: 500 }))).status).toBe(
+      "approval_timeout"
+    )
+    expect(t.mocks.state.refunds.size).toBe(0)
+  }, 30_000)
 
   it("16 a waiver does not lift the hard cap: over the limit is denied", async () => {
-    const t = await setup({ orderAmount: 5000 });
-    expect((await result(await t.start({ approvalWaivers: ["payments.refund"] }))).status).toBe("denied");
-    expect(t.mocks.state.refunds.size).toBe(0);
-  }, 30_000);
-});
+    const t = await setup({ orderAmount: 5000 })
+    expect((await result(await t.start({ approvalWaivers: ["payments.refund"] }))).status).toBe("denied")
+    expect(t.mocks.state.refunds.size).toBe(0)
+  }, 30_000)
+})

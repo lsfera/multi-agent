@@ -1,121 +1,154 @@
-import { createHash, timingSafeEqual } from "node:crypto";
-import { Hono } from "hono";
-import { streamSSE } from "hono/streaming";
-import { ChangeHub, withChangeEvents } from "./events";
-import type { Context } from "hono";
-import { routePath } from "hono/route";
-import { Cedar, CedarLive } from "@agent-platform/cedar";
-import { Effect, Layer, ManagedRuntime } from "effect";
-import type { Authenticator, DevAuthenticator } from "./auth";
-import type { RunController } from "./controller";
-import type { Job } from "./jobs";
-import type { Store } from "./store";
-import { statusOf, type ApiError } from "./errors";
-import * as svc from "./service";
-import type { Approval, AuditEntry, Run, User } from "./types";
+import { Cedar, CedarLive } from "@agent-platform/cedar"
+import { Effect, Layer, ManagedRuntime } from "effect"
+import type { Context } from "hono"
+import { Hono } from "hono"
+import { routePath } from "hono/route"
+import { streamSSE } from "hono/streaming"
+import { createHash, timingSafeEqual } from "node:crypto"
+import type { Authenticator, DevAuthenticator } from "./auth"
+import type { RunController } from "./controller"
+import { type ApiError, statusOf } from "./errors"
+import { ChangeHub, withChangeEvents } from "./events"
+import type { Job } from "./jobs"
+import * as svc from "./service"
+import type { Store } from "./store"
+import type { Approval, AuditEntry, Run, User } from "./types"
 
 export interface Deps {
-  store: Store;
-  auth: Authenticator;
-  controller: RunController;
+  store: Store
+  auth: Authenticator
+  controller: RunController
   /** Present only in dev: enables POST /auth/dev-login. */
-  devAuth?: DevAuthenticator;
+  devAuth?: DevAuthenticator
   /** Present when the console signs in through OpenID Connect (the console runs the code + PKCE flow itself). */
-  oidc?: { clientId: string; authorizationEndpoint: string; tokenEndpoint: string };
+  oidc?: { clientId: string; authorizationEndpoint: string; tokenEndpoint: string }
   /** Jobs loaded from git (see jobs.ts). The server also makes the Temporal schedules match them at startup. */
-  jobs?: readonly Job[];
+  jobs?: readonly Job[]
   /** Shared secret for the internal ingest endpoints used by the platform's own services. */
-  ingestToken?: string;
+  ingestToken?: string
   /** Cedar evaluation. Defaults to the repo policies (POLICY_DIR overrides); tests may supply another. */
-  cedar?: Layer.Layer<Cedar, unknown>;
+  cedar?: Layer.Layer<Cedar, unknown>
   /** Telemetry export (spans, logs). Built with the app's runtime and flushed on dispose. */
-  telemetry?: Layer.Layer<any, unknown>; // provides services we never read (the exporter flusher), hence any
+  telemetry?: Layer.Layer<any, unknown> // provides services we never read (the exporter flusher), hence any
 }
 
-type Env = { Variables: Record<string, never> };
+type Env = { Variables: Record<string, never> }
 
 /** Constant-time comparison of two secrets of any length (both are hashed first, so lengths do not leak). */
 const sameSecret = (given: string | undefined, expected: string) =>
-  given !== undefined && timingSafeEqual(createHash("sha256").update(given).digest(), createHash("sha256").update(expected).digest());
+  given !== undefined &&
+  timingSafeEqual(createHash("sha256").update(given).digest(), createHash("sha256").update(expected).digest())
 
 export function createApp(rawDeps: Deps) {
   // Writes through the app's store notify live subscribers. Writes that bypass the app (an in-process reporter) do not.
-  const hub = new ChangeHub();
-  const deps: Deps = { ...rawDeps, store: withChangeEvents(rawDeps.store, hub) };
-  const runtime = ManagedRuntime.make(Layer.merge(svc.apiLayer({ ...deps, cedar: deps.cedar ?? CedarLive }), deps.telemetry ?? Layer.empty));
-  const app = new Hono<Env>();
+  const hub = new ChangeHub()
+  const deps: Deps = { ...rawDeps, store: withChangeEvents(rawDeps.store, hub) }
+  const runtime = ManagedRuntime.make(
+    Layer.merge(svc.apiLayer({ ...deps, cedar: deps.cedar ?? CedarLive }), deps.telemetry ?? Layer.empty)
+  )
+  const app = new Hono<Env>()
 
   // The edge: the only place Effects run. Typed failures become status codes; defects become a bare 500.
   const respond = async <A>(c: Context, program: Effect.Effect<A, ApiError, svc.ApiServices>) => {
     const out = await runtime.runPromise(program.pipe(
       Effect.withSpan("http.request", { attributes: { method: c.req.method, route: routePath(c) } }),
       Effect.map((value) => ({ ok: true as const, value })),
-      Effect.tapError((e) => e._tag === "Unavailable" ? Effect.logError("backing system failed", e.cause) : Effect.void),
+      Effect.tapError((e) =>
+        e._tag === "Unavailable" ? Effect.logError("backing system failed", e.cause) : Effect.void
+      ),
       Effect.catch((e) => Effect.succeed({ ok: false as const, ...statusOf(e) })),
       Effect.tapDefect((d) => Effect.logError("unexpected defect", d)),
-      Effect.catchDefect(() => Effect.succeed({ ok: false as const, status: 500 as const, error: "internal error" })),
-    ));
-    return out.ok ? c.json(out.value as never) : c.json({ error: out.error }, out.status);
-  };
-  const json = (c: Context) => c.req.json().catch(() => undefined);
+      Effect.catchDefect(() => Effect.succeed({ ok: false as const, status: 500 as const, error: "internal error" }))
+    ))
+    return out.ok ? c.json(out.value as never) : c.json({ error: out.error }, out.status)
+  }
+  const json = (c: Context) => c.req.json().catch(() => undefined)
 
   // Tells the console how to sign in. No secrets here: the OIDC client is public (PKCE).
-  app.get("/auth/config", (c) => c.json(deps.oidc ? { mode: "oidc", ...deps.oidc } : { mode: "dev" }));
+  app.get("/auth/config", (c) => c.json(deps.oidc ? { mode: "oidc", ...deps.oidc } : { mode: "dev" }))
 
   if (deps.devAuth) {
-    const dev = deps.devAuth;
-    app.get("/auth/dev-users", (c) => c.json(dev.listUsers()));
+    const dev = deps.devAuth
+    app.get("/auth/dev-users", (c) => c.json(dev.listUsers()))
     app.post("/auth/dev-login", async (c) => {
-      const body = (await json(c)) as { userId?: string } | undefined;
-      const token = body?.userId ? dev.issue(body.userId) : undefined;
-      return token ? c.json({ token }) : c.json({ error: "unknown user" }, 401);
-    });
+      const body = (await json(c)) as { userId?: string } | undefined
+      const token = body?.userId ? dev.issue(body.userId) : undefined
+      return token ? c.json({ token }) : c.json({ error: "unknown user" }, 401)
+    })
   }
 
   // Internal ingest: the platform's own services report runs, approvals and audit entries. Not for the console.
-  const ingest = new Hono();
+  const ingest = new Hono()
   ingest.use("*", async (c, next) => {
-    if (!deps.ingestToken || !sameSecret(c.req.header("x-ingest-token"), deps.ingestToken)) return c.json({ error: "forbidden" }, 403);
-    await next();
-  });
-  ingest.post("/runs", async (c) => respond(c, Effect.as(svc.ingestRun(await json(c)), { ok: true })));
-  ingest.post("/audit", async (c) => respond(c, Effect.as(svc.ingestAudit(await json(c)), { ok: true })));
-  ingest.post("/approvals", async (c) => respond(c, Effect.as(svc.ingestApproval(await json(c)), { ok: true })));
-  app.route("/internal", ingest);
+    if (!deps.ingestToken || !sameSecret(c.req.header("x-ingest-token"), deps.ingestToken)) {
+      return c.json({ error: "forbidden" }, 403)
+    }
+    await next()
+  })
+  ingest.post("/runs", async (c) => respond(c, Effect.as(svc.ingestRun(await json(c)), { ok: true })))
+  ingest.post("/audit", async (c) => respond(c, Effect.as(svc.ingestAudit(await json(c)), { ok: true })))
+  ingest.post("/approvals", async (c) => respond(c, Effect.as(svc.ingestApproval(await json(c)), { ok: true })))
+  app.route("/internal", ingest)
 
   // Everything below needs a user; every program asks Cedar. Deny by default.
-  const api = new Hono();
+  const api = new Hono()
   const withUser = <A>(c: Context, f: (u: User) => Effect.Effect<A, ApiError, svc.ApiServices>) =>
-    respond(c, Effect.flatMap(svc.authenticate(c.req.header("authorization")), f));
+    respond(c, Effect.flatMap(svc.authenticate(c.req.header("authorization")), f))
 
   // Live updates (server-sent events). The console uses fetch, not EventSource, because EventSource cannot send the bearer token.
   api.get("/events", async (c) => {
-    const user = await runtime.runPromise(svc.authenticate(c.req.header("authorization")).pipe(Effect.catch(() => Effect.succeed(undefined))));
-    if (!user) return c.json({ error: "unauthenticated" }, 401);
+    const user = await runtime.runPromise(
+      svc.authenticate(c.req.header("authorization")).pipe(Effect.catch(() => Effect.succeed(undefined)))
+    )
+    if (!user) return c.json({ error: "unauthenticated" }, 401)
     return streamSSE(c, async (stream) => {
-      const off = hub.subscribe(user.tenant, (topic) => { void stream.writeSSE({ event: "changed", data: topic }); });
-      stream.onAbort(off);
-      await stream.writeSSE({ event: "ready", data: "" });
-      while (!stream.aborted) { await stream.sleep(15_000); if (!stream.aborted) await stream.writeSSE({ event: "ping", data: "" }); } // heartbeat keeps proxies from closing the stream
-      off();
-    });
-  });
-  api.get("/me", (c) => withUser(c, svc.me));
-  api.get("/runs", (c) => withUser(c, svc.listRuns));
-  api.get("/runs/:id", (c) => withUser(c, (u) => svc.getRun(u, c.req.param("id"))));
-  api.post("/runs/:id/kill", (c) => withUser(c, (u) => svc.killRun(u, c.req.param("id"))));
-  api.get("/jobs", (c) => withUser(c, svc.listJobs));
-  api.post("/jobs/:id/run", (c) => withUser(c, (u) => svc.runJob(u, c.req.param("id"))));
-  api.post("/jobs/:id/pause", async (c) => { const body = await json(c); return withUser(c, (u) => svc.setJobPaused(u, c.req.param("id"), body)); });
-  api.post("/jobs/:id/admit", async (c) => { const body = await json(c); return withUser(c, (u) => svc.admitJob(u, c.req.param("id"), body)); });
-  api.delete("/jobs/:id/admit", (c) => withUser(c, (u) => svc.revokeJob(u, c.req.param("id"))));
-  api.get("/approvals", (c) => withUser(c, (u) => svc.listApprovals(u, c.req.query("status") as Approval["status"] | undefined)));
-  api.post("/approvals/:id/decision", async (c) => { const body = await json(c); return withUser(c, (u) => svc.decideApproval(u, c.req.param("id"), body)); });
-  api.get("/agents", (c) => withUser(c, svc.listAgents));
-  api.get("/settings", (c) => withUser(c, svc.getSettings));
-  api.put("/settings", async (c) => { const body = await json(c); return withUser(c, (u) => svc.putSettings(u, body)); });
+      const off = hub.subscribe(user.tenant, (topic) => {
+        void stream.writeSSE({ event: "changed", data: topic })
+      })
+      stream.onAbort(off)
+      await stream.writeSSE({ event: "ready", data: "" })
+      while (!stream.aborted) {
+        await stream.sleep(15_000)
+        if (!stream.aborted) await stream.writeSSE({ event: "ping", data: "" })
+      } // heartbeat keeps proxies from closing the stream
+      off()
+    })
+  })
+  api.get("/me", (c) => withUser(c, svc.me))
+  api.get("/runs", (c) => withUser(c, svc.listRuns))
+  api.get("/runs/:id", (c) => withUser(c, (u) => svc.getRun(u, c.req.param("id"))))
+  api.post("/runs/:id/kill", (c) => withUser(c, (u) => svc.killRun(u, c.req.param("id"))))
+  api.get("/jobs", (c) => withUser(c, svc.listJobs))
+  api.post("/jobs/:id/run", (c) => withUser(c, (u) => svc.runJob(u, c.req.param("id"))))
+  api.post("/jobs/:id/pause", async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => svc.setJobPaused(u, c.req.param("id"), body))
+  })
+  api.post("/jobs/:id/admit", async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => svc.admitJob(u, c.req.param("id"), body))
+  })
+  api.delete("/jobs/:id/admit", (c) => withUser(c, (u) => svc.revokeJob(u, c.req.param("id"))))
+  api.get(
+    "/approvals",
+    (c) => withUser(c, (u) => svc.listApprovals(u, c.req.query("status") as Approval["status"] | undefined))
+  )
+  api.post("/approvals/:id/decision", async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => svc.decideApproval(u, c.req.param("id"), body))
+  })
+  api.get("/agents", (c) => withUser(c, svc.listAgents))
+  api.get("/settings", (c) => withUser(c, svc.getSettings))
+  api.put("/settings", async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => svc.putSettings(u, body))
+  })
 
-  app.route("/api", api);
+  app.route("/api", api)
   // `ready` builds the layers now (bad policy or config fails at startup, not on the first request); `dispose` releases them.
-  return Object.assign(app, { store: deps.store, ready: () => runtime.runPromise(svc.reconcileSchedules), dispose: () => runtime.dispose() });
+  return Object.assign(app, {
+    store: deps.store,
+    ready: () => runtime.runPromise(svc.reconcileSchedules),
+    dispose: () => runtime.dispose()
+  })
 }

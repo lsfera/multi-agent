@@ -1,22 +1,31 @@
-import { Schema } from "effect";
+import { Schema } from "effect"
 
 // Effect Schema is the single source of truth for the runtime's data shapes: the types in types.ts are derived
 // from these (`typeof X.Type`), so a declaration, a proposal and a run input cannot drift from their validators.
-const Scalar = Schema.Union([Schema.String, Schema.Number, Schema.Boolean]);
-export const ArgsSchema = Schema.Record(Schema.String, Scalar);
+const Scalar = Schema.Union([Schema.String, Schema.Number, Schema.Boolean])
+export const ArgsSchema = Schema.Record(Schema.String, Scalar)
 
-const Positive = Schema.Number.check(Schema.isGreaterThan(0));
+const Positive = Schema.Number.check(Schema.isGreaterThan(0))
 
 /** Model tokens a brain spent on one proposal. Scripted brains omit it; LLM brains report it so the run can enforce a token budget. */
 export const UsageSchema = Schema.Struct({
   inputTokens: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
-  outputTokens: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
-});
+  outputTokens: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))
+})
 
 export const ProposalSchema = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("tool"), tool: Schema.NonEmptyString, args: ArgsSchema, usage: Schema.optional(UsageSchema) }),
-  Schema.Struct({ type: Schema.Literal("finish"), output: Schema.Record(Schema.String, Schema.Unknown), usage: Schema.optional(UsageSchema) }),
-]);
+  Schema.Struct({
+    type: Schema.Literal("tool"),
+    tool: Schema.NonEmptyString,
+    args: ArgsSchema,
+    usage: Schema.optional(UsageSchema)
+  }),
+  Schema.Struct({
+    type: Schema.Literal("finish"),
+    output: Schema.Record(Schema.String, Schema.Unknown),
+    usage: Schema.optional(UsageSchema)
+  })
+])
 
 export const RunInputSchema = Schema.Struct({
   agentId: Schema.NonEmptyString,
@@ -28,11 +37,11 @@ export const RunInputSchema = Schema.Struct({
    * Write tools whose human approval a manager waived for this run (scheduled runs of an admitted job only). Policy still
    * decides everything else: hard caps, classification and budget forbids apply, and the last gate checks again.
    */
-  approvalWaivers: Schema.optional(Schema.Array(Schema.NonEmptyString)),
-});
+  approvalWaivers: Schema.optional(Schema.Array(Schema.NonEmptyString))
+})
 
-export const SideEffectSchema = Schema.Literals(["none", "read", "write"]);
-export const ClassificationSchema = Schema.Literals(["public", "internal", "confidential", "restricted"]);
+export const SideEffectSchema = Schema.Literals(["none", "read", "write"])
+export const ClassificationSchema = Schema.Literals(["public", "internal", "confidential", "restricted"])
 /** One declared argument of a tool. Required unless `required: false`. */
 export const ParamSpecSchema = Schema.Struct({
   type: Schema.Literals(["string", "number", "boolean"]),
@@ -40,8 +49,8 @@ export const ParamSpecSchema = Schema.Struct({
   /** Shown to a model that chooses the arguments. Never used for policy. */
   description: Schema.optional(Schema.String),
   /** Closed set of allowed values (string parameters). The runtime rejects any other value before policy runs. */
-  enum: Schema.optional(Schema.Array(Schema.String)),
-});
+  enum: Schema.optional(Schema.Array(Schema.String))
+})
 
 /** Pure data, so the console, the policy engine and the audit trail can all read it. */
 export const ToolDescriptorSchema = Schema.Struct({
@@ -61,8 +70,8 @@ export const ToolDescriptorSchema = Schema.Struct({
   /** Argument names shown to approvers and reported on the run (ids and amounts only, never free text). */
   summaryFields: Schema.optional(Schema.Array(Schema.String)),
   /** Argument holding the amount (money, quantity) that policy rules and approvals look at. */
-  amountField: Schema.optional(Schema.String),
-});
+  amountField: Schema.optional(Schema.String)
+})
 
 export const AgentDeclarationSchema = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -78,6 +87,6 @@ export const AgentDeclarationSchema = Schema.Struct({
     maxSteps: Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0)),
     approvalTimeoutMs: Positive,
     /** Optional cap on model tokens (input plus output) for the whole run. */
-    maxTotalTokens: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))),
-  }),
-});
+    maxTotalTokens: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0)))
+  })
+})

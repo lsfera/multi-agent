@@ -1,14 +1,14 @@
-import { fileURLToPath } from "node:url";
-import { defineConfig } from "@playwright/test";
+import { defineConfig } from "@playwright/test"
+import { fileURLToPath } from "node:url"
 
-const jobsDir = fileURLToPath(new URL("./e2e/jobs", import.meta.url));
+const jobsDir = fileURLToPath(new URL("./e2e/jobs", import.meta.url))
 
 // Browser e2e: real control API (in-memory store, dev auth, recording controller) + Vite dev server.
 // The demo data is mutated by the tests, so they run serially in one worker, in file order.
 // PW_CHROMIUM_PATH points at a preinstalled Chromium; CI uses `playwright install chromium` instead.
 // E2E_MODE=oidc runs the sign-in flow against a fake OpenID Connect provider instead of dev login.
-const oidc = process.env.E2E_MODE === "oidc";
-const chromiumPath = process.env.PW_CHROMIUM_PATH;
+const oidc = process.env.E2E_MODE === "oidc"
+const chromiumPath = process.env.PW_CHROMIUM_PATH
 
 export default defineConfig({
   testDir: "./e2e",
@@ -20,18 +20,31 @@ export default defineConfig({
   use: {
     baseURL: "http://localhost:5173",
     trace: "off",
-    launchOptions: chromiumPath ? { executablePath: chromiumPath, args: ["--no-sandbox"] } : {},
+    launchOptions: chromiumPath ? { executablePath: chromiumPath, args: ["--no-sandbox"] } : {}
   },
   webServer: [
-    ...(oidc ? [{ command: "pnpm exec tsx e2e/fake-idp.ts", url: "http://localhost:5556/keys", reuseExistingServer: !process.env.CI }] : []),
+    ...(oidc
+      ? [{
+        command: "pnpm exec tsx e2e/fake-idp.ts",
+        url: "http://localhost:5556/keys",
+        reuseExistingServer: !process.env.CI
+      }]
+      : []),
     {
       command: "pnpm --filter @agent-platform/control-api dev",
       url: "http://localhost:8787/auth/config",
       reuseExistingServer: !process.env.CI,
       env: oidc
-        ? { PORT: "8787", TEMPORAL_ADDRESS: "", JOBS_DIR: jobsDir, OIDC_ISSUER: "http://localhost:5556", OIDC_CLIENT_ID: "console", OIDC_USER_CLAIM: "name" }
-        : { PORT: "8787", TEMPORAL_ADDRESS: "", JOBS_DIR: jobsDir },
+        ? {
+          PORT: "8787",
+          TEMPORAL_ADDRESS: "",
+          JOBS_DIR: jobsDir,
+          OIDC_ISSUER: "http://localhost:5556",
+          OIDC_CLIENT_ID: "console",
+          OIDC_USER_CLAIM: "name"
+        }
+        : { PORT: "8787", TEMPORAL_ADDRESS: "", JOBS_DIR: jobsDir }
     },
-    { command: "pnpm dev --strictPort", url: "http://localhost:5173", reuseExistingServer: !process.env.CI },
-  ],
-});
+    { command: "pnpm dev --strictPort", url: "http://localhost:5173", reuseExistingServer: !process.env.CI }
+  ]
+})

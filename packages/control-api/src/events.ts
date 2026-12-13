@@ -1,33 +1,39 @@
-import { Effect } from "effect";
-import type { Store } from "./store";
-import type { Approval, AuditEntry, JobAdmission, Run, TenantSettings, Agent } from "./types";
+import { Effect } from "effect"
+import type { Store } from "./store"
+import type { Agent, Approval, AuditEntry, JobAdmission, Run, TenantSettings } from "./types"
 
 // Live updates. A change event says only "something of this kind changed in your tenant": no data travels on the
 // stream, so the console re-reads through the normal API and Cedar still authorizes every byte it sees.
 
-export type Topic = "runs" | "approvals" | "agents" | "settings" | "jobs";
+export type Topic = "runs" | "approvals" | "agents" | "settings" | "jobs"
 
 /** In-process fan-out per tenant. [Unverified for several API instances: that needs Postgres LISTEN/NOTIFY or similar behind this class.] */
 export class ChangeHub {
-  private readonly listeners = new Map<string, Set<(t: Topic) => void>>();
+  private readonly listeners = new Map<string, Set<(t: Topic) => void>>()
 
   subscribe(tenant: string, listener: (t: Topic) => void): () => void {
-    const set = this.listeners.get(tenant) ?? new Set();
-    set.add(listener);
-    this.listeners.set(tenant, set);
-    return () => { set.delete(listener); if (set.size === 0) this.listeners.delete(tenant); };
+    const set = this.listeners.get(tenant) ?? new Set()
+    set.add(listener)
+    this.listeners.set(tenant, set)
+    return () => {
+      set.delete(listener)
+      if (set.size === 0) this.listeners.delete(tenant)
+    }
   }
 
   publish(tenant: string, topic: Topic): void {
     for (const l of [...(this.listeners.get(tenant) ?? [])]) {
-      try { l(topic); } catch { /* one broken subscriber must not stop the others */ }
+      try {
+        l(topic)
+      } catch { /* one broken subscriber must not stop the others */ }
     }
   }
 }
 
 /** Store decorator: publishes after a write succeeded (and, for compare-and-set, only when it took effect). */
 export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
-  const after = <A>(e: Effect.Effect<A, any>, notify: (a: A) => void) => Effect.tap(e, (a) => Effect.sync(() => notify(a)));
+  const after = <A>(e: Effect.Effect<A, any>, notify: (a: A) => void) =>
+    Effect.tap(e, (a) => Effect.sync(() => notify(a)))
   return {
     ...inner,
     listRuns: (t) => inner.listRuns(t),
@@ -35,18 +41,34 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
     upsertRun: (r: Run) => after(inner.upsertRun(r), () => hub.publish(r.tenant, "runs")),
     listAudit: (id) => inner.listAudit(id),
     // an audit entry belongs to a run, and the run knows its tenant
-    appendAudit: (e: AuditEntry) => after(inner.appendAudit(e), () => {}).pipe(
-      Effect.tap(() => Effect.flatMap(inner.getRun(e.runId), (run) => Effect.sync(() => { if (run) hub.publish(run.tenant, "runs"); })).pipe(Effect.ignore))),
+    appendAudit: (e: AuditEntry) =>
+      after(inner.appendAudit(e), () => {}).pipe(
+        Effect.tap(() =>
+          Effect.flatMap(inner.getRun(e.runId), (run) =>
+            Effect.sync(() => {
+              if (run) hub.publish(run.tenant, "runs")
+            })).pipe(Effect.ignore)
+        )
+      ),
     listApprovals: (t, s) => inner.listApprovals(t, s),
     getApproval: (id) => inner.getApproval(id),
-    insertApprovalIfAbsent: (a: Approval) => after(inner.insertApprovalIfAbsent(a), (inserted) => { if (inserted) hub.publish(a.tenant, "approvals"); }),
-    decideApproval: (a: Approval) => after(inner.decideApproval(a), (won) => { if (won) { hub.publish(a.tenant, "approvals"); hub.publish(a.tenant, "runs"); } }),
+    insertApprovalIfAbsent: (a: Approval) =>
+      after(inner.insertApprovalIfAbsent(a), (inserted) => {
+        if (inserted) hub.publish(a.tenant, "approvals")
+      }),
+    decideApproval: (a: Approval) =>
+      after(inner.decideApproval(a), (won) => {
+        if (won) {
+          hub.publish(a.tenant, "approvals")
+          hub.publish(a.tenant, "runs")
+        }
+      }),
     listAgents: (t) => inner.listAgents(t),
     upsertAgent: (a: Agent) => after(inner.upsertAgent(a), () => hub.publish(a.tenant, "agents")),
     listAdmissions: (t) => inner.listAdmissions(t),
     putAdmission: (a: JobAdmission) => after(inner.putAdmission(a), () => hub.publish(a.tenant, "jobs")),
     deleteAdmission: (t, id) => after(inner.deleteAdmission(t, id), () => hub.publish(t, "jobs")),
     getSettings: (t) => inner.getSettings(t),
-    putSettings: (s: TenantSettings) => after(inner.putSettings(s), () => hub.publish(s.tenant, "settings")),
-  };
+    putSettings: (s: TenantSettings) => after(inner.putSettings(s), () => hub.publish(s.tenant, "settings"))
+  }
 }

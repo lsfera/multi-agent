@@ -1,189 +1,288 @@
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
-import { TelemetryLive } from "@agent-platform/telemetry";
-import { ConfigProvider, Effect, Layer } from "effect";
-import { describe, it, expect, beforeEach } from "vitest";
-import { CedarLive } from "@agent-platform/cedar";
-import { isAllowed as isAllowedEffect } from "../src/authz";
-import { httpReporter, storeReporter } from "../src/index";
-import { createApp, DevAuthenticator, demoUsers, MemoryStore, RecordingController, seedDemo } from "../src/index";
+import { CedarLive } from "@agent-platform/cedar"
+import { TelemetryLive } from "@agent-platform/telemetry"
+import { ConfigProvider, Effect, Layer } from "effect"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
+import { beforeEach, describe, expect, it } from "vitest"
+import { isAllowed as isAllowedEffect } from "../src/authz"
+import { httpReporter, storeReporter } from "../src/index"
+import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src/index"
 
 function setup() {
-  const store = new MemoryStore();
-  seedDemo(store);
-  const devAuth = new DevAuthenticator("test-secret", demoUsers);
-  const controller = new RecordingController();
-  const app = createApp({ store, auth: devAuth, devAuth, controller, ingestToken: "ingest" });
-  const as = (userId: string) => ({ authorization: `Bearer ${devAuth.issue(userId)}`, "content-type": "application/json" });
-  return { app, store, controller, as };
+  const store = new MemoryStore()
+  seedDemo(store)
+  const devAuth = new DevAuthenticator("test-secret", demoUsers)
+  const controller = new RecordingController()
+  const app = createApp({ store, auth: devAuth, devAuth, controller, ingestToken: "ingest" })
+  const as = (userId: string) => ({
+    authorization: `Bearer ${devAuth.issue(userId)}`,
+    "content-type": "application/json"
+  })
+  return { app, store, controller, as }
 }
-let t: ReturnType<typeof setup>;
-beforeEach(() => { t = setup(); });
+let t: ReturnType<typeof setup>
+beforeEach(() => {
+  t = setup()
+})
 
 describe("authentication", () => {
   it("rejects anonymous and forged tokens", async () => {
-    expect((await t.app.request("/api/runs")).status).toBe(401);
-    expect((await t.app.request("/api/runs", { headers: { authorization: "Bearer a.b" } })).status).toBe(401);
-  });
-});
+    expect((await t.app.request("/api/runs")).status).toBe(401)
+    expect((await t.app.request("/api/runs", { headers: { authorization: "Bearer a.b" } })).status).toBe(401)
+  })
+})
 
 describe("approver", () => {
   it("sees pending approvals and approves; the decision reaches the run", async () => {
-    const list = await t.app.request("/api/approvals?status=pending", { headers: t.as("alice") });
-    expect((await list.json()).length).toBe(1);
-    const res = await t.app.request("/api/approvals/appr-1/decision", { method: "POST", headers: t.as("alice"), body: JSON.stringify({ approved: true, reason: "ok" }) });
-    expect(res.status).toBe(200);
-    expect(t.controller.approvals).toEqual([{ runId: "run-1", approvalId: "appr-1", approved: true, approver: "alice" }]);
-    const again = await t.app.request("/api/approvals/appr-1/decision", { method: "POST", headers: t.as("alice"), body: JSON.stringify({ approved: true }) });
-    expect(again.status).toBe(409);
-  });
+    const list = await t.app.request("/api/approvals?status=pending", { headers: t.as("alice") })
+    expect((await list.json()).length).toBe(1)
+    const res = await t.app.request("/api/approvals/appr-1/decision", {
+      method: "POST",
+      headers: t.as("alice"),
+      body: JSON.stringify({ approved: true, reason: "ok" })
+    })
+    expect(res.status).toBe(200)
+    expect(t.controller.approvals).toEqual([{
+      runId: "run-1",
+      approvalId: "appr-1",
+      approved: true,
+      approver: "alice"
+    }])
+    const again = await t.app.request("/api/approvals/appr-1/decision", {
+      method: "POST",
+      headers: t.as("alice"),
+      body: JSON.stringify({ approved: true })
+    })
+    expect(again.status).toBe(409)
+  })
 
   it("cannot kill runs or read settings-write", async () => {
-    expect((await t.app.request("/api/runs/run-1/kill", { method: "POST", headers: t.as("alice") })).status).toBe(403);
-    expect((await t.app.request("/api/settings", { method: "PUT", headers: t.as("alice"), body: JSON.stringify({ separationOfDuties: false }) })).status).toBe(403);
-  });
-});
+    expect((await t.app.request("/api/runs/run-1/kill", { method: "POST", headers: t.as("alice") })).status).toBe(403)
+    expect(
+      (await t.app.request("/api/settings", {
+        method: "PUT",
+        headers: t.as("alice"),
+        body: JSON.stringify({ separationOfDuties: false })
+      })).status
+    ).toBe(403)
+  })
+})
 
 describe("separation of duties is a tenant setting", () => {
   it("blocks a requester from approving their own request when on (default)", async () => {
-    const res = await t.app.request("/api/approvals/appr-1/decision", { method: "POST", headers: t.as("dave"), body: JSON.stringify({ approved: true }) });
-    expect(res.status).toBe(403);
-    expect(t.controller.approvals.length).toBe(0);
-  });
+    const res = await t.app.request("/api/approvals/appr-1/decision", {
+      method: "POST",
+      headers: t.as("dave"),
+      body: JSON.stringify({ approved: true })
+    })
+    expect(res.status).toBe(403)
+    expect(t.controller.approvals.length).toBe(0)
+  })
 
   it("allows it when the tenant admin turns it off", async () => {
-    const put = await t.app.request("/api/settings", { method: "PUT", headers: t.as("carol"), body: JSON.stringify({ separationOfDuties: false }) });
-    expect(put.status).toBe(200);
-    const res = await t.app.request("/api/approvals/appr-1/decision", { method: "POST", headers: t.as("dave"), body: JSON.stringify({ approved: true }) });
-    expect(res.status).toBe(200);
-  });
-});
+    const put = await t.app.request("/api/settings", {
+      method: "PUT",
+      headers: t.as("carol"),
+      body: JSON.stringify({ separationOfDuties: false })
+    })
+    expect(put.status).toBe(200)
+    const res = await t.app.request("/api/approvals/appr-1/decision", {
+      method: "POST",
+      headers: t.as("dave"),
+      body: JSON.stringify({ approved: true })
+    })
+    expect(res.status).toBe(200)
+  })
+})
 
 describe("operator", () => {
   it("lists runs, inspects the timeline and kills a run", async () => {
-    const runs = await (await t.app.request("/api/runs", { headers: t.as("bob") })).json();
-    expect(runs.length).toBe(2);
-    const detail = await (await t.app.request("/api/runs/run-1", { headers: t.as("bob") })).json();
-    expect(detail.audit.map((a: { step: string }) => a.step)).toContain("approval.requested");
-    expect((await t.app.request("/api/runs/run-1/kill", { method: "POST", headers: t.as("bob") })).status).toBe(200);
-    expect(t.controller.kills).toEqual(["run-1"]);
-  });
+    const runs = await (await t.app.request("/api/runs", { headers: t.as("bob") })).json()
+    expect(runs.length).toBe(2)
+    const detail = await (await t.app.request("/api/runs/run-1", { headers: t.as("bob") })).json()
+    expect(detail.audit.map((a: { step: string }) => a.step)).toContain("approval.requested")
+    expect((await t.app.request("/api/runs/run-1/kill", { method: "POST", headers: t.as("bob") })).status).toBe(200)
+    expect(t.controller.kills).toEqual(["run-1"])
+  })
 
   it("cannot decide approvals", async () => {
-    const res = await t.app.request("/api/approvals/appr-1/decision", { method: "POST", headers: t.as("bob"), body: JSON.stringify({ approved: true }) });
-    expect(res.status).toBe(403);
-  });
-});
+    const res = await t.app.request("/api/approvals/appr-1/decision", {
+      method: "POST",
+      headers: t.as("bob"),
+      body: JSON.stringify({ approved: true })
+    })
+    expect(res.status).toBe(403)
+  })
+})
 
 describe("tenant admin", () => {
   it("reads agents and settings, writes settings", async () => {
-    expect((await t.app.request("/api/agents", { headers: t.as("carol") })).status).toBe(200);
-    expect((await t.app.request("/api/settings", { headers: t.as("carol") })).status).toBe(200);
-  });
-});
+    expect((await t.app.request("/api/agents", { headers: t.as("carol") })).status).toBe(200)
+    expect((await t.app.request("/api/settings", { headers: t.as("carol") })).status).toBe(200)
+  })
+})
 
 describe("tenant isolation", () => {
   it("another tenant sees nothing and gets 404 for ids", async () => {
-    expect(await (await t.app.request("/api/runs", { headers: t.as("zed") })).json()).toEqual([]);
-    expect((await t.app.request("/api/runs/run-1", { headers: t.as("zed") })).status).toBe(404);
-    expect((await t.app.request("/api/approvals/appr-1/decision", { method: "POST", headers: t.as("zed"), body: JSON.stringify({ approved: true }) })).status).toBe(404);
-  });
-});
+    expect(await (await t.app.request("/api/runs", { headers: t.as("zed") })).json()).toEqual([])
+    expect((await t.app.request("/api/runs/run-1", { headers: t.as("zed") })).status).toBe(404)
+    expect(
+      (await t.app.request("/api/approvals/appr-1/decision", {
+        method: "POST",
+        headers: t.as("zed"),
+        body: JSON.stringify({ approved: true })
+      })).status
+    ).toBe(404)
+  })
+})
 
 describe("internal ingest", () => {
   it("requires the ingest token", async () => {
-    expect((await t.app.request("/internal/audit", { method: "POST", body: "{}" })).status).toBe(403);
-    const ok = await t.app.request("/internal/audit", { method: "POST", headers: { "x-ingest-token": "ingest", "content-type": "application/json" }, body: JSON.stringify({ runId: "run-1", ts: "2026-12-12T00:00:00Z", step: "x", outcome: "y" }) });
-    expect(ok.status).toBe(200);
-  });
+    expect((await t.app.request("/internal/audit", { method: "POST", body: "{}" })).status).toBe(403)
+    const ok = await t.app.request("/internal/audit", {
+      method: "POST",
+      headers: { "x-ingest-token": "ingest", "content-type": "application/json" },
+      body: JSON.stringify({ runId: "run-1", ts: "2026-12-12T00:00:00Z", step: "x", outcome: "y" })
+    })
+    expect(ok.status).toBe(200)
+  })
   it("rejects a token of the wrong length, a near miss and a missing one without throwing", async () => {
     for (const token of ["", "i", "ingestx", "inges", "a-very-long-token-that-is-not-the-secret-at-all"]) {
-      const res = await t.app.request("/internal/audit", { method: "POST", headers: { "x-ingest-token": token }, body: "{}" });
-      expect(res.status).toBe(403);
+      const res = await t.app.request("/internal/audit", {
+        method: "POST",
+        headers: { "x-ingest-token": token },
+        body: "{}"
+      })
+      expect(res.status).toBe(403)
     }
-  });
-});
+  })
+})
 
 describe("dev tokens and the Effect clock", () => {
   it("a token is valid until its expiry on the Effect clock, then rejected", async () => {
-    const { TestClock } = await import("effect/testing");
-    const devAuth = new DevAuthenticator("test-secret", demoUsers);
-    const token = devAuth.issue("alice", 60_000, 1_000_000)!;
+    const { TestClock } = await import("effect/testing")
+    const devAuth = new DevAuthenticator("test-secret", demoUsers)
+    const token = devAuth.issue("alice", 60_000, 1_000_000)!
     const at = (ms: number) => Effect.runPromise(Effect.result(
-      Effect.provide(Effect.flatMap(TestClock.setTime(ms), () => devAuth.authenticate(`Bearer ${token}`)), TestClock.layer()),
-    ));
-    expect((await at(1_030_000))._tag).toBe("Success");
-    expect((await at(1_060_001))._tag).toBe("Failure");
-  });
-});
+      Effect.provide(
+        Effect.flatMap(TestClock.setTime(ms), () => devAuth.authenticate(`Bearer ${token}`)),
+        TestClock.layer()
+      )
+    ))
+    expect((await at(1_030_000))._tag).toBe("Success")
+    expect((await at(1_060_001))._tag).toBe("Failure")
+  })
+})
 
-const isAllowed = (...a: Parameters<typeof isAllowedEffect>) => Effect.runPromise(isAllowedEffect(...a).pipe(Effect.provide(CedarLive)));
+const isAllowed = (...a: Parameters<typeof isAllowedEffect>) =>
+  Effect.runPromise(isAllowedEffect(...a).pipe(Effect.provide(CedarLive)))
 
 describe("cedar evaluation itself (errors would hide behind fail-closed 403s)", () => {
-  const dave = demoUsers.find((u) => u.id === "dave")!;
-  const res = { type: "Approval" as const, id: "a", tenant: "acme", requester: "dave", amount: 1 };
+  const dave = demoUsers.find((u) => u.id === "dave")!
+  const res = { type: "Approval" as const, id: "a", tenant: "acme", requester: "dave", amount: 1 }
   it("forbids self-approval only when separation of duties is on", async () => {
-    expect(await isAllowed(dave, "approvals/decide", res, { separation_of_duties: true })).toBe(false);
-    expect(await isAllowed(dave, "approvals/decide", res, { separation_of_duties: false })).toBe(true);
-  });
+    expect(await isAllowed(dave, "approvals/decide", res, { separation_of_duties: true })).toBe(false)
+    expect(await isAllowed(dave, "approvals/decide", res, { separation_of_duties: false })).toBe(true)
+  })
   it("lets a different approver decide in both modes", async () => {
-    const alice = demoUsers.find((u) => u.id === "alice")!;
-    expect(await isAllowed(alice, "approvals/decide", res, { separation_of_duties: true })).toBe(true);
-  });
-});
+    const alice = demoUsers.find((u) => u.id === "alice")!
+    expect(await isAllowed(alice, "approvals/decide", res, { separation_of_duties: true })).toBe(true)
+  })
+})
 
 describe("reporters (how runs reach the console)", () => {
-  const record = { id: "appr-x", runId: "run-x", tenant: "acme", requester: "dave", agentId: "refund-agent", tool: "payments.refund", toolDescription: "Refund", amount: 50, summary: { orderId: "o1", amount: 50 } };
+  const record = {
+    id: "appr-x",
+    runId: "run-x",
+    tenant: "acme",
+    requester: "dave",
+    agentId: "refund-agent",
+    tool: "payments.refund",
+    toolDescription: "Refund",
+    amount: 50,
+    summary: { orderId: "o1", amount: 50 }
+  }
 
   it("store reporter writes runs, audit and approvals, and ignores a repeated approval after a decision", async () => {
-    const r = storeReporter(t.store);
-    await r.approval(record);
-    await t.app.request("/api/approvals/appr-x/decision", { method: "POST", headers: t.as("alice"), body: JSON.stringify({ approved: false }) });
-    await r.approval(record); // activity retry
-    expect((await Effect.runPromise(t.store.getApproval("appr-x")))?.status).toBe("rejected");
-  });
+    const r = storeReporter(t.store)
+    await r.approval(record)
+    await t.app.request("/api/approvals/appr-x/decision", {
+      method: "POST",
+      headers: t.as("alice"),
+      body: JSON.stringify({ approved: false })
+    })
+    await r.approval(record) // activity retry
+    expect((await Effect.runPromise(t.store.getApproval("appr-x")))?.status).toBe("rejected")
+  })
 
   it("http reporter goes through the internal endpoints with the token", async () => {
-    const viaApp = (url: string, init: RequestInit) => t.app.request(url.replace("http://api", ""), init);
-    const r = httpReporter("http://api", "ingest", viaApp);
-    await r.run({ runId: "run-h", tenant: "acme", agentId: "refund-agent", requester: "dave", status: "running", startedAt: new Date().toISOString(), summary: {} });
-    await r.audit({ runId: "run-h", step: "x", outcome: "y" });
-    await r.approval({ ...record, id: "appr-h", runId: "run-h" });
-    expect((await Effect.runPromise(t.store.getRun("run-h")))?.status).toBe("running");
-    expect((await Effect.runPromise(t.store.listApprovals("acme", "pending"))).some((a) => a.id === "appr-h")).toBe(true);
-    const bad = httpReporter("http://api", "wrong", viaApp);
-    await expect(bad.audit({ runId: "run-h", step: "x", outcome: "y" })).rejects.toThrow(/403/);
-  });
-});
+    const viaApp = (url: string, init: RequestInit) => t.app.request(url.replace("http://api", ""), init)
+    const r = httpReporter("http://api", "ingest", viaApp)
+    await r.run({
+      runId: "run-h",
+      tenant: "acme",
+      agentId: "refund-agent",
+      requester: "dave",
+      status: "running",
+      startedAt: new Date().toISOString(),
+      summary: {}
+    })
+    await r.audit({ runId: "run-h", step: "x", outcome: "y" })
+    await r.approval({ ...record, id: "appr-h", runId: "run-h" })
+    expect((await Effect.runPromise(t.store.getRun("run-h")))?.status).toBe("running")
+    expect((await Effect.runPromise(t.store.listApprovals("acme", "pending"))).some((a) => a.id === "appr-h")).toBe(
+      true
+    )
+    const bad = httpReporter("http://api", "wrong", viaApp)
+    await expect(bad.audit({ runId: "run-h", step: "x", outcome: "y" })).rejects.toThrow(/403/)
+  })
+})
 
 describe("concurrent decisions", () => {
   it("lets exactly one of two racing approvers decide", async () => {
-    await Effect.runPromise(t.store.putSettings({ tenant: "acme", separationOfDuties: false })); // dave is the requester
-    const post = (u: string) => t.app.request("/api/approvals/appr-1/decision", { method: "POST", headers: t.as(u), body: JSON.stringify({ approved: true }) });
-    const [a, b] = await Promise.all([post("alice"), post("dave")]);
-    expect([a.status, b.status].sort()).toEqual([200, 409]);
-    expect(t.controller.approvals.length).toBe(1);
-  });
-});
+    await Effect.runPromise(t.store.putSettings({ tenant: "acme", separationOfDuties: false })) // dave is the requester
+    const post = (u: string) =>
+      t.app.request("/api/approvals/appr-1/decision", {
+        method: "POST",
+        headers: t.as(u),
+        body: JSON.stringify({ approved: true })
+      })
+    const [a, b] = await Promise.all([post("alice"), post("dave")])
+    expect([a.status, b.status].sort()).toEqual([200, 409])
+    expect(t.controller.approvals.length).toBe(1)
+  })
+})
 
 describe("telemetry", () => {
   it("exports an http.request span for each API call when an OTLP endpoint is configured", async () => {
-    const received: string[] = [];
+    const received: string[] = []
     const collector = createServer((req, res) => {
-      let body = "";
-      req.on("data", (c) => { body += c; });
-      req.on("end", () => { received.push(body); res.setHeader("content-type", "application/json"); res.end("{}"); });
-    });
-    await new Promise<void>((r) => collector.listen(0, "127.0.0.1", r));
-    const url = `http://127.0.0.1:${(collector.address() as AddressInfo).port}`;
-    const env = ConfigProvider.fromUnknown({ OTEL_EXPORTER_OTLP_ENDPOINT: url, OTEL_TRACES_EXPORTER: "otlp" });
-    const store = new MemoryStore();
-    const devAuth = new DevAuthenticator("test-secret", demoUsers);
-    const app = createApp({ store, auth: devAuth, devAuth, controller: new RecordingController(), telemetry: TelemetryLive("test-api").pipe(Layer.provide(ConfigProvider.layer(env))) });
-    await app.request("/api/runs", { headers: { authorization: `Bearer ${devAuth.issue("alice")}` } });
-    await app.dispose(); // flushes buffered spans
-    collector.closeAllConnections();
-    collector.close();
-    expect(received.join("")).toContain("http.request");
-  });
-});
+      let body = ""
+      req.on("data", (c) => {
+        body += c
+      })
+      req.on("end", () => {
+        received.push(body)
+        res.setHeader("content-type", "application/json")
+        res.end("{}")
+      })
+    })
+    await new Promise<void>((r) => collector.listen(0, "127.0.0.1", r))
+    const url = `http://127.0.0.1:${(collector.address() as AddressInfo).port}`
+    const env = ConfigProvider.fromUnknown({ OTEL_EXPORTER_OTLP_ENDPOINT: url, OTEL_TRACES_EXPORTER: "otlp" })
+    const store = new MemoryStore()
+    const devAuth = new DevAuthenticator("test-secret", demoUsers)
+    const app = createApp({
+      store,
+      auth: devAuth,
+      devAuth,
+      controller: new RecordingController(),
+      telemetry: TelemetryLive("test-api").pipe(Layer.provide(ConfigProvider.layer(env)))
+    })
+    await app.request("/api/runs", { headers: { authorization: `Bearer ${devAuth.issue("alice")}` } })
+    await app.dispose() // flushes buffered spans
+    collector.closeAllConnections()
+    collector.close()
+    expect(received.join("")).toContain("http.request")
+  })
+})

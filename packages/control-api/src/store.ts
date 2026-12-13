@@ -1,90 +1,170 @@
-import { Effect } from "effect";
-import type { Unavailable } from "./errors";
-import type { Agent, Approval, AuditEntry, JobAdmission, Run, TenantSettings } from "./types";
+import { Effect } from "effect"
+import type { Unavailable } from "./errors"
+import type { Agent, Approval, AuditEntry, JobAdmission, Run, TenantSettings } from "./types"
 
 /**
  * Storage port. Effect-native: adapters (in-memory, Postgres) map their own failures to `Unavailable`,
  * so programs never see a Promise or an untyped rejection. Keep it small; add methods per use, not per table.
  */
 export interface Store {
-  listRuns(tenant: string): Effect.Effect<Run[], Unavailable>;
-  getRun(id: string): Effect.Effect<Run | undefined, Unavailable>;
-  upsertRun(run: Run): Effect.Effect<void, Unavailable>;
-  listAudit(runId: string): Effect.Effect<AuditEntry[], Unavailable>;
-  appendAudit(entry: AuditEntry): Effect.Effect<void, Unavailable>;
-  listApprovals(tenant: string, status?: Approval["status"]): Effect.Effect<Approval[], Unavailable>;
-  getApproval(id: string): Effect.Effect<Approval | undefined, Unavailable>;
+  listRuns(tenant: string): Effect.Effect<Run[], Unavailable>
+  getRun(id: string): Effect.Effect<Run | undefined, Unavailable>
+  upsertRun(run: Run): Effect.Effect<void, Unavailable>
+  listAudit(runId: string): Effect.Effect<AuditEntry[], Unavailable>
+  appendAudit(entry: AuditEntry): Effect.Effect<void, Unavailable>
+  listApprovals(tenant: string, status?: Approval["status"]): Effect.Effect<Approval[], Unavailable>
+  getApproval(id: string): Effect.Effect<Approval | undefined, Unavailable>
   /** Insert unless it exists: an activity retry must not reopen a decided approval. Returns true if inserted. */
-  insertApprovalIfAbsent(a: Approval): Effect.Effect<boolean, Unavailable>;
+  insertApprovalIfAbsent(a: Approval): Effect.Effect<boolean, Unavailable>
   /** Atomic compare-and-set: records the decision only if the approval is still pending. Returns false otherwise. */
-  decideApproval(decided: Approval): Effect.Effect<boolean, Unavailable>;
-  listAgents(tenant: string): Effect.Effect<Agent[], Unavailable>;
-  upsertAgent(a: Agent): Effect.Effect<void, Unavailable>;
-  listAdmissions(tenant: string): Effect.Effect<JobAdmission[], Unavailable>;
+  decideApproval(decided: Approval): Effect.Effect<boolean, Unavailable>
+  listAgents(tenant: string): Effect.Effect<Agent[], Unavailable>
+  upsertAgent(a: Agent): Effect.Effect<void, Unavailable>
+  listAdmissions(tenant: string): Effect.Effect<JobAdmission[], Unavailable>
   /** Records a manager's admission of a job, replacing an earlier one for the same job. */
-  putAdmission(a: JobAdmission): Effect.Effect<void, Unavailable>;
-  deleteAdmission(tenant: string, jobId: string): Effect.Effect<void, Unavailable>;
-  getSettings(tenant: string): Effect.Effect<TenantSettings, Unavailable>;
-  putSettings(s: TenantSettings): Effect.Effect<void, Unavailable>;
+  putAdmission(a: JobAdmission): Effect.Effect<void, Unavailable>
+  deleteAdmission(tenant: string, jobId: string): Effect.Effect<void, Unavailable>
+  getSettings(tenant: string): Effect.Effect<TenantSettings, Unavailable>
+  putSettings(s: TenantSettings): Effect.Effect<void, Unavailable>
 }
 
 /** In-memory adapter for dev and tests. Fields are public so tests can seed and inspect. */
 export class MemoryStore implements Store {
-  runs = new Map<string, Run>();
-  audit: AuditEntry[] = [];
-  approvals = new Map<string, Approval>();
-  agents: Agent[] = [];
-  settings = new Map<string, TenantSettings>();
-  admissions = new Map<string, JobAdmission>();
+  runs = new Map<string, Run>()
+  audit: AuditEntry[] = []
+  approvals = new Map<string, Approval>()
+  agents: Agent[] = []
+  settings = new Map<string, TenantSettings>()
+  admissions = new Map<string, JobAdmission>()
 
-  listRuns = (tenant: string) => Effect.sync(() => [...this.runs.values()].filter((r) => r.tenant === tenant)
-    .sort((a, b) => b.startedAt.localeCompare(a.startedAt)));
-  getRun = (id: string) => Effect.sync(() => this.runs.get(id));
-  upsertRun = (run: Run) => Effect.sync(() => { this.runs.set(run.id, run); });
-  listAudit = (runId: string) => Effect.sync(() => this.audit.filter((a) => a.runId === runId));
-  appendAudit = (entry: AuditEntry) => Effect.sync(() => { this.audit.push(entry); });
+  listRuns = (tenant: string) => Effect.sync(() =>
+    [...this.runs.values()].filter((r) => r.tenant === tenant)
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+  )
+  getRun = (id: string) => Effect.sync(() => this.runs.get(id))
+  upsertRun = (run: Run) =>
+    Effect.sync(() => {
+      this.runs.set(run.id, run)
+    })
+  listAudit = (runId: string) => Effect.sync(() => this.audit.filter((a) => a.runId === runId))
+  appendAudit = (entry: AuditEntry) =>
+    Effect.sync(() => {
+      this.audit.push(entry)
+    })
   listApprovals = (tenant: string, status?: Approval["status"]) =>
-    Effect.sync(() => [...this.approvals.values()].filter((a) => a.tenant === tenant && (!status || a.status === status)));
-  getApproval = (id: string) => Effect.sync(() => this.approvals.get(id));
+    Effect.sync(() =>
+      [...this.approvals.values()].filter((a) => a.tenant === tenant && (!status || a.status === status))
+    )
+  getApproval = (id: string) => Effect.sync(() => this.approvals.get(id))
   insertApprovalIfAbsent = (a: Approval) => Effect.sync(() => {
-    if (this.approvals.has(a.id)) return false;
-    this.approvals.set(a.id, a);
-    return true;
-  });
+    if (this.approvals.has(a.id)) return false
+    this.approvals.set(a.id, a)
+    return true
+  })
   decideApproval = (decided: Approval) => Effect.sync(() => {
-    const current = this.approvals.get(decided.id);
-    if (!current || current.status !== "pending") return false;
-    this.approvals.set(decided.id, decided);
-    return true;
-  });
-  listAgents = (tenant: string) => Effect.sync(() => this.agents.filter((a) => a.tenant === tenant));
+    const current = this.approvals.get(decided.id)
+    if (!current || current.status !== "pending") return false
+    this.approvals.set(decided.id, decided)
+    return true
+  })
+  listAgents = (tenant: string) => Effect.sync(() => this.agents.filter((a) => a.tenant === tenant))
   upsertAgent = (a: Agent) => Effect.sync(() => {
-    this.agents = [...this.agents.filter((x) => !(x.id === a.id && x.tenant === a.tenant)), a];
-  });
-  listAdmissions = (tenant: string) => Effect.sync(() => [...this.admissions.values()].filter((a) => a.tenant === tenant));
-  putAdmission = (a: JobAdmission) => Effect.sync(() => { this.admissions.set(`${a.tenant}/${a.jobId}`, a); });
-  deleteAdmission = (tenant: string, jobId: string) => Effect.sync(() => { this.admissions.delete(`${tenant}/${jobId}`); });
-  getSettings = (tenant: string) => Effect.sync(() => this.settings.get(tenant) ?? { tenant, separationOfDuties: true }); // safe default: on
-  putSettings = (s: TenantSettings) => Effect.sync(() => { this.settings.set(s.tenant, s); });
+    this.agents = [...this.agents.filter((x) => !(x.id === a.id && x.tenant === a.tenant)), a]
+  })
+  listAdmissions = (tenant: string) =>
+    Effect.sync(() => [...this.admissions.values()].filter((a) => a.tenant === tenant))
+  putAdmission = (a: JobAdmission) =>
+    Effect.sync(() => {
+      this.admissions.set(`${a.tenant}/${a.jobId}`, a)
+    })
+  deleteAdmission = (tenant: string, jobId: string) =>
+    Effect.sync(() => {
+      this.admissions.delete(`${tenant}/${jobId}`)
+    })
+  getSettings = (tenant: string) => Effect.sync(() => this.settings.get(tenant) ?? { tenant, separationOfDuties: true }) // safe default: on
+  putSettings = (s: TenantSettings) =>
+    Effect.sync(() => {
+      this.settings.set(s.tenant, s)
+    })
 }
 
 /** Demo data so the console has something to show in dev. Not used in tests unless asked. */
 export function seedDemo(store: MemoryStore): void {
-  const now = Date.now();
-  const iso = (msAgo: number) => new Date(now - msAgo).toISOString();
-  const lookup = { name: "orders.get", description: "Read an order", sideEffect: "read" as const, classification: "internal", capability: "orders.read", summaryFields: ["orderId"] };
-  const refund = { name: "payments.refund", description: "Refund an order payment", sideEffect: "write" as const, classification: "confidential", capability: "payments.refund", idempotent: true, summaryFields: ["orderId", "amount", "reason"], amountField: "amount" };
+  const now = Date.now()
+  const iso = (msAgo: number) => new Date(now - msAgo).toISOString()
+  const lookup = {
+    name: "orders.get",
+    description: "Read an order",
+    sideEffect: "read" as const,
+    classification: "internal",
+    capability: "orders.read",
+    summaryFields: ["orderId"]
+  }
+  const refund = {
+    name: "payments.refund",
+    description: "Refund an order payment",
+    sideEffect: "write" as const,
+    classification: "confidential",
+    capability: "payments.refund",
+    idempotent: true,
+    summaryFields: ["orderId", "amount", "reason"],
+    amountField: "amount"
+  }
   store.agents.push(
-    { id: "refund-agent", tenant: "acme", name: "Refund agent", description: "Refunds orders after approval", riskTier: "standard", capabilities: ["orders.read", "payments.refund"], tools: [lookup, refund], limits: { maxSteps: 6, approvalTimeoutMs: 3_600_000 } },
-    { id: "triage-agent", tenant: "acme", name: "Ticket triage agent", description: "Reads orders to triage tickets", riskTier: "low_trust", capabilities: ["orders.read"], tools: [lookup], limits: { maxSteps: 4, approvalTimeoutMs: 3_600_000 } },
-  );
-  store.runs.set("run-1", { id: "run-1", tenant: "acme", agentId: "refund-agent", status: "waiting_approval", startedAt: iso(120_000), requester: "dave", summary: { orderId: "order-123", amount: 120 } });
-  store.runs.set("run-2", { id: "run-2", tenant: "acme", agentId: "refund-agent", status: "succeeded", startedAt: iso(3_600_000), requester: "erin", summary: { orderId: "order-98", amount: 45 } });
+    {
+      id: "refund-agent",
+      tenant: "acme",
+      name: "Refund agent",
+      description: "Refunds orders after approval",
+      riskTier: "standard",
+      capabilities: ["orders.read", "payments.refund"],
+      tools: [lookup, refund],
+      limits: { maxSteps: 6, approvalTimeoutMs: 3_600_000 }
+    },
+    {
+      id: "triage-agent",
+      tenant: "acme",
+      name: "Ticket triage agent",
+      description: "Reads orders to triage tickets",
+      riskTier: "low_trust",
+      capabilities: ["orders.read"],
+      tools: [lookup],
+      limits: { maxSteps: 4, approvalTimeoutMs: 3_600_000 }
+    }
+  )
+  store.runs.set("run-1", {
+    id: "run-1",
+    tenant: "acme",
+    agentId: "refund-agent",
+    status: "waiting_approval",
+    startedAt: iso(120_000),
+    requester: "dave",
+    summary: { orderId: "order-123", amount: 120 }
+  })
+  store.runs.set("run-2", {
+    id: "run-2",
+    tenant: "acme",
+    agentId: "refund-agent",
+    status: "succeeded",
+    startedAt: iso(3_600_000),
+    requester: "erin",
+    summary: { orderId: "order-98", amount: 45 }
+  })
   store.audit.push(
     { runId: "run-1", ts: iso(119_000), step: "policy.read", outcome: "allow" },
     { runId: "run-1", ts: iso(118_000), step: "approval.requested", outcome: "pending" },
     { runId: "run-2", ts: iso(3_599_000), step: "approval.granted", outcome: "approved" },
-    { runId: "run-2", ts: iso(3_598_000), step: "payment", outcome: "refunded" },
-  );
-  store.approvals.set("appr-1", { id: "appr-1", runId: "run-1", tenant: "acme", requester: "dave", amount: 120, status: "pending", tool: "payments.refund", toolDescription: "Refund an order payment", summary: { orderId: "order-123", amount: 120, reason: "damaged item" } });
+    { runId: "run-2", ts: iso(3_598_000), step: "payment", outcome: "refunded" }
+  )
+  store.approvals.set("appr-1", {
+    id: "appr-1",
+    runId: "run-1",
+    tenant: "acme",
+    requester: "dave",
+    amount: 120,
+    status: "pending",
+    tool: "payments.refund",
+    toolDescription: "Refund an order payment",
+    summary: { orderId: "order-123", amount: 120, reason: "damaged item" }
+  })
 }

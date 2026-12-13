@@ -1,18 +1,18 @@
-import { createHash } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { Effect, Schema } from "effect";
-import { Unavailable } from "./errors";
-import { roleNames } from "./types";
+import { Effect, Schema } from "effect"
+import { createHash } from "node:crypto"
+import { readdir, readFile } from "node:fs/promises"
+import { join } from "node:path"
+import { Unavailable } from "./errors"
+import { roleNames } from "./types"
 
 // A job is a run definition kept in git (like specs): which agent, with what fixed input, and how it may be started.
 // Triggers: `manual` (a human starts it from the console or API) and/or `schedule` (recurring, backed by a Temporal Schedule).
 // Every fired run is an ordinary run: same Cedar checks, same human approvals, spec hash recorded. A schedule never approves anything.
 
-const Name = Schema.NonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,62}$/));
-const Every = Schema.String.check(Schema.isPattern(/^[1-9][0-9]*(s|m|h|d)$/));
+const Name = Schema.NonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,62}$/))
+const Every = Schema.String.check(Schema.isPattern(/^[1-9][0-9]*(s|m|h|d)$/))
 // Five fields (minute hour day-of-month month day-of-week), Temporal syntax; Temporal validates the expression itself when the schedule is created.
-const Cron = Schema.String.check(Schema.isPattern(/^\S+( \S+){4}$/));
+const Cron = Schema.String.check(Schema.isPattern(/^\S+( \S+){4}$/))
 
 export const ScheduleSchema = Schema.Struct({
   cron: Schema.optional(Cron),
@@ -22,18 +22,25 @@ export const ScheduleSchema = Schema.Struct({
   /** What to do when the previous run is still going. `skip` is the safe default: no pile-up of approvals. */
   overlap: Schema.Literals(["skip", "buffer_one", "allow_all"]),
   /** Initial state when the schedule is first created. Pausing later is a runtime action, not a git change. */
-  startPaused: Schema.optional(Schema.Boolean),
+  startPaused: Schema.optional(Schema.Boolean)
 }).check(
-  Schema.makeFilter((s) => (s.cron === undefined) !== (s.every === undefined) ? undefined : "give exactly one of cron or every"),
+  Schema.makeFilter((s) =>
+    (s.cron === undefined) !== (s.every === undefined) ? undefined : "give exactly one of cron or every"
+  ),
   Schema.makeFilter((s) => s.cron !== undefined && s.timezone === undefined ? "cron needs a timezone" : undefined),
-  Schema.makeFilter((s) => s.timezone === undefined || validTimezone(s.timezone) ? undefined : "unknown timezone"),
-);
+  Schema.makeFilter((s) => s.timezone === undefined || validTimezone(s.timezone) ? undefined : "unknown timezone")
+)
 
 function validTimezone(tz: string): boolean {
-  try { new Intl.DateTimeFormat("en", { timeZone: tz }); return true; } catch { return false; }
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: tz })
+    return true
+  } catch {
+    return false
+  }
 }
 
-const PositiveInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0));
+const PositiveInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
 
 /**
  * Push mode: an external system starts the run by calling the hook ingress (`POST /hooks/{jobId}`) with a CloudEvent.
@@ -50,9 +57,9 @@ export const PushSchema = Schema.Struct({
   ratePerMinute: PositiveInt,
   /** Runs of this hook that may be running or waiting for approval at once; over it, the hook answers 429. */
   maxConcurrent: PositiveInt,
-  maxBodyBytes: Schema.optional(PositiveInt),
-});
-export type JobPush = typeof PushSchema.Type;
+  maxBodyBytes: Schema.optional(PositiveInt)
+})
+export type JobPush = typeof PushSchema.Type
 
 export const JobSchema = Schema.Struct({
   id: Name,
@@ -65,52 +72,69 @@ export const JobSchema = Schema.Struct({
   /** May a human start it on demand? Stated explicitly. */
   manual: Schema.Boolean,
   schedule: Schema.optional(ScheduleSchema),
-  push: Schema.optional(PushSchema),
+  push: Schema.optional(PushSchema)
 }).check(
-  Schema.makeFilter((j) => j.push && Object.keys(j.push.input).some((k) => k in j.input) ? "push input fields must not collide with fixed input" : undefined),
-);
-export type Job = typeof JobSchema.Type;
-export type JobSchedule = typeof ScheduleSchema.Type;
+  Schema.makeFilter((j) =>
+    j.push && Object.keys(j.push.input).some((k) => k in j.input)
+      ? "push input fields must not collide with fixed input"
+      : undefined
+  )
+)
+export type Job = typeof JobSchema.Type
+export type JobSchedule = typeof ScheduleSchema.Type
 
 /** Parses a duration like 15m into milliseconds. */
 export const everyMs = (every: string): number => {
-  const n = Number(every.slice(0, -1));
-  return n * ({ s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const)[every.slice(-1) as "s" | "m" | "h" | "d"];
-};
+  const n = Number(every.slice(0, -1))
+  return n * ({ s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const)[every.slice(-1) as "s" | "m" | "h" | "d"]
+}
 
-export const decodeJob = (raw: unknown) => Schema.decodeUnknownEffect(JobSchema)(raw).pipe(Effect.mapError((cause) => new Unavailable({ cause })));
+export const decodeJob = (raw: unknown) =>
+  Schema.decodeUnknownEffect(JobSchema)(raw).pipe(Effect.mapError((cause) => new Unavailable({ cause })))
 
 /**
  * Loads `*.job.json` files from a directory. A bad file fails startup: a job that silently did not load would look like a
  * schedule that never fires. Ids must be unique.
  */
-export const loadJobs = (dir: string): Effect.Effect<Job[], Unavailable> => Effect.gen(function* () {
-  const files = (yield* Effect.tryPromise({ try: () => readdir(dir), catch: (cause) => new Unavailable({ cause }) })).filter((f) => f.endsWith(".job.json")).sort();
-  const jobs: Job[] = [];
+export const loadJobs = (dir: string): Effect.Effect<Job[], Unavailable> => Effect.gen(function*() {
+  const files = (yield* Effect.tryPromise({ try: () => readdir(dir), catch: (cause) => new Unavailable({ cause }) }))
+    .filter((f) => f.endsWith(".job.json")).sort()
+  const jobs: Job[] = []
   for (const f of files) {
-    const raw = yield* Effect.tryPromise({ try: async () => JSON.parse(await readFile(join(dir, f), "utf8")) as unknown, catch: (cause) => new Unavailable({ cause: `${f}: ${String(cause)}` }) });
-    jobs.push(yield* decodeJob(raw).pipe(Effect.mapError((e) => new Unavailable({ cause: `${f}: ${String(e.cause)}` }))));
+    const raw = yield* Effect.tryPromise({
+      try: async () => JSON.parse(await readFile(join(dir, f), "utf8")) as unknown,
+      catch: (cause) => new Unavailable({ cause: `${f}: ${String(cause)}` })
+    })
+    jobs.push(
+      yield* decodeJob(raw).pipe(Effect.mapError((e) => new Unavailable({ cause: `${f}: ${String(e.cause)}` })))
+    )
   }
-  const seen = new Set<string>();
+  const seen = new Set<string>()
   for (const j of jobs) {
-    if (seen.has(j.id)) return yield* Effect.fail(new Unavailable({ cause: `duplicate job id ${j.id}` }));
-    seen.add(j.id);
+    if (seen.has(j.id)) return yield* Effect.fail(new Unavailable({ cause: `duplicate job id ${j.id}` }))
+    seen.add(j.id)
   }
-  return jobs;
-});
+  return jobs
+})
 
 const canonical = (v: unknown): string =>
-  Array.isArray(v) ? `[${v.map(canonical).join(",")}]`
-  : v && typeof v === "object" ? `{${Object.entries(v as Record<string, unknown>).filter(([, x]) => x !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => `${JSON.stringify(k)}:${canonical(x)}`).join(",")}}`
-  : JSON.stringify(v);
+  Array.isArray(v) ?
+    `[${v.map(canonical).join(",")}]`
+    : v && typeof v === "object" ?
+    `{${
+      Object.entries(v as Record<string, unknown>).filter(([, x]) => x !== undefined).sort(([a], [b]) =>
+        a.localeCompare(b)
+      ).map(([k, x]) => `${JSON.stringify(k)}:${canonical(x)}`).join(",")
+    }}`
+    : JSON.stringify(v)
 
 /** Identity of a definition: what a manager approves. Key order does not matter; any real change does. */
-export const jobHash = (job: Job): string => `sha256:${createHash("sha256").update(canonical(job)).digest("hex")}`;
+export const jobHash = (job: Job): string => `sha256:${createHash("sha256").update(canonical(job)).digest("hex")}`
 
 export const AdmitBodySchema = Schema.Struct({
   view: Schema.Array(Schema.Literals(roleNames)),
   edit: Schema.Array(Schema.Literals(roleNames)),
   run: Schema.Array(Schema.Literals(roleNames)),
   /** Write tools that skip human approval when the job runs on its schedule. Optional; absent means none. */
-  waiveApproval: Schema.optional(Schema.Array(Schema.NonEmptyString)),
-});
+  waiveApproval: Schema.optional(Schema.Array(Schema.NonEmptyString))
+})

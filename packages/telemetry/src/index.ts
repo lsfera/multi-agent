@@ -1,6 +1,6 @@
-import { FetchHttpClient } from "effect/http";
-import { Layer } from "effect";
-import { Otlp, OtlpSerialization } from "effect/observability";
+import { Layer } from "effect"
+import { FetchHttpClient } from "effect/http"
+import { Otlp, OtlpSerialization } from "effect/observability"
 
 /**
  * Exports Effect spans, logs and metrics over OTLP/HTTP (JSON), configured from the standard OpenTelemetry
@@ -15,5 +15,5 @@ import { Otlp, OtlpSerialization } from "effect/observability";
 export const TelemetryLive = (serviceName: string, serviceVersion?: string) =>
   Otlp.layerFromConfig({ resource: { serviceName, serviceVersion } }).pipe(
     Layer.provide(OtlpSerialization.layerJson),
-    Layer.provide(FetchHttpClient.layer),
-  );
+    Layer.provide(FetchHttpClient.layer)
+  )

@@ -1,15 +1,15 @@
-import type { Role, User } from "@agent-platform/control-api/types";
+import type { Role, User } from "@agent-platform/control-api/types"
 
-export type ViewId = "approver" | "operator" | "jobs" | "admin";
+export type ViewId = "approver" | "operator" | "jobs" | "admin"
 
 export const views: Array<{ id: ViewId; label: string; roles: Role[] }> = [
   { id: "approver", label: "Approvals", roles: ["approver"] },
   { id: "operator", label: "Runs", roles: ["operator"] },
   { id: "jobs", label: "Jobs", roles: ["operator", "tenant_admin", "manager", "approver"] },
-  { id: "admin", label: "Tenant settings", roles: ["tenant_admin"] },
-];
+  { id: "admin", label: "Tenant settings", roles: ["tenant_admin"] }
+]
 
 /** Which views a user sees. The API still authorizes every call with Cedar; this only shapes the menu. */
 export function visibleViews(user: User) {
-  return views.filter((v) => v.roles.some((r) => user.roles.includes(r)));
+  return views.filter((v) => v.roles.some((r) => user.roles.includes(r)))
 }
