@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Rejects commits whose STAGED TypeScript/JavaScript is not dprint-formatted. It changes nothing, so
+# partly staged files are safe. Enabled by `pnpm install` (core.hooksPath). Bypass: git commit --no-verify
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)"
+# Git may run from a shell or editor without the mise tools on PATH.
+PATH="$PATH:$HOME/.local/share/mise/shims:$HOME/.local/bin"
+
+# node_modules holds platform binaries, so on another OS than the one that installed it dprint cannot
+# run. Do not block the commit there; CI still checks.
+if ! node_modules/.bin/dprint --version >/dev/null 2>&1; then
+  echo "pre-commit: dprint cannot run here, skipping the format check (run pnpm install)" >&2
+  exit 0
+fi
+
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+failed=()
+while IFS= read -r -d '' file; do
+  case "$file" in *.ts | *.tsx | *.mts | *.cts | *.js | *.jsx | *.mjs | *.cjs) ;; *) continue ;; esac
+  if ! git show ":$file" | node_modules/.bin/dprint fmt --stdin "$file" >"$tmp" || ! git show ":$file" | cmp -s - "$tmp"; then
+    failed+=("$file")
+  fi
+done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+
+[ ${#failed[@]} -eq 0 ] && exit 0
+echo "pre-commit: not formatted:" >&2
+printf '  %s\n' "${failed[@]}" >&2
+echo "Run: pnpm format, then git add the files." >&2
+exit 1

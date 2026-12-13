@@ -16,6 +16,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 
 ## Commands
 - `pnpm install`, `pnpm -r typecheck`, `pnpm -r test`, `pnpm --filter @agent-platform/console build`.
+- `pnpm format` / `pnpm format:check` (dprint, Effect-TS style, TS/JS only). `pnpm install` enables `.githooks/pre-commit`, which rejects unformatted staged files; CI checks too.
 - `pnpm --filter @agent-platform/refund-example worker` runs the example worker (needs Temporal; reports to the control API at CONTROL_API_URL).
 - Telemetry: set `OTEL_EXPORTER_OTLP_ENDPOINT` (Compose collector: http://localhost:4318) and `OTEL_TRACES_EXPORTER=otlp` (also `OTEL_LOGS_EXPORTER`, `OTEL_METRICS_EXPORTER`) on the control API or the worker; with none set nothing is exported. Trace context is not yet propagated across Temporal or HTTP calls.
 - `just up|down` (Compose stand-ins; run from the host, not inside the devcontainer), `just check` (schema + Cedar validation), `just k3d-up` (manual tier 2).

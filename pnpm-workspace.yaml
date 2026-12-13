@@ -22,3 +22,4 @@ allowBuilds:
   "@swc/core": true
   esbuild: true
   protobufjs: true
+  dprint: false # postinstall only swaps in the native binary; the JS launcher works without it
