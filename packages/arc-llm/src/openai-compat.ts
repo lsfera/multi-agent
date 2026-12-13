@@ -4,7 +4,7 @@ import { ModelFailed, type ModelGatewayService, type ModelRequest, type ModelRes
 // Adapter for any OpenAI-compatible chat completions endpoint: OpenAI, Azure OpenAI (deployment URL), vLLM, Ollama
 // (`http://localhost:11434/v1`), LiteLLM and similar gateways. Plain fetch, no SDK. Compatibility is partial across servers:
 // parallel tool calls cannot be switched off everywhere, so the first tool call wins; `effort` is ignored.
-// [Unverified] against a real server: tested only against a local mock of the wire format.
+// CI tests it against a local mock of the wire format; of real servers it has been run against Ollama only.
 
 export interface OpenAICompatConfig {
   /** For example https://api.openai.com/v1 or http://localhost:11434/v1 (no trailing /chat/completions). */

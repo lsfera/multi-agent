@@ -106,6 +106,19 @@ host (`docs/config-scopes.md`). The key is stored with the integration: one per 
 Not built yet: a test call, editing a saved integration, installing its server, and giving it to agents. Whoever sends
 the key at run time has to check the host list again. Whether jobs get their own key is undecided.
 
+### Try it with a local model
+
+`agents/examples/parcels` adds an invented API as an integration (the same request the wizard sends), runs its server and
+one agent run through the real workflow and policy. With [Ollama](https://ollama.com) on the host:
+
+```sh
+OLLAMA_MODEL=qwen3-coder:30b pnpm --filter @agent-platform/parcels-example ask "Which parcels to Naples are lost?"
+OLLAMA_MODEL=qwen3-coder:30b pnpm --filter @agent-platform/parcels-example test
+```
+
+`OLLAMA_URL` defaults to `http://host.docker.internal:11434`. The model must support tools. Without `OLLAMA_MODEL` the
+test uses a scripted model only. The example wires the integration to the agent itself: the platform's workers cannot yet.
+
 ## Stdio
 
 The adapter also speaks stdio (tested against a test server; no catalog entry uses it). No shell is involved and the

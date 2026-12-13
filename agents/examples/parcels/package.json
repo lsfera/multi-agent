@@ -1,0 +1,28 @@
+{
+  "name": "@agent-platform/parcels-example",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Use case 04: an agent filters and extracts from a REST API added as an integration (DRAFT).",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "ask": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@agent-platform/arc-config": "workspace:*",
+    "@agent-platform/arc-llm": "workspace:*",
+    "@agent-platform/arc-mcp": "workspace:*",
+    "@agent-platform/arc-runtime": "workspace:*",
+    "@agent-platform/control-api": "workspace:*",
+    "@temporalio/testing": "^1.28.0",
+    "@temporalio/worker": "^1.28.0",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
