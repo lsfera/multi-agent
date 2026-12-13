@@ -34,9 +34,29 @@ The job has no (or minimal) input. When the schedule fires, the agent calls a re
 | Governance | A hook is live only while the job is admitted and the admission is current (same staleness rule). Runs started by a hook have no human present, so they are treated like scheduled runs: the manager's per-tool approval waivers apply, nothing else. Hook secrets are a manager action (`jobs/admit`-level), audited. | Whether hook runs should share the schedule waivers or have their own list is a question for Luca. |
 | Observability | Metrics per hook: accepted, rejected (auth, replay, size, schema), throttled, duplicates. Rejections are audited without payload. | |
 
+## Config and secrets for every input and output (Luca's requirement)
+
+Every input (pull connector, push hook) and every output (a connector the agent writes through, a sink) has its own
+**config map** (non-secret settings: endpoints, queue names, field mappings, limits) and its own **secrets** (credentials,
+signing keys). Proposal, like Kubernetes ConfigMap and Secret but cloud-neutral:
+
+- Config lives in git next to the job (`config: {...}` per input or output). It is part of the definition hash, so a change
+  needs a manager to admit again.
+- Secrets are never in git. The job names them (`secrets: { apiKey: "tickets/api-key" }`); a **SecretStore port** resolves a name
+  when a connector is built or a hook is verified. Adapters: environment or file (local and Compose), AWS Secrets Manager,
+  Azure Key Vault, GCP Secret Manager (cloud-native, no Kubernetes needed).
+- A secret is resolved in the worker or ingress process, never in workflow code, never passed as workflow input or Temporal
+  payload, never logged, and shown to nobody (even managers see names, not values). Rotation = new value under the same name;
+  `Redacted` values in Effect so they cannot be printed by accident.
+- Policy: a connector may only read secrets listed for it; which names a job may reference is checked at admission (a Cedar
+  `jobs/admit` condition on the secret names is possible [Unverified]).
+- Open: who writes secret values (a console form, the cloud's own console, or only infrastructure code); versioning; a secret
+  that is missing at fire time should fail the run closed with a clear audit step, not retry forever.
+
 ## Questions for Luca
 
 1. Build order: pull first (connectors), push first (webhook), or a thin slice of each?
 2. Pull: develop connectors by hand first, or start with an MCP adapter?
 3. Push authentication: HMAC first, JWT first, or both?
 4. Hook runs: share the schedule waivers, or no waivers for hooks until asked?
+5. Secrets: who writes values (console, cloud console, infrastructure code), and is a SecretStore port with env/file first acceptable?
