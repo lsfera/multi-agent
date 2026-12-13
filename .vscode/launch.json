@@ -1,7 +1,9 @@
 {
   // Debug configurations. They run the pnpm package scripts; the debugger attaches to the child
   // processes, and tsx means breakpoints work without a build.
-  // "Demo" needs no services: in-memory store with demo data, recording controller, dev login.
+  // "Demo" needs no services: in-memory store with demo data, recording controller, dev login. Only installing and
+  // calling a catalog MCP server needs the stand-ins (postgres, dex-mcp) and Docker: run `just up` on the host.
+  // The MCP values below are the public dev secrets of deploy/compose/dex-mcp.yaml.
   // "Stand-ins" uses the devcontainer's Postgres and Temporal (DATABASE_URL, TEMPORAL_ADDRESS from the container).
   "version": "0.2.0",
   "configurations": [
@@ -17,7 +19,10 @@
         "DATABASE_URL": "",
         "TEMPORAL_ADDRESS": "",
         "OTEL_EXPORTER_OTLP_ENDPOINT": "",
-        "JOBS_DIR": "${workspaceFolder}/jobs"
+        "JOBS_DIR": "${workspaceFolder}/jobs",
+        "MCP_OIDC_ISSUER": "http://dex-mcp:5557/dex",
+        "SECRET_MCP_POSTGRES_KB_ACME": "dev-mcp-postgres-kb-acme",
+        "SECRET_MCP_POSTGRES_KB_GLOBEX": "dev-mcp-postgres-kb-globex"
       },
       "console": "integratedTerminal",
       "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
@@ -71,6 +76,28 @@
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["run", "worker"],
       "envFile": "${workspaceFolder}/.env",
+      "env": {
+        "MCP_OIDC_ISSUER": "http://dex-mcp:5557/dex",
+        "SECRET_MCP_POSTGRES_KB_ACME": "dev-mcp-postgres-kb-acme",
+        "SECRET_MCP_POSTGRES_KB_GLOBEX": "dev-mcp-postgres-kb-globex"
+      },
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
+    },
+    {
+      // Installs what the console grants. It asks the Control API on :8787 and needs Docker.
+      "name": "Installer (MCP catalog)",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/apps/installer",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["run", "serve"],
+      "env": {
+        "MCP_OIDC_ISSUER": "http://dex-mcp:5557/dex",
+        "SECRET_KB_READER": "dev-kb-reader",
+        "SECRET_MCP_POSTGRES_KB_ACME": "dev-mcp-postgres-kb-acme",
+        "SECRET_MCP_POSTGRES_KB_GLOBEX": "dev-mcp-postgres-kb-globex"
+      },
       "console": "integratedTerminal",
       "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
     },
@@ -90,7 +117,7 @@
     {
       // The worker registers the triage agent, so its jobs can be run by hand. It needs the devcontainer's Temporal.
       "name": "Demo: API + Console + triage worker",
-      "configurations": ["Control API (demo)", "Console", "Worker: triage"],
+      "configurations": ["Control API (demo)", "Console", "Worker: triage", "Installer (MCP catalog)"],
       "stopAll": true
     },
     {
