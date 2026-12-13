@@ -1,0 +1,32 @@
+{
+  "id": "postgres-kb",
+  "title": "Postgres knowledge base",
+  "publisher": "Google (MCP Toolbox for Databases)",
+  "description": "Read-only search over knowledge base articles in Postgres, through parameterized SQL only.",
+  "license": "Apache-2.0",
+  "source": { "kind": "manual", "url": "https://github.com/googleapis/mcp-toolbox" },
+  "version": "1.20.0",
+  "image": "us-central1-docker.pkg.dev/database-toolbox/toolbox/toolbox:1.20.0@sha256:f7d821a46ebe5ea5b06c03c1fbb73ea4ad74ec7e8d77d9b9fdd91a84cd752a9f",
+  "port": 5000,
+  "args": ["--config", "/etc/toolbox/tools.yaml", "--address", "0.0.0.0", "--port", "5000", "--allowed-hosts", "{{host}}"],
+  "env": {
+    "KB_HOST": "postgres",
+    "TOOLBOX_ALLOWED_SOURCES": "postgres",
+    "TOOLBOX_DISALLOWED_TOOLS": "postgres-execute-sql"
+  },
+  "config": { "file": "tools.yaml", "path": "/etc/toolbox/tools.yaml" },
+  "secrets": {
+    "KB_PASSWORD": {
+      "slot": "mcp.postgres-kb.password",
+      "defaultName": "kb-reader",
+      "description": "Password of the SELECT-only database role mcp_reader."
+    }
+  },
+  "seed": { "file": "seed.sql", "variables": { "MCP_KB_PASSWORD": "mcp.postgres-kb.password" } },
+  "assessment": [
+    "Reads only the articles table of the kb database, as a role that cannot write.",
+    "No prebuilt or free-form SQL tools; other source and tool types are disallowed by environment.",
+    "Telemetry export is opt-in by flag and no such flag is passed.",
+    "The HTTP endpoint has no authentication: reachable by anything on the platform network."
+  ]
+}

@@ -1,0 +1,30 @@
+# Server configuration for Google MCP Toolbox. Only parameterized statements: no prebuilt and no free-form SQL tools.
+kind: source
+name: kb
+type: postgres
+host: ${KB_HOST}
+port: ${KB_PORT:5432}
+database: kb
+user: mcp_reader
+password: ${KB_PASSWORD}
+---
+kind: tool
+name: search_articles
+type: postgres-sql
+source: kb
+description: Search knowledge base articles by keywords.
+annotations:
+  readOnlyHint: true
+parameters:
+  - name: query
+    type: string
+    description: A few keywords
+statement: |
+  SELECT article_id AS "articleId", title
+  FROM articles
+  WHERE EXISTS (
+    SELECT 1 FROM regexp_split_to_table($1, '\s+') AS word
+    WHERE length(word) > 2 AND (title || ' ' || body) ILIKE '%' || word || '%'
+  )
+  ORDER BY article_id
+  LIMIT 5;
