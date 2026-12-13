@@ -11,6 +11,8 @@ import pg from "pg";
 import { PostgresStore } from "./postgres";
 import { poolQueryable } from "./migrations";
 import { loadJobs, type Job } from "./jobs";
+import { createHookApp } from "./hooks";
+import { envSecrets } from "./secrets";
 import { MemoryStore, seedDemo, type Store } from "./store";
 
 // DRAFT dev server: in-memory store, dev auth, demo data. Not a production entry point.
@@ -82,6 +84,17 @@ const main = Effect.scoped(Effect.gen(function* () {
     Effect.sync(() => serve({ fetch: app.fetch, port })),
     (server) => Effect.callback<void>((resume) => { server.close(() => resume(Effect.void)); }),
   );
+  // Push hooks (docs/job-input-modes.md) run on their own port so they can be exposed, scaled and throttled apart from the console API.
+  // Hook-started runs go through the app's store so the console gets live updates.
+  if (jobs.some((j) => j.push)) {
+    const hookPort = yield* Config.Number("HOOK_PORT").pipe(Config.withDefault(8788));
+    const hooks = createHookApp({ jobs, store: app.store, controller, secrets: envSecrets() });
+    yield* Effect.acquireRelease(
+      Effect.sync(() => serve({ fetch: hooks.fetch, port: hookPort })),
+      (server) => Effect.callback<void>((resume) => { server.close(() => resume(Effect.void)); }),
+    );
+    yield* Effect.logInfo(`webhook ingress on :${hookPort} for ${jobs.filter((j) => j.push).length} job(s)`);
+  }
   yield* Effect.logInfo(`control api on :${port} (${Option.isSome(issuer) ? "oidc" : "dev auth"}, ${Option.isSome(databaseUrl) ? "postgres" : "in-memory store"}, ${Option.isSome(temporal) ? "temporal" : "recording controller"})`);
   return yield* Effect.never;
 }));

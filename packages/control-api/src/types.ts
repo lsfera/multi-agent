@@ -43,5 +43,6 @@ export interface JobView {
   admission: { status: AdmissionStatus; grants?: JobGrants; approvedBy?: string; approvedAt?: string; waivedTools?: string[] };
   /** Write tools of the agent: the ones a manager may waive approval for. */
   writeTools: string[];
+  push?: { eventType: string; ratePerMinute: number; maxConcurrent: number };
   schedule?: { cron?: string; every?: string; timezone?: string; overlap: string; paused?: boolean; nextRuns?: string[]; lastRunAt?: string };
 }

@@ -1,0 +1,144 @@
+import { createHmac } from "node:crypto";
+import { Effect } from "effect";
+import { beforeEach, describe, expect, it } from "vitest";
+import { createHookApp, decodeJob, hookRunId, jobHashForTest, MemoryStore, RecordingController, seedDemo, staticSecrets, TokenBuckets, type Job } from "../src/index";
+
+const NOW = 1_800_000_000;
+const SECRET = "s3cret";
+const base = {
+  id: "ticket-hook", tenant: "acme", name: "Ticket hook", agentId: "refund-agent", input: { channel: "hook" }, manual: false,
+  push: { eventType: "com.example.ticket.created", secret: "ticket-hook", input: { ticketId: "string", priority: "number" }, ratePerMinute: 2, maxConcurrent: 2, maxBodyBytes: 2048, maxStringLength: 20 },
+};
+const event = (over: Record<string, unknown> = {}, data: Record<string, unknown> = {}) => ({
+  specversion: "1.0", id: "evt-1", source: "https://tickets.example.com", type: "com.example.ticket.created",
+  data: { ticketId: "T-100", priority: 2, extra: "dropped", ...data }, ...over,
+});
+const signed = (body: string, o: { secret?: string; ts?: number; header?: string } = {}) => {
+  const ts = String(o.ts ?? NOW);
+  return { "x-timestamp": ts, "x-signature-256": o.header ?? `sha256=${createHmac("sha256", o.secret ?? SECRET).update(`${ts}.${body}`).digest("hex")}`, "content-type": "application/cloudevents+json" };
+};
+
+let job: Job, store: MemoryStore, controller: RecordingController, now: number, app: ReturnType<typeof createHookApp>;
+const setup = async (secrets: string[] = [SECRET], jobOver: Record<string, unknown> = {}) => {
+  job = await Effect.runPromise(decodeJob({ ...base, ...jobOver }));
+  store = new MemoryStore();
+  seedDemo(store);
+  await Effect.runPromise(store.putAdmission({ tenant: "acme", jobId: job.id, definitionHash: jobHashForTest(job), grants: { view: [], edit: [], run: [] }, waivedTools: [], approvedBy: "mia", approvedAt: "2026-12-13T10:00:00.000Z" }));
+  controller = new RecordingController();
+  now = NOW;
+  app = createHookApp({ jobs: [job], store, controller, secrets: staticSecrets({ "ticket-hook": secrets }), nowSeconds: () => now, buckets: new TokenBuckets(() => now * 1000) });
+};
+const post = (body: unknown, headers?: Record<string, string>) => {
+  const raw = typeof body === "string" ? body : JSON.stringify(body);
+  return app.request("/hooks/ticket-hook", { method: "POST", body: raw, headers: headers ?? signed(raw) });
+};
+beforeEach(() => setup());
+
+describe("hook ingress: accepting", () => {
+  it("starts a run from a signed CloudEvent: declared fields only, fixed input kept, requester is the hook, no waivers", async () => {
+    const res = await post(event());
+    expect(res.status).toBe(202);
+    const { runId, duplicate } = await res.json();
+    expect(runId).toBe(hookRunId("ticket-hook", "evt-1"));
+    expect(duplicate).toBe(false);
+    expect(controller.started).toEqual([{ runId, agentId: "refund-agent", tenant: "acme", requester: "hook:ticket-hook", input: { channel: "hook", ticketId: "T-100", priority: 2 } }]);
+    expect(controller.started[0]).not.toHaveProperty("approvalWaivers");
+    expect((await Effect.runPromise(store.listAudit(runId))).map((a) => a.outcome)).toEqual(["ticket-hook by hook (event evt-1)"]);
+  });
+
+  it("a redelivery of the same event id is acknowledged but not run again", async () => {
+    await post(event());
+    const again = await post(event());
+    expect(again.status).toBe(202);
+    expect((await again.json()).duplicate).toBe(true);
+    expect(controller.started).toHaveLength(1);
+  });
+
+  it("accepts the next secret while one is being rotated in", async () => {
+    await setup(["old-secret", "new-secret"]);
+    expect((await post(event(), signed(JSON.stringify(event()), { secret: "new-secret" }))).status).toBe(202);
+  });
+});
+
+describe("hook ingress: authentication", () => {
+  it("rejects a wrong signature, a missing signature, a stale timestamp, and a signature for another body", async () => {
+    const raw = JSON.stringify(event());
+    expect((await post(raw, signed(raw, { secret: "other" }))).status).toBe(401);
+    expect((await post(raw, { "x-timestamp": String(NOW) })).status).toBe(401);
+    expect((await post(raw, signed(raw, { ts: NOW - 301 }))).status).toBe(401);
+    expect((await post(raw, signed(raw, { ts: NOW + 301 }))).status).toBe(401);
+    expect((await post(raw, { ...signed("different body") })).status).toBe(401);
+    expect(controller.started).toEqual([]);
+  });
+
+  it("fails closed with 503 when the secret is not configured, and does not leak that a hook exists to the unadmitted", async () => {
+    await setup([]);
+    expect((await post(event())).status).toBe(503);
+    expect(controller.started).toEqual([]);
+  });
+
+  it("answers 404 for an unknown hook, a job without a hook, a job that is not admitted, and a stale admission", async () => {
+    expect((await app.request("/hooks/nope", { method: "POST", body: "{}" })).status).toBe(404);
+    await Effect.runPromise(store.deleteAdmission("acme", "ticket-hook"));
+    expect((await post(event())).status).toBe(404);
+    await setup();
+    await Effect.runPromise(store.putAdmission({ tenant: "acme", jobId: "ticket-hook", definitionHash: "sha256:old", grants: { view: [], edit: [], run: [] }, waivedTools: [], approvedBy: "mia", approvedAt: "2026-12-13T10:00:00.000Z" }));
+    expect((await post(event())).status).toBe(404);
+    expect(controller.started).toEqual([]);
+  });
+});
+
+describe("hook ingress: validation", () => {
+  it.each([
+    ["not JSON", "{nope", 400],
+    ["not a CloudEvent", JSON.stringify({ hello: "world" }), 400],
+    ["another event type", JSON.stringify(event({ type: "com.example.other" })), 422],
+    ["a field of the wrong type", JSON.stringify(event({}, { priority: "high" })), 422],
+    ["a missing declared field", JSON.stringify(event({ data: { ticketId: "T-1" } })), 422],
+    ["a string over the limit", JSON.stringify(event({}, { ticketId: "x".repeat(21) })), 422],
+  ])("rejects %s", async (_, raw, status) => {
+    expect((await post(raw as string)).status).toBe(status);
+    expect(controller.started).toEqual([]);
+  });
+
+  it("refuses a body over the size cap without reading further", async () => {
+    const raw = JSON.stringify(event({}, { ticketId: "x".repeat(3000) }));
+    expect((await post(raw)).status).toBe(413);
+  });
+});
+
+describe("hook ingress: throttling and parallelism", () => {
+  it("throttles per hook with Retry-After, and refills over time", async () => {
+    expect((await post(event({ id: "a" }))).status).toBe(202);
+    expect((await post(event({ id: "b" }))).status).toBe(202);
+    const limited = await post(event({ id: "c" }));
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
+    now += 30; // ratePerMinute 2: one token per 30 s
+    expect((await post(event({ id: "c" }))).status).toBe(202);
+  });
+
+  it("unauthenticated calls do not use up the producer's budget", async () => {
+    for (let i = 0; i < 10; i++) expect((await post(event(), signed(JSON.stringify(event()), { secret: "wrong" }))).status).toBe(401);
+    expect((await post(event({ id: "a" }))).status).toBe(202);
+  });
+
+  it("caps runs in progress: over the cap the hook answers 429 until one finishes", async () => {
+    await setup([SECRET], { push: { ...base.push, ratePerMinute: 100 } });
+    for (const id of ["r1", "r2"]) await Effect.runPromise(store.upsertRun({ id, tenant: "acme", agentId: "refund-agent", status: "waiting_approval", startedAt: "2026-12-13T10:00:00.000Z", requester: "hook:ticket-hook", summary: {} }));
+    expect((await post(event({ id: "x" }))).status).toBe(429);
+    await Effect.runPromise(store.upsertRun({ id: "r1", tenant: "acme", agentId: "refund-agent", status: "succeeded", startedAt: "2026-12-13T10:00:00.000Z", requester: "hook:ticket-hook", summary: {} }));
+    expect((await post(event({ id: "x" }))).status).toBe(202);
+  });
+});
+
+describe("hook definitions", () => {
+  const ok = (over: Record<string, unknown>) => Effect.runPromise(Effect.result(decodeJob({ ...base, ...over }))).then((r) => r._tag === "Success");
+  it("require explicit limits and a secret name, and forbid fields that collide with fixed input", async () => {
+    expect(await ok({})).toBe(true);
+    expect(await ok({ push: { ...base.push, ratePerMinute: undefined } })).toBe(false);
+    expect(await ok({ push: { ...base.push, maxConcurrent: 0 } })).toBe(false);
+    expect(await ok({ push: { ...base.push, secret: "has space" } })).toBe(false);
+    expect(await ok({ input: { ticketId: "fixed" } })).toBe(false);
+  });
+});

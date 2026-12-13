@@ -117,5 +117,5 @@ export function createApp(rawDeps: Deps) {
 
   app.route("/api", api);
   // `ready` builds the layers now (bad policy or config fails at startup, not on the first request); `dispose` releases them.
-  return Object.assign(app, { ready: () => runtime.runPromise(svc.reconcileSchedules), dispose: () => runtime.dispose() });
+  return Object.assign(app, { store: deps.store, ready: () => runtime.runPromise(svc.reconcileSchedules), dispose: () => runtime.dispose() });
 }

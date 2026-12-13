@@ -26,6 +26,13 @@ a schedule that is already firing is not stopped between deployments if only the
   `overlap` (`skip`, `buffer_one`, `allow_all`; stated explicitly, `skip` avoids a pile of pending approvals), optional `startPaused`.
   Scheduled runs are requested by `schedule:<jobId>`. Pause state belongs to operators and survives a redeploy; re-admission
   after revoke creates the schedule again, with its initial state.
+- `push` (webhook): only while the job is admitted. A producer POSTs a CloudEvent (structured JSON) to `POST /hooks/<jobId>` on
+  the hook port (`HOOK_PORT`, default 8788, started only when a job declares `push`). Callers sign `${x-timestamp}.${body}` with
+  HMAC-SHA256 in `x-signature-256: sha256=<hex>`; the secret is `SECRET_<name>` (and `SECRET_<name>_NEXT` while rotating), never in
+  git. The CloudEvent id is the idempotency key (a redelivery returns 202 with `duplicate: true`). Declared `data` fields are
+  mapped to the run input with type and length checks, everything else is dropped. Each hook has a rate limit (429 with
+  `Retry-After`), a concurrency cap and a body size cap. Hook runs are requested by `hook:<jobId>` and get no approval waivers:
+  every write waits for a human.
 - `auto` trigger: dropped (Luca, 2026-12-13). Event-driven starts are the push mode in docs/job-input-modes.md.
 
 ## Scheduled input: pull and push [Unverified, awaiting Luca]

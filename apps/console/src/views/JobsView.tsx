@@ -7,6 +7,7 @@ import { roleNames } from "@agent-platform/control-api/types";
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString() : "none");
 const trigger = (j: JobView) => [
   j.manual ? "manual" : undefined,
+  j.push ? `webhook ${j.push.eventType} (max ${j.push.ratePerMinute}/min, ${j.push.maxConcurrent} at once; every write waits for a human)` : undefined,
   j.schedule ? (j.schedule.cron ? `cron ${j.schedule.cron} (${j.schedule.timezone})` : `every ${j.schedule.every}`) : undefined,
 ].filter(Boolean).join(" + ");
 const STATUS_TEXT = { admitted: "admitted", not_admitted: "not admitted", stale: "changed since admitted" } as const;

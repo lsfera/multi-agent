@@ -114,6 +114,7 @@ export const listJobs = (user: User) => Effect.gen(function* () {
     id: j.id, name: j.name, description: j.description, agentId: j.agentId, manual: j.manual,
     admission: { status, grants: admission?.grants, approvedBy: admission?.approvedBy, approvedAt: admission?.approvedAt, waivedTools: admission?.waivedTools },
     writeTools: (agents.find((a) => a.id === j.agentId)?.tools ?? []).filter((t) => t.sideEffect === "write").map((t) => t.name),
+    push: j.push && { eventType: j.push.eventType, ratePerMinute: j.push.ratePerMinute, maxConcurrent: j.push.maxConcurrent },
     schedule: j.schedule && { cron: j.schedule.cron, every: j.schedule.every, timezone: j.schedule.timezone, overlap: j.schedule.overlap, ...states[j.id] },
   }));
 });

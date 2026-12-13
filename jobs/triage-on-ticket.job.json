@@ -1,0 +1,16 @@
+{
+  "id": "triage-on-ticket",
+  "tenant": "acme",
+  "name": "Triage an inbound ticket",
+  "description": "Started by the ticketing system's webhook (CloudEvent). Every write still waits for a human.",
+  "agentId": "ticket-triage",
+  "input": {},
+  "push": {
+    "eventType": "com.acme.ticket.created",
+    "secret": "triage-hook",
+    "input": { "ticketId": "string" },
+    "maxStringLength": 64,
+    "ratePerMinute": 30,
+    "maxConcurrent": 5
+  }
+}
