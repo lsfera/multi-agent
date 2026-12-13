@@ -1,128 +1,137 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test"
 
 async function signIn(page: Page, displayName: string) {
-  await page.goto("/");
-  await page.getByRole("button", { name: displayName }).click();
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await page.goto("/")
+  await page.getByRole("button", { name: displayName }).click()
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible()
 }
 
 test("sign-in lists the demo accounts and shows only the tabs the roles allow", async ({ page }) => {
-  await signIn(page, "Alice (approver)");
-  const nav = page.getByRole("navigation");
-  await expect(nav.getByRole("button", { name: "Approvals" })).toBeVisible();
-  await expect(nav.getByRole("button", { name: "Runs" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("heading", { name: /Sign in/ })).toBeVisible();
-});
+  await signIn(page, "Alice (approver)")
+  const nav = page.getByRole("navigation")
+  await expect(nav.getByRole("button", { name: "Approvals" })).toBeVisible()
+  await expect(nav.getByRole("button", { name: "Runs" })).toHaveCount(0)
+  await page.getByRole("button", { name: "Sign out" }).click()
+  await expect(page.getByRole("heading", { name: /Sign in/ })).toBeVisible()
+})
 
 test("separation of duties: a requester cannot approve their own request", async ({ page }) => {
-  await signIn(page, "Dave (approver and operator, also a requester)");
-  await expect(page.getByText("payments.refund").first()).toBeVisible();
-  await page.getByRole("button", { name: "Approve" }).click();
-  await expect(page.getByText(/cannot approve your own request/)).toBeVisible();
-});
+  await signIn(page, "Dave (approver and operator, also a requester)")
+  await expect(page.getByText("payments.refund").first()).toBeVisible()
+  await page.getByRole("button", { name: "Approve" }).click()
+  await expect(page.getByText(/cannot approve your own request/)).toBeVisible()
+})
 
 test("approver approves a pending request and it moves to history", async ({ page }) => {
-  await signIn(page, "Alice (approver)");
-  await expect(page.getByText("order-123")).toBeVisible();
-  await page.getByPlaceholder("Reason (optional)").fill("checked with customer");
-  await page.getByRole("button", { name: "Approve" }).click();
-  await expect(page.getByText("Nothing is waiting.")).toBeVisible();
-  const row = page.getByRole("row", { name: /run-1/ });
-  await expect(row).toContainText("approved");
-  await expect(row).toContainText("checked with customer");
-});
+  await signIn(page, "Alice (approver)")
+  await expect(page.getByText("order-123")).toBeVisible()
+  await page.getByPlaceholder("Reason (optional)").fill("checked with customer")
+  await page.getByRole("button", { name: "Approve" }).click()
+  await expect(page.getByText("Nothing is waiting.")).toBeVisible()
+  const row = page.getByRole("row", { name: /run-1/ })
+  await expect(row).toContainText("approved")
+  await expect(row).toContainText("checked with customer")
+})
 
 test("operator inspects a run and kills it with two clicks", async ({ page }) => {
-  await signIn(page, "Bob (operator)");
-  await page.getByRole("row", { name: /run-1/ }).click();
-  await expect(page.getByText("approval.requested")).toBeVisible();
-  const kill = page.getByRole("button", { name: "Kill run" });
-  await kill.click();
-  await expect(page.getByRole("button", { name: "Click again to kill this run" })).toBeVisible();
-  await page.getByRole("button", { name: "Click again to kill this run" }).click();
-  await expect(page.getByText("Kill requested.")).toBeVisible();
-});
+  await signIn(page, "Bob (operator)")
+  await page.getByRole("row", { name: /run-1/ }).click()
+  await expect(page.getByText("approval.requested")).toBeVisible()
+  const kill = page.getByRole("button", { name: "Kill run" })
+  await kill.click()
+  await expect(page.getByRole("button", { name: "Click again to kill this run" })).toBeVisible()
+  await page.getByRole("button", { name: "Click again to kill this run" }).click()
+  await expect(page.getByText("Kill requested.")).toBeVisible()
+})
 
 test("tenant admin changes separation of duties and sees the agent registry", async ({ page }) => {
-  await signIn(page, "Carol (tenant admin)");
-  await page.getByRole("navigation").getByRole("button", { name: "Tenant settings" }).click();
-  await expect(page.getByRole("heading", { name: "Tenant settings" })).toBeVisible();
-  await expect(page.getByText("Refund agent")).toBeVisible();
-  await expect(page.getByText("payments.refund").first()).toBeVisible();
-  const box = page.getByRole("checkbox");
-  await expect(box).toBeChecked();
-  await box.uncheck();
-  await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("Saved.")).toBeVisible();
-  await box.check();
-  await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("Saved.")).toBeVisible();
-});
+  await signIn(page, "Carol (tenant admin)")
+  await page.getByRole("navigation").getByRole("button", { name: "Tenant settings" }).click()
+  await expect(page.getByRole("heading", { name: "Tenant settings" })).toBeVisible()
+  await expect(page.getByText("Refund agent")).toBeVisible()
+  await expect(page.getByText("payments.refund").first()).toBeVisible()
+  const box = page.getByRole("checkbox")
+  await expect(box).toBeChecked()
+  await box.uncheck()
+  await page.getByRole("button", { name: "Save" }).click()
+  await expect(page.getByText("Saved.")).toBeVisible()
+  await box.check()
+  await page.getByRole("button", { name: "Save" }).click()
+  await expect(page.getByText("Saved.")).toBeVisible()
+})
 
 test("catalog: a manager admits a job with role assignments, then each role can do only what it was given", async ({ page }) => {
   // Before admission nobody but managers and tenant admins can even see the job.
-  await signIn(page, "Bob (operator)");
-  await page.getByRole("button", { name: "Jobs" }).click();
-  await expect(page.getByText("No jobs are visible to you.")).toBeVisible();
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await signIn(page, "Bob (operator)")
+  await page.getByRole("button", { name: "Jobs" }).click()
+  await expect(page.getByText("No jobs are visible to you.")).toBeVisible()
+  await page.getByRole("button", { name: "Sign out" }).click()
 
-  await signIn(page, "Mia (manager)");
-  await page.getByRole("button", { name: "Jobs" }).click();
-  const card = page.getByLabel("job refund-check");
-  await expect(card).toContainText("not admitted");
-  await expect(card).toContainText("not running until a manager admits this job");
-  await expect(card.getByRole("button", { name: "Run now" })).toHaveCount(0); // managers admit; they do not get run rights by being managers
-  await card.getByRole("button", { name: "Admit to catalog" }).click();
-  await card.getByLabel("view operator").check();
-  await card.getByLabel("run operator").check();
-  await card.getByLabel("edit tenant_admin").check();
-  await card.getByLabel("view tenant_admin").check();
-  await card.getByLabel("waive approval payments.refund").check();
-  await card.getByRole("button", { name: "Save assignments" }).click();
-  await expect(card).toContainText("admitted by mia");
-  await expect(card).toContainText("Approval waived");
-  await expect(card).toContainText("payments.refund (scheduled runs only");
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await signIn(page, "Mia (manager)")
+  await page.getByRole("button", { name: "Jobs" }).click()
+  const card = page.getByLabel("job refund-check")
+  await expect(card).toContainText("not admitted")
+  await expect(card).toContainText("not running until a manager admits this job")
+  await expect(card.getByRole("button", { name: "Run now" })).toHaveCount(0) // managers admit; they do not get run rights by being managers
+  await card.getByRole("button", { name: "Admit to catalog" }).click()
+  await card.getByLabel("view operator").check()
+  await card.getByLabel("run operator").check()
+  await card.getByLabel("edit tenant_admin").check()
+  await card.getByLabel("view tenant_admin").check()
+  await card.getByLabel("waive approval payments.refund").check()
+  await card.getByRole("button", { name: "Save assignments" }).click()
+  await expect(card).toContainText("admitted by mia")
+  await expect(card).toContainText("Approval waived")
+  await expect(card).toContainText("payments.refund (scheduled runs only")
+  await page.getByRole("button", { name: "Sign out" }).click()
 
-  await signIn(page, "Bob (operator)");
-  await page.getByRole("button", { name: "Jobs" }).click();
-  const bobCard = page.getByLabel("job refund-check");
-  await expect(bobCard).toContainText("cron 0 2 * * * (Europe/Rome)");
-  await expect(bobCard.getByRole("button", { name: "Pause schedule" })).toHaveCount(0); // edit was not granted to operators
-  await bobCard.getByRole("button", { name: "Run now" }).click();
-  await expect(bobCard.getByText(/Started run-refund-check-/)).toBeVisible();
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await signIn(page, "Bob (operator)")
+  await page.getByRole("button", { name: "Jobs" }).click()
+  const bobCard = page.getByLabel("job refund-check")
+  await expect(bobCard).toContainText("cron 0 2 * * * (Europe/Rome)")
+  await expect(bobCard.getByRole("button", { name: "Pause schedule" })).toHaveCount(0) // edit was not granted to operators
+  await bobCard.getByRole("button", { name: "Run now" }).click()
+  await expect(bobCard.getByText(/Started run-refund-check-/)).toBeVisible()
+  await page.getByRole("button", { name: "Sign out" }).click()
 
-  await signIn(page, "Carol (tenant admin)");
-  await page.getByRole("button", { name: "Jobs" }).click();
-  const carolCard = page.getByLabel("job refund-check");
-  await expect(carolCard.getByRole("button", { name: "Run now" })).toHaveCount(0); // run was not granted to tenant admins
-  await carolCard.getByRole("button", { name: "Pause schedule" }).click();
-  await expect(carolCard.getByRole("button", { name: "Resume schedule" })).toBeVisible();
-  await carolCard.getByRole("button", { name: "Resume schedule" }).click();
-  await expect(carolCard.getByRole("button", { name: "Pause schedule" })).toBeVisible();
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await signIn(page, "Carol (tenant admin)")
+  await page.getByRole("button", { name: "Jobs" }).click()
+  const carolCard = page.getByLabel("job refund-check")
+  await expect(carolCard.getByRole("button", { name: "Run now" })).toHaveCount(0) // run was not granted to tenant admins
+  await carolCard.getByRole("button", { name: "Pause schedule" }).click()
+  await expect(carolCard.getByRole("button", { name: "Resume schedule" })).toBeVisible()
+  await carolCard.getByRole("button", { name: "Resume schedule" }).click()
+  await expect(carolCard.getByRole("button", { name: "Pause schedule" })).toBeVisible()
+  await page.getByRole("button", { name: "Sign out" }).click()
 
-  await signIn(page, "Alice (approver)");
-  await page.getByRole("button", { name: "Jobs" }).click();
-  await expect(page.getByText("No jobs are visible to you.")).toBeVisible(); // approvers were not given view
-});
+  await signIn(page, "Alice (approver)")
+  await page.getByRole("button", { name: "Jobs" }).click()
+  await expect(page.getByText("No jobs are visible to you.")).toBeVisible() // approvers were not given view
+})
 
 test("another tenant sees none of acme's data", async ({ page }) => {
-  await signIn(page, "Zed (other tenant)");
-  await page.getByRole("button", { name: "Runs" }).click();
-  await expect(page.getByText("No runs yet.")).toBeVisible();
-});
+  await signIn(page, "Zed (other tenant)")
+  await page.getByRole("button", { name: "Runs" }).click()
+  await expect(page.getByText("No runs yet.")).toBeVisible()
+})
 
 test("live updates: a new approval appears without waiting for the poll", async ({ page, request }) => {
-  await signIn(page, "Alice (approver)");
-  await expect(page.getByText("Nothing is waiting.")).toBeVisible();
+  await signIn(page, "Alice (approver)")
+  await expect(page.getByText("Nothing is waiting.")).toBeVisible()
   // The safety-net poll is 30 s, so seeing this inside 5 s means the server-sent event did it.
   const res = await request.post("http://localhost:8787/internal/approvals", {
     headers: { "x-ingest-token": "dev-ingest" },
-    data: { id: "appr-live", runId: "run-live", tenant: "acme", requester: "erin", amount: 20, status: "pending", tool: "payments.refund", summary: { orderId: "order-live", amount: 20 } },
-  });
-  expect(res.status()).toBe(200);
-  await expect(page.getByText("order-live")).toBeVisible({ timeout: 5000 });
-});
+    data: {
+      id: "appr-live",
+      runId: "run-live",
+      tenant: "acme",
+      requester: "erin",
+      amount: 20,
+      status: "pending",
+      tool: "payments.refund",
+      summary: { orderId: "order-live", amount: 20 }
+    }
+  })
+  expect(res.status()).toBe(200)
+  await expect(page.getByText("order-live")).toBeVisible({ timeout: 5000 })
+})

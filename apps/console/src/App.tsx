@@ -1,45 +1,83 @@
-import { useEffect, useState } from "react";
-import { api, hasToken, setToken, type AuthConfig } from "./api";
-import { finishLogin, isCallback, startLogin } from "./oidc";
-import { visibleViews, type ViewId } from "./nav";
-import { ApproverView } from "./views/ApproverView";
-import { OperatorView } from "./views/OperatorView";
-import { JobsView } from "./views/JobsView";
-import { AdminView } from "./views/AdminView";
-import type { Me, User } from "@agent-platform/control-api/types";
+import type { Me, User } from "@agent-platform/control-api/types"
+import { useEffect, useState } from "react"
+import { api, type AuthConfig, hasToken, setToken } from "./api"
+import { type ViewId, visibleViews } from "./nav"
+import { finishLogin, isCallback, startLogin } from "./oidc"
+import { AdminView } from "./views/AdminView"
+import { ApproverView } from "./views/ApproverView"
+import { JobsView } from "./views/JobsView"
+import { OperatorView } from "./views/OperatorView"
 
 export function App() {
-  const [me, setMe] = useState<Me>();
-  const [view, setView] = useState<ViewId>();
-  const [checking, setChecking] = useState(hasToken());
+  const [me, setMe] = useState<Me>()
+  const [view, setView] = useState<ViewId>()
+  const [checking, setChecking] = useState(hasToken())
 
-  const [callbackError, setCallbackError] = useState<string>();
+  const [callbackError, setCallbackError] = useState<string>()
   useEffect(() => {
     if (isCallback()) {
-      setChecking(true);
+      setChecking(true)
       api.authConfig()
-        .then((cfg) => { if (cfg.mode !== "oidc") throw new Error("OpenID Connect is not configured"); return finishLogin(cfg); })
-        .then((token) => { setToken(token); return api.me(); })
-        .then((m) => { setMe(m); setView(visibleViews(m.user)[0]?.id); })
-        .catch((e: Error) => { setToken(undefined); setCallbackError(e.message); })
-        .finally(() => setChecking(false));
-      return;
+        .then((cfg) => {
+          if (cfg.mode !== "oidc") throw new Error("OpenID Connect is not configured")
+          return finishLogin(cfg)
+        })
+        .then((token) => {
+          setToken(token)
+          return api.me()
+        })
+        .then((m) => {
+          setMe(m)
+          setView(visibleViews(m.user)[0]?.id)
+        })
+        .catch((e: Error) => {
+          setToken(undefined)
+          setCallbackError(e.message)
+        })
+        .finally(() => setChecking(false))
+      return
     }
-    if (!hasToken()) return;
-    api.me().then((m) => { setMe(m); setView(visibleViews(m.user)[0]?.id); }).catch(() => setToken(undefined)).finally(() => setChecking(false));
-  }, []);
+    if (!hasToken()) return
+    api.me().then((m) => {
+      setMe(m)
+      setView(visibleViews(m.user)[0]?.id)
+    }).catch(() => setToken(undefined)).finally(() => setChecking(false))
+  }, [])
 
-  if (checking) return <p className="muted pad">Loading</p>;
-  if (!me) return <Login error={callbackError} onLoggedIn={(m) => { setMe(m); setView(visibleViews(m.user)[0]?.id); }} />;
+  if (checking) return <p className="muted pad">Loading</p>
+  if (!me) {
+    return (
+      <Login
+        error={callbackError}
+        onLoggedIn={(m) => {
+          setMe(m)
+          setView(visibleViews(m.user)[0]?.id)
+        }}
+      />
+    )
+  }
 
-  const tabs = visibleViews(me.user);
+  const tabs = visibleViews(me.user)
   return (
     <div>
       <header>
         <strong>Agent platform</strong>
-        <nav>{tabs.map((t) => (<button key={t.id} className={t.id === view ? "tab active" : "tab"} onClick={() => setView(t.id)}>{t.label}</button>))}</nav>
+        <nav>
+          {tabs.map((t) => (
+            <button key={t.id} className={t.id === view ? "tab active" : "tab"} onClick={() => setView(t.id)}>
+              {t.label}
+            </button>
+          ))}
+        </nav>
         <span className="muted">{me.user.displayName} · {me.user.tenant}</span>
-        <button onClick={() => { setToken(undefined); setMe(undefined); }}>Sign out</button>
+        <button
+          onClick={() => {
+            setToken(undefined)
+            setMe(undefined)
+          }}
+        >
+          Sign out
+        </button>
       </header>
       <main>
         {tabs.length === 0 && <p>Your account has no console role.</p>}
@@ -49,39 +87,41 @@ export function App() {
         {view === "admin" && <AdminView />}
       </main>
     </div>
-  );
+  )
 }
 
 function Login({ onLoggedIn, error: initialError }: { onLoggedIn: (m: Me) => void; error?: string }) {
-  const [config, setConfig] = useState<AuthConfig>();
-  const [users, setUsers] = useState<User[]>([]);
-  const [error, setError] = useState<string | undefined>(initialError);
+  const [config, setConfig] = useState<AuthConfig>()
+  const [users, setUsers] = useState<User[]>([])
+  const [error, setError] = useState<string | undefined>(initialError)
   useEffect(() => {
     api.authConfig().then((c) => {
-      setConfig(c);
-      if (c.mode === "dev") return api.devUsers().then(setUsers);
-    }).catch((e: Error) => setError(e.message));
-  }, []);
+      setConfig(c)
+      if (c.mode === "dev") return api.devUsers().then(setUsers)
+    }).catch((e: Error) => setError(e.message))
+  }, [])
   if (config?.mode === "oidc") {
     return (
       <div className="login card">
         <h2>Sign in</h2>
         {error && <p className="error">{error}</p>}
-        <button className="primary" onClick={() => void startLogin(config)}>Sign in with your organization account</button>
+        <button className="primary" onClick={() => void startLogin(config)}>
+          Sign in with your organization account
+        </button>
       </div>
-    );
+    )
   }
   const login = async (id: string) => {
-    const { token } = await api.devLogin(id);
-    setToken(token);
-    onLoggedIn(await api.me());
-  };
+    const { token } = await api.devLogin(id)
+    setToken(token)
+    onLoggedIn(await api.me())
+  }
   return (
     <div className="login card">
       <h2>Sign in (dev only)</h2>
       <p className="muted">Demo accounts. Real sign-in (OpenID Connect) replaces this.</p>
       {error && <p className="error">{error}</p>}
-      {users.map((u) => (<button key={u.id} onClick={() => void login(u.id)}>{u.displayName} · {u.tenant}</button>))}
+      {users.map((u) => <button key={u.id} onClick={() => void login(u.id)}>{u.displayName} · {u.tenant}</button>)}
     </div>
-  );
+  )
 }

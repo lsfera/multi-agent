@@ -1,67 +1,91 @@
-import { randomUUID } from "node:crypto";
-import { Client, Connection } from "@temporalio/client";
-import { Effect } from "effect";
-import { afterAll, describe, expect, it } from "vitest";
-import { createTemporalController, decodeJob } from "../src/index";
+import { Client, Connection } from "@temporalio/client"
+import { Effect } from "effect"
+import { randomUUID } from "node:crypto"
+import { afterAll, describe, expect, it } from "vitest"
+import { createTemporalController, decodeJob } from "../src/index"
 
 // Runs against a real Temporal server (TEMPORAL_ADDRESS), so it executes in CI, not in the authoring sandbox.
 // No worker is needed: we check what Temporal stored (schedule definition, state, started workflow), not what a run does.
-const address = process.env.TEMPORAL_ADDRESS;
-const queue = `jobs-test-${randomUUID()}`;
-const run = <A>(e: Effect.Effect<A, unknown>) => Effect.runPromise(e);
+const address = process.env.TEMPORAL_ADDRESS
+const queue = `jobs-test-${randomUUID()}`
+const run = <A>(e: Effect.Effect<A, unknown>) => Effect.runPromise(e)
 
 describe.skipIf(!address)("Temporal schedules and manual starts", () => {
-  const ids: string[] = [];
+  const ids: string[] = []
   const mk = (over: Record<string, unknown> = {}) => {
-    const id = `t-${randomUUID().slice(0, 8)}`;
-    ids.push(id);
-    return run(decodeJob({ id, tenant: "acme", name: "T", agentId: "a", input: { x: 1 }, manual: true, schedule: { every: "1h", overlap: "skip" }, ...over }));
-  };
+    const id = `t-${randomUUID().slice(0, 8)}`
+    ids.push(id)
+    return run(
+      decodeJob({
+        id,
+        tenant: "acme",
+        name: "T",
+        agentId: "a",
+        input: { x: 1 },
+        manual: true,
+        schedule: { every: "1h", overlap: "skip" },
+        ...over
+      })
+    )
+  }
   afterAll(async () => {
-    const client = new Client({ connection: await Connection.connect({ address }) });
-    for (const id of ids) await client.schedule.getHandle(`job-${id}`).delete().catch(() => undefined);
-  });
+    const client = new Client({ connection: await Connection.connect({ address }) })
+    for (const id of ids) await client.schedule.getHandle(`job-${id}`).delete().catch(() => undefined)
+  })
 
   it("creates a schedule that starts agentRun with the schedule as requester, then updates it without changing paused state", async () => {
-    const controller = await createTemporalController(address, queue);
-    const job = await mk();
-    await run(controller.syncSchedules([{ job, approvalWaivers: [] }]));
-    const client = new Client({ connection: await Connection.connect({ address }) });
-    const handle = client.schedule.getHandle(`job-${job.id}`);
-    const first = await handle.describe();
-    expect(first.action).toMatchObject({ type: "startWorkflow", workflowType: "agentRun", taskQueue: queue });
-    expect((first.action as { args: unknown[] }).args[0]).toEqual({ agentId: "a", tenant: "acme", requester: `schedule:${job.id}`, input: { x: 1 }, approvalWaivers: [] });
-    expect(first.state.paused).toBe(false);
+    const controller = await createTemporalController(address, queue)
+    const job = await mk()
+    await run(controller.syncSchedules([{ job, approvalWaivers: [] }]))
+    const client = new Client({ connection: await Connection.connect({ address }) })
+    const handle = client.schedule.getHandle(`job-${job.id}`)
+    const first = await handle.describe()
+    expect(first.action).toMatchObject({ type: "startWorkflow", workflowType: "agentRun", taskQueue: queue })
+    expect((first.action as { args: unknown[] }).args[0]).toEqual({
+      agentId: "a",
+      tenant: "acme",
+      requester: `schedule:${job.id}`,
+      input: { x: 1 },
+      approvalWaivers: []
+    })
+    expect(first.state.paused).toBe(false)
 
-    await run(controller.setSchedulePaused(job.id, true, "test"));
-    await run(controller.syncSchedules([{ job: { ...job, schedule: { every: "2h", overlap: "buffer_one" } }, approvalWaivers: ["payments.refund"] }])); // a git change and a new waiver
-    const second = await handle.describe();
-    expect(second.state.paused).toBe(true); // operators' pause survives a redeploy
-    expect(second.spec.intervals?.[0]?.every).toBe(2 * 3_600_000);
-    expect((await run(controller.scheduleStates([job.id])))[job.id]).toMatchObject({ paused: true });
-    expect((second.action as { args: Array<{ approvalWaivers: string[] }> }).args[0]!.approvalWaivers).toEqual(["payments.refund"]);
-  });
+    await run(controller.setSchedulePaused(job.id, true, "test"))
+    await run(
+      controller.syncSchedules([{
+        job: { ...job, schedule: { every: "2h", overlap: "buffer_one" } },
+        approvalWaivers: ["payments.refund"]
+      }])
+    ) // a git change and a new waiver
+    const second = await handle.describe()
+    expect(second.state.paused).toBe(true) // operators' pause survives a redeploy
+    expect(second.spec.intervals?.[0]?.every).toBe(2 * 3_600_000)
+    expect((await run(controller.scheduleStates([job.id])))[job.id]).toMatchObject({ paused: true })
+    expect((second.action as { args: Array<{ approvalWaivers: string[] }> }).args[0]!.approvalWaivers).toEqual([
+      "payments.refund"
+    ])
+  })
 
   it("starts paused when the job says so, and deletes schedules of removed jobs", async () => {
-    const controller = await createTemporalController(address, queue);
-    const keep = await mk();
-    const paused = await mk({ schedule: { every: "1h", overlap: "skip", startPaused: true } });
-    await run(controller.syncSchedules([{ job: keep, approvalWaivers: [] }, { job: paused, approvalWaivers: [] }]));
-    expect((await run(controller.scheduleStates([paused.id])))[paused.id]?.paused).toBe(true);
-    await run(controller.syncSchedules([{ job: keep, approvalWaivers: [] }]));
-    expect(await run(controller.scheduleStates([paused.id]))).toEqual({});
-    expect(Object.keys(await run(controller.scheduleStates([keep.id])))).toEqual([keep.id]);
-  });
+    const controller = await createTemporalController(address, queue)
+    const keep = await mk()
+    const paused = await mk({ schedule: { every: "1h", overlap: "skip", startPaused: true } })
+    await run(controller.syncSchedules([{ job: keep, approvalWaivers: [] }, { job: paused, approvalWaivers: [] }]))
+    expect((await run(controller.scheduleStates([paused.id])))[paused.id]?.paused).toBe(true)
+    await run(controller.syncSchedules([{ job: keep, approvalWaivers: [] }]))
+    expect(await run(controller.scheduleStates([paused.id]))).toEqual({})
+    expect(Object.keys(await run(controller.scheduleStates([keep.id])))).toEqual([keep.id])
+  })
 
   it("starts a run with run id == workflow id", async () => {
-    const controller = await createTemporalController(address, queue);
-    const runId = `run-${randomUUID()}`;
-    await run(controller.start(runId, { agentId: "a", tenant: "acme", requester: "bob", input: { x: 1 } }));
-    const client = new Client({ connection: await Connection.connect({ address }) });
-    const handle = client.workflow.getHandle(runId);
-    const d = await handle.describe();
-    expect(d.type).toBe("agentRun");
-    expect(d.status.name).toBe("RUNNING");
-    await handle.terminate("test done");
-  });
-});
+    const controller = await createTemporalController(address, queue)
+    const runId = `run-${randomUUID()}`
+    await run(controller.start(runId, { agentId: "a", tenant: "acme", requester: "bob", input: { x: 1 } }))
+    const client = new Client({ connection: await Connection.connect({ address }) })
+    const handle = client.workflow.getHandle(runId)
+    const d = await handle.describe()
+    expect(d.type).toBe("agentRun")
+    expect(d.status.name).toBe("RUNNING")
+    await handle.terminate("test done")
+  })
+})

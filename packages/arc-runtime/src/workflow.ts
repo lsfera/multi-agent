@@ -1,140 +1,188 @@
 import {
-  ActivityFailure, ApplicationFailure, CancellationScope, condition, defineSignal, isCancellation, proxyActivities, setHandler, workflowInfo,
-} from "@temporalio/workflow";
-import type { RuntimeActivities } from "./activities";
-import { acceptDecision, type ApprovalDecisionSignal } from "./signals";
-import type { RunInput, RunOutcome, RunResult, RunUpdate, StepRecord } from "./types";
+  ActivityFailure,
+  ApplicationFailure,
+  CancellationScope,
+  condition,
+  defineSignal,
+  isCancellation,
+  proxyActivities,
+  setHandler,
+  workflowInfo
+} from "@temporalio/workflow"
+import type { RuntimeActivities } from "./activities"
+import { acceptDecision, type ApprovalDecisionSignal } from "./signals"
+import type { RunInput, RunOutcome, RunResult, RunUpdate, StepRecord } from "./types"
 
-export const approvalSignal = defineSignal<[ApprovalDecisionSignal]>("approval");
-export const killSignal = defineSignal("kill");
+export const approvalSignal = defineSignal<[ApprovalDecisionSignal]>("approval")
+export const killSignal = defineSignal("kill")
 
 // Short bounded retries; exhausting them is handled below, never retried forever.
 const act = proxyActivities<RuntimeActivities>({
   startToCloseTimeout: "5 seconds",
-  retry: { initialInterval: "50 milliseconds", backoffCoefficient: 1, maximumAttempts: 3, nonRetryableErrorTypes: ["PolicyViolation"] },
-});
+  retry: {
+    initialInterval: "50 milliseconds",
+    backoffCoefficient: 1,
+    maximumAttempts: 3,
+    nonRetryableErrorTypes: ["PolicyViolation"]
+  }
+})
 
 // Model calls are slow and cost money: a longer timeout and a gentler backoff, and a refusal or invalid output is never retried.
 const think = proxyActivities<Pick<RuntimeActivities, "nextStep">>({
   startToCloseTimeout: "2 minutes",
-  retry: { initialInterval: "1 second", backoffCoefficient: 2, maximumAttempts: 3, nonRetryableErrorTypes: ["BrainFailedFatal"] },
-});
+  retry: {
+    initialInterval: "1 second",
+    backoffCoefficient: 2,
+    maximumAttempts: 3,
+    nonRetryableErrorTypes: ["BrainFailedFatal"]
+  }
+})
 
 /** Cancellation must reach the outer handler; every other failure is handled where it happens. */
-function rethrowCancellation(e: unknown): void { if (isCancellation(e)) throw e; }
+function rethrowCancellation(e: unknown): void {
+  if (isCancellation(e)) throw e
+}
 const isPolicyViolation = (e: unknown) =>
-  e instanceof ActivityFailure && e.cause instanceof ApplicationFailure && e.cause.type === "PolicyViolation";
+  e instanceof ActivityFailure && e.cause instanceof ApplicationFailure && e.cause.type === "PolicyViolation"
 
 /** The one workflow every agent runs. Use cases declare tools and a brain; they do not write workflows. */
 export async function agentRun(input: RunInput): Promise<RunResult> {
-  const runId = workflowInfo().workflowId;
-  const startedAt = new Date(workflowInfo().startTime).toISOString();
-  let decision: ApprovalDecisionSignal | undefined;
-  let pendingApprovalId: string | undefined; // the request a decision may answer; anything else is ignored
-  let killed = false;
-  setHandler(approvalSignal, (d) => { decision = acceptDecision(pendingApprovalId, decision, d); });
-  setHandler(killSignal, () => { killed = true; });
+  const runId = workflowInfo().workflowId
+  const startedAt = new Date(workflowInfo().startTime).toISOString()
+  let decision: ApprovalDecisionSignal | undefined
+  let pendingApprovalId: string | undefined // the request a decision may answer; anything else is ignored
+  let killed = false
+  setHandler(approvalSignal, (d) => {
+    decision = acceptDecision(pendingApprovalId, decision, d)
+  })
+  setHandler(killSignal, () => {
+    killed = true
+  })
 
-  const agent = await act.startRun(input); // validates the input with Effect Schema, in an activity
-  const tools = new Map(agent.tools.map((t) => [t.name, t]));
-  const summary: RunUpdate["summary"] = agent.specHash ? { spec: agent.specHash } : {};
+  const agent = await act.startRun(input) // validates the input with Effect Schema, in an activity
+  const tools = new Map(agent.tools.map((t) => [t.name, t]))
+  const summary: RunUpdate["summary"] = agent.specHash ? { spec: agent.specHash } : {}
   const update = (status: RunUpdate["status"], outcome?: RunOutcome) =>
-    act.report({ runId, tenant: input.tenant, agentId: agent.id, requester: input.requester, status, outcome, startedAt, summary: { ...summary, ...(outcome ? { outcome } : {}) } });
-  const audit = (step: string, outcome: string) => act.audit({ runId, step, outcome });
+    act.report({
+      runId,
+      tenant: input.tenant,
+      agentId: agent.id,
+      requester: input.requester,
+      status,
+      outcome,
+      startedAt,
+      summary: { ...summary, ...(outcome ? { outcome } : {}) }
+    })
+  const audit = (step: string, outcome: string) => act.audit({ runId, step, outcome })
   const finish = async (status: RunOutcome, output?: RunResult["output"], step = "finish"): Promise<RunResult> => {
-    await audit(step, status);
-    await update(status === "succeeded" ? "succeeded" : status === "cancelled" ? "cancelled" : "failed", status);
-    return { status, output };
-  };
+    await audit(step, status)
+    await update(status === "succeeded" ? "succeeded" : status === "cancelled" ? "cancelled" : "failed", status)
+    return { status, output }
+  }
 
   try {
-    await update("running");
-    if (agent.specHash) await audit("spec", agent.specHash);
-    const history: StepRecord[] = [];
-    const maxSteps = agent.limits.maxSteps;
-    const maxTokens = agent.limits.maxTotalTokens;
-    let tokensUsed = 0;
+    await update("running")
+    if (agent.specHash) await audit("spec", agent.specHash)
+    const history: StepRecord[] = []
+    const maxSteps = agent.limits.maxSteps
+    const maxTokens = agent.limits.maxTotalTokens
+    let tokensUsed = 0
 
     for (let step = 0; step < maxSteps; step++) {
-      if (killed) return await finish("cancelled");
-      if (maxTokens !== undefined && tokensUsed >= maxTokens) return await finish("budget_exceeded", undefined, "tokens");
-      const stepPct = Math.round((100 * (maxSteps - step)) / maxSteps);
-      const budgetRemainingPct = maxTokens === undefined ? stepPct : Math.min(stepPct, Math.round((100 * (maxTokens - tokensUsed)) / maxTokens));
-
-      let proposal;
-      try {
-        proposal = await think.nextStep({ agentId: agent.id, input: input.input, step, history });
-      } catch (e) {
-        rethrowCancellation(e);
-        return await finish("parked", undefined, "brain");
+      if (killed) return await finish("cancelled")
+      if (maxTokens !== undefined && tokensUsed >= maxTokens) {
+        return await finish("budget_exceeded", undefined, "tokens")
       }
-      if (proposal.usage) tokensUsed += proposal.usage.inputTokens + proposal.usage.outputTokens;
-      if (proposal.type === "finish") return await finish("succeeded", proposal.output);
+      const stepPct = Math.round((100 * (maxSteps - step)) / maxSteps)
+      const budgetRemainingPct = maxTokens === undefined
+        ? stepPct
+        : Math.min(stepPct, Math.round((100 * (maxTokens - tokensUsed)) / maxTokens))
 
-      const tool = tools.get(proposal.tool);
-      if (!tool) return await finish("denied", undefined, `unknown tool ${proposal.tool}`); // brains cannot invent tools
+      let proposal
+      try {
+        proposal = await think.nextStep({ agentId: agent.id, input: input.input, step, history })
+      } catch (e) {
+        rethrowCancellation(e)
+        return await finish("parked", undefined, "brain")
+      }
+      if (proposal.usage) tokensUsed += proposal.usage.inputTokens + proposal.usage.outputTokens
+      if (proposal.type === "finish") return await finish("succeeded", proposal.output)
+
+      const tool = tools.get(proposal.tool)
+      if (!tool) return await finish("denied", undefined, `unknown tool ${proposal.tool}`) // brains cannot invent tools
 
       // Policy decides; the brain only proposes. Unreachable policy means deny (fail closed).
-      let verdict: "allow" | "deny" | "require_approval";
+      let verdict: "allow" | "deny" | "require_approval"
       try {
-        verdict = await act.checkPolicy({ agentId: agent.id, tool: tool.name, args: proposal.args, budgetRemainingPct });
+        verdict = await act.checkPolicy({ agentId: agent.id, tool: tool.name, args: proposal.args, budgetRemainingPct })
       } catch (e) {
-        rethrowCancellation(e);
-        verdict = "deny";
+        rethrowCancellation(e)
+        verdict = "deny"
       }
-      await audit(`policy:${tool.name}`, verdict);
-      if (verdict === "deny") return await finish("denied", undefined, `policy:${tool.name}`);
+      await audit(`policy:${tool.name}`, verdict)
+      if (verdict === "deny") return await finish("denied", undefined, `policy:${tool.name}`)
 
-      let approved = false;
+      let approved = false
       if (verdict === "require_approval" && input.approvalWaivers?.includes(tool.name)) {
         // Waived by the manager's admission, for this tool only. Recorded, and the last gate still enforces every other rule.
-        await audit("approval.waived", tool.name);
-        approved = true;
+        await audit("approval.waived", tool.name)
+        approved = true
       } else if (verdict === "require_approval") {
-        const described = await act.describeTool({ agentId: agent.id, tool: tool.name, args: proposal.args });
-        Object.assign(summary, described.summary);
-        const approvalId = `appr-${runId}-${step}`;
-        decision = undefined;
-        pendingApprovalId = approvalId;
+        const described = await act.describeTool({ agentId: agent.id, tool: tool.name, args: proposal.args })
+        Object.assign(summary, described.summary)
+        const approvalId = `appr-${runId}-${step}`
+        decision = undefined
+        pendingApprovalId = approvalId
         await act.requestApproval({
-          approvalId, runId, tenant: input.tenant, requester: input.requester,
-          agentId: agent.id, tool: tool.name, args: proposal.args,
-        });
-        await audit("approval.requested", tool.name);
-        await update("waiting_approval");
-        const timeout = input.approvalTimeoutMs ?? agent.limits.approvalTimeoutMs;
-        const answered = await condition(() => decision !== undefined || killed, timeout);
-        pendingApprovalId = undefined; // from here on, a signal for this request is stale
-        if (killed) return await finish("cancelled");
-        if (!answered) return await finish("approval_timeout", undefined, "approval"); // never act on timeout
-        if (!decision!.approved) return await finish("rejected", undefined, "approval");
-        await audit("approval.granted", decision!.approver);
-        approved = true;
-        decision = undefined; // a decision covers one call only
-        await update("running");
+          approvalId,
+          runId,
+          tenant: input.tenant,
+          requester: input.requester,
+          agentId: agent.id,
+          tool: tool.name,
+          args: proposal.args
+        })
+        await audit("approval.requested", tool.name)
+        await update("waiting_approval")
+        const timeout = input.approvalTimeoutMs ?? agent.limits.approvalTimeoutMs
+        const answered = await condition(() => decision !== undefined || killed, timeout)
+        pendingApprovalId = undefined // from here on, a signal for this request is stale
+        if (killed) return await finish("cancelled")
+        if (!answered) return await finish("approval_timeout", undefined, "approval") // never act on timeout
+        if (!decision!.approved) return await finish("rejected", undefined, "approval")
+        await audit("approval.granted", decision!.approver)
+        approved = true
+        decision = undefined // a decision covers one call only
+        await update("running")
       }
 
       try {
         // The key is stable across retries and worker crashes, so a repeated write is the same write.
         const result = await act.callTool({
-          agentId: agent.id, tool: tool.name, args: proposal.args, runId, tenant: input.tenant,
-          idempotencyKey: `${runId}:${step}:${tool.name}`, approved, budgetRemainingPct,
-        });
-        await audit(`tool:${tool.name}`, "ok");
-        history.push({ tool: tool.name, args: proposal.args, result });
+          agentId: agent.id,
+          tool: tool.name,
+          args: proposal.args,
+          runId,
+          tenant: input.tenant,
+          idempotencyKey: `${runId}:${step}:${tool.name}`,
+          approved,
+          budgetRemainingPct
+        })
+        await audit(`tool:${tool.name}`, "ok")
+        history.push({ tool: tool.name, args: proposal.args, result })
       } catch (e) {
-        rethrowCancellation(e);
-        if (isPolicyViolation(e)) return await finish("denied", undefined, `tool:${tool.name}`); // the last gate said no
+        rethrowCancellation(e)
+        if (isPolicyViolation(e)) return await finish("denied", undefined, `tool:${tool.name}`) // the last gate said no
         // Bounded retries exhausted: a failed write goes to a human queue, a failed read parks the run.
-        return await finish(tool.sideEffect === "write" ? "escalated" : "parked", undefined, `tool:${tool.name}`);
+        return await finish(tool.sideEffect === "write" ? "escalated" : "parked", undefined, `tool:${tool.name}`)
       }
     }
-    return await finish("step_limit");
+    return await finish("step_limit")
   } catch (e) {
     if (isCancellation(e)) {
-      await CancellationScope.nonCancellable(() => audit("finish", "cancelled"));
-      return { status: "cancelled" };
+      await CancellationScope.nonCancellable(() => audit("finish", "cancelled"))
+      return { status: "cancelled" }
     }
-    throw e;
+    throw e
   }
 }

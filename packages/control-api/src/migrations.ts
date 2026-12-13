@@ -1,15 +1,19 @@
-import { createHash } from "node:crypto";
+import { createHash } from "node:crypto"
 
 /**
  * What the adapter needs from a driver: queries, and a transaction (DDL is transactional in Postgres, so a migration is all-or-nothing).
  * `poolQueryable(pg.Pool)` adapts node-postgres; PGlite (real Postgres in-process, used in tests) already has this shape.
  */
 export interface Queryable {
-  query(text: string, params?: unknown[]): Promise<{ rows: any[] }>; // eslint-disable-line @typescript-eslint/no-explicit-any
-  transaction<T>(fn: (tx: { query: Queryable["query"] }) => Promise<T>): Promise<T>;
+  query(text: string, params?: unknown[]): Promise<{ rows: any[] }> // eslint-disable-line @typescript-eslint/no-explicit-any
+  transaction<T>(fn: (tx: { query: Queryable["query"] }) => Promise<T>): Promise<T>
 }
 
-export interface Migration { version: number; name: string; statements: readonly string[] }
+export interface Migration {
+  version: number
+  name: string
+  statements: readonly string[]
+}
 
 /**
  * Released migrations are never edited (a recorded checksum enforces it); add a new version instead.
@@ -17,69 +21,83 @@ export interface Migration { version: number; name: string; statements: readonly
  * Amounts are numeric (exact); selects cast to float8 because the API type is `number` (fine for display and policy thresholds).
  */
 export const migrations: readonly Migration[] = [
-  { version: 1, name: "initial schema", statements: [
-  `CREATE TABLE IF NOT EXISTS runs (
+  {
+    version: 1,
+    name: "initial schema",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS runs (
      id text PRIMARY KEY, tenant text NOT NULL, agent_id text NOT NULL, status text NOT NULL, outcome text,
      started_at timestamptz NOT NULL, requester text NOT NULL, summary jsonb NOT NULL)`,
-  `CREATE INDEX IF NOT EXISTS runs_tenant_started ON runs (tenant, started_at DESC)`,
-  `CREATE TABLE IF NOT EXISTS audit (
+      `CREATE INDEX IF NOT EXISTS runs_tenant_started ON runs (tenant, started_at DESC)`,
+      `CREATE TABLE IF NOT EXISTS audit (
      seq bigserial PRIMARY KEY, run_id text NOT NULL, ts timestamptz NOT NULL, step text NOT NULL, outcome text NOT NULL)`,
-  `CREATE INDEX IF NOT EXISTS audit_run ON audit (run_id, seq)`,
-  `CREATE OR REPLACE FUNCTION audit_is_append_only() RETURNS trigger LANGUAGE plpgsql AS
+      `CREATE INDEX IF NOT EXISTS audit_run ON audit (run_id, seq)`,
+      `CREATE OR REPLACE FUNCTION audit_is_append_only() RETURNS trigger LANGUAGE plpgsql AS
      $$ BEGIN RAISE EXCEPTION 'audit is append-only'; END $$`,
-  `DROP TRIGGER IF EXISTS audit_no_change ON audit`,
-  `CREATE TRIGGER audit_no_change BEFORE UPDATE OR DELETE ON audit FOR EACH ROW EXECUTE FUNCTION audit_is_append_only()`,
-  `DROP TRIGGER IF EXISTS audit_no_truncate ON audit`,
-  `CREATE TRIGGER audit_no_truncate BEFORE TRUNCATE ON audit FOR EACH STATEMENT EXECUTE FUNCTION audit_is_append_only()`,
-  `CREATE TABLE IF NOT EXISTS approvals (
+      `DROP TRIGGER IF EXISTS audit_no_change ON audit`,
+      `CREATE TRIGGER audit_no_change BEFORE UPDATE OR DELETE ON audit FOR EACH ROW EXECUTE FUNCTION audit_is_append_only()`,
+      `DROP TRIGGER IF EXISTS audit_no_truncate ON audit`,
+      `CREATE TRIGGER audit_no_truncate BEFORE TRUNCATE ON audit FOR EACH STATEMENT EXECUTE FUNCTION audit_is_append_only()`,
+      `CREATE TABLE IF NOT EXISTS approvals (
      id text PRIMARY KEY, run_id text NOT NULL, tenant text NOT NULL, requester text NOT NULL, amount numeric NOT NULL,
      status text NOT NULL, tool text, tool_description text, summary jsonb, decided_by text, decided_at timestamptz, reason text)`,
-  `CREATE INDEX IF NOT EXISTS approvals_tenant_status ON approvals (tenant, status)`,
-  `CREATE TABLE IF NOT EXISTS agents (tenant text NOT NULL, id text NOT NULL, doc jsonb NOT NULL, PRIMARY KEY (tenant, id))`,
-  `CREATE TABLE IF NOT EXISTS tenant_settings (tenant text PRIMARY KEY, separation_of_duties boolean NOT NULL)`,
-] },
+      `CREATE INDEX IF NOT EXISTS approvals_tenant_status ON approvals (tenant, status)`,
+      `CREATE TABLE IF NOT EXISTS agents (tenant text NOT NULL, id text NOT NULL, doc jsonb NOT NULL, PRIMARY KEY (tenant, id))`,
+      `CREATE TABLE IF NOT EXISTS tenant_settings (tenant text PRIMARY KEY, separation_of_duties boolean NOT NULL)`
+    ]
+  },
   {
-    version: 2, name: "job admissions",
+    version: 2,
+    name: "job admissions",
     statements: [
       `CREATE TABLE IF NOT EXISTS job_admissions (
          tenant text NOT NULL, job_id text NOT NULL, definition_hash text NOT NULL, agent_spec_hash text, grants jsonb NOT NULL,
-         approved_by text NOT NULL, approved_at timestamptz NOT NULL, PRIMARY KEY (tenant, job_id))`,
-    ],
+         approved_by text NOT NULL, approved_at timestamptz NOT NULL, PRIMARY KEY (tenant, job_id))`
+    ]
   },
   {
-    version: 3, name: "approval waivers on job admissions",
-    statements: [`ALTER TABLE job_admissions ADD COLUMN IF NOT EXISTS waived_tools jsonb NOT NULL DEFAULT '[]'::jsonb`],
-  },
-];
+    version: 3,
+    name: "approval waivers on job admissions",
+    statements: [`ALTER TABLE job_admissions ADD COLUMN IF NOT EXISTS waived_tools jsonb NOT NULL DEFAULT '[]'::jsonb`]
+  }
+]
 
-const checksum = (m: Migration) => createHash("sha256").update(JSON.stringify(m.statements)).digest("hex");
+const checksum = (m: Migration) => createHash("sha256").update(JSON.stringify(m.statements)).digest("hex")
 
 /** Arbitrary constant for pg_advisory_xact_lock: serializes concurrent starters (several API instances booting together). */
-const LOCK_KEY = 7_262_015;
+const LOCK_KEY = 7_262_015
 
 /**
  * Applies pending migrations in order, each in its own transaction under an advisory lock. Fails (and applies nothing further) if an
  * already-applied migration's checksum changed, or if the database is ahead of this code (a newer instance already migrated).
  */
 export async function migrate(db: Queryable, list: readonly Migration[] = migrations): Promise<void> {
-  const sorted = [...list].sort((a, b) => a.version - b.version);
-  if (sorted.some((m, i) => m.version !== i + 1)) throw new Error("migration versions must be 1, 2, 3 ... without gaps");
+  const sorted = [...list].sort((a, b) => a.version - b.version)
+  if (sorted.some((m, i) => m.version !== i + 1)) throw new Error("migration versions must be 1, 2, 3 ... without gaps")
   await db.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
-    version int PRIMARY KEY, name text NOT NULL, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`);
+    version int PRIMARY KEY, name text NOT NULL, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`)
   for (const m of sorted) {
     await db.transaction(async (tx) => {
-      await tx.query("SELECT pg_advisory_xact_lock($1)", [LOCK_KEY]);
-      const { rows } = await tx.query("SELECT checksum FROM schema_migrations WHERE version = $1", [m.version]);
+      await tx.query("SELECT pg_advisory_xact_lock($1)", [LOCK_KEY])
+      const { rows } = await tx.query("SELECT checksum FROM schema_migrations WHERE version = $1", [m.version])
       if (rows[0]) {
-        if (rows[0].checksum !== checksum(m)) throw new Error(`migration ${m.version} (${m.name}) was edited after it was applied`);
-        return;
+        if (rows[0].checksum !== checksum(m)) {
+          throw new Error(`migration ${m.version} (${m.name}) was edited after it was applied`)
+        }
+        return
       }
-      for (const sql of m.statements) await tx.query(sql);
-      await tx.query("INSERT INTO schema_migrations (version, name, checksum) VALUES ($1,$2,$3)", [m.version, m.name, checksum(m)]);
-    });
+      for (const sql of m.statements) await tx.query(sql)
+      await tx.query("INSERT INTO schema_migrations (version, name, checksum) VALUES ($1,$2,$3)", [
+        m.version,
+        m.name,
+        checksum(m)
+      ])
+    })
   }
-  const { rows } = await db.query("SELECT max(version) AS v FROM schema_migrations");
-  if (rows[0] && Number(rows[0].v) > sorted.length) throw new Error("database schema is newer than this version of the API");
+  const { rows } = await db.query("SELECT max(version) AS v FROM schema_migrations")
+  if (rows[0] && Number(rows[0].v) > sorted.length) {
+    throw new Error("database schema is newer than this version of the API")
+  }
 }
 
 /** Adapts a node-postgres pool: one dedicated client per transaction. */
@@ -87,18 +105,18 @@ export function poolQueryable(pool: import("pg").Pool): Queryable {
   return {
     query: (text, params) => pool.query(text, params as unknown[]),
     transaction: async (fn) => {
-      const client = await pool.connect();
+      const client = await pool.connect()
       try {
-        await client.query("BEGIN");
-        const out = await fn({ query: (t, p) => client.query(t, p as unknown[]) });
-        await client.query("COMMIT");
-        return out;
+        await client.query("BEGIN")
+        const out = await fn({ query: (t, p) => client.query(t, p as unknown[]) })
+        await client.query("COMMIT")
+        return out
       } catch (e) {
-        await client.query("ROLLBACK").catch(() => undefined);
-        throw e;
+        await client.query("ROLLBACK").catch(() => undefined)
+        throw e
       } finally {
-        client.release();
+        client.release()
       }
-    },
-  };
+    }
+  }
 }

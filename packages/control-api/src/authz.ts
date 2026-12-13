@@ -1,42 +1,54 @@
-import { Cedar, type AuthRequest, type CedarError } from "@agent-platform/cedar";
-import { Effect } from "effect";
-import type { User } from "./types";
+import { type AuthRequest, Cedar, type CedarError } from "@agent-platform/cedar"
+import { Effect } from "effect"
+import type { User } from "./types"
 
 // Same Cedar policy files as the agent tool-call checks, via the shared Cedar service. The human is the principal.
 
 export type ConsoleAction =
-  | "approvals/read" | "approvals/decide" | "runs/read" | "runs/kill"
-  | "agents/read" | "settings/read" | "settings/write"
-  | "jobs/read" | "jobs/run" | "jobs/pause" | "jobs/admit" | "jobs/waive";
+  | "approvals/read" |
+  "approvals/decide" |
+  "runs/read" |
+  "runs/kill"
+  | "agents/read" |
+  "settings/read" |
+  "settings/write"
+  | "jobs/read" |
+  "jobs/run" |
+  "jobs/pause" |
+  "jobs/admit" |
+  "jobs/waive"
 
 export interface ResourceRef {
-  type: "Approval" | "Run" | "Settings" | "Job";
-  id: string;
-  tenant: string;
-  requester?: string;
-  amount?: number;
+  type: "Approval" | "Run" | "Settings" | "Job"
+  id: string
+  tenant: string
+  requester?: string
+  amount?: number
   /** Jobs only: is there a current admission, and the roles it grants. */
-  job?: { admitted: boolean; view: readonly string[]; edit: readonly string[]; run: readonly string[] };
+  job?: { admitted: boolean; view: readonly string[]; edit: readonly string[]; run: readonly string[] }
 }
 
-type CedarValue = NonNullable<AuthRequest["entities"][number]["attrs"][string]>;
-const ref = (type: string, id: string): CedarValue => ({ __entity: { type, id } });
+type CedarValue = NonNullable<AuthRequest["entities"][number]["attrs"][string]>
+const ref = (type: string, id: string): CedarValue => ({ __entity: { type, id } })
 
 /** Is this user allowed to do this to this resource? Evaluation problems fail with CedarError (callers deny). */
 export const isAllowed = (
-  user: User, action: ConsoleAction, resource: ResourceRef, context: Record<string, boolean> = {},
+  user: User,
+  action: ConsoleAction,
+  resource: ResourceRef,
+  context: Record<string, boolean> = {}
 ): Effect.Effect<boolean, CedarError, Cedar> => {
-  const resourceAttrs: Record<string, CedarValue> = { tenant: ref("Tenant", resource.tenant) };
+  const resourceAttrs: Record<string, CedarValue> = { tenant: ref("Tenant", resource.tenant) }
   if (resource.type === "Approval") {
-    resourceAttrs.requester = ref("User", resource.requester ?? "unknown");
-    resourceAttrs.amount = resource.amount ?? 0;
+    resourceAttrs.requester = ref("User", resource.requester ?? "unknown")
+    resourceAttrs.amount = resource.amount ?? 0
   }
   if (resource.type === "Job") {
-    const j = resource.job ?? { admitted: false, view: [], edit: [], run: [] };
-    resourceAttrs.admitted = j.admitted;
-    resourceAttrs.view_roles = [...j.view];
-    resourceAttrs.edit_roles = [...j.edit];
-    resourceAttrs.run_roles = [...j.run];
+    const j = resource.job ?? { admitted: false, view: [], edit: [], run: [] }
+    resourceAttrs.admitted = j.admitted
+    resourceAttrs.view_roles = [...j.view]
+    resourceAttrs.edit_roles = [...j.edit]
+    resourceAttrs.run_roles = [...j.run]
   }
   return Effect.flatMap(Cedar, (cedar) => cedar.isAuthorized({
     principal: { type: "User", id: user.id },
@@ -46,11 +58,23 @@ export const isAllowed = (
     entities: [
       { uid: { type: "Tenant", id: user.tenant }, attrs: {}, parents: [] },
       { uid: { type: "Tenant", id: resource.tenant }, attrs: {}, parents: [] },
-      { uid: { type: "User", id: user.id }, attrs: { tenant: ref("Tenant", user.tenant), roles: user.roles }, parents: [{ type: "Tenant", id: user.tenant }] },
+      {
+        uid: { type: "User", id: user.id },
+        attrs: { tenant: ref("Tenant", user.tenant), roles: user.roles },
+        parents: [{ type: "Tenant", id: user.tenant }]
+      },
       ...(resource.type === "Approval" && resource.requester && resource.requester !== user.id // same entity twice would be an error
-        ? [{ uid: { type: "User", id: resource.requester }, attrs: { tenant: ref("Tenant", resource.tenant), roles: [] }, parents: [{ type: "Tenant", id: resource.tenant }] }]
+        ? [{
+          uid: { type: "User", id: resource.requester },
+          attrs: { tenant: ref("Tenant", resource.tenant), roles: [] },
+          parents: [{ type: "Tenant", id: resource.tenant }]
+        }]
         : []),
-      { uid: { type: resource.type, id: resource.id }, attrs: resourceAttrs, parents: [{ type: "Tenant", id: resource.tenant }] },
-    ],
-  }));
-};
+      {
+        uid: { type: resource.type, id: resource.id },
+        attrs: resourceAttrs,
+        parents: [{ type: "Tenant", id: resource.tenant }]
+      }
+    ]
+  }))
+}

@@ -1,107 +1,151 @@
-import { serve } from "@hono/node-server";
-import { TelemetryLive } from "@agent-platform/telemetry";
-import { Cause, Config, Effect, Exit, Fiber, Option, Redacted } from "effect";
-import { readFile } from "node:fs/promises";
-import { createApp, type Deps } from "./app";
-import { DevAuthenticator, demoUsers } from "./auth";
-import { OidcAuthenticator, directoryMapping, discover, groupsMapping } from "./oidc";
-import { Unavailable } from "./errors";
-import { RecordingController, temporalControllerScoped, type RunController } from "./controller";
-import pg from "pg";
-import { PostgresStore } from "./postgres";
-import { poolQueryable } from "./migrations";
-import { loadJobs, type Job } from "./jobs";
-import { createHookApp } from "./hooks";
-import { envSecrets } from "./secrets";
-import { MemoryStore, seedDemo, type Store } from "./store";
+import { TelemetryLive } from "@agent-platform/telemetry"
+import { serve } from "@hono/node-server"
+import { Cause, Config, Effect, Exit, Fiber, Option, Redacted } from "effect"
+import { readFile } from "node:fs/promises"
+import pg from "pg"
+import { createApp, type Deps } from "./app"
+import { demoUsers, DevAuthenticator } from "./auth"
+import { RecordingController, type RunController, temporalControllerScoped } from "./controller"
+import { Unavailable } from "./errors"
+import { createHookApp } from "./hooks"
+import { type Job, loadJobs } from "./jobs"
+import { poolQueryable } from "./migrations"
+import { directoryMapping, discover, groupsMapping, OidcAuthenticator } from "./oidc"
+import { PostgresStore } from "./postgres"
+import { envSecrets } from "./secrets"
+import { MemoryStore, seedDemo, type Store } from "./store"
 
 // DRAFT dev server: in-memory store, dev auth, demo data. Not a production entry point.
 // Every resource is acquired in a scope, so SIGTERM/SIGINT releases them in reverse order (HTTP server first,
 // then the app runtime, then the Temporal connection).
-const main = Effect.scoped(Effect.gen(function* () {
-  const port = yield* Config.Number("PORT").pipe(Config.withDefault(8787));
-  const authSecret = yield* Config.Redacted("DEV_AUTH_SECRET").pipe(Config.withDefault(Redacted.make("dev-only-secret")));
-  const ingestToken = yield* Config.Redacted("INGEST_TOKEN").pipe(Config.withDefault(Redacted.make("dev-ingest")));
-  const temporal = yield* Config.option(Config.String("TEMPORAL_ADDRESS"));
+const main = Effect.scoped(Effect.gen(function*() {
+  const port = yield* Config.Number("PORT").pipe(Config.withDefault(8787))
+  const authSecret = yield* Config.Redacted("DEV_AUTH_SECRET").pipe(
+    Config.withDefault(Redacted.make("dev-only-secret"))
+  )
+  const ingestToken = yield* Config.Redacted("INGEST_TOKEN").pipe(Config.withDefault(Redacted.make("dev-ingest")))
+  const temporal = yield* Config.option(Config.String("TEMPORAL_ADDRESS"))
 
   // DATABASE_URL selects Postgres (schema created at startup, no demo data); otherwise the in-memory store with demo data.
-  const databaseUrl = yield* Config.option(Config.Redacted("DATABASE_URL"));
+  const databaseUrl = yield* Config.option(Config.Redacted("DATABASE_URL"))
   const store: Store = yield* Option.match(databaseUrl, {
-    onNone: () => Effect.sync(() => { const m = new MemoryStore(); seedDemo(m); return m as Store; }),
-    onSome: (url) => Effect.gen(function* () {
+    onNone: () =>
+      Effect.sync(() => {
+        const m = new MemoryStore()
+        seedDemo(m)
+        return m as Store
+      }),
+    onSome: (url) => Effect.gen(function*() {
       const pool = yield* Effect.acquireRelease(
-        Effect.sync(() => new pg.Pool({ connectionString: Redacted.value(url), max: 10, connectionTimeoutMillis: 5_000 })),
-        (p) => Effect.promise(() => p.end()),
-      );
-      const pgStore = new PostgresStore(poolQueryable(pool));
-      yield* pgStore.ensureSchema();
-      return pgStore as Store;
-    }),
-  });
+        Effect.sync(() =>
+          new pg.Pool({ connectionString: Redacted.value(url), max: 10, connectionTimeoutMillis: 5_000 })
+        ),
+        (p) => Effect.promise(() => p.end())
+      )
+      const pgStore = new PostgresStore(poolQueryable(pool))
+      yield* pgStore.ensureSchema()
+      return pgStore as Store
+    })
+  })
   // OIDC when OIDC_ISSUER is set (then dev login is not mounted at all); otherwise dev auth.
-  const issuer = yield* Config.option(Config.String("OIDC_ISSUER"));
+  const issuer = yield* Config.option(Config.String("OIDC_ISSUER"))
   const auth: Pick<Deps, "auth" | "devAuth" | "oidc"> = yield* Option.match(issuer, {
     onNone: () => {
-      const devAuth = new DevAuthenticator(Redacted.value(authSecret), demoUsers);
-      return Effect.succeed({ auth: devAuth, devAuth });
+      const devAuth = new DevAuthenticator(Redacted.value(authSecret), demoUsers)
+      return Effect.succeed({ auth: devAuth, devAuth })
     },
-    onSome: (iss) => Effect.gen(function* () {
-      const clientId = yield* Config.String("OIDC_CLIENT_ID");
-      const userClaim = yield* Config.String("OIDC_USER_CLAIM").pipe(Config.withDefault("email"));
-      const directoryFile = yield* Config.option(Config.String("OIDC_DIRECTORY_FILE"));
-      const found = yield* discover(iss);
-      const jwksUri = yield* Config.String("OIDC_JWKS_URI").pipe(Config.withDefault(found.jwks_uri)); // override when the server reaches the IdP by another name
+    onSome: (iss) => Effect.gen(function*() {
+      const clientId = yield* Config.String("OIDC_CLIENT_ID")
+      const userClaim = yield* Config.String("OIDC_USER_CLAIM").pipe(Config.withDefault("email"))
+      const directoryFile = yield* Config.option(Config.String("OIDC_DIRECTORY_FILE"))
+      const found = yield* discover(iss)
+      const jwksUri = yield* Config.String("OIDC_JWKS_URI").pipe(Config.withDefault(found.jwks_uri)) // override when the server reaches the IdP by another name
       if (Option.isSome(directoryFile)) {
-        yield* Effect.logWarning("OIDC_DIRECTORY_FILE is set: tenants and roles come from this local file, not from the identity provider's groups. Development only.");
+        yield* Effect.logWarning(
+          "OIDC_DIRECTORY_FILE is set: tenants and roles come from this local file, not from the identity provider's groups. Development only."
+        )
       }
       const mapping = yield* Option.match(directoryFile, {
         onNone: () => Effect.succeed(groupsMapping(userClaim)),
-        onSome: (file) => Effect.tryPromise({ try: async () => JSON.parse(await readFile(file, "utf8")) as unknown, catch: (cause) => new Unavailable({ cause }) })
-          .pipe(Effect.flatMap((raw) => directoryMapping(raw, userClaim))),
-      });
+        onSome: (file) =>
+          Effect.tryPromise({
+            try: async () => JSON.parse(await readFile(file, "utf8")) as unknown,
+            catch: (cause) => new Unavailable({ cause })
+          })
+            .pipe(Effect.flatMap((raw) => directoryMapping(raw, userClaim)))
+      })
       return {
         auth: new OidcAuthenticator({ issuer: iss, clientId, jwksUri, mapping }),
-        oidc: { clientId, authorizationEndpoint: found.authorization_endpoint, tokenEndpoint: found.token_endpoint },
-      };
-    }),
-  });
+        oidc: { clientId, authorizationEndpoint: found.authorization_endpoint, tokenEndpoint: found.token_endpoint }
+      }
+    })
+  })
   const controller: RunController = yield* Option.match(temporal, {
     onNone: () => Effect.succeed<RunController>(new RecordingController()),
-    onSome: (address) => temporalControllerScoped(address),
-  });
+    onSome: (address) => temporalControllerScoped(address)
+  })
 
   // Jobs live in git. `app.ready()` makes Temporal's schedules match the admitted ones before we accept traffic (a failure stops startup).
-  const jobsDir = yield* Config.option(Config.String("JOBS_DIR"));
-  const jobs: readonly Job[] = yield* Option.match(jobsDir, { onNone: () => Effect.succeed<Job[]>([]), onSome: loadJobs });
+  const jobsDir = yield* Config.option(Config.String("JOBS_DIR"))
+  const jobs: readonly Job[] = yield* Option.match(jobsDir, {
+    onNone: () => Effect.succeed<Job[]>([]),
+    onSome: loadJobs
+  })
 
   const app = yield* Effect.acquireRelease(
-    Effect.sync(() => createApp({ store, ...auth, controller, jobs, ingestToken: Redacted.value(ingestToken), telemetry: TelemetryLive("agent-control-api") })),
-    (a) => Effect.promise(() => a.dispose()),
-  );
-  yield* Effect.promise(() => app.ready()); // a bad policy or config fails here, before we accept traffic
+    Effect.sync(() =>
+      createApp({
+        store,
+        ...auth,
+        controller,
+        jobs,
+        ingestToken: Redacted.value(ingestToken),
+        telemetry: TelemetryLive("agent-control-api")
+      })
+    ),
+    (a) => Effect.promise(() => a.dispose())
+  )
+  yield* Effect.promise(() => app.ready()) // a bad policy or config fails here, before we accept traffic
 
   yield* Effect.acquireRelease(
     Effect.sync(() => serve({ fetch: app.fetch, port })),
-    (server) => Effect.callback<void>((resume) => { server.close(() => resume(Effect.void)); }),
-  );
+    (server) =>
+      Effect.callback<void>((resume) => {
+        server.close(() => resume(Effect.void))
+      })
+  )
   // Push hooks (docs/job-input-modes.md) run on their own port so they can be exposed, scaled and throttled apart from the console API.
   // Hook-started runs go through the app's store so the console gets live updates.
   if (jobs.some((j) => j.push)) {
-    const hookPort = yield* Config.Number("HOOK_PORT").pipe(Config.withDefault(8788));
-    const hooks = createHookApp({ jobs, store: app.store, controller, secrets: envSecrets() });
+    const hookPort = yield* Config.Number("HOOK_PORT").pipe(Config.withDefault(8788))
+    const hooks = createHookApp({ jobs, store: app.store, controller, secrets: envSecrets() })
     yield* Effect.acquireRelease(
       Effect.sync(() => serve({ fetch: hooks.fetch, port: hookPort })),
-      (server) => Effect.callback<void>((resume) => { server.close(() => resume(Effect.void)); }),
-    );
-    yield* Effect.logInfo(`webhook ingress on :${hookPort} for ${jobs.filter((j) => j.push).length} job(s)`);
+      (server) =>
+        Effect.callback<void>((resume) => {
+          server.close(() => resume(Effect.void))
+        })
+    )
+    yield* Effect.logInfo(`webhook ingress on :${hookPort} for ${jobs.filter((j) => j.push).length} job(s)`)
   }
-  yield* Effect.logInfo(`control api on :${port} (${Option.isSome(issuer) ? "oidc" : "dev auth"}, ${Option.isSome(databaseUrl) ? "postgres" : "in-memory store"}, ${Option.isSome(temporal) ? "temporal" : "recording controller"})`);
-  return yield* Effect.never;
-}));
+  yield* Effect.logInfo(
+    `control api on :${port} (${Option.isSome(issuer) ? "oidc" : "dev auth"}, ${
+      Option.isSome(databaseUrl) ? "postgres" : "in-memory store"
+    }, ${Option.isSome(temporal) ? "temporal" : "recording controller"})`
+  )
+  return yield* Effect.never
+}))
 
 // The edge: run the program, and turn termination signals into fiber interruption so finalizers run.
-const fiber = Effect.runFork(main);
+const fiber = Effect.runFork(main)
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.once(signal, () => { void Effect.runPromise(Fiber.interrupt(fiber)).then(() => process.exit(0)); });
+  process.once(signal, () => {
+    void Effect.runPromise(Fiber.interrupt(fiber)).then(() => process.exit(0))
+  })
 }
-fiber.addObserver((exit) => { if (Exit.isFailure(exit) && !Cause.hasInterrupts(exit.cause)) { console.error("control api failed to start", exit.cause); process.exit(1); } });
+fiber.addObserver((exit) => {
+  if (Exit.isFailure(exit) && !Cause.hasInterrupts(exit.cause)) {
+    console.error("control api failed to start", exit.cause)
+    process.exit(1)
+  }
+})

@@ -1,90 +1,174 @@
-import { Effect } from "effect";
-import { Unavailable } from "./errors";
-import type { Store } from "./store";
-import type { Agent, Approval, AuditEntry, JobAdmission, Run, TenantSettings } from "./types";
+import { Effect } from "effect"
+import { Unavailable } from "./errors"
+import type { Store } from "./store"
+import type { Agent, Approval, AuditEntry, JobAdmission, Run, TenantSettings } from "./types"
 
-import { migrate, migrations, type Queryable } from "./migrations";
-export type { Queryable } from "./migrations";
+import { migrate, migrations, type Queryable } from "./migrations"
+export type { Queryable } from "./migrations"
 
-const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v));
-const json = (v: unknown) => (v === undefined ? null : JSON.stringify(v));
-const opt = <T>(v: T | null): T | undefined => (v === null ? undefined : v);
+const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v))
+const json = (v: unknown) => (v === undefined ? null : JSON.stringify(v))
+const opt = <T>(v: T | null): T | undefined => (v === null ? undefined : v)
 
 const runFrom = (r: any): Run => ({ // eslint-disable-line @typescript-eslint/no-explicit-any
-  id: r.id, tenant: r.tenant, agentId: r.agent_id, status: r.status, outcome: opt(r.outcome),
-  startedAt: iso(r.started_at), requester: r.requester, summary: r.summary,
-});
+  id: r.id,
+  tenant: r.tenant,
+  agentId: r.agent_id,
+  status: r.status,
+  outcome: opt(r.outcome),
+  startedAt: iso(r.started_at),
+  requester: r.requester,
+  summary: r.summary
+})
 const approvalFrom = (r: any): Approval => ({ // eslint-disable-line @typescript-eslint/no-explicit-any
-  id: r.id, runId: r.run_id, tenant: r.tenant, requester: r.requester, amount: Number(r.amount), status: r.status,
-  tool: opt(r.tool), toolDescription: opt(r.tool_description), summary: opt(r.summary),
-  decidedBy: opt(r.decided_by), decidedAt: r.decided_at === null ? undefined : iso(r.decided_at), reason: opt(r.reason),
-});
+  id: r.id,
+  runId: r.run_id,
+  tenant: r.tenant,
+  requester: r.requester,
+  amount: Number(r.amount),
+  status: r.status,
+  tool: opt(r.tool),
+  toolDescription: opt(r.tool_description),
+  summary: opt(r.summary),
+  decidedBy: opt(r.decided_by),
+  decidedAt: r.decided_at === null ? undefined : iso(r.decided_at),
+  reason: opt(r.reason)
+})
 
-const APPROVAL_COLS = "id, run_id, tenant, requester, amount::float8 AS amount, status, tool, tool_description, summary, decided_by, decided_at, reason";
+const APPROVAL_COLS =
+  "id, run_id, tenant, requester, amount::float8 AS amount, status, tool, tool_description, summary, decided_by, decided_at, reason"
 
 export class PostgresStore implements Store {
   constructor(private readonly db: Queryable) {}
 
   /** Applies pending migrations (see migrations.ts). Run once at startup, before serving. */
   ensureSchema(): Effect.Effect<void, Unavailable> {
-    return Effect.tryPromise({ try: () => migrate(this.db, migrations), catch: (cause) => new Unavailable({ cause }) });
+    return Effect.tryPromise({ try: () => migrate(this.db, migrations), catch: (cause) => new Unavailable({ cause }) })
   }
 
   private q(sql: string, params: unknown[] = []): Effect.Effect<any[], Unavailable> { // eslint-disable-line @typescript-eslint/no-explicit-any
-    return Effect.tryPromise({ try: async () => (await this.db.query(sql, params)).rows, catch: (cause) => new Unavailable({ cause }) });
+    return Effect.tryPromise({
+      try: async () => (await this.db.query(sql, params)).rows,
+      catch: (cause) => new Unavailable({ cause })
+    })
   }
 
-  listRuns = (tenant: string) => this.q("SELECT * FROM runs WHERE tenant = $1 ORDER BY started_at DESC", [tenant]).pipe(Effect.map((rows) => rows.map(runFrom)));
-  getRun = (id: string) => this.q("SELECT * FROM runs WHERE id = $1", [id]).pipe(Effect.map((rows) => rows[0] ? runFrom(rows[0]) : undefined));
-  upsertRun = (r: Run) => this.q(
-    `INSERT INTO runs (id, tenant, agent_id, status, outcome, started_at, requester, summary) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)
+  listRuns = (tenant: string) =>
+    this.q("SELECT * FROM runs WHERE tenant = $1 ORDER BY started_at DESC", [tenant]).pipe(
+      Effect.map((rows) => rows.map(runFrom))
+    )
+  getRun = (id: string) =>
+    this.q("SELECT * FROM runs WHERE id = $1", [id]).pipe(Effect.map((rows) => rows[0] ? runFrom(rows[0]) : undefined))
+  upsertRun = (r: Run) =>
+    this.q(
+      `INSERT INTO runs (id, tenant, agent_id, status, outcome, started_at, requester, summary) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)
      ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, outcome = EXCLUDED.outcome, summary = EXCLUDED.summary
      WHERE runs.tenant = EXCLUDED.tenant`, // a run id never moves between tenants
-    [r.id, r.tenant, r.agentId, r.status, r.outcome ?? null, r.startedAt, r.requester, json(r.summary)],
-  ).pipe(Effect.asVoid);
+      [r.id, r.tenant, r.agentId, r.status, r.outcome ?? null, r.startedAt, r.requester, json(r.summary)]
+    ).pipe(Effect.asVoid)
 
-  listAudit = (runId: string) => this.q("SELECT run_id, ts, step, outcome FROM audit WHERE run_id = $1 ORDER BY seq", [runId]).pipe(
-    Effect.map((rows) => rows.map((r): AuditEntry => ({ runId: r.run_id, ts: iso(r.ts), step: r.step, outcome: r.outcome }))));
-  appendAudit = (e: AuditEntry) => this.q("INSERT INTO audit (run_id, ts, step, outcome) VALUES ($1,$2,$3,$4)", [e.runId, e.ts, e.step, e.outcome]).pipe(Effect.asVoid);
+  listAudit = (runId: string) =>
+    this.q("SELECT run_id, ts, step, outcome FROM audit WHERE run_id = $1 ORDER BY seq", [runId]).pipe(
+      Effect.map((rows) =>
+        rows.map((r): AuditEntry => ({ runId: r.run_id, ts: iso(r.ts), step: r.step, outcome: r.outcome }))
+      )
+    )
+  appendAudit = (e: AuditEntry) =>
+    this.q("INSERT INTO audit (run_id, ts, step, outcome) VALUES ($1,$2,$3,$4)", [e.runId, e.ts, e.step, e.outcome])
+      .pipe(Effect.asVoid)
 
   listApprovals = (tenant: string, status?: Approval["status"]) =>
-    this.q(`SELECT ${APPROVAL_COLS} FROM approvals WHERE tenant = $1 AND ($2::text IS NULL OR status = $2) ORDER BY id`, [tenant, status ?? null])
-      .pipe(Effect.map((rows) => rows.map(approvalFrom)));
-  getApproval = (id: string) => this.q(`SELECT ${APPROVAL_COLS} FROM approvals WHERE id = $1`, [id]).pipe(Effect.map((rows) => rows[0] ? approvalFrom(rows[0]) : undefined));
-  insertApprovalIfAbsent = (a: Approval) => this.q(
-    `INSERT INTO approvals (id, run_id, tenant, requester, amount, status, tool, tool_description, summary, decided_by, decided_at, reason)
+    this.q(
+      `SELECT ${APPROVAL_COLS} FROM approvals WHERE tenant = $1 AND ($2::text IS NULL OR status = $2) ORDER BY id`,
+      [tenant, status ?? null]
+    )
+      .pipe(Effect.map((rows) => rows.map(approvalFrom)))
+  getApproval = (id: string) =>
+    this.q(`SELECT ${APPROVAL_COLS} FROM approvals WHERE id = $1`, [id]).pipe(
+      Effect.map((rows) => rows[0] ? approvalFrom(rows[0]) : undefined)
+    )
+  insertApprovalIfAbsent = (a: Approval) =>
+    this.q(
+      `INSERT INTO approvals (id, run_id, tenant, requester, amount, status, tool, tool_description, summary, decided_by, decided_at, reason)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12) ON CONFLICT (id) DO NOTHING RETURNING id`,
-    [a.id, a.runId, a.tenant, a.requester, a.amount, a.status, a.tool ?? null, a.toolDescription ?? null, json(a.summary), a.decidedBy ?? null, a.decidedAt ?? null, a.reason ?? null],
-  ).pipe(Effect.map((rows) => rows.length === 1));
+      [
+        a.id,
+        a.runId,
+        a.tenant,
+        a.requester,
+        a.amount,
+        a.status,
+        a.tool ?? null,
+        a.toolDescription ?? null,
+        json(a.summary),
+        a.decidedBy ?? null,
+        a.decidedAt ?? null,
+        a.reason ?? null
+      ]
+    ).pipe(Effect.map((rows) => rows.length === 1))
   /** The compare-and-set is the WHERE clause: of two concurrent deciders exactly one gets a row back. */
-  decideApproval = (d: Approval) => this.q(
-    `UPDATE approvals SET status = $2, decided_by = $3, decided_at = $4, reason = $5 WHERE id = $1 AND status = 'pending' RETURNING id`,
-    [d.id, d.status, d.decidedBy ?? null, d.decidedAt ?? null, d.reason ?? null],
-  ).pipe(Effect.map((rows) => rows.length === 1));
+  decideApproval = (d: Approval) =>
+    this.q(
+      `UPDATE approvals SET status = $2, decided_by = $3, decided_at = $4, reason = $5 WHERE id = $1 AND status = 'pending' RETURNING id`,
+      [d.id, d.status, d.decidedBy ?? null, d.decidedAt ?? null, d.reason ?? null]
+    ).pipe(Effect.map((rows) => rows.length === 1))
 
-  listAgents = (tenant: string) => this.q("SELECT doc FROM agents WHERE tenant = $1 ORDER BY id", [tenant]).pipe(Effect.map((rows) => rows.map((r): Agent => r.doc)));
-  upsertAgent = (a: Agent) => this.q(
-    "INSERT INTO agents (tenant, id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, id) DO UPDATE SET doc = EXCLUDED.doc", [a.tenant, a.id, json(a)],
-  ).pipe(Effect.asVoid);
+  listAgents = (tenant: string) =>
+    this.q("SELECT doc FROM agents WHERE tenant = $1 ORDER BY id", [tenant]).pipe(
+      Effect.map((rows) => rows.map((r): Agent => r.doc))
+    )
+  upsertAgent = (a: Agent) =>
+    this.q(
+      "INSERT INTO agents (tenant, id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, id) DO UPDATE SET doc = EXCLUDED.doc",
+      [a.tenant, a.id, json(a)]
+    ).pipe(Effect.asVoid)
 
-  listAdmissions = (tenant: string) => this.q("SELECT job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at FROM job_admissions WHERE tenant = $1 ORDER BY job_id", [tenant]).pipe(
-    Effect.map((rows) => rows.map((r): JobAdmission => ({
-      tenant, jobId: r.job_id, definitionHash: r.definition_hash, agentSpecHash: opt(r.agent_spec_hash), grants: r.grants, waivedTools: r.waived_tools,
-      approvedBy: r.approved_by, approvedAt: iso(r.approved_at),
-    }))));
-  putAdmission = (a: JobAdmission) => this.q(
-    `INSERT INTO job_admissions (tenant, job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8)
+  listAdmissions = (tenant: string) =>
+    this.q(
+      "SELECT job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at FROM job_admissions WHERE tenant = $1 ORDER BY job_id",
+      [tenant]
+    ).pipe(
+      Effect.map((rows) => rows.map((r): JobAdmission => ({
+        tenant,
+        jobId: r.job_id,
+        definitionHash: r.definition_hash,
+        agentSpecHash: opt(r.agent_spec_hash),
+        grants: r.grants,
+        waivedTools: r.waived_tools,
+        approvedBy: r.approved_by,
+        approvedAt: iso(r.approved_at)
+      })))
+    )
+  putAdmission = (a: JobAdmission) =>
+    this.q(
+      `INSERT INTO job_admissions (tenant, job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at) VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8)
      ON CONFLICT (tenant, job_id) DO UPDATE SET definition_hash = EXCLUDED.definition_hash, agent_spec_hash = EXCLUDED.agent_spec_hash,
        grants = EXCLUDED.grants, waived_tools = EXCLUDED.waived_tools, approved_by = EXCLUDED.approved_by, approved_at = EXCLUDED.approved_at`,
-    [a.tenant, a.jobId, a.definitionHash, a.agentSpecHash ?? null, json(a.grants), json(a.waivedTools), a.approvedBy, a.approvedAt],
-  ).pipe(Effect.asVoid);
-  deleteAdmission = (tenant: string, jobId: string) => this.q("DELETE FROM job_admissions WHERE tenant = $1 AND job_id = $2", [tenant, jobId]).pipe(Effect.asVoid);
+      [
+        a.tenant,
+        a.jobId,
+        a.definitionHash,
+        a.agentSpecHash ?? null,
+        json(a.grants),
+        json(a.waivedTools),
+        a.approvedBy,
+        a.approvedAt
+      ]
+    ).pipe(Effect.asVoid)
+  deleteAdmission = (tenant: string, jobId: string) =>
+    this.q("DELETE FROM job_admissions WHERE tenant = $1 AND job_id = $2", [tenant, jobId]).pipe(Effect.asVoid)
 
   // A missing row means "never configured": the safe default is separation of duties ON.
-  getSettings = (tenant: string) => this.q("SELECT separation_of_duties FROM tenant_settings WHERE tenant = $1", [tenant]).pipe(
-    Effect.map((rows): TenantSettings => ({ tenant, separationOfDuties: rows[0] ? rows[0].separation_of_duties : true })));
-  putSettings = (s: TenantSettings) => this.q(
-    "INSERT INTO tenant_settings (tenant, separation_of_duties) VALUES ($1,$2) ON CONFLICT (tenant) DO UPDATE SET separation_of_duties = EXCLUDED.separation_of_duties",
-    [s.tenant, s.separationOfDuties],
-  ).pipe(Effect.asVoid);
+  getSettings = (tenant: string) =>
+    this.q("SELECT separation_of_duties FROM tenant_settings WHERE tenant = $1", [tenant]).pipe(
+      Effect.map((rows): TenantSettings => ({
+        tenant,
+        separationOfDuties: rows[0] ? rows[0].separation_of_duties : true
+      }))
+    )
+  putSettings = (s: TenantSettings) =>
+    this.q(
+      "INSERT INTO tenant_settings (tenant, separation_of_duties) VALUES ($1,$2) ON CONFLICT (tenant) DO UPDATE SET separation_of_duties = EXCLUDED.separation_of_duties",
+      [s.tenant, s.separationOfDuties]
+    ).pipe(Effect.asVoid)
 }

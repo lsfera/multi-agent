@@ -1,42 +1,66 @@
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
-import { Effect } from "effect";
-import { SignJWT, exportJWK, generateKeyPair } from "jose";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { OidcAuthenticator, createApp, discover, directoryMapping, groupsMapping, MemoryStore, RecordingController, seedDemo } from "../src/index";
+import { Effect } from "effect"
+import { exportJWK, generateKeyPair, SignJWT } from "jose"
+import { createServer, type Server } from "node:http"
+import type { AddressInfo } from "node:net"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import {
+  createApp,
+  directoryMapping,
+  discover,
+  groupsMapping,
+  MemoryStore,
+  OidcAuthenticator,
+  RecordingController,
+  seedDemo
+} from "../src/index"
 
-const issuer = "http://idp.test";
-const clientId = "console";
-let server: Server;
-let jwksUri: string;
-let key: CryptoKey;
-let otherKey: CryptoKey;
+const issuer = "http://idp.test"
+const clientId = "console"
+let server: Server
+let jwksUri: string
+let key: CryptoKey
+let otherKey: CryptoKey
 
 beforeAll(async () => {
-  const pair = await generateKeyPair("RS256");
-  otherKey = (await generateKeyPair("RS256")).privateKey;
-  key = pair.privateKey;
-  const jwk = { ...(await exportJWK(pair.publicKey)), kid: "k1", alg: "RS256", use: "sig" };
-  server = createServer((_, res) => { res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ keys: [jwk] })); });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  jwksUri = `http://127.0.0.1:${(server.address() as AddressInfo).port}/keys`;
-});
-afterAll(() => { server.close(); });
+  const pair = await generateKeyPair("RS256")
+  otherKey = (await generateKeyPair("RS256")).privateKey
+  key = pair.privateKey
+  const jwk = { ...(await exportJWK(pair.publicKey)), kid: "k1", alg: "RS256", use: "sig" }
+  server = createServer((_, res) => {
+    res.setHeader("content-type", "application/json")
+    res.end(JSON.stringify({ keys: [jwk] }))
+  })
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r))
+  jwksUri = `http://127.0.0.1:${(server.address() as AddressInfo).port}/keys`
+})
+afterAll(() => {
+  server.close()
+})
 
 const sign = (claims: Record<string, unknown>, o: { iss?: string; aud?: string; exp?: string; key?: CryptoKey } = {}) =>
-  new SignJWT(claims).setProtectedHeader({ alg: "RS256", kid: "k1" }).setIssuer(o.iss ?? issuer).setAudience(o.aud ?? clientId)
-    .setSubject("sub-1").setIssuedAt().setExpirationTime(o.exp ?? "5m").sign(o.key ?? key);
+  new SignJWT(claims).setProtectedHeader({ alg: "RS256", kid: "k1" }).setIssuer(o.iss ?? issuer).setAudience(
+    o.aud ?? clientId
+  )
+    .setSubject("sub-1").setIssuedAt().setExpirationTime(o.exp ?? "5m").sign(o.key ?? key)
 
-const authn = (mapping = groupsMapping("email")) => new OidcAuthenticator({ issuer, clientId, jwksUri, mapping });
-const check = (a: OidcAuthenticator, token: string) => Effect.runPromise(Effect.result(a.authenticate(`Bearer ${token}`)));
-const alice = { email: "alice@acme.test", name: "Alice", groups: ["acme:approver", "acme:operator", "acme:bogus"] };
+const authn = (mapping = groupsMapping("email")) => new OidcAuthenticator({ issuer, clientId, jwksUri, mapping })
+const check = (a: OidcAuthenticator, token: string) =>
+  Effect.runPromise(Effect.result(a.authenticate(`Bearer ${token}`)))
+const alice = { email: "alice@acme.test", name: "Alice", groups: ["acme:approver", "acme:operator", "acme:bogus"] }
 
 describe("OIDC authenticator", () => {
   it("accepts a valid token and maps groups to tenant and known roles", async () => {
-    const r = await check(authn(), await sign(alice));
-    expect(r._tag).toBe("Success");
-    if (r._tag === "Success") expect(r.success).toEqual({ id: "alice@acme.test", tenant: "acme", roles: ["approver", "operator"], displayName: "Alice" });
-  });
+    const r = await check(authn(), await sign(alice))
+    expect(r._tag).toBe("Success")
+    if (r._tag === "Success") {
+      expect(r.success).toEqual({
+        id: "alice@acme.test",
+        tenant: "acme",
+        roles: ["approver", "operator"],
+        displayName: "Alice"
+      })
+    }
+  })
 
   it.each([
     ["wrong audience", () => sign(alice, { aud: "other" })],
@@ -45,74 +69,81 @@ describe("OIDC authenticator", () => {
     ["signed by another key", () => sign(alice, { key: otherKey })],
     ["no tenant group", () => sign({ ...alice, groups: [] })],
     ["two tenants", () => sign({ ...alice, groups: ["acme:approver", "globex:approver"] })],
-    ["no user claim", () => sign({ groups: ["acme:approver"] })],
+    ["no user claim", () => sign({ groups: ["acme:approver"] })]
   ])("rejects: %s", async (_, token) => {
-    expect((await check(authn(), await token()))._tag).toBe("Failure");
-  });
+    expect((await check(authn(), await token()))._tag).toBe("Failure")
+  })
 
   it("rejects missing and malformed headers", async () => {
-    const a = authn();
-    expect((await Effect.runPromise(Effect.result(a.authenticate(undefined))))._tag).toBe("Failure");
-    expect((await check(a, "not-a-jwt"))._tag).toBe("Failure");
-  });
+    const a = authn()
+    expect((await Effect.runPromise(Effect.result(a.authenticate(undefined))))._tag).toBe("Failure")
+    expect((await check(a, "not-a-jwt"))._tag).toBe("Failure")
+  })
 
   it("directory mapping admits only listed users and validates the file", async () => {
-    const mapping = await Effect.runPromise(directoryMapping({ "alice@acme.test": { tenant: "acme", roles: ["approver"] } }));
-    const a = authn(mapping);
-    expect((await check(a, await sign(alice)))._tag).toBe("Success");
-    expect((await check(a, await sign({ ...alice, email: "mallory@acme.test" })))._tag).toBe("Failure");
-    expect((await Effect.runPromise(Effect.result(directoryMapping({ x: { tenant: "acme", roles: ["root"] } }))))._tag).toBe("Failure");
-  });
+    const mapping = await Effect.runPromise(
+      directoryMapping({ "alice@acme.test": { tenant: "acme", roles: ["approver"] } })
+    )
+    const a = authn(mapping)
+    expect((await check(a, await sign(alice)))._tag).toBe("Success")
+    expect((await check(a, await sign({ ...alice, email: "mallory@acme.test" })))._tag).toBe("Failure")
+    expect((await Effect.runPromise(Effect.result(directoryMapping({ x: { tenant: "acme", roles: ["root"] } }))))._tag)
+      .toBe("Failure")
+  })
 
   it("protects the API end to end: valid token reaches /api/me, a forged one gets 401", async () => {
-    const store = new MemoryStore();
-    seedDemo(store);
-    const app = createApp({ store, auth: authn(), controller: new RecordingController() });
-    const ok = await app.request("/api/approvals?status=pending", { headers: { authorization: `Bearer ${await sign({ ...alice, email: "alice" })}` } });
-    expect(ok.status).toBe(200);
-    expect((await ok.json()).length).toBe(1);
-    expect((await app.request("/api/runs", { headers: { authorization: `Bearer ${await sign(alice, { key: otherKey })}` } })).status).toBe(401);
-    expect(await (await app.request("/auth/config")).json()).toEqual({ mode: "dev" });
-    expect((await app.request("/auth/dev-login", { method: "POST", body: "{}" })).status).toBe(404);
-    await app.dispose();
-  });
-});
+    const store = new MemoryStore()
+    seedDemo(store)
+    const app = createApp({ store, auth: authn(), controller: new RecordingController() })
+    const ok = await app.request("/api/approvals?status=pending", {
+      headers: { authorization: `Bearer ${await sign({ ...alice, email: "alice" })}` }
+    })
+    expect(ok.status).toBe(200)
+    expect((await ok.json()).length).toBe(1)
+    expect(
+      (await app.request("/api/runs", { headers: { authorization: `Bearer ${await sign(alice, { key: otherKey })}` } }))
+        .status
+    ).toBe(401)
+    expect(await (await app.request("/auth/config")).json()).toEqual({ mode: "dev" })
+    expect((await app.request("/auth/dev-login", { method: "POST", body: "{}" })).status).toBe(404)
+    await app.dispose()
+  })
+})
 
 describe("identity provider outage", () => {
   // A port nothing listens on: the JWKS fetch is refused, which is an outage, not a bad token.
-  const deadJwks = "http://127.0.0.1:9/keys";
-  const down = () => new OidcAuthenticator({ issuer, clientId, jwksUri: deadJwks, mapping: groupsMapping("email") });
+  const deadJwks = "http://127.0.0.1:9/keys"
+  const down = () => new OidcAuthenticator({ issuer, clientId, jwksUri: deadJwks, mapping: groupsMapping("email") })
 
   it("reports Unavailable, not Unauthenticated, when the keys cannot be fetched", async () => {
-    const r = await Effect.runPromise(Effect.result(down().authenticate(`Bearer ${await sign(alice)}`)));
-    expect(r._tag).toBe("Failure");
-    if (r._tag === "Failure") expect(r.failure._tag).toBe("Unavailable");
-  });
+    const r = await Effect.runPromise(Effect.result(down().authenticate(`Bearer ${await sign(alice)}`)))
+    expect(r._tag).toBe("Failure")
+    if (r._tag === "Failure") expect(r.failure._tag).toBe("Unavailable")
+  })
 
   it("answers 500 (not 401) over HTTP, so an outage is not mistaken for bad logins", async () => {
-    const app = createApp({ store: new MemoryStore(), auth: down(), controller: new RecordingController() });
-    const res = await app.request("/api/runs", { headers: { authorization: `Bearer ${await sign(alice)}` } });
-    expect(res.status).toBe(500);
-    await app.dispose();
-  });
+    const app = createApp({ store: new MemoryStore(), auth: down(), controller: new RecordingController() })
+    const res = await app.request("/api/runs", { headers: { authorization: `Bearer ${await sign(alice)}` } })
+    expect(res.status).toBe(500)
+    await app.dispose()
+  })
 
   it("still answers 401 for a garbage token even when the provider is down", async () => {
-    const r = await Effect.runPromise(Effect.result(down().authenticate("Bearer not-a-jwt")));
-    expect(r._tag).toBe("Failure");
-    if (r._tag === "Failure") expect(r.failure._tag).toBe("Unauthenticated");
-  });
+    const r = await Effect.runPromise(Effect.result(down().authenticate("Bearer not-a-jwt")))
+    expect(r._tag).toBe("Failure")
+    if (r._tag === "Failure") expect(r.failure._tag).toBe("Unauthenticated")
+  })
 
   it("discovery gives up on a hung provider instead of hanging startup", async () => {
-    const hung = createServer(() => { /* never answers */ });
-    await new Promise<void>((r) => hung.listen(0, "127.0.0.1", r));
-    const url = `http://127.0.0.1:${(hung.address() as AddressInfo).port}`;
-    const started = Date.now();
-    const r = await Effect.runPromise(Effect.result(discover(url)));
-    hung.closeAllConnections();
-    hung.close();
-    expect(r._tag).toBe("Failure");
-    if (r._tag === "Failure") expect(r.failure._tag).toBe("Unavailable");
-    expect(Date.now() - started).toBeLessThan(9_000);
-  }, 15_000);
-});
-
+    const hung = createServer(() => {/* never answers */})
+    await new Promise<void>((r) => hung.listen(0, "127.0.0.1", r))
+    const url = `http://127.0.0.1:${(hung.address() as AddressInfo).port}`
+    const started = Date.now()
+    const r = await Effect.runPromise(Effect.result(discover(url)))
+    hung.closeAllConnections()
+    hung.close()
+    expect(r._tag).toBe("Failure")
+    if (r._tag === "Failure") expect(r.failure._tag).toBe("Unavailable")
+    expect(Date.now() - started).toBeLessThan(9_000)
+  }, 15_000)
+})

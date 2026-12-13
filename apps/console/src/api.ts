@@ -1,37 +1,45 @@
-import type { JobGrants, JobView } from "@agent-platform/control-api/types";
-import type { OidcConfig } from "./oidc";
-import type { Agent, Approval, AuditEntry, Me, Run, TenantSettings, User } from "@agent-platform/control-api/types";
+import type { JobGrants, JobView } from "@agent-platform/control-api/types"
+import type { Agent, Approval, AuditEntry, Me, Run, TenantSettings, User } from "@agent-platform/control-api/types"
+import type { OidcConfig } from "./oidc"
 
-let token: string | undefined = sessionStorage.getItem("token") ?? undefined;
-export const currentToken = () => token;
-export const hasToken = () => Boolean(token);
+let token: string | undefined = sessionStorage.getItem("token") ?? undefined
+export const currentToken = () => token
+export const hasToken = () => Boolean(token)
 export function setToken(t: string | undefined) {
-  token = t;
-  if (t) sessionStorage.setItem("token", t); else sessionStorage.removeItem("token");
+  token = t
+  if (t) sessionStorage.setItem("token", t)
+  else sessionStorage.removeItem("token")
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) { super(message); }
+  constructor(public status: number, message: string) {
+    super(message)
+  }
 }
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(path, {
     ...init,
-    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...init.headers },
-  });
+    headers: {
+      "content-type": "application/json",
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...init.headers
+    }
+  })
   if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new ApiError(res.status, body.error ?? res.statusText);
+    const body = (await res.json().catch(() => ({}))) as { error?: string }
+    throw new ApiError(res.status, body.error ?? res.statusText)
   }
-  return res.json() as Promise<T>;
+  return res.json() as Promise<T>
 }
 
-export type AuthConfig = { mode: "dev" } | ({ mode: "oidc" } & OidcConfig);
+export type AuthConfig = { mode: "dev" } | ({ mode: "oidc" } & OidcConfig)
 
 export const api = {
   authConfig: () => call<AuthConfig>("/auth/config"),
   devUsers: () => call<User[]>("/auth/dev-users"),
-  devLogin: (userId: string) => call<{ token: string }>("/auth/dev-login", { method: "POST", body: JSON.stringify({ userId }) }),
+  devLogin: (userId: string) =>
+    call<{ token: string }>("/auth/dev-login", { method: "POST", body: JSON.stringify({ userId }) }),
   me: () => call<Me>("/api/me"),
   runs: () => call<Run[]>("/api/runs"),
   run: (id: string) => call<{ run: Run; audit: AuditEntry[] }>(`/api/runs/${id}`),
@@ -41,10 +49,13 @@ export const api = {
     call<Approval>(`/api/approvals/${id}/decision`, { method: "POST", body: JSON.stringify({ approved, reason }) }),
   jobs: () => call<JobView[]>("/api/jobs"),
   runJob: (id: string) => call<{ runId: string }>(`/api/jobs/${id}/run`, { method: "POST" }),
-  admitJob: (id: string, grants: JobGrants & { waiveApproval?: string[] }) => call<{ ok: true }>(`/api/jobs/${id}/admit`, { method: "POST", body: JSON.stringify(grants) }),
+  admitJob: (id: string, grants: JobGrants & { waiveApproval?: string[] }) =>
+    call<{ ok: true }>(`/api/jobs/${id}/admit`, { method: "POST", body: JSON.stringify(grants) }),
   revokeJob: (id: string) => call<{ ok: true }>(`/api/jobs/${id}/admit`, { method: "DELETE" }),
-  pauseJob: (id: string, paused: boolean) => call<{ ok: true; paused: boolean }>(`/api/jobs/${id}/pause`, { method: "POST", body: JSON.stringify({ paused }) }),
+  pauseJob: (id: string, paused: boolean) =>
+    call<{ ok: true; paused: boolean }>(`/api/jobs/${id}/pause`, { method: "POST", body: JSON.stringify({ paused }) }),
   agents: () => call<Agent[]>("/api/agents"),
   settings: () => call<TenantSettings>("/api/settings"),
-  putSettings: (s: Pick<TenantSettings, "separationOfDuties">) => call<TenantSettings>("/api/settings", { method: "PUT", body: JSON.stringify(s) }),
-};
+  putSettings: (s: Pick<TenantSettings, "separationOfDuties">) =>
+    call<TenantSettings>("/api/settings", { method: "PUT", body: JSON.stringify(s) })
+}
