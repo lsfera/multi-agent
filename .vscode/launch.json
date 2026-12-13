@@ -87,7 +87,12 @@
     }
   ],
   "compounds": [
-    { "name": "Demo: API + Console", "configurations": ["Control API (demo)", "Console"], "stopAll": true },
+    {
+      // The worker registers the triage agent, so its jobs can be run by hand. It needs the devcontainer's Temporal.
+      "name": "Demo: API + Console + triage worker",
+      "configurations": ["Control API (demo)", "Console", "Worker: triage"],
+      "stopAll": true
+    },
     {
       "name": "Stand-ins: API + Console + refund worker",
       "configurations": ["Control API (stand-ins)", "Console", "Worker: refund"],

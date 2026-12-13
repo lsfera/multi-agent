@@ -85,6 +85,7 @@ export function createApp(rawDeps: Deps) {
     }
     await next()
   })
+  ingest.post("/agents", async (c) => respond(c, Effect.as(svc.ingestAgent(await json(c)), { ok: true })))
   ingest.post("/runs", async (c) => respond(c, Effect.as(svc.ingestRun(await json(c)), { ok: true })))
   ingest.post("/audit", async (c) => respond(c, Effect.as(svc.ingestAudit(await json(c)), { ok: true })))
   ingest.post("/approvals", async (c) => respond(c, Effect.as(svc.ingestApproval(await json(c)), { ok: true })))
