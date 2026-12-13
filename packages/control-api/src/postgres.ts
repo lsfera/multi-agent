@@ -1,7 +1,17 @@
 import { Effect } from "effect"
 import { Unavailable } from "./errors"
 import type { Store } from "./store"
-import type { Agent, Approval, AuditEntry, Binding, Grant, JobAdmission, Run, TenantSettings } from "./types"
+import type {
+  Agent,
+  ApiIntegration,
+  Approval,
+  AuditEntry,
+  Binding,
+  Grant,
+  JobAdmission,
+  Run,
+  TenantSettings
+} from "./types"
 
 import { migrate, migrations, type Queryable } from "./migrations"
 export type { Queryable } from "./migrations"
@@ -212,6 +222,18 @@ export class PostgresStore implements Store {
       g.serverId,
       g.revision
     ]).pipe(Effect.asVoid)
+
+  listIntegrations = (tenant: string) =>
+    this.q("SELECT doc FROM api_integrations WHERE tenant = $1 ORDER BY id", [tenant]).pipe(
+      Effect.map((rows) => rows.map((r): ApiIntegration => r.doc))
+    )
+  insertIntegration = (i: ApiIntegration) =>
+    this.q(
+      "INSERT INTO api_integrations (tenant, id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, id) DO NOTHING RETURNING id",
+      [i.tenant, i.id, json(i)]
+    ).pipe(Effect.map((rows) => rows.length === 1))
+  deleteIntegration = (tenant: string, id: string) =>
+    this.q("DELETE FROM api_integrations WHERE tenant = $1 AND id = $2", [tenant, id]).pipe(Effect.asVoid)
 
   // A missing row means "never configured": the safe default is separation of duties ON.
   getSettings = (tenant: string) =>

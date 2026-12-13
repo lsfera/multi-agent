@@ -18,6 +18,17 @@ the secret store (below).
 - Nothing bound means the step fails. A binding whose name is no longer permitted fails too; it does not fall back.
 - A job admission records which keys applied. Changing them makes it stale until a manager admits the job again.
 
+## API integration keys
+
+A secret used as the subscription key of an API integration is listed apart, with the hosts it may be sent to:
+
+```json
+"tenants": { "acme": { "apiKeys": { "api-acme-parcels": ["api.parcels.example"] } } }
+```
+
+The integration's address is typed into the console, so this list in git is what stops a secret being sent elsewhere.
+These names are separate from `secrets`: keep database logins and model keys out of this list.
+
 ## Providers
 
 Where secrets and configuration documents are kept is a deployment choice. Both ports are in `packages/arc-config`; a

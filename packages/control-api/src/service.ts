@@ -62,7 +62,7 @@ export const apiLayer = <E>(
   )
 
 /** Runs a store call; the port is Effect-native, so failures are already typed as Unavailable. */
-const store = <A>(f: (s: Store) => Effect.Effect<A, Unavailable>) => Effect.flatMap(StoreTag, f)
+export const store = <A>(f: (s: Store) => Effect.Effect<A, Unavailable>) => Effect.flatMap(StoreTag, f)
 
 export const authenticate = (header: string | undefined) =>
   Effect.flatMap(AuthTag, (a) => a.authenticate(header)).pipe(
@@ -70,7 +70,7 @@ export const authenticate = (header: string | undefined) =>
   )
 
 /** Cedar check. A Cedar error is a denial (fail closed), never a pass. */
-const allowed = (user: User, action: ConsoleAction, resource: ResourceRef, ctx?: Record<string, boolean>) =>
+export const allowed = (user: User, action: ConsoleAction, resource: ResourceRef, ctx?: Record<string, boolean>) =>
   isAllowed(user, action, resource, ctx).pipe(
     // Fail closed, but never silently: a broken policy must be visible, not look like "everyone is forbidden".
     Effect.tapError((e) =>
@@ -81,7 +81,7 @@ const allowed = (user: User, action: ConsoleAction, resource: ResourceRef, ctx?:
     Effect.orElseSucceed(() => false)
   )
 /** An enforcement decision, so it is logged: every refusal, and every allowed action that is not a read. */
-const require_ = (user: User, action: ConsoleAction, resource: ResourceRef, ctx?: Record<string, boolean>) =>
+export const require_ = (user: User, action: ConsoleAction, resource: ResourceRef, ctx?: Record<string, boolean>) =>
   allowed(user, action, resource, ctx).pipe(
     Effect.tap((ok) => {
       const log = ok && action.endsWith("/read") ? Effect.logDebug("authorization") : Effect.logInfo("authorization")
@@ -704,7 +704,7 @@ export const listApprovals = (user: User, status?: Approval["status"]) =>
 
 const DecisionBody = Schema.Struct({ approved: Schema.Boolean, reason: Schema.optional(Schema.String) })
 const SettingsBody = Schema.Struct({ separationOfDuties: Schema.Boolean })
-const parse = <S extends Schema.Decoder<unknown>>(
+export const parse = <S extends Schema.Decoder<unknown>>(
   schema: S,
   body: unknown
 ): Effect.Effect<S["Type"], BadRequest, S["DecodingServices"]> =>

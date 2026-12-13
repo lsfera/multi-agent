@@ -193,3 +193,64 @@ export interface PluginView extends PluginInfo {
   usedBy: string[]
   canGrant: boolean
 }
+
+// ---- API integrations: REST APIs an administrator turned into tools from their OpenAPI document ----
+
+export type Classification = "public" | "internal" | "confidential" | "restricted"
+
+export interface ApiParameter {
+  name: string
+  in: "path" | "query"
+  type: "string" | "integer" | "number" | "boolean"
+  required: boolean
+  enum?: readonly string[]
+  description?: string
+}
+
+export interface ApiOperation {
+  id: string
+  method: string
+  path: string
+  summary: string
+  parameters: readonly ApiParameter[]
+  /** Why it cannot be offered as a tool. */
+  unsupported?: string
+}
+
+/** What a document contains, before anything is chosen. */
+export interface ApiPreview {
+  title: string
+  suggestedBaseUrl?: string
+  operations: readonly ApiOperation[]
+}
+
+export interface ApiTool {
+  name: string
+  operationId: string
+  path: string
+  description: string
+  classification: Classification
+  capability: string
+  parameters: readonly ApiParameter[]
+}
+
+/** A saved integration. Only what was chosen is kept; the document it came from is not. */
+export interface ApiIntegration {
+  tenant: string
+  id: string
+  title: string
+  baseUrl: string
+  /** Absent: the API takes no key. The header it goes in, and the secret NAME that holds it. */
+  subscription?: { header: string; secret: string }
+  tools: readonly ApiTool[]
+  createdBy: string
+  createdAt: string
+}
+
+export interface IntegrationsView {
+  /** `keyPermitted` is false when the key may no longer be sent to this host. */
+  integrations: Array<ApiIntegration & { keyPermitted: boolean }>
+  canCreate: boolean
+  /** Secrets that may be used as an API key, each with the only hosts it may be sent to. Never values. */
+  keys: Array<{ secret: string; hosts: readonly string[] }>
+}

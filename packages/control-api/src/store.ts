@@ -1,6 +1,16 @@
 import { Effect } from "effect"
 import type { Unavailable } from "./errors"
-import type { Agent, Approval, AuditEntry, Binding, Grant, JobAdmission, Run, TenantSettings } from "./types"
+import type {
+  Agent,
+  ApiIntegration,
+  Approval,
+  AuditEntry,
+  Binding,
+  Grant,
+  JobAdmission,
+  Run,
+  TenantSettings
+} from "./types"
 
 /**
  * Storage port. Effect-native: adapters (in-memory, Postgres) map their own failures to `Unavailable`,
@@ -35,6 +45,10 @@ export interface Store {
   /** Writes progress only if no newer decision replaced the grant (same revision). Returns false otherwise. */
   updateGrant(g: Grant): Effect.Effect<boolean, Unavailable>
   deleteGrant(g: Pick<Grant, "tenant" | "serverId" | "revision">): Effect.Effect<void, Unavailable>
+  listIntegrations(tenant: string): Effect.Effect<ApiIntegration[], Unavailable>
+  /** Saves a new integration. False when the tenant already has one with this id: nothing is replaced. */
+  insertIntegration(i: ApiIntegration): Effect.Effect<boolean, Unavailable>
+  deleteIntegration(tenant: string, id: string): Effect.Effect<void, Unavailable>
   getSettings(tenant: string): Effect.Effect<TenantSettings, Unavailable>
   putSettings(s: TenantSettings): Effect.Effect<void, Unavailable>
 }
@@ -54,6 +68,23 @@ export class MemoryStore implements Store {
   admissions = new Map<string, JobAdmission>()
   bindings = new Map<string, Binding>()
   grants = new Map<string, Grant>()
+  integrations = new Map<string, ApiIntegration>()
+
+  listIntegrations = (tenant: string) =>
+    Effect.sync(() =>
+      [...this.integrations.values()].filter((i) => i.tenant === tenant).sort((a, b) => a.id.localeCompare(b.id))
+    )
+  insertIntegration = (i: ApiIntegration) =>
+    Effect.sync(() => {
+      const key = JSON.stringify([i.tenant, i.id])
+      if (this.integrations.has(key)) return false
+      this.integrations.set(key, i)
+      return true
+    })
+  deleteIntegration = (tenant: string, id: string) =>
+    Effect.sync(() => {
+      this.integrations.delete(JSON.stringify([tenant, id]))
+    })
 
   listGrants = () => Effect.sync(() => [...this.grants.values()])
   putGrant = (g: Grant) =>

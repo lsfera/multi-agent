@@ -122,6 +122,16 @@ when { principal.tenant == resource.tenant &&
 permit (principal is User, action in [Action::"plugins/grant", Action::"plugins/try"], resource is Plugin)
 when { principal.tenant == resource.tenant && principal.roles.contains("tenant_admin") };
 
+// ---- API integrations ----
+// Deciding which operations of an outside API become tools, and which key they use, is the tenant admin's decision.
+permit (principal is User, action == Action::"integrations/read", resource is Integration)
+when { principal.tenant == resource.tenant &&
+       (principal.roles.contains("tenant_admin") || principal.roles.contains("operator") ||
+        principal.roles.contains("manager")) };
+
+permit (principal is User, action == Action::"integrations/write", resource is Integration)
+when { principal.tenant == resource.tenant && principal.roles.contains("tenant_admin") };
+
 // Separation of duties: a configurable tenant policy, not hardcoded. When on, nobody approves their own request.
 forbid (principal is User, action == Action::"approvals/decide", resource is Approval)
 when { context.separation_of_duties && principal == resource.requester };

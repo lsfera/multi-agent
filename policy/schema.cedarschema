@@ -63,6 +63,11 @@ entity Plugin in [Tenant] { tenant: Tenant };
 action "plugins/read" appliesTo { principal: [User], resource: [Plugin], context: {} };
 action "plugins/grant" appliesTo { principal: [User], resource: [Plugin], context: {} };   // install or remove
 action "plugins/try" appliesTo { principal: [User], resource: [Plugin], context: {} };     // call a read tool by hand
+// A REST API an administrator turned into tools.
+entity Integration in [Tenant] { tenant: Tenant };
+
+action "integrations/read" appliesTo { principal: [User], resource: [Integration], context: {} };
+action "integrations/write" appliesTo { principal: [User], resource: [Integration], context: {} };
 action "approvals/read" appliesTo { principal: [User], resource: [Approval], context: {} };
 action "approvals/decide" appliesTo {
   principal: [User],

@@ -27,6 +27,8 @@ dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; mar
 .steps li { counter-increment: step; color: #64707f; } .steps li::before { content: counter(step) ". "; }
 .steps li[aria-current] { color: #1c2430; font-weight: 600; }
 .checks { list-style: none; padding: 0; margin: 0; } .checks li::before { content: "✓ "; color: #1f7a3d; }
+textarea { font-family: ui-monospace, monospace; font-size: .85rem; padding: .4rem .6rem; border: 1px solid #c3cad4; border-radius: 6px; }
+fieldset { border: 1px solid #dde1e7; border-radius: 6px; }
 select { padding: .35rem .5rem; border: 1px solid #c3cad4; border-radius: 6px; }
 pre { background: #f6f7f9; border: 1px solid #dde1e7; border-radius: 6px; padding: .6rem; overflow: auto; margin: 0; }
 .badge-ready { background: #d9f2e0; } .badge-installing { background: #fff1d6; }

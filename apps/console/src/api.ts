@@ -1,4 +1,12 @@
-import type { ConfigView, JobGrants, JobView, PluginView } from "@agent-platform/control-api/types"
+import type {
+  ApiPreview,
+  Classification,
+  ConfigView,
+  IntegrationsView,
+  JobGrants,
+  JobView,
+  PluginView
+} from "@agent-platform/control-api/types"
 import type { Agent, Approval, AuditEntry, Me, Run, TenantSettings, User } from "@agent-platform/control-api/types"
 import type { OidcConfig } from "./oidc"
 
@@ -60,6 +68,17 @@ export const api = {
   removePlugin: (id: string) => call<{ ok: true }>(`/api/plugins/${id}/grant`, { method: "DELETE" }),
   tryPlugin: (id: string, tool: string, args: Record<string, string | number | boolean>) =>
     call<{ result: unknown }>(`/api/plugins/${id}/try`, { method: "POST", body: JSON.stringify({ tool, args }) }),
+  integrations: () => call<IntegrationsView>("/api/integrations"),
+  previewIntegration: (document: unknown) =>
+    call<ApiPreview>("/api/integrations/preview", { method: "POST", body: JSON.stringify({ document }) }),
+  createIntegration: (i: {
+    id: string
+    baseUrl: string
+    document: unknown
+    operations: Array<{ id: string; description: string; classification: Classification }>
+    subscription?: { header: string; secret: string }
+  }) => call<{ ok: true }>("/api/integrations", { method: "POST", body: JSON.stringify(i) }),
+  deleteIntegration: (id: string) => call<{ ok: true }>(`/api/integrations/${id}`, { method: "DELETE" }),
   config: () => call<ConfigView>("/api/config"),
   bind: (b: { level: string; scopeId: string; slot: string; secret: string; allowOverride: boolean }) =>
     call<{ ok: true }>("/api/config/bindings", { method: "PUT", body: JSON.stringify(b) }),

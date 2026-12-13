@@ -181,3 +181,45 @@ test("a manager binds a key for one job and sees where each key comes from", asy
   await job.getByLabel("secret for llm.anthropic.apiKey").selectOption("llm-acme")
   await expect(job).toContainText("llm-acme from job")
 })
+
+test("apis: a tenant admin makes an integration from an OpenAPI document, choosing what it offers", async ({ page }) => {
+  const document = {
+    openapi: "3.0.3",
+    info: { title: "Parcels" },
+    servers: [{ url: "https://api.parcels.example/v1" }],
+    paths: {
+      "/parcels": {
+        get: { operationId: "listParcels", summary: "List parcels" },
+        post: { operationId: "createParcel" }
+      }
+    }
+  }
+  await signIn(page, "Carol (tenant admin)")
+  await page.getByRole("navigation").getByRole("button", { name: "APIs" }).click()
+  await page.getByRole("button", { name: "New API integration" }).click()
+  const wizard = page.getByLabel("new integration", { exact: true })
+  const next = wizard.getByRole("button", { name: "Next" })
+  await wizard.getByLabel("OpenAPI document").fill(JSON.stringify(document))
+  await wizard.getByRole("button", { name: "Read document" }).click()
+  await wizard.getByLabel("Name").fill("parcels")
+  await next.click()
+  await expect(next).toBeDisabled() // nothing is offered until it is ticked
+  await expect(wizard.getByRole("checkbox", { name: /createParcel/ })).toBeDisabled()
+  await wizard.getByRole("checkbox", { name: /listParcels/ }).check()
+  await next.click()
+  await wizard.getByLabel("Description").fill("Parcels on their way")
+  await next.click()
+  await wizard.getByLabel("This API needs a subscription key").check()
+  await expect(next).toBeDisabled()
+  await wizard.getByLabel("Secret").selectOption("api-acme-parcels")
+  await next.click()
+  await wizard.getByRole("button", { name: "Save integration" }).click()
+
+  const card = page.getByLabel("integration parcels")
+  await expect(card).toContainText("saved, not running")
+  await expect(card).toContainText("Parcels on their way")
+  await expect(card).toContainText("Key api-acme-parcels in Ocp-Apim-Subscription-Key")
+  await card.getByRole("button", { name: "Delete" }).click()
+  await card.getByRole("button", { name: "Click again to delete this integration" }).click()
+  await expect(page.getByText("No API integrations yet.")).toBeVisible()
+})

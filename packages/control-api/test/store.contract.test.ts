@@ -5,6 +5,7 @@ import pg from "pg"
 import { afterAll, describe, expect, it } from "vitest"
 import {
   type Agent,
+  type ApiIntegration,
   type Approval,
   MemoryStore,
   poolQueryable,
@@ -60,6 +61,28 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     toolDescription: "Refund",
     summary: { orderId: "o-1", amount: 45.5 },
     ...over
+  })
+
+  it("saves an API integration once per tenant and id", async () => {
+    const { store } = await make()
+    const tenant = id(), other = id()
+    const saved: ApiIntegration = {
+      tenant,
+      id: "parcels",
+      title: "Parcels",
+      baseUrl: "https://api.parcels.example",
+      subscription: { header: "x-key", secret: "api-parcels" },
+      tools: [],
+      createdBy: "carol",
+      createdAt: "2026-12-13T10:00:00.000Z"
+    }
+    expect(await run(store.insertIntegration(saved))).toBe(true)
+    expect(await run(store.insertIntegration({ ...saved, baseUrl: "https://elsewhere.example" }))).toBe(false)
+    expect(await run(store.insertIntegration({ ...saved, tenant: other }))).toBe(true)
+    expect(await run(store.listIntegrations(tenant))).toEqual([saved])
+    await run(store.deleteIntegration(tenant, "parcels"))
+    expect(await run(store.listIntegrations(tenant))).toEqual([])
+    expect(await run(store.listIntegrations(other))).toHaveLength(1)
   })
 
   it("round-trips runs, keeps tenants apart and orders newest first", async () => {

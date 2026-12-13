@@ -79,6 +79,14 @@ export const migrations: readonly Migration[] = [
          tenant text NOT NULL, server_id text NOT NULL, revision int NOT NULL, doc jsonb NOT NULL,
          PRIMARY KEY (tenant, server_id))`
     ]
+  },
+  {
+    version: 6,
+    name: "api integrations",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS api_integrations (tenant text NOT NULL, id text NOT NULL, doc jsonb NOT NULL,
+         PRIMARY KEY (tenant, id))`
+    ]
   }
 ]
 

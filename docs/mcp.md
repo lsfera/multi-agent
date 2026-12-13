@@ -98,8 +98,13 @@ INTEGRATION_FILE=./parcels.json MCP_OIDC_ISSUER=... MCP_OIDC_AUDIENCE=... REST_P
   pnpm --filter @agent-platform/arc-mcp rest-server
 ```
 
-Not built yet: storing integrations, the console wizard, installing the server, and where the key is bound (per tenant
-or per job is undecided).
+A tenant administrator makes an integration in the console (**APIs**): import the document, tick the operations,
+describe and classify each, choose the key, save. The control API reads the document again on save, so paths and
+parameters come from it and only the description and classification from the console. The secret must be listed for the
+host (`docs/config-scopes.md`). The key is stored with the integration: one per integration and tenant.
+
+Not built yet: a test call, editing a saved integration, installing its server, and giving it to agents. Whoever sends
+the key at run time has to check the host list again. Whether jobs get their own key is undecided.
 
 ## Stdio
 

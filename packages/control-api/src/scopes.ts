@@ -35,7 +35,14 @@ export const ScopesSchema = Schema.Struct({
       teams: Schema.Array(Schema.NonEmptyString),
       secrets: Schema.Array(SecretName),
       /** Data sources (db-catalog ids) this tenant has: each gets a `db.<id>.url` slot. */
-      databases: Schema.optional(Schema.Array(Schema.NonEmptyString))
+      databases: Schema.optional(Schema.Array(Schema.NonEmptyString)),
+      /**
+       * Secrets that may be used as the key of an API integration, each with the only hosts it may be sent to. An
+       * administrator sets an integration's address in the console, so without this any secret could be sent anywhere.
+       */
+      apiKeys: Schema.optional(
+        Schema.Record(SecretName, Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1)))
+      )
     })
   )
 })

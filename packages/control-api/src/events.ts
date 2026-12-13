@@ -5,7 +5,7 @@ import type { Agent, Approval, AuditEntry, JobAdmission, Run, TenantSettings } f
 // Live updates. A change event says only "something of this kind changed in your tenant": no data travels on the
 // stream, so the console re-reads through the normal API and Cedar still authorizes every byte it sees.
 
-export type Topic = "runs" | "approvals" | "agents" | "settings" | "jobs" | "config" | "plugins"
+export type Topic = "runs" | "approvals" | "agents" | "settings" | "jobs" | "config" | "plugins" | "integrations"
 
 /** In-process fan-out per tenant. [Unverified for several API instances: that needs Postgres LISTEN/NOTIFY or similar behind this class.] */
 export class ChangeHub {
@@ -78,6 +78,12 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
         if (won) hub.publish(g.tenant, "plugins")
       }),
     deleteGrant: (g) => after(inner.deleteGrant(g), () => hub.publish(g.tenant, "plugins")),
+    listIntegrations: (t) => inner.listIntegrations(t),
+    insertIntegration: (i) =>
+      after(inner.insertIntegration(i), (inserted) => {
+        if (inserted) hub.publish(i.tenant, "integrations")
+      }),
+    deleteIntegration: (t, id) => after(inner.deleteIntegration(t, id), () => hub.publish(t, "integrations")),
     getSettings: (t) => inner.getSettings(t),
     putSettings: (s: TenantSettings) => after(inner.putSettings(s), () => hub.publish(s.tenant, "settings"))
   }

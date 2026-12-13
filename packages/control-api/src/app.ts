@@ -3,6 +3,7 @@ import { Cedar, CedarLive } from "@agent-platform/cedar"
 import { Effect, Layer, ManagedRuntime } from "effect"
 import type { Context } from "hono"
 import { Hono } from "hono"
+import { bodyLimit } from "hono/body-limit"
 import { routePath } from "hono/route"
 import { streamSSE } from "hono/streaming"
 import { createHash, timingSafeEqual } from "node:crypto"
@@ -11,6 +12,7 @@ import type { Authenticator, DevAuthenticator } from "./auth"
 import type { RunController } from "./controller"
 import { type ApiError, statusOf } from "./errors"
 import { ChangeHub, withChangeEvents } from "./events"
+import * as integrations from "./integrations"
 import type { Job } from "./jobs"
 import type { PluginCatalog } from "./plugins"
 import type { Scopes } from "./scopes"
@@ -197,6 +199,21 @@ export function createApp(rawDeps: Deps) {
     const body = await json(c)
     return withUser(c, (u) => svc.tryPlugin(u, c.req.param("id"), body))
   })
+  // An OpenAPI document is the only large thing the console sends.
+  const documentLimit = bodyLimit({
+    maxSize: 1024 * 1024,
+    onError: (c) => c.json({ error: "the document is larger than 1 MiB" }, 413)
+  })
+  api.get("/integrations", (c) => withUser(c, integrations.listIntegrations))
+  api.post("/integrations/preview", documentLimit, async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => integrations.previewIntegration(u, body))
+  })
+  api.post("/integrations", documentLimit, async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => integrations.createIntegration(u, body))
+  })
+  api.delete("/integrations/:id", (c) => withUser(c, (u) => integrations.deleteIntegration(u, c.req.param("id"))))
   api.get("/settings", (c) => withUser(c, svc.getSettings))
   api.put("/settings", async (c) => {
     const body = await json(c)

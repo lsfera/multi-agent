@@ -6,6 +6,7 @@ import { finishLogin, isCallback, startLogin } from "./oidc"
 import { AdminView } from "./views/AdminView"
 import { ApproverView } from "./views/ApproverView"
 import { CatalogView } from "./views/CatalogView"
+import { IntegrationsView } from "./views/IntegrationsView"
 import { JobsView } from "./views/JobsView"
 import { KeysView } from "./views/KeysView"
 import { OperatorView } from "./views/OperatorView"
@@ -87,6 +88,7 @@ export function App() {
         {view === "operator" && <OperatorView />}
         {view === "jobs" && <JobsView user={me.user} />}
         {view === "catalog" && <CatalogView />}
+        {view === "integrations" && <IntegrationsView />}
         {view === "keys" && <KeysView />}
         {view === "admin" && <AdminView />}
       </main>

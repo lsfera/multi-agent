@@ -1,0 +1,135 @@
+import {
+  chooseOperations,
+  decodeIntegration,
+  draftTools,
+  type InvalidOpenApi,
+  readOpenApi,
+  Slug
+} from "@agent-platform/arc-mcp"
+import { ClassificationSchema } from "@agent-platform/arc-runtime"
+import { Effect, Schema } from "effect"
+import type { ResourceRef } from "./authz"
+import { nowIso } from "./clock"
+import { BadRequest, Conflict, NotFound } from "./errors"
+import { allowed, parse, PluginsTag, require_, ScopesTag, store } from "./service"
+import type { ApiIntegration, ApiPreview, IntegrationsView, User } from "./types"
+
+// REST APIs an administrator turns into tools: read the OpenAPI document, keep only the chosen operations. Nothing here
+// calls the API, and nothing runs a saved integration yet.
+
+const ref = (user: User, id: string): ResourceRef => ({ type: "Integration", id, tenant: user.tenant })
+
+const invalid = <A, R>(e: Effect.Effect<A, InvalidOpenApi, R>) =>
+  Effect.mapError(e, (x) => new BadRequest({ reason: x.reason }))
+
+const keysOf = (tenant: string) =>
+  Effect.map(
+    ScopesTag,
+    (s) => Object.entries(s.tenants[tenant]?.apiKeys ?? {}).map(([secret, hosts]) => ({ secret, hosts }))
+  )
+
+const permitted = (keys: IntegrationsView["keys"], secret: string, host: string) =>
+  keys.some((k) => k.secret === secret && k.hosts.includes(host))
+
+export const listIntegrations = (user: User) => Effect.gen(function*() {
+  yield* require_(user, "integrations/read", ref(user, "-"))
+  const keys = yield* keysOf(user.tenant)
+  const saved = yield* store((s) => s.listIntegrations(user.tenant))
+  return {
+    integrations: saved.map((i) => ({
+      ...i,
+      keyPermitted: !i.subscription || permitted(keys, i.subscription.secret, new URL(i.baseUrl).hostname)
+    })),
+    canCreate: yield* allowed(user, "integrations/write", ref(user, "-")),
+    keys
+  } satisfies IntegrationsView
+})
+
+const PreviewBody = Schema.Struct({ document: Schema.Unknown })
+
+export const previewIntegration = Effect.fn("api.previewIntegration")(function*(user: User, body: unknown) {
+  yield* require_(user, "integrations/write", ref(user, "-"))
+  const { document } = yield* parse(PreviewBody, body)
+  return (yield* invalid(readOpenApi(document))) satisfies ApiPreview
+})
+
+const CreateBody = Schema.Struct({
+  id: Slug,
+  baseUrl: Schema.String,
+  document: Schema.Unknown,
+  /** The operations to offer, and what the administrator says about each. Everything else is left out. */
+  operations: Schema.Array(Schema.Struct({
+    id: Schema.String,
+    description: Schema.NonEmptyString.check(Schema.isMaxLength(500)),
+    classification: ClassificationSchema
+  })),
+  subscription: Schema.optional(Schema.Struct({ header: Schema.String, secret: Schema.String }))
+})
+
+/** The address in one canonical form, so what is checked is what is later called. Credentials in it would be stored. */
+const addressOf = (raw: string) => {
+  const url = URL.canParse(raw) ? new URL(raw) : undefined
+  if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) return undefined
+  if (url.username || url.password || url.search || url.hash) return undefined
+  return { base: url.origin + url.pathname.replace(/\/+$/, ""), host: url.hostname }
+}
+
+const audit = (user: User, what: string, ts: string) =>
+  store((s) => s.appendAudit({ runId: "-", ts, step: "integration", outcome: `${user.tenant} ${what} by ${user.id}` }))
+
+export const createIntegration = Effect.fn("api.createIntegration")(function*(user: User, body: unknown) {
+  yield* require_(user, "integrations/write", ref(user, "-"))
+  const q = yield* parse(CreateBody, body)
+  // A catalog server's tools are named after it, so the two must not share an id.
+  if ((yield* PluginsTag).list().some((p) => p.id === q.id)) {
+    return yield* Effect.fail(new Conflict({ reason: "a catalog server already has this id" }))
+  }
+  const address = addressOf(q.baseUrl)
+  if (!address) {
+    return yield* Effect.fail(new BadRequest({ reason: "the base URL must be a plain http or https address" }))
+  }
+  if (q.subscription && !permitted(yield* keysOf(user.tenant), q.subscription.secret, address.host)) {
+    return yield* Effect.fail(new BadRequest({ reason: `this secret may not be sent to ${address.host}` }))
+  }
+  const api = yield* invalid(readOpenApi(q.document))
+  const chosen = yield* invalid(chooseOperations(api, { only: q.operations.map((o) => o.id) }))
+  const said = new Map(q.operations.map((o) => [o.id, o]))
+  // Paths and parameters come from the document; only the description and the sensitivity are the administrator's.
+  const tools = draftTools(q.id, api, chosen).map((t) => ({
+    ...t,
+    description: said.get(t.operationId)!.description,
+    classification: said.get(t.operationId)!.classification
+  }))
+  const definition = yield* invalid(decodeIntegration({
+    id: q.id,
+    baseUrl: address.base,
+    ...(q.subscription ? { subscription: { header: q.subscription.header } } : {}),
+    tools
+  }))
+  const at = yield* nowIso
+  const saved: ApiIntegration = {
+    tenant: user.tenant,
+    id: definition.id,
+    title: api.title.slice(0, 100),
+    baseUrl: definition.baseUrl,
+    ...(q.subscription ? { subscription: q.subscription } : {}),
+    tools: definition.tools,
+    createdBy: user.id,
+    createdAt: at
+  }
+  if (!(yield* store((s) => s.insertIntegration(saved)))) {
+    return yield* Effect.fail(new Conflict({ reason: "an integration with this id already exists" }))
+  }
+  const key = q.subscription ? `key ${q.subscription.secret}` : "no key"
+  yield* audit(user, `${saved.id} created (${tools.length} operations of ${address.host}, ${key})`, at)
+  return { ok: true }
+})
+
+export const deleteIntegration = Effect.fn("api.deleteIntegration")(function*(user: User, id: string) {
+  yield* require_(user, "integrations/write", ref(user, id))
+  const saved = yield* store((s) => s.listIntegrations(user.tenant))
+  if (!saved.some((i) => i.id === id)) return yield* Effect.fail(new NotFound())
+  yield* store((s) => s.deleteIntegration(user.tenant, id))
+  yield* audit(user, `${id} deleted`, yield* nowIso)
+  return { ok: true }
+})
