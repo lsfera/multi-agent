@@ -45,7 +45,7 @@ services:
     ports: ["16686:16686"]
 
   dex:                                   # OpenID Connect provider (dev accounts: alice@acme.test ... password "password")
-    image: ghcr.io/dexidp/dex:latest     # TODO pin
+    image: ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab
     command: ["dex", "serve", "/etc/dex/config.yaml"]
     volumes: ["./dex.yaml:/etc/dex/config.yaml:ro"]
     ports: ["5556:5556"]
