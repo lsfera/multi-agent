@@ -135,3 +135,49 @@ test("live updates: a new approval appears without waiting for the poll", async 
   expect(res.status()).toBe(200)
   await expect(page.getByText("order-live")).toBeVisible({ timeout: 5000 })
 })
+
+test("tenant admin reviews, connects and grants a catalog server, and can remove it", async ({ page, request }) => {
+  await signIn(page, "Carol (tenant admin)")
+  await page.getByRole("button", { name: "Catalog" }).click()
+  const card = page.getByLabel("server postgres-kb")
+  await expect(card).toContainText("not installed")
+  await card.getByRole("button", { name: "Review and install" }).click()
+  await expect(card).toContainText("@sha256:")
+  await card.getByRole("button", { name: "Next" }).click()
+  await card.getByLabel("mcp.postgres-kb.password").selectOption("kb-reader")
+  await card.getByRole("button", { name: "Next" }).click()
+  await expect(card).toContainText("kb.search")
+  await card.getByRole("button", { name: "Next" }).click()
+  await expect(card.getByRole("button", { name: "Grant and install" })).toBeDisabled()
+  await card.getByPlaceholder("Why this server, and what you checked").fill("reads public articles only")
+  await card.getByRole("button", { name: "Grant and install" }).click()
+  await expect(card).toContainText("installing")
+  await expect(card).toContainText("reads public articles only")
+
+  // Stands in for the installer, which needs Docker: what it reports shows up without a reload.
+  const headers = { "x-installer-token": "dev-installer" }
+  const base = "http://localhost:8787/installer"
+  const [grant] = await (await request.get(`${base}/grants`, { headers })).json() as Array<{ revision: number }>
+  const report = { tenant: "acme", serverId: "postgres-kb", revision: grant!.revision }
+  await request.post(`${base}/status`, {
+    headers,
+    data: { ...report, phase: "ready", steps: ["server started"], url: "http://127.0.0.1:1/mcp", healthy: true }
+  })
+  await expect(card.getByText("installed", { exact: true })).toBeVisible()
+  await expect(card).toContainText("server started")
+
+  await card.getByRole("button", { name: "Remove" }).click()
+  await card.getByRole("button", { name: "Click again to remove this server" }).click()
+  await expect(card).toContainText("removing")
+})
+
+test("a manager binds a key for one job and sees where each key comes from", async ({ page }) => {
+  await signIn(page, "Mia (manager)")
+  await page.getByRole("button", { name: "Keys" }).click()
+  const tenant = page.getByLabel("Tenant", { exact: true }).getByRole("row", { name: "llm.anthropic.apiKey" })
+  await expect(tenant).toContainText("llm-default from organization")
+  await expect(tenant).toContainText("not yours to set")
+  const job = page.getByLabel(/^Job /).first().getByRole("row", { name: "llm.anthropic.apiKey" })
+  await job.getByLabel("secret for llm.anthropic.apiKey").selectOption("llm-acme")
+  await expect(job).toContainText("llm-acme from job")
+})

@@ -1,4 +1,4 @@
-import type { JobGrants, JobView } from "@agent-platform/control-api/types"
+import type { ConfigView, JobGrants, JobView, PluginView } from "@agent-platform/control-api/types"
 import type { Agent, Approval, AuditEntry, Me, Run, TenantSettings, User } from "@agent-platform/control-api/types"
 import type { OidcConfig } from "./oidc"
 
@@ -54,6 +54,17 @@ export const api = {
   revokeJob: (id: string) => call<{ ok: true }>(`/api/jobs/${id}/admit`, { method: "DELETE" }),
   pauseJob: (id: string, paused: boolean) =>
     call<{ ok: true; paused: boolean }>(`/api/jobs/${id}/pause`, { method: "POST", body: JSON.stringify({ paused }) }),
+  plugins: () => call<PluginView[]>("/api/plugins"),
+  grantPlugin: (id: string, g: { entryHash: string; tools: string[]; reason: string }) =>
+    call<{ ok: true }>(`/api/plugins/${id}/grant`, { method: "POST", body: JSON.stringify(g) }),
+  removePlugin: (id: string) => call<{ ok: true }>(`/api/plugins/${id}/grant`, { method: "DELETE" }),
+  tryPlugin: (id: string, tool: string, args: Record<string, string | number | boolean>) =>
+    call<{ result: unknown }>(`/api/plugins/${id}/try`, { method: "POST", body: JSON.stringify({ tool, args }) }),
+  config: () => call<ConfigView>("/api/config"),
+  bind: (b: { level: string; scopeId: string; slot: string; secret: string; allowOverride: boolean }) =>
+    call<{ ok: true }>("/api/config/bindings", { method: "PUT", body: JSON.stringify(b) }),
+  unbind: (b: { level: string; scopeId: string; slot: string }) =>
+    call<{ ok: true }>("/api/config/bindings", { method: "DELETE", body: JSON.stringify(b) }),
   agents: () => call<Agent[]>("/api/agents"),
   settings: () => call<TenantSettings>("/api/settings"),
   putSettings: (s: Pick<TenantSettings, "separationOfDuties">) =>
