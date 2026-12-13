@@ -1,0 +1,95 @@
+{
+  // Debug configurations. TypeScript runs through tsx, so breakpoints work without a build.
+  // "Demo" needs no services: in-memory store with demo data, recording controller, dev login.
+  // "Stand-ins" uses the devcontainer's Postgres and Temporal (DATABASE_URL, TEMPORAL_ADDRESS from the container).
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Control API (demo)",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/packages/control-api",
+      "runtimeArgs": ["--import", "tsx"],
+      "program": "${workspaceFolder}/packages/control-api/src/server.ts",
+      // Empty values switch off what the container sets.
+      "env": {
+        "DATABASE_URL": "",
+        "TEMPORAL_ADDRESS": "",
+        "OTEL_EXPORTER_OTLP_ENDPOINT": "",
+        "JOBS_DIR": "${workspaceFolder}/jobs"
+      },
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
+    },
+    {
+      "name": "Control API (stand-ins)",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/packages/control-api",
+      "runtimeArgs": ["--import", "tsx"],
+      "program": "${workspaceFolder}/packages/control-api/src/server.ts",
+      "env": { "JOBS_DIR": "${workspaceFolder}/jobs" },
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
+    },
+    {
+      // Starts Vite, then opens a debuggable Chrome on your machine when it is ready.
+      "name": "Console",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/apps/console",
+      "program": "${workspaceFolder}/apps/console/node_modules/vite/bin/vite.js",
+      "args": ["--strictPort"],
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"],
+      "serverReadyAction": {
+        "action": "debugWithChrome",
+        "pattern": "Local:.*?(http://localhost:[0-9]+)",
+        "uriFormat": "%s",
+        "webRoot": "${workspaceFolder}/apps/console"
+      }
+    },
+    {
+      // Needs Temporal and a Control API. Run one worker at a time: both examples use the same task queue.
+      "name": "Worker: refund",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/agents/examples/refund",
+      "runtimeArgs": ["--import", "tsx"],
+      "program": "${workspaceFolder}/agents/examples/refund/src/main.ts",
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
+    },
+    {
+      // Calls a real model: put ANTHROPIC_API_KEY (and MODEL_MODE etc.) in .env, which is gitignored.
+      "name": "Worker: triage",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/agents/examples/triage",
+      "runtimeArgs": ["--import", "tsx"],
+      "program": "${workspaceFolder}/agents/examples/triage/src/main.ts",
+      "envFile": "${workspaceFolder}/.env",
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
+    },
+    {
+      "name": "Test: current file",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${fileDirname}",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["exec", "vitest", "run", "${file}", "--no-file-parallelism", "--testTimeout=0"],
+      "console": "integratedTerminal",
+      "autoAttachChildProcesses": true,
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
+    }
+  ],
+  "compounds": [
+    { "name": "Demo: API + Console", "configurations": ["Control API (demo)", "Console"], "stopAll": true },
+    {
+      "name": "Stand-ins: API + Console + refund worker",
+      "configurations": ["Control API (stand-ins)", "Console", "Worker: refund"],
+      "stopAll": true
+    }
+  ]
+}
