@@ -1,7 +1,7 @@
 import { ApplicationFailure, Context } from "@temporalio/activity"
 import { Cause, Effect, Exit, Layer, ManagedRuntime } from "effect"
 import * as core from "./core"
-import type { RuntimeServices } from "./services"
+import type { BrainContext, RuntimeServices } from "./services"
 import type { Args, AuditRecord, RunUpdate, StepRecord } from "./types"
 
 export const POLICY_VIOLATION = "PolicyViolation"
@@ -56,7 +56,7 @@ export function createRuntimeActivities<E>(layer: Layer.Layer<RuntimeServices, E
     ready,
     activities: {
       startRun: (input: unknown) => run(core.startRun(input)),
-      nextStep: (ctx: { agentId: string; input: Args; step: number; history: StepRecord[] }) => run(core.nextStep(ctx)),
+      nextStep: (ctx: BrainContext) => run(core.nextStep(ctx)),
       checkPolicy: (r: Parameters<typeof core.checkPolicy>[0]) => run(core.checkPolicy(r)),
       requestApproval: (r: Parameters<typeof core.requestApproval>[0]) => run(core.requestApproval(r)),
       callTool: (r: Parameters<typeof core.callTool>[0]) => run(core.callTool(r)),

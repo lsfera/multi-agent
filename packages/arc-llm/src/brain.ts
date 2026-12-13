@@ -1,6 +1,6 @@
-import { type Args, Brain, BrainFailed, type StepRecord, type ToolDescriptor } from "@agent-platform/arc-runtime"
+import { Brain, type BrainContext, BrainFailed, type ToolDescriptor } from "@agent-platform/arc-runtime"
 import { Effect, Layer } from "effect"
-import { ModelGateway } from "./model"
+import { type Credential, ModelGateway } from "./model"
 import { buildRequest, wireName } from "./prompt"
 import { type AgentSpec, FINISH_TOOL, type ToolCatalog, validateOutput } from "./spec"
 
@@ -10,7 +10,19 @@ import { type AgentSpec, FINISH_TOOL, type ToolCatalog, validateOutput } from ".
  * Failures that retrying cannot fix (a refusal, no tool call, invalid output) are marked non-retryable so a run
  * parks instead of paying for the same bad answer three times.
  */
-export const LlmBrain = (specs: ReadonlyArray<AgentSpec>, catalog: ToolCatalog) =>
+export const LlmBrain = (
+  specs: ReadonlyArray<AgentSpec>,
+  catalog: ToolCatalog,
+  options: {
+    /**
+     * The key for one call, chosen by tenant and job. When given, it must answer: a failure stops the step, there is no
+     * fallback to another key. Without it the gateway uses its own configuration.
+     */
+    credential?: (
+      scope: { tenant: string; jobId?: string | undefined; provider?: string | undefined }
+    ) => Effect.Effect<Credential, BrainFailed>
+  } = {}
+) =>
   Layer.effect(
     Brain,
     Effect.gen(function*() {
@@ -19,7 +31,7 @@ export const LlmBrain = (specs: ReadonlyArray<AgentSpec>, catalog: ToolCatalog) 
       const fatal = (cause: string) => new BrainFailed({ cause, retryable: false })
 
       return Brain.of({
-        next: (ctx: { agentId: string; input: Args; step: number; history: StepRecord[] }) => Effect.gen(function*() {
+        next: (ctx: BrainContext) => Effect.gen(function*() {
           const spec = byId.get(ctx.agentId)
           if (!spec) return yield* Effect.fail(fatal(`no spec for agent ${ctx.agentId}`))
           const descriptors = spec.tools.map((t) => catalog[t]?.descriptor).filter((d): d is ToolDescriptor =>
@@ -27,7 +39,17 @@ export const LlmBrain = (specs: ReadonlyArray<AgentSpec>, catalog: ToolCatalog) 
           )
           const request = buildRequest({ spec, descriptors, input: ctx.input, step: ctx.step, history: ctx.history })
 
-          const res = yield* gateway.complete(request).pipe(
+          let credential: Credential | undefined
+          if (options.credential) {
+            if (!ctx.tenant) return yield* Effect.fail(fatal("no tenant to choose a key for"))
+            credential = yield* options.credential({
+              tenant: ctx.tenant,
+              jobId: ctx.jobId,
+              provider: spec.model.provider
+            })
+          }
+
+          const res = yield* gateway.complete(request, credential).pipe(
             Effect.mapError((e) =>
               new BrainFailed({ cause: `model call failed: ${String(e.cause)}`, retryable: e.retryable })
             )

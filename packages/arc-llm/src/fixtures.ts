@@ -44,8 +44,8 @@ export const replayGateway = (dir: string): ModelGatewayService => ({
 })
 
 export const recordingGateway = (inner: ModelGatewayService, dir: string): ModelGatewayService => ({
-  complete: (req) => Effect.gen(function*() {
-    const response = yield* inner.complete(req)
+  complete: (req, credential) => Effect.gen(function*() {
+    const response = yield* inner.complete(req, credential)
     yield* Effect.tryPromise({
       try: async () => {
         await mkdir(dir, { recursive: true })

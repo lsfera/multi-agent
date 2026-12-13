@@ -1,4 +1,4 @@
-import { Context, Data, Effect } from "effect"
+import { Context, Data, Effect, type Redacted } from "effect"
 import { createHash } from "node:crypto"
 
 // The model gateway port. Provider-neutral: a request is one prompt plus the tools the model may call, a response
@@ -36,9 +36,14 @@ export class ModelFailed
   extends Data.TaggedError("ModelFailed")<{ readonly cause: unknown; readonly retryable: boolean }>
 {}
 
+/** Which key pays for a call. Kept out of the request, so it never reaches recordings, hashes or logs. */
+export interface Credential {
+  apiKey: Redacted.Redacted<string>
+}
+
 export class ModelGateway extends Context.Service<ModelGateway, ModelGatewayService>()("arc/ModelGateway") {}
 export interface ModelGatewayService {
-  complete(req: ModelRequest): Effect.Effect<ModelResponse, ModelFailed>
+  complete(req: ModelRequest, credential?: Credential): Effect.Effect<ModelResponse, ModelFailed>
 }
 
 const sortKeys = (v: unknown): unknown =>
@@ -59,11 +64,11 @@ export const routingGateway = (
   defaultProvider: string,
   providers: Readonly<Record<string, ModelGatewayService>>
 ): ModelGatewayService => ({
-  complete: (req) => {
+  complete: (req, credential) => {
     const name = req.provider ?? defaultProvider
     const gw = providers[name]
     return gw
-      ? gw.complete(req)
+      ? gw.complete(req, credential)
       : Effect.fail(new ModelFailed({ cause: `no model provider named ${name}`, retryable: false }))
   }
 })
