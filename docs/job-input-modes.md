@@ -65,7 +65,25 @@ signing keys). Proposal, like Kubernetes ConfigMap and Secret but cloud-neutral:
   `Redacted` values in Effect so they cannot be printed by accident.
 - Policy: a connector may only read secrets listed for it; which names a job may reference is checked at admission (a Cedar
   `jobs/admit` condition on the secret names is possible [Unverified]).
-- Open: who writes secret values (a console form, the cloud's own console, or only infrastructure code); versioning; a secret
+### Luca's answer on who fills values: plugins declare, an admin binds, managers fill, users inherit or override
+
+- **Plugin = connector package** (an MCP server entry, a hook source, an output). On install it publishes a **manifest** of what
+  it needs: config keys (type, default, description) and secret slots (name, purpose). Nothing runs until every required slot is bound.
+- **Binding wizard** for the administrator, driven by auto-discovery where possible: from the manifest the wizard lists the slots
+  and proposes matches it can find (existing entries in the configured secret store, endpoints already known in the
+  tenant, a connection test button). The administrator confirms; nothing is guessed silently.
+- **Hierarchical space** for config and secrets: organization, then tenant, then team (or folder), then job. Managers fill values at
+  their level. A lower level **inherits** from the one above and may **override** only if its role is granted that right
+  (Cedar `config/override`, per key or per secret slot, so a team can set its own queue name but not swap the credential).
+- Resolution at run time: the most specific binding wins; the resolved set is part of what a manager approves at admission
+  (names and levels, not values), so a changed binding makes the admission stale like a git change does [Unverified: whether a
+  value rotation, with the same name, should also go stale; lean: no, only a change of binding does].
+- Values are written through the platform (console or API) into the cloud secret store, never stored by the platform itself
+  [lean]; reads happen in worker and ingress processes only.
+- Cons: a hierarchy needs a clear precedence and an audit view ("why does this job use that value?"); override rights multiply
+  the policy surface; discovery differs per cloud, so the wizard needs a per-cloud adapter, and local (env/file) has little to discover.
+
+- Open: versioning; a secret
   that is missing at fire time should fail the run closed with a clear audit step, not retry forever.
 
 ## Questions for Luca
@@ -74,4 +92,4 @@ signing keys). Proposal, like Kubernetes ConfigMap and Secret but cloud-neutral:
 2. Pull: start with an MCP adapter (lean) or hand-written connectors? And may community MCP servers run in our worker's network, or only isolated?
 3. Push authentication: HMAC first, JWT first, or both? Is CloudEvents the envelope?
 4. Hook runs: share the schedule waivers, or no waivers for hooks until asked?
-5. Secrets: who writes values (console, cloud console, infrastructure code), and is a SecretStore port with env/file first acceptable?
+5. Answered (see above): plugin manifest, admin binding wizard, hierarchical config for managers, inherit and override by role. Still to confirm: levels (organization, tenant, team, job) and whether a SecretStore port with env/file first is acceptable.
