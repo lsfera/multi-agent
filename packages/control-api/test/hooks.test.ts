@@ -116,6 +116,7 @@ describe("hook ingress: accepting", () => {
       tenant: "acme",
       requester: "hook:ticket-hook",
       jobId: "ticket-hook",
+      jobVersion: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
       input: { channel: "hook", ticketId: "T-100", priority: 2 }
     }])
     expect(controller.started[0]).not.toHaveProperty("approvalWaivers")

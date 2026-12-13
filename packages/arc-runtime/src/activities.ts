@@ -14,7 +14,7 @@ function toTemporalError(e: unknown): Error {
   if (tagged?._tag === POLICY_VIOLATION) {
     return ApplicationFailure.nonRetryable(`policy does not allow this call`, POLICY_VIOLATION)
   }
-  if (tagged?._tag === "InvalidArgs" || tagged?._tag === "RegistryError") {
+  if (tagged?._tag === "InvalidArgs" || tagged?._tag === "RegistryError" || tagged?._tag === "DefinitionChanged") {
     return ApplicationFailure.nonRetryable(tagged.message ?? tagged._tag, tagged._tag)
   }
   if (tagged?._tag === "BrainFailed" && (e as { retryable?: boolean }).retryable === false) {

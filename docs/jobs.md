@@ -10,7 +10,7 @@ with `JOBS_DIR`) or written in the console (below). It reaches people in three s
 2. **Admission.** A user with the `manager` role admits the job to the catalog and assigns roles to three grants:
    **view** (see it), **run** (start it by hand), **edit** (pause or resume its schedule). The admission records who approved,
    when, the grants, and the hash of the definition (and of the agent spec, when the agent reported one), of the keys in
-   force and of the API integrations the agent reads.
+   force and of the API integrations the agent reads, each of those also by its own version (below).
    A manager may also **waive human approval for named write tools of scheduled runs** (Cedar `jobs/waive`, manager only).
    It applies to schedule-fired runs only, never to runs started by hand; it is recorded in the admission, the audit trail
    and each run (`approval.waived`), and it lifts nothing else: hard caps, classification and budget rules still deny.
@@ -46,9 +46,28 @@ input. Operators and managers can read these definitions; only the administrator
 - An id is used once: a job id across git and all tenants, an agent id within its tenant. Where a file and the console
   clash, the file wins.
 - Nothing is edited: delete it and make it again. An agent cannot be deleted while a job uses it, and deleting a job
-  removes its admission and schedule. Files in git are changed in git.
+  removes its admission and schedule. Its earlier versions stay. Files in git are changed in git.
 - The generic worker ([agent-spec.md](agent-spec.md)) picks up a saved agent within seconds. Until then the job cannot
   be admitted.
+
+## Versions
+
+Every agent spec, job and API integration the platform is given is also kept under the SHA-256 of its content. A version
+is written once: the database refuses to change or delete it. An id only points at the current one, so deleting it, or
+saving something else under it, leaves the earlier versions readable.
+
+- A version is kept when something is saved in the console, when a worker registers an agent with its spec, and when a
+  manager admits a job (which is how a job from git gets one).
+- An admission records the job, agent and integration versions. Each run records them too, on the run and in a
+  `versions` audit entry.
+- A run is held to the agent and integration versions it started with. If the worker has others at a later step, the run
+  stops with `definitions_changed`: `parked`, or `escalated` when a write may already have happened. Start a new one.
+  Runs that began before this existed are not held.
+- To read one: `GET /api/definitions/versions/<agent|job|integration>/<hash>`, and for every version of a name
+  `/api/definitions/versions/<kind>?name=<id>`. Content that no longer matches its hash is not returned.
+- Not versioned: agents written as code (the refund example has no spec), policies, keys and bindings, scopes, catalog
+  servers, database queries and the worker's own code.
+- Nothing can be removed, so a secret or personal data typed into instructions or a job input stays.
 
 ## Triggers
 
@@ -80,6 +99,7 @@ unassigned ticket); **push** = a producer hands the run its input (an event, a q
 - Admission is per definition, not a staged review: there is no draft/diff view for the manager yet.
 - A person with both `tenant_admin` and `manager` can write a job in the console and admit it: no separation of duties
   is enforced between the two.
-- The text of a deleted console agent is not kept. Its runs and the audit entry of its creation carry the spec hash, but
-  the instructions can no longer be read.
+- A run does not yet have to use the versions its job was admitted with: a worker serving other ones makes the admission
+  stale when it registers them, which can be a moment after it starts serving.
+- The console shows current and admitted versions, not a name's history.
 - "This job id is already taken" tells a tenant administrator that another tenant uses the id.

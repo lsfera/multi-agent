@@ -11,8 +11,9 @@ import { Effect, Schema } from "effect"
 import type { ResourceRef } from "./authz"
 import { nowIso } from "./clock"
 import { BadRequest, Conflict, NotFound } from "./errors"
-import { allowed, parse, PluginsTag, reconcileSchedules, require_, ScopesTag, store } from "./service"
+import { allowed, keepVersion, parse, PluginsTag, reconcileSchedules, require_, ScopesTag, store } from "./service"
 import type { ApiIntegration, ApiPreview, IntegrationsView, User } from "./types"
+import { integrationVersion } from "./versions"
 
 // REST APIs an administrator turns into tools: read the OpenAPI document, keep only the chosen operations. Nothing here
 // calls the API, and nothing runs a saved integration yet.
@@ -38,6 +39,7 @@ export const listIntegrations = (user: User) => Effect.gen(function*() {
   return {
     integrations: saved.map((i) => ({
       ...i,
+      version: integrationVersion(i).hash,
       keyPermitted: !i.subscription || permitted(keys, i.subscription.secret, new URL(i.baseUrl).hostname)
     })),
     canCreate: yield* allowed(user, "integrations/write", ref(user, "-")),
@@ -54,6 +56,7 @@ export const workerIntegrations = (tenant: string) =>
     const keys = yield* keysOf(tenant)
     return (yield* store((s) => s.listIntegrations(tenant))).map((i) => ({
       ...i,
+      version: integrationVersion(i).hash,
       keyPermitted: !i.subscription || permitted(keys, i.subscription.secret, new URL(i.baseUrl).hostname)
     }))
   })
@@ -130,9 +133,13 @@ export const createIntegration = Effect.fn("api.createIntegration")(function*(us
     createdBy: user.id,
     createdAt: at
   }
-  if (!(yield* store((s) => s.insertIntegration(saved)))) {
-    return yield* Effect.fail(new Conflict({ reason: "an integration with this id already exists" }))
+  const taken = new Conflict({ reason: "an integration with this id already exists" })
+  // Looked up first, so the history of a name holds only what was saved under it.
+  if ((yield* store((s) => s.listIntegrations(user.tenant))).some((i) => i.id === saved.id)) {
+    return yield* Effect.fail(taken)
   }
+  yield* keepVersion(user.tenant, user.id, integrationVersion(saved))
+  if (!(yield* store((s) => s.insertIntegration(saved)))) return yield* Effect.fail(taken)
   const key = q.subscription ? `key ${q.subscription.secret}` : "no key"
   yield* audit(user, `${saved.id} created (${tools.length} operations of ${address.host}, ${key})`, at)
   yield* reconcileSchedules // a job whose API changed is out of the catalog until admitted again

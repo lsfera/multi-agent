@@ -2,6 +2,7 @@ import type { JobGrants, JobView, Role, User } from "@agent-platform/control-api
 import { roleNames } from "@agent-platform/control-api/types"
 import { useState } from "react"
 import { api } from "../api"
+import { short } from "../short"
 import { usePoll } from "../usePoll"
 import { NewJobForm } from "./NewJobForm"
 
@@ -112,6 +113,18 @@ function JobCard({ job, user, onChanged }: { job: JobView; user: User; onChanged
             <dt>Approval waived</dt>
             <dd>
               {job.admission.waivedTools!.join(", ")} (scheduled runs only; runs started by hand still ask a human)
+            </dd>
+          </div>
+        )}
+        {admitted && job.admission.versions && (
+          <div>
+            <dt>Admitted versions</dt>
+            <dd>
+              {[
+                ["job", job.admission.versions.job],
+                ...(job.admission.versions.agent ? [["agent", job.admission.versions.agent]] : []),
+                ...Object.entries(job.admission.versions.integrations ?? {})
+              ].map(([name, hash]) => `${name} ${short(hash!)}`).join(" · ")}
             </dd>
           </div>
         )}

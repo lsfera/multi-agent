@@ -81,6 +81,7 @@ test("catalog: a manager admits a job with role assignments, then each role can 
   await card.getByLabel("waive approval payments.refund").check()
   await card.getByRole("button", { name: "Save assignments" }).click()
   await expect(card).toContainText("admitted by mia")
+  await expect(card).toContainText(/Admitted versions\s*job [0-9a-f]{12}/)
   await expect(card).toContainText("Approval waived")
   await expect(card).toContainText("payments.refund (scheduled runs only")
   await page.getByRole("button", { name: "Sign out" }).click()
@@ -260,6 +261,7 @@ test("agents and jobs made in the console: a tenant admin writes them and a mana
   await save.click()
   const made = page.getByLabel("agent stock-helper")
   await expect(made).toContainText("waiting for the worker")
+  await expect(made).toContainText(/version [0-9a-f]{12}/)
 
   await nav.getByRole("button", { name: "Jobs" }).click()
   await page.getByRole("button", { name: "New job" }).click()

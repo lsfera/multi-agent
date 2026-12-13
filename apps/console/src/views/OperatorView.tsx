@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react"
 import { api } from "../api"
+import { short } from "../short"
 import { usePoll } from "../usePoll"
 import { Badge } from "./ApproverView"
 
@@ -77,7 +78,7 @@ function RunDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
         {Object.entries(run.summary).map(([k, v]) => (
           <div key={k}>
             <dt>{k}</dt>
-            <dd>{String(v)}</dd>
+            <dd>{short(String(v))}</dd>
           </div>
         ))}
       </dl>

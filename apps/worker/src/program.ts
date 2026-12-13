@@ -135,11 +135,17 @@ export const program = Effect.scoped(Effect.gen(function*() {
       }
       const registry = new AgentRegistry()
       const registrations = []
+      const versions = new Map(now.needed.map((i) => [i.id, i.version]))
       for (const spec of now.ready) {
         const { declaration, impls } = yield* compileSpec(spec, catalog)
-        registry.register(declaration, impls)
+        // The versions of the APIs it reads: every run records them and is held to them.
+        const integrations = Object.fromEntries(
+          spec.tools.map((t) => t.split(".")[0]!).map((id) => [id, versions.get(id)!])
+        )
+        const served = { ...declaration, integrations }
+        registry.register(served, impls)
         const source = now.fromConsole.has(spec.id) ? { source: "console" as const } : {}
-        registrations.push({ ...declaration, ...source, tenant: api.tenant })
+        registrations.push({ ...served, ...source, spec, tenant: api.tenant })
       }
       const services = runtimeLayer({
         registry,

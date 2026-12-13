@@ -58,6 +58,12 @@ import type { RunOutcome } from "@agent-platform/contracts"
 /** `approvalTimeoutMs` is a test hook: it overrides the declared approval timeout. */
 export type RunInput = typeof RunInputSchema.Type
 
+/** What a run is held to: the versions of its agent and of the APIs it reads, as they were when it started. */
+export interface Pinned {
+  spec: string
+  integrations?: Readonly<Record<string, string>> | undefined
+}
+
 export interface RunResult {
   status: RunOutcome
   output?: Record<string, unknown>

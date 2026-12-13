@@ -101,6 +101,25 @@ export const migrations: readonly Migration[] = [
          PRIMARY KEY (tenant, id))`,
       `CREATE TABLE IF NOT EXISTS job_definitions (id text PRIMARY KEY, tenant text NOT NULL, doc jsonb NOT NULL)`
     ]
+  },
+  {
+    version: 9,
+    name: "immutable definition versions",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS definition_versions (
+         tenant text NOT NULL, kind text NOT NULL, hash text NOT NULL, name text NOT NULL, content jsonb NOT NULL,
+         created_by text NOT NULL, created_at timestamptz NOT NULL, PRIMARY KEY (tenant, kind, hash))`,
+      `CREATE INDEX IF NOT EXISTS definition_versions_name ON definition_versions (tenant, kind, name, created_at DESC)`,
+      `CREATE OR REPLACE FUNCTION definition_version_is_immutable() RETURNS trigger LANGUAGE plpgsql AS
+     $$ BEGIN RAISE EXCEPTION 'definition versions are immutable'; END $$`,
+      `DROP TRIGGER IF EXISTS definition_versions_no_change ON definition_versions`,
+      `CREATE TRIGGER definition_versions_no_change BEFORE UPDATE OR DELETE ON definition_versions
+         FOR EACH ROW EXECUTE FUNCTION definition_version_is_immutable()`,
+      `DROP TRIGGER IF EXISTS definition_versions_no_truncate ON definition_versions`,
+      `CREATE TRIGGER definition_versions_no_truncate BEFORE TRUNCATE ON definition_versions
+         FOR EACH STATEMENT EXECUTE FUNCTION definition_version_is_immutable()`,
+      `ALTER TABLE job_admissions ADD COLUMN IF NOT EXISTS integration_versions jsonb`
+    ]
   }
 ]
 

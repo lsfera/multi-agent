@@ -70,7 +70,7 @@ export const plan = (specs: ReadonlyArray<AgentSpec>, saved: ReadonlyMap<string,
 export const versionOf = (p: { ready: ReadonlyArray<AgentSpec>; needed: ReadonlyArray<Saved> }) =>
   canonicalHash({
     agents: p.ready.map(specHash).sort(),
-    integrations: [...p.needed].sort((a, b) => a.id.localeCompare(b.id)).map(definitionOf)
+    integrations: p.needed.map((i) => i.version).sort()
   })
 
 const TOKEN_NAME = "rest-server-token"
@@ -85,10 +85,9 @@ export const serveIntegration = (
 ) =>
   Effect.gen(function*() {
     const definition: Integration = yield* decodeIntegration(definitionOf(saved))
-    const served = canonicalHash(definitionOf(saved))
     const current = Effect.gen(function*() {
       const found = (yield* savedIntegrations(o)).get(saved.id)
-      if (!found || canonicalHash(definitionOf(found)) !== served) {
+      if (!found || found.version !== saved.version) {
         return yield* Effect.fail(new IntegrationChanged({ id: saved.id }))
       }
       return found

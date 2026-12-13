@@ -97,7 +97,7 @@ The right answer is six holidays: 15 August, 4 October, 1 November, 8, 25 and 26
 - **Another model:** change `model.id` in the agent file, restart the worker, then admit the job again, because the
   model is part of the agent's definition.
 - **Least privilege:** delete the integration while the worker runs: the job shows *changed since admitted*, a run is
-  refused, and a run already under way gets nothing more from the API. Add it again with a different operation ticked:
+  refused, and a run already under way stops. Add it again with a different operation ticked:
   the worker leaves the agent out, because its file names a tool that is not offered.
 - **Your own scenario, in the console:** as Carol, add your API under **APIs**, make an agent under **Agents** and a job
   under **Jobs**. Wait until the agent shows *served by the worker*, then admit the job as Mia. Nothing is restarted.

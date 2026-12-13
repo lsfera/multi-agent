@@ -32,6 +32,8 @@ export interface Agent {
   capabilities: string[]
   tools: ToolInfo[]
   specHash?: string
+  /** The version of each API integration the worker serves the agent with. */
+  integrations?: Readonly<Record<string, string>>
   /** "console": made in the console rather than in git. */
   source?: "console"
   limits: { maxSteps: number; approvalTimeoutMs: number }
@@ -55,10 +57,21 @@ export interface AgentSpecData {
   model: { provider?: string; id: string; maxTokens?: number; effort?: "low" | "medium" | "high" | "xhigh" | "max" }
 }
 
+export type DefinitionKind = "agent" | "job" | "integration"
+
+/** One version in the history of a name. */
+export interface VersionInfo {
+  hash: string
+  createdBy: string
+  createdAt: string
+}
+
 /** What the console's forms start from (see definitions.ts). */
 export interface DefinitionsView {
   /** `ready`: a worker has picked up this version. */
-  agents: Array<{ id: string; spec: AgentSpecData; createdBy: string; createdAt: string; ready: boolean }>
+  agents: Array<
+    { id: string; spec: AgentSpecData; version: string; createdBy: string; createdAt: string; ready: boolean }
+  >
   /** Every agent a job may name. */
   agentIds: string[]
   /** What an agent may be given: the operations of the saved API integrations. */
@@ -110,6 +123,8 @@ export interface JobAdmission {
   bindingsHash?: string
   /** The API integrations the agent read when admitted (addresses, keys, operations). Any change to them is stale. */
   integrationsHash?: string
+  /** Which version of each of those integrations, so they can be read again. */
+  integrationVersions?: Readonly<Record<string, string>>
   /** Write tools whose human approval is waived for SCHEDULED runs of this job (never for runs started by hand). */
   waivedTools: string[]
 }
@@ -117,6 +132,12 @@ export interface JobAdmission {
 export type AdmissionStatus = "not_admitted" | "admitted" | "stale"
 
 /** What the console shows for a job (see service.listJobs). */
+export interface JobVersions {
+  job: string
+  agent?: string | undefined
+  integrations?: Readonly<Record<string, string>> | undefined
+}
+
 export interface JobView {
   id: string
   name: string
@@ -134,6 +155,8 @@ export interface JobView {
     approvedBy?: string
     approvedAt?: string
     waivedTools?: string[]
+    /** What was admitted, by hash: each can be read back. */
+    versions?: JobVersions
   }
   /** Write tools of the agent: the ones a manager may waive approval for. */
   writeTools: string[]
@@ -298,7 +321,7 @@ export interface ApiIntegration {
 
 export interface IntegrationsView {
   /** `keyPermitted` is false when the key may no longer be sent to this host. */
-  integrations: Array<ApiIntegration & { keyPermitted: boolean }>
+  integrations: Array<ApiIntegration & { keyPermitted: boolean; version: string }>
   canCreate: boolean
   /** Secrets that may be used as an API key, each with the only hosts it may be sent to. Never values. */
   keys: Array<{ secret: string; hosts: readonly string[] }>

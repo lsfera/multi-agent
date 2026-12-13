@@ -69,7 +69,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
   })
   yield* Effect.forkScoped(
     keepAgentRegistered((signal) =>
-      postAgentRegistration(apiUrl, ingestToken, { ...declaration, tenant }, fetch, signal)
+      postAgentRegistration(apiUrl, ingestToken, { ...declaration, spec, tenant }, fetch, signal)
     )
   )
   return yield* runWorker({ layer: Layer.merge(services, TelemetryLive("agent-worker")), taskQueue, address })

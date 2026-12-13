@@ -14,6 +14,12 @@ export class InvalidRun extends Data.TaggedError("InvalidRun")<{ readonly reason
     return this.reason
   }
 }
+/** The worker no longer has the agent, or an API it reads, in the version this run started with. */
+export class DefinitionChanged extends Data.TaggedError("DefinitionChanged")<{ readonly agentId: string }> {
+  override get message() {
+    return `${this.agentId} is no longer what this run started with`
+  }
+}
 export class RegistryError extends Data.TaggedError("RegistryError")<{ readonly reason: string }> {
   override get message() {
     return this.reason

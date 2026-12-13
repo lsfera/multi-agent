@@ -63,7 +63,7 @@ export function httpReporter(
 }
 
 /** The registration shape (and the runtime's readonly declaration) as a stored agent, in plain copies. */
-export function toAgent({ tenant, ...d }: AgentRegistration): Agent {
+export function toAgent({ tenant, spec: _, ...d }: AgentRegistration): Agent {
   const tools = d.tools.map((t): Agent["tools"][number] => ({
     ...t,
     summaryFields: t.summaryFields && [...t.summaryFields]

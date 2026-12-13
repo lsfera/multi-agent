@@ -3,7 +3,7 @@ import { Effect, Redacted, Schema } from "effect"
 import { Hono } from "hono"
 import { createHash, createHmac, timingSafeEqual } from "node:crypto"
 import type { RunController } from "./controller"
-import type { Job, JobPush } from "./jobs"
+import { type Job, jobHash, type JobPush } from "./jobs"
 import { noScopes, type Scopes } from "./scopes"
 import { admissionStatus, jobBindingsHash } from "./service"
 import type { Store } from "./store"
@@ -159,7 +159,8 @@ const handle = (
       tenant: job.tenant,
       requester,
       input: { ...job.input, ...input },
-      jobId: job.id
+      jobId: job.id,
+      jobVersion: jobHash(job)
     })
     if (started) {
       yield* d.store.appendAudit({

@@ -47,6 +47,8 @@ export const RunInputSchema = Schema.Struct({
   input: ArgsSchema,
   /** The job this run belongs to, when it was started from one: keys bound to it apply. */
   jobId: Schema.optional(Schema.NonEmptyString),
+  /** Which version of that job this run was started from. Recorded on the run. */
+  jobVersion: Schema.optional(Schema.NonEmptyString),
   approvalTimeoutMs: Schema.optional(Positive),
   /**
    * Write tools whose human approval a manager waived for this run (scheduled runs of an admitted job only). Policy still
@@ -95,6 +97,8 @@ export const AgentDeclarationSchema = Schema.Struct({
   riskTier: Schema.NonEmptyString,
   /** Hash of the spec this declaration was compiled from. Reported on every run, so a run can be traced to the exact spec. */
   specHash: Schema.optional(Schema.NonEmptyString),
+  /** The version of each API integration the agent reads, by id. Recorded on every run, which is held to them. */
+  integrations: Schema.optional(Schema.Record(Schema.String, Schema.NonEmptyString)),
   tools: Schema.Array(ToolDescriptorSchema),
   /** Defaults to the capabilities of all declared tools. Declare fewer to enforce least privilege. */
   capabilities: Schema.optional(Schema.Array(Schema.String)),

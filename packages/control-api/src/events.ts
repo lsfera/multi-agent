@@ -98,6 +98,9 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
         if (inserted) hub.publish(d.tenant, "jobs")
       }),
     deleteJobDefinition: (t, id) => after(inner.deleteJobDefinition(t, id), () => hub.publish(t, "jobs")),
+    insertVersion: (v) => inner.insertVersion(v), // no event: the pointer written after it publishes one
+    getVersion: (t, k, h) => inner.getVersion(t, k, h),
+    listVersions: (t, k, n) => inner.listVersions(t, k, n),
     getSettings: (t) => inner.getSettings(t),
     putSettings: (s: TenantSettings) => after(inner.putSettings(s), () => hub.publish(s.tenant, "settings"))
   }

@@ -5,6 +5,7 @@ import type {
   ApprovalRecord,
   Args,
   AuditRecord,
+  Pinned,
   PolicyDecision,
   PolicyRequest,
   Proposal,
@@ -29,6 +30,8 @@ export interface BrainContext {
   input: Args
   step: number
   history: StepRecord[]
+  /** Absent for an agent without a spec, and for runs that began before pinning. */
+  pinned?: Pinned | undefined
 }
 
 /** The part that decides what to do next: a scripted function, a model call, or a framework adapter. */

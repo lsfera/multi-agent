@@ -10,6 +10,7 @@ import {
   Policy,
   type PolicyDecision,
   PolicyUnavailable,
+  Registry,
   Reporter,
   runtimeLayer,
   type RunUpdate,
@@ -278,5 +279,56 @@ describe("enum parameters and usage", () => {
         core.nextStep({ agentId: "a", input: {}, step: 0, history: [] }).pipe(Effect.provide(bad.layer))
       )
     ).rejects.toMatchObject({ _tag: "BrainFailed" })
+  })
+})
+
+describe("a run held to its versions", () => {
+  const call = (pinned: { spec: string; integrations?: Record<string, string> }) => ({
+    agentId: "a",
+    tool: "t.put",
+    args: { id: "1", amount: 1 },
+    runId: "r",
+    tenant: "t",
+    idempotencyKey: "k",
+    approved: true,
+    budgetRemainingPct: 100,
+    pinned
+  })
+  const spec = "sha256:spec"
+  const served = { ...agent, specHash: spec, integrations: { stock: "sha256:one" } }
+  const layerFor = () => {
+    const h = harness()
+    const registry = new AgentRegistry().register(served, {
+      "t.get": () => Effect.succeed({}),
+      "t.put": () =>
+        Effect.sync(() => {
+          h.calls.push("t.put")
+          return {}
+        })
+    })
+    return { ...h, layer: Layer.merge(h.layer, Layer.succeed(Registry, registry)) }
+  }
+
+  it("works while the worker has what the run started with", async () => {
+    const h = layerFor()
+    await Effect.runPromise(
+      core.callTool(call({ spec, integrations: { stock: "sha256:one" } })).pipe(Effect.provide(h.layer))
+    )
+    expect(h.calls).toEqual(["t.put"])
+  })
+
+  it.each([
+    ["another spec", { spec: "sha256:other", integrations: { stock: "sha256:one" } }],
+    ["another version of an API", { spec, integrations: { stock: "sha256:two" } }],
+    ["an API that was not there", { spec }]
+  ])("calls no tool and no model for %s", async (_, pinned) => {
+    const h = layerFor()
+    const tool = await Effect.runPromise(Effect.flip(core.callTool(call(pinned)).pipe(Effect.provide(h.layer))))
+    expect(tool._tag).toBe("DefinitionChanged")
+    const think = await Effect.runPromise(Effect.flip(
+      core.nextStep({ agentId: "a", input: {}, step: 0, history: [], pinned }).pipe(Effect.provide(h.layer))
+    ))
+    expect(think._tag).toBe("DefinitionChanged")
+    expect(h.calls).toEqual([])
   })
 })

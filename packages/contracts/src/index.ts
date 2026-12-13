@@ -98,6 +98,10 @@ export const AgentRegistrationSchema = Schema.Struct({
   description: Schema.String,
   riskTier: Schema.NonEmptyString,
   specHash: Schema.optional(Schema.NonEmptyString),
+  /** The spec that hash is of, for the API to keep. Decoded there, and refused if it does not match the hash. */
+  spec: Schema.optional(Schema.Unknown),
+  /** The version of each API integration the worker serves the agent with. */
+  integrations: Schema.optional(Schema.Record(Schema.String, Schema.NonEmptyString)),
   /** Set for an agent made in the console: the API ignores it once that agent is deleted. */
   source: Schema.optional(Schema.Literals(["console"])),
   capabilities: Schema.optional(Schema.Array(Schema.String)),

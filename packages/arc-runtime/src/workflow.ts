@@ -5,13 +5,14 @@ import {
   condition,
   defineSignal,
   isCancellation,
+  patched,
   proxyActivities,
   setHandler,
   workflowInfo
 } from "@temporalio/workflow"
 import type { RuntimeActivities } from "./activities"
 import { acceptDecision, type ApprovalDecisionSignal } from "./signals"
-import type { RunInput, RunOutcome, RunResult, RunUpdate, StepRecord } from "./types"
+import type { Pinned, RunInput, RunOutcome, RunResult, RunUpdate, StepRecord } from "./types"
 
 export const approvalSignal = defineSignal<[ApprovalDecisionSignal]>("approval")
 export const killSignal = defineSignal("kill")
@@ -38,12 +39,14 @@ const think = proxyActivities<Pick<RuntimeActivities, "nextStep">>({
   }
 })
 
-/** Cancellation must reach the outer handler; every other failure is handled where it happens. */
-function rethrowCancellation(e: unknown): void {
-  if (isCancellation(e)) throw e
-}
 const failureOf = (e: unknown) =>
   e instanceof ActivityFailure && e.cause instanceof ApplicationFailure ? e.cause : undefined
+const definitionsChanged = (e: unknown) => failureOf(e)?.type === "DefinitionChanged"
+
+/** Cancellation and changed definitions must reach the outer handler; other failures are handled where they happen. */
+function rethrowFinal(e: unknown): void {
+  if (isCancellation(e) || definitionsChanged(e)) throw e
+}
 
 /** The one workflow every agent runs. Use cases declare tools and a brain; they do not write workflows. */
 export async function agentRun(input: RunInput): Promise<RunResult> {
@@ -61,7 +64,22 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
 
   const agent = await act.startRun(input) // validates the input with Effect Schema, in an activity
   const tools = new Map(agent.tools.map((t) => [t.name, t]))
-  const summary: RunUpdate["summary"] = agent.specHash ? { spec: agent.specHash } : {}
+  // Runs begun before pinning replay as they did: no pin and no extra audit entry.
+  const pinning = patched("pin-versions")
+  const pinned: Pinned | undefined = pinning && agent.specHash
+    ? { spec: agent.specHash, integrations: agent.integrations }
+    : undefined
+  // Besides the agent's: the job it was started from and the APIs it reads.
+  const others = pinning
+    ? [
+      ...(input.jobVersion ? [["job", input.jobVersion]] : []),
+      ...Object.entries(agent.integrations ?? {}).map(([id, version]) => [`integration.${id}`, version])
+    ] as Array<[string, string]>
+    : []
+  const summary: RunUpdate["summary"] = {
+    ...(agent.specHash ? { spec: agent.specHash } : {}),
+    ...Object.fromEntries(others)
+  }
   const update = (status: RunUpdate["status"], outcome?: RunOutcome) =>
     act.report({
       runId,
@@ -83,6 +101,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   try {
     await update("running")
     if (agent.specHash) await audit("spec", agent.specHash)
+    if (others.length > 0) await audit("versions", others.map(([name, version]) => `${name} ${version}`).join(" "))
     const history: StepRecord[] = []
     const maxSteps = agent.limits.maxSteps
     const maxTokens = agent.limits.maxTotalTokens
@@ -116,10 +135,11 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
           ...(input.jobId ? { jobId: input.jobId } : {}),
           input: input.input,
           step,
-          history
+          history,
+          pinned
         })
       } catch (e) {
-        rethrowCancellation(e)
+        rethrowFinal(e)
         return await finish("parked", undefined, "brain")
       }
       if (proposal.usage) tokensUsed += proposal.usage.inputTokens + proposal.usage.outputTokens
@@ -137,9 +157,15 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       // Policy decides; the brain only proposes. Unreachable policy means deny (fail closed).
       let verdict: "allow" | "deny" | "require_approval"
       try {
-        verdict = await act.checkPolicy({ agentId: agent.id, tool: tool.name, args: proposal.args, budgetRemainingPct })
+        verdict = await act.checkPolicy({
+          agentId: agent.id,
+          tool: tool.name,
+          args: proposal.args,
+          budgetRemainingPct,
+          pinned
+        })
       } catch (e) {
-        rethrowCancellation(e)
+        rethrowFinal(e)
         // Arguments that do not fit the tool never reached policy, so the brain may correct them. A policy deny is final.
         const failure = failureOf(e)
         if (failure?.type === "InvalidArgs") {
@@ -157,7 +183,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         await audit("approval.waived", tool.name)
         approved = true
       } else if (verdict === "require_approval") {
-        const described = await act.describeTool({ agentId: agent.id, tool: tool.name, args: proposal.args })
+        const described = await act.describeTool({ agentId: agent.id, tool: tool.name, args: proposal.args, pinned })
         Object.assign(summary, described.summary)
         const approvalId = `appr-${runId}-${step}`
         decision = undefined
@@ -169,7 +195,8 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
           requester: input.requester,
           agentId: agent.id,
           tool: tool.name,
-          args: proposal.args
+          args: proposal.args,
+          pinned
         })
         await audit("approval.requested", tool.name)
         await update("waiting_approval")
@@ -196,12 +223,17 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
           idempotencyKey: `${runId}:${step}:${tool.name}`,
           ...(input.jobId ? { jobId: input.jobId } : {}),
           approved,
-          budgetRemainingPct
+          budgetRemainingPct,
+          pinned
         })
         await audit(`tool:${tool.name}`, "ok")
         history.push({ tool: tool.name, args: proposal.args, ...note, result })
       } catch (e) {
-        rethrowCancellation(e)
+        if (isCancellation(e)) throw e
+        // A write may have happened on an earlier attempt, so a person looks at it.
+        if (definitionsChanged(e)) {
+          return await finish(tool.sideEffect === "write" ? "escalated" : "parked", undefined, "definitions_changed")
+        }
         // The last gate said no.
         if (failureOf(e)?.type === "PolicyViolation") return await finish("denied", undefined, `tool:${tool.name}`)
         // Bounded retries exhausted. A write may or may not have happened, so it goes to a human queue and is never
@@ -217,6 +249,8 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       await CancellationScope.nonCancellable(() => audit("finish", "cancelled"))
       return { status: "cancelled" }
     }
+    // Nothing was done under the new definitions; the run stops where it was.
+    if (definitionsChanged(e)) return await finish("parked", undefined, "definitions_changed")
     throw e
   }
 }

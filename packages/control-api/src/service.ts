@@ -1,4 +1,4 @@
-import { specHash } from "@agent-platform/arc-llm"
+import { decodeSpec, specHash } from "@agent-platform/arc-llm"
 import { captureContent } from "@agent-platform/arc-runtime"
 import { Cedar } from "@agent-platform/cedar"
 import { AgentRegistrationSchema, ApprovalSchema, AuditEntrySchema, RunSchema } from "@agent-platform/contracts"
@@ -32,6 +32,7 @@ import type {
   TenantSettings,
   User
 } from "./types"
+import { agentVersion, integrationVersion, jobVersion, type Version } from "./versions"
 
 // Services are tags; programs below are pure descriptions. The HTTP edge (app.ts) runs them.
 export class StoreTag extends Context.Service<StoreTag, Store>()("api/Store") {}
@@ -107,6 +108,10 @@ export const require_ = (user: User, action: ConsoleAction, resource: ResourceRe
     Effect.filterOrFail((ok) => ok, () => new Forbidden())
   )
 
+/** Keeps a version. Do this before anything points at it, so no reference is ever to content that was not kept. */
+export const keepVersion = (tenant: string, by: string, v: Version) =>
+  Effect.flatMap(nowIso, (createdAt) => store((s) => s.insertVersion({ ...v, tenant, createdBy: by, createdAt })))
+
 const runRef = (r: Run): ResourceRef => ({ type: "Run", id: r.id, tenant: r.tenant })
 const approvalRef = (a: Approval): ResourceRef => ({
   type: "Approval",
@@ -157,6 +162,12 @@ export const killRun = Effect.fn("api.killRun")(function*(user: User, id: string
 
 const NO_GRANTS: JobGrants = { view: [], edit: [], run: [] }
 
+/** The saved integrations an agent's tools come from: a tool named `<integration>.<operation>`. */
+const readBy = (agent: Agent | undefined, integrations: readonly ApiIntegration[]) => {
+  const read = new Set((agent?.tools ?? []).map((t) => t.name.split(".")[0]))
+  return integrations.filter((i) => read.has(i.id)).sort((a, b) => a.id.localeCompare(b.id))
+}
+
 /**
  * What a manager approves about the REST APIs the agent reads. A tool named `<integration>.<operation>` comes from the
  * saved integration of that id: where it calls, with which key, and every operation as the administrator described it.
@@ -166,9 +177,7 @@ export const jobIntegrationsHash = (
   agent: Agent | undefined,
   integrations: readonly ApiIntegration[]
 ): string | undefined => {
-  const read = new Set((agent?.tools ?? []).map((t) => t.name.split(".")[0]))
-  const inForce = integrations.filter((i) => read.has(i.id))
-    .sort((a, b) => a.id.localeCompare(b.id))
+  const inForce = readBy(agent, integrations)
     .map(({ id, baseUrl, subscription, tools }) => ({ id, baseUrl, subscription, tools }))
   return inForce.length === 0 ? undefined : `sha256:${createHash("sha256").update(canonical(inForce)).digest("hex")}`
 }
@@ -284,7 +293,16 @@ export const listJobs = (user: User) => Effect.gen(function*() {
       grants: admission?.grants,
       approvedBy: admission?.approvedBy,
       approvedAt: admission?.approvedAt,
-      waivedTools: admission?.waivedTools
+      waivedTools: admission?.waivedTools,
+      ...(admission
+        ? {
+          versions: {
+            job: admission.definitionHash,
+            agent: admission.agentSpecHash,
+            integrations: admission.integrationVersions
+          }
+        }
+        : {})
     },
     writeTools: (agents.find((a) => a.id === j.agentId)?.tools ?? []).filter((t) => t.sideEffect === "write").map((t) =>
       t.name
@@ -351,7 +369,8 @@ export const runJob = Effect.fn("api.runJob")(function*(user: User, id: string) 
     tenant: job.tenant,
     requester: user.id,
     input: job.input,
-    jobId: job.id
+    jobId: job.id,
+    jobVersion: jobHash(job)
   })
   const startedAt = yield* nowIso
   yield* store((s) => s.appendAudit({ runId, ts: startedAt, step: "job.started", outcome: `${job.id} by ${user.id}` }))
@@ -406,6 +425,13 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: stri
     }
   }
   const integrations = yield* store((s) => s.listIntegrations(job.tenant))
+  // What is admitted is kept, so it can be read again whatever later happens to the names that point at it.
+  const read = readBy(agent, integrations).map(integrationVersion)
+  yield* Effect.forEach(
+    [jobVersion(job), ...(made ? [agentVersion(made.spec)] : []), ...read],
+    (v) => keepVersion(job.tenant, user.id, v),
+    { discard: true }
+  )
   const approvedAt = yield* nowIso
   const admission: JobAdmission = {
     tenant: job.tenant,
@@ -417,7 +443,8 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: stri
     approvedBy: user.id,
     approvedAt,
     bindingsHash: jobBindingsHash(yield* ScopesTag, yield* store((s) => s.listBindings(job.tenant)), job),
-    integrationsHash: jobIntegrationsHash(agent, integrations)
+    integrationsHash: jobIntegrationsHash(agent, integrations),
+    ...(read.length > 0 ? { integrationVersions: Object.fromEntries(read.map((v) => [v.name, v.hash])) } : {})
   }
   yield* store((s) => s.putAdmission(admission))
   yield* store((s) =>
@@ -859,7 +886,8 @@ export const ingestApproval = (body: unknown) =>
  */
 export const ingestAgent = (body: unknown) =>
   Effect.gen(function*() {
-    const agent = toAgent(yield* parse(AgentRegistrationSchema, body))
+    const registration = yield* parse(AgentRegistrationSchema, body)
+    const agent = toAgent(registration)
     // A worker that has not yet noticed a deletion must not bring the agent back.
     if (agent.source === "console") {
       const made = yield* store((s) => s.listAgentDefinitions(agent.tenant))
@@ -869,6 +897,13 @@ export const ingestAgent = (body: unknown) =>
     const changed = !known || canonical(known) !== canonical(agent)
     const { owed } = yield* SchedulesTag
     if (changed) {
+      if (registration.spec !== undefined) {
+        const spec = yield* Effect.mapError(decodeSpec(registration.spec), (e) => new BadRequest({ reason: e.reason }))
+        if (spec.id !== agent.id || specHash(spec) !== agent.specHash) {
+          return yield* Effect.fail(new BadRequest({ reason: "the spec does not match its hash" }))
+        }
+        yield* keepVersion(agent.tenant, "worker", agentVersion(spec))
+      }
       yield* Ref.set(owed, true) // before the write, so a repeat still finishes the job if anything below fails
       yield* store((s) => s.upsertAgent(agent))
       const ts = yield* nowIso

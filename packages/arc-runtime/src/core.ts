@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect"
 import { captureContent } from "./content"
 import {
   BrainFailed,
+  DefinitionChanged,
   InvalidArgs,
   InvalidRun,
   PolicyUnavailable,
@@ -17,6 +18,7 @@ import type {
   ApprovalRecord,
   Args,
   AuditRecord,
+  Pinned,
   PolicyDecision,
   PolicyRequest,
   Proposal,
@@ -69,6 +71,17 @@ const summaryOf = (args: Args, fields: readonly string[] = []): Record<string, s
   return out
 }
 
+/** A run stays on the versions it started with: a worker that now has others must not carry it on. */
+const holdTo = (agentId: string, pinned: Pinned | undefined) =>
+  pinned === undefined ? Effect.void : Effect.gen(function*() {
+    const registry = yield* Registry
+    const changed = () => new DefinitionChanged({ agentId })
+    const agent = yield* Effect.try({ try: () => registry.agent(agentId), catch: changed })
+    const same = agent.specHash === pinned.spec &&
+      canonicalHash(agent.integrations ?? {}) === canonicalHash(pinned.integrations ?? {})
+    if (!same) return yield* Effect.fail(changed())
+  })
+
 const policyRequest = (agentId: string, tool: string, args: Args, budgetRemainingPct: number) =>
   Effect.gen(function*() {
     const registry = yield* Registry
@@ -111,8 +124,9 @@ export const startRun = Effect.fn("arc.startRun")(
 export const nextStep = Effect.fn("arc.nextStep")(
   function*(
     ctx: BrainContext
-  ): Effect.fn.Return<Proposal, BrainFailed, Brain> {
+  ): Effect.fn.Return<Proposal, BrainFailed | DefinitionChanged, Brain | Registry> {
     yield* Effect.annotateCurrentSpan({ agentId: ctx.agentId, step: ctx.step })
+    yield* holdTo(ctx.agentId, ctx.pinned)
     const brain = yield* Brain
     const raw = yield* brain.next(ctx)
     const proposal = yield* Schema.decodeUnknownEffect(ProposalSchema)(raw).pipe(
@@ -128,8 +142,9 @@ export const nextStep = Effect.fn("arc.nextStep")(
 )
 
 export const checkPolicy = Effect.fn("arc.checkPolicy")(
-  function*(r: { agentId: string; tool: string; args: Args; budgetRemainingPct: number }) {
+  function*(r: { agentId: string; tool: string; args: Args; budgetRemainingPct: number; pinned?: Pinned | undefined }) {
     yield* Effect.annotateCurrentSpan({ agentId: r.agentId, tool: r.tool })
+    yield* holdTo(r.agentId, r.pinned)
     // Here as well as at the call: a denied call never gets that far.
     yield* captureContent({ "arc.content.tool.arguments": r.args })
     const policy = yield* Policy
@@ -154,6 +169,7 @@ export const requestApproval = Effect.fn("arc.requestApproval")(
     agentId: string
     tool: string
     args: Args
+    pinned?: Pinned | undefined
   }) {
     yield* Effect.annotateCurrentSpan({
       runId: r.runId,
@@ -162,6 +178,7 @@ export const requestApproval = Effect.fn("arc.requestApproval")(
       tool: r.tool,
       approvalId: r.approvalId
     })
+    yield* holdTo(r.agentId, r.pinned)
     const registry = yield* Registry
     const reporter = yield* Reporter
     const notifier = yield* Notifier
@@ -197,9 +214,10 @@ export const callTool = Effect.fn("arc.callTool")(
     jobId?: string | undefined
     approved: boolean
     budgetRemainingPct: number
+    pinned?: Pinned | undefined
   }): Effect.fn.Return<
     Record<string, unknown>,
-    PolicyViolation | ToolFailed | InvalidArgs | RegistryError | PolicyUnavailable,
+    PolicyViolation | ToolFailed | InvalidArgs | RegistryError | DefinitionChanged | PolicyUnavailable,
     Registry | Policy
   > {
     // Audit entries carry ids only. Spans also carry the content, unless TELEMETRY_CONTENT=off.
@@ -211,6 +229,7 @@ export const callTool = Effect.fn("arc.callTool")(
       approved: r.approved,
       idempotencyKey: r.idempotencyKey
     })
+    yield* holdTo(r.agentId, r.pinned)
     const registry = yield* Registry
     const policy = yield* Policy
     const { impl } = yield* lookup(() => registry.tool(r.agentId, r.tool))
@@ -239,7 +258,8 @@ export const callTool = Effect.fn("arc.callTool")(
 )
 
 export const describeTool = Effect.fn("arc.describeTool")(
-  function*(r: { agentId: string; tool: string; args: Args }) {
+  function*(r: { agentId: string; tool: string; args: Args; pinned?: Pinned | undefined }) {
+    yield* holdTo(r.agentId, r.pinned)
     const registry = yield* Registry
     const { descriptor } = yield* lookup(() => registry.tool(r.agentId, r.tool))
     yield* checkArgs(descriptor, r.args)

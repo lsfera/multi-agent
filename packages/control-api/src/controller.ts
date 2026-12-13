@@ -8,7 +8,7 @@ import {
 } from "@temporalio/client"
 import { Effect, type Scope } from "effect"
 import { Unavailable } from "./errors"
-import { everyMs, type Job } from "./jobs"
+import { everyMs, type Job, jobHash } from "./jobs"
 
 // Port to the durable-step engine, so the API does not depend on Temporal directly.
 /** A job that may have a schedule, with the approvals its admission waived for scheduled runs. */
@@ -34,6 +34,8 @@ export interface RunController {
       input: Record<string, string | number | boolean>
       /** The job being run, when one is: keys bound to it (or its team) apply. */
       jobId?: string
+      /** Which version of that job. */
+      jobVersion?: string
     }
   ): Effect.Effect<{ started: boolean }, Unavailable>
   /** Makes the schedules match the jobs (create or update; schedules of removed jobs are deleted). Never changes a paused/running state. */
@@ -77,6 +79,7 @@ const scheduleDefinition = ({ job, approvalWaivers }: ScheduledJob, taskQueue: s
         requester: scheduleRequester(job.id),
         input: job.input,
         jobId: job.id,
+        jobVersion: jobHash(job),
         approvalWaivers: [...approvalWaivers]
       }]
     },

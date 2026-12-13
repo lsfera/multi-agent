@@ -47,7 +47,7 @@ console ([jobs.md](jobs.md)): no TypeScript.
 - It reads spec files at startup: restart it after adding or changing one.
 - It looks for changes to console agents and integrations every 5 s, and starts its Temporal worker again when what it
   serves changes. Calls under way are finished first (up to 2 minutes, also when the process is stopped); new work waits
-  until then.
+  until then. A run whose agent or integration changed then stops ([jobs.md](jobs.md#versions)).
 - Database queries, catalog MCP servers, keys per job and recorded model runs are not served by this worker; the example
   workers still cover those.
 
@@ -115,8 +115,9 @@ Defence is structural first, wording second:
 
 ## Traceability
 
-`compileSpec` stamps the declaration with `specHash` (sha256 of the canonical spec). The workflow reports it as `summary.spec` on the run and writes an audit step `spec`, so any run can be traced to the exact spec. A spec file is found again in git; the text of a deleted console agent is
-not kept.
+`compileSpec` stamps the declaration with `specHash` (sha256 of the canonical spec). The workflow reports it as
+`summary.spec` on the run and writes an audit step `spec`. The control API keeps the spec under that hash when the console
+saves it or a worker registers it, so any run can be traced to the exact text ([jobs.md](jobs.md#versions)).
 
 ## Record and replay
 
@@ -134,6 +135,6 @@ Fixtures contain prompts including tool results: record against synthetic data o
   blocked); their first run is CI.
 - Triage always requires approval for the write. A "low priority routes automatically" rule needs a Cedar attribute beyond
   `amount` (not designed).
-- Console agents are stored per tenant and can be made and deleted, not edited or versioned. No console editor for
+- Console agents are stored per tenant and can be made and deleted, not edited. Earlier versions are kept. No console editor for
   spec files, which stay in git.
 - Free-text tool arguments: `ArgsSchema` is scalars only; structured arguments and per-argument approval display are open.

@@ -8,6 +8,7 @@ import type {
   Approval,
   AuditEntry,
   Binding,
+  DefinitionKind,
   Grant,
   JobAdmission,
   Run,
@@ -28,6 +29,17 @@ export interface JobDefinition {
   tenant: string
   id: string
   job: Job
+  createdBy: string
+  createdAt: string
+}
+
+/** One immutable version of a definition (see versions.ts). */
+export interface DefinitionVersion {
+  tenant: string
+  kind: DefinitionKind
+  hash: string
+  name: string
+  content: unknown
   createdBy: string
   createdAt: string
 }
@@ -83,6 +95,15 @@ export interface Store {
   deleteJobDefinition(tenant: string, id: string): Effect.Effect<void, Unavailable>
   getSettings(tenant: string): Effect.Effect<TenantSettings, Unavailable>
   putSettings(s: TenantSettings): Effect.Effect<void, Unavailable>
+  /** Keeps a version. False when it is there already: there is no way to change or remove one. */
+  insertVersion(v: DefinitionVersion): Effect.Effect<boolean, Unavailable>
+  getVersion(
+    tenant: string,
+    kind: DefinitionKind,
+    hash: string
+  ): Effect.Effect<DefinitionVersion | undefined, Unavailable>
+  /** Every version a name has had, newest first. */
+  listVersions(tenant: string, kind: DefinitionKind, name: string): Effect.Effect<DefinitionVersion[], Unavailable>
 }
 
 const bindingKey = (b: Pick<Binding, "tenant" | "level" | "scopeId" | "slot">) =>
@@ -103,6 +124,27 @@ export class MemoryStore implements Store {
   integrations = new Map<string, ApiIntegration>()
   agentDefinitions = new Map<string, AgentDefinition>()
   jobDefinitions = new Map<string, JobDefinition>()
+  versions = new Map<string, DefinitionVersion>()
+
+  // Copied both ways, as a database would, so a caller cannot change what is kept.
+  insertVersion = (v: DefinitionVersion) =>
+    Effect.sync(() => {
+      const key = JSON.stringify([v.tenant, v.kind, v.hash])
+      if (this.versions.has(key)) return false
+      this.versions.set(key, JSON.parse(JSON.stringify(v)))
+      return true
+    })
+  getVersion = (tenant: string, kind: DefinitionKind, hash: string) =>
+    Effect.sync(() => {
+      const found = this.versions.get(JSON.stringify([tenant, kind, hash]))
+      return found && structuredClone(found)
+    })
+  listVersions = (tenant: string, kind: DefinitionKind, name: string) =>
+    Effect.sync(() =>
+      [...this.versions.values()].filter((v) => v.tenant === tenant && v.kind === kind && v.name === name)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.hash.localeCompare(b.hash))
+        .map((v) => structuredClone(v))
+    )
 
   listAgentDefinitions = (tenant: string) =>
     Effect.sync(() =>

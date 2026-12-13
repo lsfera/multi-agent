@@ -1,0 +1,202 @@
+import { decodeSpec, specHash } from "@agent-platform/arc-llm"
+import { Effect } from "effect"
+import { describe, expect, it } from "vitest"
+import {
+  createApp,
+  decodeJob,
+  demoUsers,
+  DevAuthenticator,
+  type Job,
+  MemoryStore,
+  RecordingController,
+  seedDemo
+} from "../src/index"
+import { jobHash } from "../src/jobs"
+import type { IntegrationsView, JobView, VersionInfo } from "../src/types"
+
+const agent = (over: Record<string, unknown> = {}) => ({
+  id: "stock-helper",
+  name: "Stock helper",
+  description: "Says what is out of stock",
+  riskTier: "standard",
+  instructions: "Answer from the tools.",
+  tools: ["stock.listItems"],
+  output: { answer: { type: "string", description: "The answer" } },
+  limits: { maxSteps: 4, approvalTimeoutMs: 60_000 },
+  model: { provider: "ollama", id: "stand-in" },
+  ...over
+})
+const job = {
+  id: "stock-daily",
+  name: "Daily stock",
+  agentId: "stock-helper",
+  input: { question: "What is out?" },
+  manual: true
+}
+const grants = { view: ["operator"], edit: [], run: ["operator"] }
+const hashOf = (over: Record<string, unknown> = {}) => Effect.runPromise(Effect.map(decodeSpec(agent(over)), specHash))
+const FULL = /^sha256:[0-9a-f]{64}$/
+
+const setup = (gitJobs: Job[] = []) => {
+  const store = new MemoryStore()
+  seedDemo(store)
+  const devAuth = new DevAuthenticator("test-secret", demoUsers)
+  const controller = new RecordingController()
+  const app = createApp({ store, auth: devAuth, devAuth, controller, jobs: gitJobs, ingestToken: "ingest" })
+  const call = (method: string, path: string, user: string, body?: unknown) =>
+    app.request(path, {
+      method,
+      headers: { authorization: `Bearer ${devAuth.issue(user)}`, "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    })
+  const worker = (path: string, body?: unknown) =>
+    app.request(path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "x-ingest-token": "ingest", "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    })
+  const addIntegration = () =>
+    call("POST", "/api/integrations", "carol", {
+      id: "stock",
+      baseUrl: "https://stock.example",
+      document: {
+        openapi: "3.0.0",
+        info: { title: "Stock" },
+        paths: { "/items": { get: { operationId: "listItems" } } }
+      },
+      operations: [{ id: "listItems", description: "Items", classification: "internal" }]
+    })
+  const integrations = async () =>
+    ((await (await call("GET", "/api/integrations", "carol")).json()) as IntegrationsView).integrations
+  const read = (kind: string, hash: string, user = "carol") =>
+    call("GET", `/api/definitions/versions/${kind}/${hash}`, user)
+  const content = async (kind: string, hash: string) =>
+    ((await (await read(kind, hash)).json()) as { content: Record<string, unknown> }).content
+  const history = async (kind: string, name: string) =>
+    (await (await call("GET", `/api/definitions/versions/${kind}?name=${name}`, "carol")).json()) as VersionInfo[]
+  const register = async (over: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => {
+    const spec = await Effect.runPromise(decodeSpec(agent(over)))
+    return worker("/internal/agents", {
+      tenant: "acme",
+      id: spec.id,
+      name: spec.name,
+      description: spec.description,
+      riskTier: spec.riskTier,
+      specHash: specHash(spec),
+      spec,
+      tools: [{
+        name: "stock.listItems",
+        description: "Items",
+        sideEffect: "read",
+        classification: "internal",
+        capability: "stock.read"
+      }],
+      limits: spec.limits,
+      ...extra
+    })
+  }
+  return { store, call, worker, addIntegration, integrations, read, content, history, register }
+}
+
+describe("immutable versions", () => {
+  it("keeps what was saved under its hash, after the name is deleted and used again", async () => {
+    const t = setup()
+    await t.addIntegration()
+    expect((await t.call("POST", "/api/definitions/agents", "carol", agent())).status).toBe(200)
+    expect((await t.call("POST", "/api/definitions/jobs", "carol", job)).status).toBe(200)
+    const first = await hashOf()
+    expect(first).toMatch(FULL)
+    const definitions = await (await t.call("GET", "/api/definitions", "carol")).json() as {
+      agents: Array<{ version: string }>
+    }
+    expect(definitions.agents[0]!.version).toBe(first)
+
+    await t.call("DELETE", "/api/definitions/jobs/stock-daily", "carol")
+    await t.call("DELETE", "/api/definitions/agents/stock-helper", "carol")
+    expect((await t.content("agent", first)).instructions).toBe("Answer from the tools.")
+    const saved = await Effect.runPromise(decodeJob({ ...job, tenant: "acme" }))
+    expect(await t.content("job", jobHash(saved))).toMatchObject({ agentId: "stock-helper", input: job.input })
+
+    const second = { instructions: "Answer in one word." }
+    await t.call("POST", "/api/definitions/agents", "carol", agent(second))
+    expect((await t.history("agent", "stock-helper")).map((v) => v.hash).sort())
+      .toEqual([first, await hashOf(second)].sort())
+  })
+
+  it("does not count a refused save as a version", async () => {
+    const t = setup()
+    await t.addIntegration()
+    await t.call("POST", "/api/definitions/agents", "carol", agent())
+    const again = await t.call("POST", "/api/definitions/agents", "carol", agent({ instructions: "Other." }))
+    expect(again.status).toBe(409)
+    expect((await t.addIntegration()).status).toBe(409)
+    expect(await t.history("agent", "stock-helper")).toHaveLength(1)
+    expect(await t.history("integration", "stock")).toHaveLength(1)
+  })
+
+  it("versions an integration, and tells the worker which one it serves", async () => {
+    const t = setup()
+    await t.addIntegration()
+    const [saved] = await t.integrations()
+    expect(saved!.version).toMatch(FULL)
+    const forWorker = await (await t.worker("/internal/integrations?tenant=acme")).json() as Array<{ version: string }>
+    expect(forWorker[0]!.version).toBe(saved!.version)
+    await t.call("DELETE", "/api/integrations/stock", "carol")
+    const content = await t.content("integration", saved!.version)
+    expect(content).toMatchObject({ id: "stock", baseUrl: "https://stock.example" })
+    expect(content).not.toHaveProperty("createdBy")
+  })
+
+  it("records on an admission the version of the job, the agent and each API it reads", async () => {
+    const git = await Effect.runPromise(decodeJob({ ...job, tenant: "acme" }))
+    const t = setup([git])
+    await t.addIntegration()
+    expect((await t.register()).status).toBe(200)
+    expect((await t.call("POST", "/api/jobs/stock-daily/admit", "mia", grants)).status).toBe(200)
+
+    const jobs = await (await t.call("GET", "/api/jobs", "mia")).json() as JobView[]
+    const versions = jobs.find((j) => j.id === "stock-daily")!.admission.versions!
+    const [integration] = await t.integrations()
+    expect(versions).toEqual({
+      job: jobHash(git),
+      agent: await hashOf(),
+      integrations: { stock: integration!.version }
+    })
+    // The job was never saved here: admitting it is what keeps the version that was approved.
+    expect((await t.content("job", versions.job)).id).toBe("stock-daily")
+    expect((await t.content("agent", versions.agent!)).instructions).toBe("Answer from the tools.")
+  })
+
+  it("keeps the spec a worker sends, apart from the agent, and refuses one that does not match its hash", async () => {
+    const t = setup()
+    expect((await t.register()).status).toBe(200)
+    expect((await t.content("agent", await hashOf())).id).toBe("stock-helper")
+    expect(t.store.agents.find((a) => a.id === "stock-helper")).not.toHaveProperty("spec")
+
+    const claimed = await t.register({ instructions: "Something else." }, { specHash: await hashOf(), name: "x" })
+    expect(claimed.status).toBe(400)
+    expect(await t.history("agent", "stock-helper")).toHaveLength(1)
+  })
+
+  it("is read by those who may read the definition, in their own tenant only", async () => {
+    const t = setup()
+    await t.addIntegration()
+    await t.call("POST", "/api/definitions/agents", "carol", agent())
+    const hash = await hashOf()
+    for (const user of ["carol", "mia", "bob"]) expect((await t.read("agent", hash, user)).status).toBe(200)
+    expect((await t.read("agent", hash, "alice")).status).toBe(403)
+    const [integration] = await t.integrations()
+    expect((await t.read("integration", integration!.version, "alice")).status).toBe(403)
+    expect((await t.read("agent", hash, "zed")).status).toBe(404)
+    expect((await t.read("secret", hash)).status).toBe(400)
+  })
+
+  it("does not hand out stored content that no longer matches its hash", async () => {
+    const t = setup()
+    await t.addIntegration()
+    await t.call("POST", "/api/definitions/agents", "carol", agent())
+    const kept = [...t.store.versions.values()].find((v) => v.kind === "agent")!
+    ;(kept.content as { instructions: string }).instructions = "Changed underneath."
+    expect((await t.read("agent", await hashOf())).status).toBe(500)
+  })
+})

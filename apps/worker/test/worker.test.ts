@@ -98,7 +98,7 @@ let modelUrl = ""
 let apiUrl = ""
 let api: ReturnType<typeof serve>
 
-const addStock = async () => {
+const addStock = async (description = "Items and their counts") => {
   const response = await asCarol("/api/integrations", "POST", {
     id: "stock",
     baseUrl: upstreamUrl,
@@ -107,7 +107,7 @@ const addStock = async () => {
       info: { title: "Stock" },
       paths: { "/items": { get: { operationId: "listItems" } } }
     },
-    operations: [{ id: "listItems", description: "Items and their counts", classification: "internal" }],
+    operations: [{ id: "listItems", description, classification: "internal" }],
     subscription: { header: "x-stock-key", secret: "api-acme-stock" }
   })
   expect(response.status).toBe(200)
@@ -239,10 +239,31 @@ describe("the worker", () => {
       const result = await temporal.client.workflow.execute("agentRun", {
         taskQueue: env.TASK_QUEUE,
         workflowId: "generic-worker-run",
-        args: [{ agentId: "stock-assistant", tenant: "acme", requester: "dave", input: { question: "What is out?" } }]
+        args: [{
+          agentId: "stock-assistant",
+          tenant: "acme",
+          requester: "dave",
+          input: { question: "What is out?" },
+          jobVersion: "sha256:the-job"
+        }]
       })
       expect(result).toMatchObject({ status: "succeeded", output: { answer: "I-1 is out of stock" } })
       expect(received).toEqual([{ url: "/items", key: KEY }])
+      // The run says which versions it used, and the agent's can be read back.
+      const summary = store.runs.get("generic-worker-run")!.summary
+      expect(summary).toMatchObject({
+        spec: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
+        job: "sha256:the-job",
+        "integration.stock": expect.stringMatching(/^sha256:[0-9a-f]{64}$/)
+      })
+      expect(store.audit.filter((a) => a.runId === "generic-worker-run" && a.step === "versions").map((a) => a.outcome))
+        .toEqual([`job sha256:the-job integration.stock ${summary["integration.stock"]}`])
+      expect([...store.versions.values()]).toContainEqual(
+        expect.objectContaining({ kind: "agent", hash: summary.spec, name: "stock-assistant" })
+      )
+      expect([...store.versions.values()]).toContainEqual(
+        expect.objectContaining({ kind: "integration", hash: summary["integration.stock"], name: "stock" })
+      )
       expect(prompts.join()).toContain("I-2")
       expect(prompts.join()).not.toContain(KEY)
       expect(store.audit.map((a) => `${a.step} ${a.outcome}`)).toContain("tool:stock.listItems ok")
@@ -314,6 +335,39 @@ describe("the worker", () => {
       expect(prompts.length).toBe(2)
       await expect.poll(() => store.agents.map((a) => a.id), { timeout: 30_000 }).toContain("added-meanwhile")
       expect((await asCarol("/api/definitions/agents/added-meanwhile", "DELETE")).status).toBe(200)
+    } finally {
+      await Effect.runPromise(Fiber.interrupt(worker))
+    }
+  }, 90_000)
+  it("stops a run whose API changed while it was under way, before anything is called", async () => {
+    const env = {
+      TEMPORAL_ADDRESS: temporal.address,
+      TASK_QUEUE: "changed-test",
+      CONTROL_API_URL: apiUrl,
+      INGEST_TOKEN: "ingest",
+      AGENTS_DIR: folder,
+      REST_INTERNAL_HOSTS: "127.0.0.1",
+      OLLAMA_URL: modelUrl
+    }
+    const worker = Effect.runFork(
+      program.pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env })))
+    )
+    try {
+      prompts.length = 0
+      received.length = 0
+      const run = temporal.client.workflow.execute("agentRun", {
+        taskQueue: env.TASK_QUEUE,
+        workflowId: "changed-run",
+        args: [{ agentId: "stock-assistant", tenant: "acme", requester: "dave", input: { question: "take your time" } }]
+      })
+      await expect.poll(() => prompts.length, { timeout: 20_000 }).toBe(1)
+      expect((await asCarol("/api/integrations/stock", "DELETE")).status).toBe(200)
+      await addStock("Items, described differently")
+
+      expect(await run).toMatchObject({ status: "parked" })
+      expect(received).toEqual([])
+      expect(store.audit.filter((a) => a.runId === "changed-run").map((a) => `${a.step} ${a.outcome}`))
+        .toContain("definitions_changed parked")
     } finally {
       await Effect.runPromise(Fiber.interrupt(worker))
     }

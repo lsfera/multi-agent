@@ -65,6 +65,8 @@ const IntegrationsAnswer = Schema.Array(Schema.Struct({
   subscription: Schema.optional(Schema.Struct({ header: Schema.String, secret: Schema.String })),
   /** Checked again by the worker's side on every call that would send the key. */
   keyPermitted: Schema.Boolean,
+  /** Hash of the definition. A run is held to it and records it. */
+  version: Schema.NonEmptyString,
   /** Decoded strictly by whoever serves them. */
   tools: Schema.Array(Schema.Unknown)
 }))

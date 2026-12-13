@@ -3,11 +3,12 @@ import { Slug } from "@agent-platform/arc-mcp"
 import { Effect, Schema } from "effect"
 import type { ResourceRef } from "./authz"
 import { nowIso } from "./clock"
-import { BadRequest, Conflict, NotFound } from "./errors"
+import { BadRequest, Conflict, NotFound, Unavailable } from "./errors"
 import { everyMs, JobSchema } from "./jobs"
-import { allowed, JobsTag, reconcileSchedules, require_, store, tenantJobs } from "./service"
+import { allowed, JobsTag, keepVersion, parse, reconcileSchedules, require_, store, tenantJobs } from "./service"
 import type { AgentDefinition, JobDefinition } from "./store"
-import type { DefinitionsView, User } from "./types"
+import type { DefinitionKind, DefinitionsView, User, VersionInfo } from "./types"
+import { agentVersion, intact, jobVersion } from "./versions"
 
 // Agents and jobs a tenant administrator writes in the console, stored by the platform instead of git. Nothing reviews
 // them on the way in, so what protects a run is the manager's admission: it covers the agent, the APIs it reads and the
@@ -35,6 +36,7 @@ export const listDefinitions = (user: User) => Effect.gen(function*() {
     agents: made.map((d) => ({
       id: d.id,
       spec: d.spec,
+      version: specHash(d.spec),
       createdBy: d.createdBy,
       createdAt: d.createdAt,
       // Has a worker picked up exactly this version?
@@ -74,7 +76,11 @@ export const createAgent = Effect.fn("api.createAgent")(function*(user: User, bo
   // An id a worker already registered belongs to an agent in git: the console one would never be served.
   const registered = yield* store((s) => s.listAgents(user.tenant))
   const taken = new Conflict({ reason: "an agent with this id already exists" })
-  if (registered.some((a) => a.id === spec.id)) return yield* Effect.fail(taken)
+  const written = yield* store((s) => s.listAgentDefinitions(user.tenant))
+  if (registered.some((a) => a.id === spec.id) || written.some((d) => d.id === spec.id)) {
+    return yield* Effect.fail(taken)
+  }
+  yield* keepVersion(user.tenant, user.id, agentVersion(spec))
   const at = yield* nowIso
   const made: AgentDefinition = { tenant: user.tenant, id: spec.id, spec, createdBy: user.id, createdAt: at }
   if (!(yield* store((s) => s.insertAgentDefinition(made)))) return yield* Effect.fail(taken)
@@ -148,6 +154,7 @@ export const createJob = Effect.fn("api.createJob")(function*(user: User, body: 
   // An admission left by an earlier job of this id must not carry over to this one.
   yield* store((s) => s.deleteAdmission(user.tenant, job.id))
   const at = yield* nowIso
+  yield* keepVersion(user.tenant, user.id, jobVersion(job))
   const saved: JobDefinition = { tenant: user.tenant, id: job.id, job, createdBy: user.id, createdAt: at }
   if (!(yield* store((s) => s.insertJobDefinition(saved)))) return yield* Effect.fail(taken)
   yield* audit(user, `job ${job.id} created (agent ${job.agentId})`, at)
@@ -171,3 +178,35 @@ export const deleteJob = Effect.fn("api.deleteJob")(function*(user: User, id: st
 /** For a worker: what each console agent of its tenant says. */
 export const workerAgentDefinitions = (tenant: string) =>
   Effect.map(store((s) => s.listAgentDefinitions(tenant)), (all) => all.map((d) => d.spec))
+
+// ---- Reading versions back ----
+
+const KindSchema = Schema.Literals(["agent", "job", "integration"])
+
+/** Whoever may read the thing may read its versions. */
+const mayReadVersions = (user: User, kind: DefinitionKind) =>
+  kind === "integration"
+    ? require_(user, "integrations/read", { type: "Integration", id: "-", tenant: user.tenant })
+    : require_(user, "definitions/read", ref(user, "-"))
+
+export const listVersions = (user: User, kind: string, name: string) =>
+  Effect.gen(function*() {
+    const known = yield* parse(KindSchema, kind)
+    yield* mayReadVersions(user, known)
+    const all = yield* store((s) => s.listVersions(user.tenant, known, name))
+    return all.map(({ hash, createdBy, createdAt }): VersionInfo => ({ hash, createdBy, createdAt }))
+  })
+
+export const getVersion = (user: User, kind: string, hash: string) =>
+  Effect.gen(function*() {
+    const known = yield* parse(KindSchema, kind)
+    yield* mayReadVersions(user, known)
+    const found = yield* store((s) => s.getVersion(user.tenant, known, hash))
+    if (!found) return yield* Effect.fail(new NotFound())
+    // The hash is the promise: content someone changed underneath is not handed out as that version.
+    if (!intact(found)) {
+      return yield* Effect.fail(new Unavailable({ cause: `stored ${known} ${hash} does not match its hash` }))
+    }
+    const { tenant: _, ...version } = found
+    return version
+  })

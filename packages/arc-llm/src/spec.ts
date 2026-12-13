@@ -1,6 +1,6 @@
 import type { AgentDeclaration, ToolDescriptor, ToolImpl } from "@agent-platform/arc-runtime"
+import { canonicalHash } from "@agent-platform/arc-runtime"
 import { Data, Effect, Schema } from "effect"
-import { createHash } from "node:crypto"
 
 // An agent spec is data: what the agent is for, which catalog tools it may use, what it must return, and its budgets.
 // It carries no code and no policy attributes. Tool attributes (side effect, classification, capability, idempotency)
@@ -59,17 +59,7 @@ export const decodeSpec = (raw: unknown) =>
   )
 
 /** Identity of a spec: same content, same hash, whatever the key order. Compiled into the declaration and reported on each run. */
-export const specHash = (spec: AgentSpec): string => {
-  const sort = (v: unknown): unknown =>
-    Array.isArray(v) ?
-      v.map(sort)
-      : v !== null && typeof v === "object" ?
-      Object.fromEntries(
-        Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, x]) => [k, sort(x)])
-      )
-      : v
-  return `sha256:${createHash("sha256").update(JSON.stringify(sort(spec))).digest("hex").slice(0, 16)}`
-}
+export const specHash = (spec: AgentSpec): string => canonicalHash(spec)
 
 const NAME = /^[A-Za-z0-9_.-]{1,60}$/
 

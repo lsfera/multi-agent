@@ -1,12 +1,13 @@
 import { Effect } from "effect"
 import { Unavailable } from "./errors"
-import type { AgentDefinition, JobDefinition, Store } from "./store"
+import type { AgentDefinition, DefinitionVersion, JobDefinition, Store } from "./store"
 import type {
   Agent,
   ApiIntegration,
   Approval,
   AuditEntry,
   Binding,
+  DefinitionKind,
   Grant,
   JobAdmission,
   Run,
@@ -43,6 +44,16 @@ const approvalFrom = (r: any): Approval => ({ // eslint-disable-line @typescript
   decidedBy: opt(r.decided_by),
   decidedAt: r.decided_at === null ? undefined : iso(r.decided_at),
   reason: opt(r.reason)
+})
+
+const versionFrom = (r: any): DefinitionVersion => ({ // eslint-disable-line @typescript-eslint/no-explicit-any
+  tenant: r.tenant,
+  kind: r.kind,
+  hash: r.hash,
+  name: r.name,
+  content: r.content,
+  createdBy: r.created_by,
+  createdAt: iso(r.created_at)
 })
 
 const APPROVAL_COLS =
@@ -135,7 +146,7 @@ export class PostgresStore implements Store {
 
   listAdmissions = (tenant: string) =>
     this.q(
-      "SELECT job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at, bindings_hash, integrations_hash FROM job_admissions WHERE tenant = $1 ORDER BY job_id",
+      "SELECT job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at, bindings_hash, integrations_hash, integration_versions FROM job_admissions WHERE tenant = $1 ORDER BY job_id",
       [tenant]
     ).pipe(
       Effect.map((rows) => rows.map((r): JobAdmission => ({
@@ -148,14 +159,16 @@ export class PostgresStore implements Store {
         approvedBy: r.approved_by,
         approvedAt: iso(r.approved_at),
         ...(r.bindings_hash ? { bindingsHash: r.bindings_hash as string } : {}),
-        ...(r.integrations_hash ? { integrationsHash: r.integrations_hash as string } : {})
+        ...(r.integrations_hash ? { integrationsHash: r.integrations_hash as string } : {}),
+        ...(r.integration_versions ? { integrationVersions: r.integration_versions } : {})
       })))
     )
   putAdmission = (a: JobAdmission) =>
     this.q(
-      `INSERT INTO job_admissions (tenant, job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at, bindings_hash, integrations_hash) VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9,$10)
+      `INSERT INTO job_admissions (tenant, job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at, bindings_hash, integrations_hash, integration_versions) VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9,$10,$11::jsonb)
      ON CONFLICT (tenant, job_id) DO UPDATE SET definition_hash = EXCLUDED.definition_hash, agent_spec_hash = EXCLUDED.agent_spec_hash,
-       grants = EXCLUDED.grants, waived_tools = EXCLUDED.waived_tools, approved_by = EXCLUDED.approved_by, approved_at = EXCLUDED.approved_at, bindings_hash = EXCLUDED.bindings_hash, integrations_hash = EXCLUDED.integrations_hash`,
+       grants = EXCLUDED.grants, waived_tools = EXCLUDED.waived_tools, approved_by = EXCLUDED.approved_by, approved_at = EXCLUDED.approved_at, bindings_hash = EXCLUDED.bindings_hash, integrations_hash = EXCLUDED.integrations_hash,
+       integration_versions = EXCLUDED.integration_versions`,
       [
         a.tenant,
         a.jobId,
@@ -166,7 +179,8 @@ export class PostgresStore implements Store {
         a.approvedBy,
         a.approvedAt,
         a.bindingsHash ?? null,
-        a.integrationsHash ?? null
+        a.integrationsHash ?? null,
+        json(a.integrationVersions)
       ]
     ).pipe(Effect.asVoid)
   deleteAdmission = (tenant: string, jobId: string) =>
@@ -236,6 +250,23 @@ export class PostgresStore implements Store {
     ).pipe(Effect.map((rows) => rows.length === 1))
   deleteIntegration = (tenant: string, id: string) =>
     this.q("DELETE FROM api_integrations WHERE tenant = $1 AND id = $2", [tenant, id]).pipe(Effect.asVoid)
+
+  insertVersion = (v: DefinitionVersion) =>
+    this.q(
+      `INSERT INTO definition_versions (tenant, kind, hash, name, content, created_by, created_at)
+       VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7) ON CONFLICT (tenant, kind, hash) DO NOTHING RETURNING hash`,
+      [v.tenant, v.kind, v.hash, v.name, json(v.content), v.createdBy, v.createdAt]
+    ).pipe(Effect.map((rows) => rows.length === 1))
+  getVersion = (tenant: string, kind: DefinitionKind, hash: string) =>
+    this.q("SELECT * FROM definition_versions WHERE tenant = $1 AND kind = $2 AND hash = $3", [tenant, kind, hash])
+      .pipe(
+        Effect.map((rows) => rows[0] ? versionFrom(rows[0]) : undefined)
+      )
+  listVersions = (tenant: string, kind: DefinitionKind, name: string) =>
+    this.q(
+      "SELECT * FROM definition_versions WHERE tenant = $1 AND kind = $2 AND name = $3 ORDER BY created_at DESC, hash",
+      [tenant, kind, name]
+    ).pipe(Effect.map((rows) => rows.map(versionFrom)))
 
   listAgentDefinitions = (tenant: string) =>
     this.q("SELECT doc FROM agent_definitions WHERE tenant = $1 ORDER BY id", [tenant]).pipe(

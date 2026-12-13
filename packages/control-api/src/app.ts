@@ -219,6 +219,14 @@ export function createApp(rawDeps: Deps) {
   api.delete("/integrations/:id", (c) => withUser(c, (u) => integrations.deleteIntegration(u, c.req.param("id"))))
   const formLimit = bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: "too large" }, 413) })
   api.get("/definitions", (c) => withUser(c, definitions.listDefinitions))
+  api.get(
+    "/definitions/versions/:kind",
+    (c) => withUser(c, (u) => definitions.listVersions(u, c.req.param("kind"), c.req.query("name") ?? ""))
+  )
+  api.get(
+    "/definitions/versions/:kind/:hash",
+    (c) => withUser(c, (u) => definitions.getVersion(u, c.req.param("kind"), c.req.param("hash")))
+  )
   api.post("/definitions/agents", formLimit, async (c) => {
     const body = await json(c)
     return withUser(c, (u) => definitions.createAgent(u, body))

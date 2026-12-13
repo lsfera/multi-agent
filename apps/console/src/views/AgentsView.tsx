@@ -1,6 +1,7 @@
 import type { AgentSpecData, DefinitionsView } from "@agent-platform/control-api/types"
 import { useState } from "react"
 import { api } from "../api"
+import { short } from "../short"
 import { usePoll } from "../usePoll"
 
 export function AgentsView() {
@@ -63,7 +64,7 @@ function Saved(
       </div>
       <div className="muted">
         {a.spec.model.provider} {a.spec.model.id} · up to {a.spec.limits.maxSteps} steps · {a.spec.riskTier}{" "}
-        · created by {a.createdBy}
+        · created by {a.createdBy} · version {short(a.version)}
       </div>
       <div className="wrap">{a.spec.instructions}</div>
       <div className="muted">Tools: {a.spec.tools.join(", ")}</div>

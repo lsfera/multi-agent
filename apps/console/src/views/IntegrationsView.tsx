@@ -1,6 +1,7 @@
 import type { ApiPreview, Classification, IntegrationsView as View } from "@agent-platform/control-api/types"
 import { useState } from "react"
 import { api } from "../api"
+import { short } from "../short"
 import { usePoll } from "../usePoll"
 
 export function IntegrationsView() {
@@ -58,7 +59,7 @@ function Saved(
       <div>
         <strong>{i.id}</strong> <span className="muted">{i.title}</span>
       </div>
-      <div className="muted">{i.baseUrl} · created by {i.createdBy}</div>
+      <div className="muted">{i.baseUrl} · created by {i.createdBy} · version {short(i.version)}</div>
       <div className="muted">
         {i.subscription ? `Key ${i.subscription.secret} in ${i.subscription.header}` : "No key"}
       </div>

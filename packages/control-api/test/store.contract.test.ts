@@ -212,6 +212,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       definitionHash: "sha256:a",
       agentSpecHash: "sha256:s",
       integrationsHash: "sha256:i",
+      integrationVersions: { stock: "sha256:v" },
       grants: { view: ["operator" as const], edit: [], run: ["operator" as const] },
       waivedTools: ["payments.refund"],
       approvedBy: "mia",
@@ -297,6 +298,50 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     expect(await run(store.getSettings(t))).toEqual({ tenant: t, separationOfDuties: true })
     await run(store.putSettings({ tenant: t, separationOfDuties: false }))
     expect(await run(store.getSettings(t))).toEqual({ tenant: t, separationOfDuties: false })
+  })
+})
+
+describe.each(adapters)("Definition versions: %s", (_, make) => {
+  it("writes a version once, lists a name newest first, and keeps tenants apart", async () => {
+    const { store } = await make()
+    const tenant = randomUUID()
+    const version = (hash: string, createdAt: string, content: unknown) => ({
+      tenant,
+      kind: "agent" as const,
+      hash,
+      name: "helper",
+      content,
+      createdBy: "carol",
+      createdAt
+    })
+    const one = version("sha256:one", "2026-12-12T10:00:00.000Z", { id: "helper", tools: ["a.b"], n: 1 })
+    const two = version("sha256:two", "2026-12-12T11:00:00.000Z", { id: "helper" })
+    expect(await run(store.insertVersion(one))).toBe(true)
+    expect(await run(store.insertVersion({ ...one, content: { id: "other" }, createdBy: "zed" }))).toBe(false)
+    expect(await run(store.insertVersion(two))).toBe(true)
+    expect(await run(store.getVersion(tenant, "agent", "sha256:one"))).toEqual(one)
+    expect(await run(store.getVersion(tenant, "job", "sha256:one"))).toBeUndefined()
+    expect(await run(store.getVersion(randomUUID(), "agent", "sha256:one"))).toBeUndefined()
+    expect(await run(store.listVersions(tenant, "agent", "helper"))).toEqual([two, one])
+    expect(await run(store.listVersions(randomUUID(), "agent", "helper"))).toEqual([])
+  })
+})
+
+describe.each(adapters.filter(([n]) => n.startsWith("postgres")))("Version immutability: %s", (_, make) => {
+  it("rejects UPDATE, DELETE and TRUNCATE at the database", async () => {
+    const { store, sql } = await make()
+    await run(store.insertVersion({
+      tenant: randomUUID(),
+      kind: "agent",
+      hash: "sha256:one",
+      name: "helper",
+      content: {},
+      createdBy: "carol",
+      createdAt: "2026-12-12T10:00:00.000Z"
+    }))
+    await expect(sql!("UPDATE definition_versions SET name = 'x'")).rejects.toThrow(/immutable/)
+    await expect(sql!("DELETE FROM definition_versions")).rejects.toThrow(/immutable/)
+    await expect(sql!("TRUNCATE definition_versions")).rejects.toThrow(/immutable/)
   })
 })
 

@@ -3,6 +3,7 @@ import { Effect } from "effect"
 import { randomUUID } from "node:crypto"
 import { afterAll, describe, expect, it } from "vitest"
 import { createTemporalController, decodeJob } from "../src/index"
+import { jobHash } from "../src/jobs"
 
 // Runs against a real Temporal server (TEMPORAL_ADDRESS), so it executes in CI, not in the authoring sandbox.
 // No worker is needed: we check what Temporal stored (schedule definition, state, started workflow), not what a run does.
@@ -47,6 +48,7 @@ describe.skipIf(!address)("Temporal schedules and manual starts", () => {
       requester: `schedule:${job.id}`,
       input: { x: 1 },
       jobId: job.id,
+      jobVersion: jobHash(job),
       approvalWaivers: []
     })
     expect(first.state.paused).toBe(false)
