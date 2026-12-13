@@ -6,7 +6,10 @@
   "ignorePatterns": ["**/dist", "**/playwright-report", "**/test-results", ".claude"],
   "rules": {
     "eslint/no-restricted-imports": ["error", {
-      "patterns": [{ "group": ["@anthropic-ai/*"], "message": "Only packages/arc-llm/src/anthropic.ts imports the Anthropic SDK; go through ModelGateway." }]
+      "patterns": [
+        { "group": ["@anthropic-ai/*"], "message": "Only packages/arc-llm/src/anthropic.ts imports the Anthropic SDK; go through ModelGateway." },
+        { "group": ["@modelcontextprotocol/*"], "message": "Only packages/arc-mcp speaks MCP; go through mcpCatalog." }
+      ]
     }],
     "eslint/no-restricted-properties": ["error",
       { "object": "Effect", "property": "runPromise", "message": "Run effects only at the edges (see CLAUDE.md, Effect-TS rules)." },
@@ -19,7 +22,7 @@
     ]
   },
   "overrides": [
-    { "files": ["packages/arc-llm/src/anthropic.ts"], "rules": { "eslint/no-restricted-imports": "off" } },
+    { "files": ["packages/arc-llm/src/anthropic.ts", "packages/arc-mcp/src/catalog.ts", "packages/arc-mcp/test/fake-server.*"], "rules": { "eslint/no-restricted-imports": "off" } },
     {
       // The edges, plus tests.
       "files": [
