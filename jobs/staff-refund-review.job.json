@@ -1,0 +1,10 @@
+{
+  "id": "staff-refund-review",
+  "tenant": "acme",
+  "name": "Refund review",
+  "description": "Checks a customer's refunds, so it needs a database login of its own.",
+  "agentId": "staff-assistant",
+  "input": { "question": "Which refunds did customer C-1 get, and why?" },
+  "manual": true,
+  "ownDatabaseLogin": true
+}

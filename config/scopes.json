@@ -5,7 +5,7 @@
     "mcp.postgres-kb.password": { "secret": "kb-reader", "allowOverride": true }
   },
   "tenants": {
-    "acme": { "teams": ["support"], "secrets": ["llm-acme", "llm-acme-support", "kb-reader"] },
+    "acme": { "teams": ["support"], "secrets": ["llm-acme", "llm-acme-support", "kb-reader", "db-acme-staff", "db-acme-billing"], "databases": ["shop"] },
     "globex": { "teams": [], "secrets": ["llm-globex"] }
   }
 }

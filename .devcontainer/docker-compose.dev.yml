@@ -16,6 +16,10 @@ services:
       MCP_OIDC_ISSUER: http://dex-mcp:5557/dex
       SECRET_MCP_POSTGRES_KB_ACME: dev-mcp-postgres-kb-acme
       SECRET_MCP_POSTGRES_KB_GLOBEX: dev-mcp-postgres-kb-globex
+      # Logins of the invented shop database (docs/database.md). No TLS on the local stand-in.
+      SECRET_DB_ACME_STAFF: postgres://shop_staff:dev-shop-staff@postgres:5432/shop
+      SECRET_DB_ACME_BILLING: postgres://shop_billing:dev-shop-billing@postgres:5432/shop
+      DB_ALLOW_PLAINTEXT: "on"
     depends_on:
       - postgres
       - temporal

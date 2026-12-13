@@ -11,7 +11,7 @@ import { BadRequest, Conflict, Forbidden, NotFound, Unavailable } from "./errors
 import { AdmitBodySchema, canonical, type Job, jobHash } from "./jobs"
 import { noPlugins, type PluginCatalog } from "./plugins"
 import { toAgent } from "./reporter"
-import { isLlmSlot, levelsFor, noScopes, resolve, type Scopes, SlotSchema } from "./scopes"
+import { dbSlot, isDbSlot, isLlmSlot, levelsFor, noScopes, resolve, type Scopes, SlotSchema } from "./scopes"
 import type { Store } from "./store"
 import type {
   AdmissionStatus,
@@ -160,10 +160,13 @@ export const admissionStatus = (
   return "admitted"
 }
 
-/** What a manager approves about keys: for every model key slot, the name in force for this job and where it is set. */
+/**
+ * What a manager approves about keys: for every model key and database slot, the name in force for this job and where it
+ * is set.
+ */
 export const jobBindingsHash = (scopes: Scopes, bindings: readonly Binding[], job: Job): string => {
   const slots = [...new Set([...Object.keys(scopes.organization), ...bindings.map((b) => b.slot)])]
-    .filter(isLlmSlot).sort()
+    .filter((slot) => isLlmSlot(slot) || isDbSlot(slot)).sort()
   const target = { tenant: job.tenant, team: job.team, jobId: job.id }
   const inForce = slots.flatMap((slot) => {
     const e = resolve(scopes, bindings, target, slot).effective
@@ -418,6 +421,7 @@ export const getConfig = (user: User) => Effect.gen(function*() {
       "llm.openai.apiKey",
       ...Object.keys(scopes.organization),
       ...serverSlots,
+      ...(scopes.tenants[user.tenant]?.databases ?? []).map(dbSlot),
       ...bindings.map((x) => x.slot)
     ])
   ].sort()
@@ -477,6 +481,9 @@ export const putBinding = Effect.fn("api.putBinding")(function*(user: User, body
   const scope = yield* findScope(user, b.level, b.scopeId)
   if (!(yield* mayBind(user, scope, b.slot))) return yield* Effect.fail(new Forbidden())
   const scopes = yield* ScopesTag
+  if (isDbSlot(b.slot) && !scopes.tenants[user.tenant]?.databases?.map(dbSlot).includes(b.slot)) {
+    return yield* Effect.fail(new BadRequest({ reason: "this tenant has no such data source" }))
+  }
   if (!scopes.tenants[user.tenant]?.secrets.includes(b.secret)) {
     return yield* Effect.fail(new BadRequest({ reason: "not a secret name this tenant may use" }))
   }
@@ -509,7 +516,11 @@ export const resolveBinding = (body: unknown) => Effect.gen(function*() {
   const scopes = yield* ScopesTag
   const job = (yield* JobsTag).find((j) => j.tenant === q.tenant && j.id === q.jobId)
   const bindings = yield* store((s) => s.listBindings(q.tenant))
+  // A job this API does not know gets no database: it must not inherit the tenant's login.
+  if (isDbSlot(q.slot) && q.jobId && !job) return {}
   const e = resolve(scopes, bindings, { tenant: q.tenant, team: job?.team, jobId: job?.id }, q.slot).effective
+  // Nor does a job that needs its own login, when only a shared one is bound.
+  if (isDbSlot(q.slot) && job?.ownDatabaseLogin && e?.level !== "job") return {}
   return e ? { secret: e.secret, level: e.level } : {}
 })
 

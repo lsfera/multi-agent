@@ -1,0 +1,9 @@
+{
+  "id": "staff-customer-check",
+  "tenant": "acme",
+  "name": "Customer check",
+  "description": "What is open for one customer. Uses the tenant's shared database login.",
+  "agentId": "staff-assistant",
+  "input": { "question": "What has Ada Rossi ordered, and what support tickets are open for her?" },
+  "manual": true
+}

@@ -85,6 +85,23 @@
       "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
     },
     {
+      // Needs Temporal, the stand-ins API and the shop database (docs/database.md). Model key in .env, like triage.
+      "name": "Worker: staff",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/agents/examples/staff",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["run", "worker"],
+      "envFile": "${workspaceFolder}/.env",
+      "env": {
+        "SECRET_DB_ACME_STAFF": "postgres://shop_staff:dev-shop-staff@postgres:5432/shop",
+        "SECRET_DB_ACME_BILLING": "postgres://shop_billing:dev-shop-billing@postgres:5432/shop",
+        "DB_ALLOW_PLAINTEXT": "on"
+      },
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
+    },
+    {
       // Installs what the console grants. It asks the Control API on :8787 and needs Docker.
       "name": "Installer (MCP catalog)",
       "type": "node",
@@ -114,6 +131,11 @@
     }
   ],
   "compounds": [
+    {
+      "name": "Stand-ins: API + Console + staff worker",
+      "configurations": ["Control API (stand-ins)", "Console", "Worker: staff"],
+      "stopAll": true
+    },
     {
       // The worker registers the triage agent, so its jobs can be run by hand. It needs the devcontainer's Temporal.
       "name": "Demo: API + Console + triage worker",

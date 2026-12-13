@@ -194,6 +194,7 @@ export const callTool = Effect.fn("arc.callTool")(
     runId: string
     tenant: string
     idempotencyKey: string
+    jobId?: string | undefined
     approved: boolean
     budgetRemainingPct: number
   }): Effect.fn.Return<
@@ -225,7 +226,12 @@ export const callTool = Effect.fn("arc.callTool")(
       "arc.tool.args_hash": canonicalHash(r.args)
     })
     yield* captureContent({ "arc.content.tool.arguments": r.args })
-    const result = yield* impl(r.args, { runId: r.runId, tenant: r.tenant, idempotencyKey: r.idempotencyKey })
+    const result = yield* impl(r.args, {
+      runId: r.runId,
+      tenant: r.tenant,
+      idempotencyKey: r.idempotencyKey,
+      ...(r.jobId ? { jobId: r.jobId } : {})
+    })
     yield* Effect.annotateCurrentSpan({ "arc.tool.result_hash": canonicalHash(result) })
     yield* captureContent({ "arc.content.tool.result": result })
     return result

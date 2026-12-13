@@ -67,7 +67,7 @@ describe("resolving a slot", () => {
   })
 })
 
-const setup = async (s: Scopes = scopes) => {
+const setup = async (s: Scopes = scopes, jobFields: Record<string, unknown> = {}) => {
   const store = new MemoryStore()
   seedDemo(store)
   const job = await Effect.runPromise(decodeJob({
@@ -77,7 +77,8 @@ const setup = async (s: Scopes = scopes) => {
     agentId: "refund-agent",
     team: "support",
     input: {},
-    manual: true
+    manual: true,
+    ...jobFields
   }))
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const controller = new RecordingController()
@@ -175,6 +176,65 @@ describe("binding through the API (Cedar)", () => {
     await t.bind("mia", "job", "nightly", "llm-job")
     const [job] = await (await t.call("GET", "/api/jobs", "mia")).json() as Array<{ admission: { status: string } }>
     expect(job!.admission.status).toBe("stale")
+    expect((await t.call("POST", "/api/jobs/nightly/run", "bob")).status).toBe(403)
+  })
+})
+
+describe("database logins", () => {
+  const DB = "db.shop.url"
+  const withShop: Scopes = {
+    ...scopes,
+    tenants: {
+      ...scopes.tenants,
+      acme: { ...scopes.tenants.acme!, secrets: ["db-shared", "db-job"], databases: ["shop"] }
+    }
+  }
+  const run = async (jobFields: Record<string, unknown> = {}) => {
+    const t = await setup(withShop, jobFields)
+    const bindDb = (user: string, level: Binding["level"], scopeId: string, secret: string, slot = DB) =>
+      t.call("PUT", "/api/config/bindings", user, { level, scopeId, slot, secret, allowOverride: true })
+    const login = async (jobId?: string) =>
+      await (await t.resolveFor({ tenant: "acme", slot: DB, ...(jobId ? { jobId } : {}) })).json()
+    return { ...t, bindDb, login }
+  }
+
+  it("is the job's own when bound, the shared one otherwise", async () => {
+    const t = await run()
+    expect(await t.login("nightly")).toEqual({})
+    expect((await t.bindDb("carol", "tenant", "", "db-shared")).status).toBe(200)
+    expect(await t.login("nightly")).toEqual({ secret: "db-shared", level: "tenant" })
+    expect((await t.bindDb("mia", "job", "nightly", "db-job")).status).toBe(200)
+    expect(await t.login("nightly")).toEqual({ secret: "db-job", level: "job" })
+    expect(await t.login()).toEqual({ secret: "db-shared", level: "tenant" })
+  })
+
+  it("never falls back to the shared one for a job that needs its own", async () => {
+    const t = await run({ ownDatabaseLogin: true })
+    await t.bindDb("carol", "tenant", "", "db-shared")
+    await t.bindDb("mia", "team", "support", "db-shared")
+    expect(await t.login("nightly")).toEqual({})
+    await t.bindDb("mia", "job", "nightly", "db-job")
+    expect(await t.login("nightly")).toEqual({ secret: "db-job", level: "job" })
+  })
+
+  it("gives an unknown job nothing", async () => {
+    const t = await run()
+    await t.bindDb("carol", "tenant", "", "db-shared")
+    expect(await t.login("made-up")).toEqual({})
+  })
+
+  it("has no organization level and only the tenant's data sources", async () => {
+    const bad = { ...withShop, organization: { [DB]: { secret: "db-shared", allowOverride: true } } }
+    expect(Schema.decodeUnknownExit(ScopesSchema)(bad)._tag).toBe("Failure")
+    const t = await run()
+    expect((await t.bindDb("carol", "tenant", "", "db-shared", "db.payroll.url")).status).toBe(400)
+  })
+
+  it("takes a job out of the catalog when its login changes", async () => {
+    const t = await run()
+    const grants = { view: ["operator"], edit: [], run: ["operator"] }
+    await t.call("POST", "/api/jobs/nightly/admit", "mia", grants)
+    await t.bindDb("mia", "job", "nightly", "db-job")
     expect((await t.call("POST", "/api/jobs/nightly/run", "bob")).status).toBe(403)
   })
 })

@@ -9,8 +9,11 @@ import type { Binding, ScopeLevel } from "./types"
 
 const ORDER = ["organization", "tenant", "team", "job"] as const
 export const SlotSchema = Schema.String.check(
-  Schema.isPattern(/^(llm\.[a-z0-9-]+\.apiKey|mcp\.[a-z0-9-]+\.[a-z0-9_-]+)$/)
+  Schema.isPattern(/^(llm\.[a-z0-9-]+\.apiKey|mcp\.[a-z0-9-]+\.[a-z0-9_-]+|db\.[a-z0-9-]+\.url)$/)
 )
+/** The connection string of one data source (db-catalog/<id>). */
+export const dbSlot = (source: string) => `db.${source}.url`
+export const isDbSlot = (slot: string) => slot.startsWith("db.")
 export const ScopesSchema = Schema.Struct({
   /** Which levels this customer uses, widest first. `organization` is always one. */
   levels: Schema.Array(Schema.Literals(ORDER)).check(
@@ -21,11 +24,19 @@ export const ScopesSchema = Schema.Struct({
         : "levels must start with organization and go from wider to narrower"
     )
   ),
-  organization: Schema.Record(SlotSchema, Schema.Struct({ secret: SecretName, allowOverride: Schema.Boolean })),
+  organization: Schema.Record(SlotSchema, Schema.Struct({ secret: SecretName, allowOverride: Schema.Boolean })).check(
+    // Tenants must not end up sharing a database login by default.
+    Schema.makeFilter((o) => Object.keys(o).some(isDbSlot) ? "database slots start at tenant level" : undefined)
+  ),
   /** Per tenant: its teams, and the only secret names it may bind (so one tenant cannot borrow another's key). */
   tenants: Schema.Record(
     Schema.String,
-    Schema.Struct({ teams: Schema.Array(Schema.NonEmptyString), secrets: Schema.Array(SecretName) })
+    Schema.Struct({
+      teams: Schema.Array(Schema.NonEmptyString),
+      secrets: Schema.Array(SecretName),
+      /** Data sources (db-catalog ids) this tenant has: each gets a `db.<id>.url` slot. */
+      databases: Schema.optional(Schema.Array(Schema.NonEmptyString))
+    })
   )
 })
 export type Scopes = typeof ScopesSchema.Type
@@ -47,9 +58,15 @@ export const loadScopes = (source: ConfigSource) =>
 
 export const isLlmSlot = (slot: string) => slot.startsWith("llm.")
 
-/** A running server cannot change its password per call, so server slots stop at tenant level. */
-export const levelsFor = (scopes: Scopes, slot: string): readonly ScopeLevel[] =>
-  isLlmSlot(slot) ? scopes.levels : scopes.levels.filter((l) => l === "organization" || l === "tenant")
+/**
+ * A running server cannot change its password per call, so server slots stop at tenant level. Database connections are
+ * opened per call, so they reach down to a job, but never come from the organization.
+ */
+export const levelsFor = (scopes: Scopes, slot: string): readonly ScopeLevel[] => {
+  if (isLlmSlot(slot)) return scopes.levels
+  if (isDbSlot(slot)) return scopes.levels.filter((l) => l !== "organization")
+  return scopes.levels.filter((l) => l === "organization" || l === "tenant")
+}
 
 export interface Target {
   tenant: string

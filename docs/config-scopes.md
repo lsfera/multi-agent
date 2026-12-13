@@ -14,6 +14,7 @@ the secret store (below).
 - `levels` in `scopes.json` says which levels a customer uses.
 - A tenant may bind only the names listed for it there.
 - Server passwords bind at organization or tenant level only.
+- Database logins (`db.<source>.url`) bind at tenant, team or job level, never organization (`docs/database.md`).
 - Nothing bound means the step fails. A binding whose name is no longer permitted fails too; it does not fall back.
 - A job admission records which keys applied. Changing them makes it stale until a manager admits the job again.
 

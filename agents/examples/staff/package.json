@@ -1,0 +1,29 @@
+{
+  "name": "@agent-platform/staff-example",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Use case 03: answers staff questions from a private database, with a login per job (DRAFT).",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "worker": "tsx src/main.ts",
+    "ask": "tsx src/ask.ts"
+  },
+  "dependencies": {
+    "@agent-platform/arc-config": "workspace:*",
+    "@agent-platform/arc-db": "workspace:*",
+    "@agent-platform/arc-llm": "workspace:*",
+    "@agent-platform/arc-runtime": "workspace:*",
+    "@agent-platform/control-api": "workspace:*",
+    "@agent-platform/telemetry": "workspace:*",
+    "@temporalio/client": "^1.28.0",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

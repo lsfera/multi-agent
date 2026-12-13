@@ -1,0 +1,79 @@
+{
+  "id": "shop",
+  "title": "Shop (invented data)",
+  "description": "Customers, orders, support tickets and refunds, read through views made for agents.",
+  "queries": [
+    {
+      "name": "shop.find_customer",
+      "description": "Find customers by part of their name or email address.",
+      "classification": "internal",
+      "capability": "shop.read",
+      "parameters": { "text": { "type": "string", "description": "Part of a name or email, at least 3 characters" } },
+      "sql": "SELECT customer_id AS \"customerId\", name, email, plan FROM agent.customers WHERE length($1::text) >= 3 AND position(lower($1::text) in lower(name || ' ' || email)) > 0 ORDER BY customer_id",
+      "args": ["text"],
+      "result": {
+        "key": "customers",
+        "fields": {
+          "customerId": { "type": "string" },
+          "name": { "type": "string" },
+          "email": { "type": "string" },
+          "plan": { "type": "string" }
+        }
+      }
+    },
+    {
+      "name": "shop.customer_orders",
+      "description": "A customer's orders, newest first: date, item, amount in EUR and status.",
+      "classification": "internal",
+      "capability": "shop.read",
+      "parameters": { "customerId": { "type": "string", "description": "For example C-1" } },
+      "summaryFields": ["customerId"],
+      "sql": "SELECT order_id AS \"orderId\", to_char(ordered_on, 'YYYY-MM-DD') AS \"orderedOn\", item, amount::float8 AS amount, status FROM agent.orders WHERE customer_id = $1 ORDER BY ordered_on DESC, order_id",
+      "args": ["customerId"],
+      "result": {
+        "key": "orders",
+        "fields": {
+          "orderId": { "type": "string" },
+          "orderedOn": { "type": "string" },
+          "item": { "type": "string" },
+          "amount": { "type": "number" },
+          "status": { "type": "string" }
+        }
+      }
+    },
+    {
+      "name": "shop.open_tickets",
+      "description": "A customer's open support tickets.",
+      "classification": "internal",
+      "capability": "shop.read",
+      "parameters": { "customerId": { "type": "string", "description": "For example C-1" } },
+      "summaryFields": ["customerId"],
+      "sql": "SELECT ticket_id AS \"ticketId\", subject, body FROM agent.tickets WHERE customer_id = $1 AND status = 'open' ORDER BY ticket_id",
+      "args": ["customerId"],
+      "result": {
+        "key": "tickets",
+        "fields": { "ticketId": { "type": "string" }, "subject": { "type": "string" }, "body": { "type": "string" } }
+      }
+    },
+    {
+      "name": "shop.refunds",
+      "description": "Refunds made to a customer. Needs a login that may see refunds.",
+      "classification": "confidential",
+      "capability": "shop.refunds.read",
+      "parameters": { "customerId": { "type": "string", "description": "For example C-1" } },
+      "summaryFields": ["customerId"],
+      "sql": "SELECT refund_id AS \"refundId\", order_id AS \"orderId\", to_char(refunded_on, 'YYYY-MM-DD') AS \"refundedOn\", amount::float8 AS amount, reason FROM agent.refunds WHERE customer_id = $1 ORDER BY refunded_on DESC, refund_id",
+      "args": ["customerId"],
+      "result": {
+        "key": "refunds",
+        "fields": {
+          "refundId": { "type": "string" },
+          "orderId": { "type": "string" },
+          "refundedOn": { "type": "string" },
+          "amount": { "type": "number" },
+          "reason": { "type": "string" }
+        }
+      }
+    }
+  ]
+}

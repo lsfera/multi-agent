@@ -1,0 +1,27 @@
+{
+  "name": "@agent-platform/arc-db",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "PostgreSQL as catalog connectors: reviewed queries, with the database login resolved per job. DRAFT.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@agent-platform/arc-config": "workspace:*",
+    "@agent-platform/arc-llm": "workspace:*",
+    "@agent-platform/arc-runtime": "workspace:*",
+    "effect": "4.2.1",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

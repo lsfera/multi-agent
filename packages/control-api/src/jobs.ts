@@ -68,6 +68,8 @@ export const JobSchema = Schema.Struct({
   agentId: Schema.NonEmptyString,
   /** Which of the tenant's teams owns it; keys bound to that team apply to its runs. */
   team: Schema.optional(Schema.NonEmptyString),
+  /** Runs use only a database login bound to this job: a shared (tenant or team) one is not accepted. */
+  ownDatabaseLogin: Schema.optional(Schema.Boolean),
   /** Fixed input for every run. Scalars only, like tool arguments. Dynamic work comes from connectors, not from here. */
   input: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number, Schema.Boolean])),
   /** May a human start it on demand? Stated explicitly. */

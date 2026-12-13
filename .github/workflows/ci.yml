@@ -69,12 +69,19 @@ jobs:
           MCP_OIDC_ISSUER: http://dex-mcp:5557/dex
           SECRET_MCP_POSTGRES_KB_ACME: dev-mcp-postgres-kb-acme
         run: pnpm --filter @agent-platform/installer mcp-catalog install postgres-kb --publish 5055
+      - name: Seed the shop database
+        run: >
+          docker compose -f deploy/compose/docker-compose.yml exec -T
+          -e SHOP_STAFF_PASSWORD=dev-shop-staff -e SHOP_BILLING_PASSWORD=dev-shop-billing
+          postgres psql -q -U platform -f - postgres < db-catalog/shop/seed.sql
       - name: Tests (control API, console, use case 01 scenarios)
         env:
           TEMPORAL_ADDRESS: localhost:7233
           DEX_ISSUER: http://localhost:5556/dex
           DATABASE_URL: postgresql://platform:platform@localhost:5432/platform
           MCP_KB_URL: http://localhost:5055/mcp
+          SECRET_DB_ACME_STAFF: postgres://shop_staff:dev-shop-staff@localhost:5432/shop
+          SECRET_DB_ACME_BILLING: postgres://shop_billing:dev-shop-billing@localhost:5432/shop
           MCP_OIDC_ISSUER: http://dex-mcp:5557/dex
           SECRET_MCP_POSTGRES_KB_ACME: dev-mcp-postgres-kb-acme
           SECRET_MCP_POSTGRES_KB_GLOBEX: dev-mcp-postgres-kb-globex

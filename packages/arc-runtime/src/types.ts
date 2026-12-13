@@ -27,6 +27,8 @@ export interface ToolContext {
   runId: string
   tenant: string
   idempotencyKey: string
+  /** The job the run was started from, when it was: credentials bound to it (or its team) apply. */
+  jobId?: string | undefined
 }
 export type ToolImpl = (args: Args, ctx: ToolContext) => Effect.Effect<Record<string, unknown>, ToolFailed>
 

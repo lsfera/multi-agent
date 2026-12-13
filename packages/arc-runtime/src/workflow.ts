@@ -194,6 +194,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
           runId,
           tenant: input.tenant,
           idempotencyKey: `${runId}:${step}:${tool.name}`,
+          ...(input.jobId ? { jobId: input.jobId } : {}),
           approved,
           budgetRemainingPct
         })
