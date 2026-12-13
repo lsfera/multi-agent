@@ -31,6 +31,8 @@ export interface HookDeps {
   /** Seconds since the epoch; injectable for tests. */
   nowSeconds?: () => number
   buckets?: TokenBuckets
+  /** How to run a request's program. The server passes the API app's runner so hooks are traced too. */
+  run?: <A>(program: Effect.Effect<A>) => Promise<A>
 }
 
 const CloudEvent = Schema.Struct({
@@ -203,7 +205,8 @@ export function createHookApp(deps: HookDeps) {
     const max = deps.jobs.find((j) => j.id === jobId)?.push?.maxBodyBytes ?? DEFAULT_MAX_BODY
     const body = await readCapped(c.req.raw, max)
     // The edge: the only place this app runs an Effect.
-    const out = await Effect.runPromise(
+    const run: NonNullable<HookDeps["run"]> = deps.run ?? ((program) => Effect.runPromise(program))
+    const out = await run(
       handle(deps, buckets, jobId, (n) => c.req.header(n), body).pipe(
         Effect.catchDefect(() => Effect.succeed(reject(503, "temporarily unavailable")))
       )

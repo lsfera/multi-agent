@@ -19,13 +19,17 @@ import {
   reporterLayerFromPromises,
   type RunResult,
   runtimeLayer,
+  runTrace,
   type RunUpdate,
   workflowsPath
 } from "@agent-platform/arc-runtime"
+import { TelemetryLive } from "@agent-platform/telemetry"
 import { TestWorkflowEnvironment } from "@temporalio/testing"
 import { Worker } from "@temporalio/worker"
-import { Effect, Layer } from "effect"
+import { ConfigProvider, Effect, Layer } from "effect"
 import { randomUUID } from "node:crypto"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { triageCatalog } from "../src/catalog"
 import { demoServices } from "../src/demo-services"
@@ -65,9 +69,18 @@ async function withRun(
     maxTotalTokens?: number
     /** How many times reading a ticket fails before it works. */
     ticketFailures?: number
+    /** OTLP endpoint to export the run's spans and logs to. */
+    otlp?: string
   },
   check: (
-    t: { result: RunResult; routed: string[]; audit: AuditRecord[]; runs: RunUpdate[]; modelCalls: number }
+    t: {
+      result: RunResult
+      runId: string
+      routed: string[]
+      audit: AuditRecord[]
+      runs: RunUpdate[]
+      modelCalls: number
+    }
   ) => void
 ) {
   const base = await loadTriageSpec()
@@ -105,7 +118,14 @@ async function withRun(
       }).catch(() => undefined)
     })
   })
-  const { activities, dispose, ready } = createRuntimeActivities(runtimeLayer({
+  const telemetry = TelemetryLive("triage-test").pipe(
+    Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(
+      opts.otlp
+        ? { OTEL_EXPORTER_OTLP_ENDPOINT: opts.otlp, OTEL_TRACES_EXPORTER: "otlp", OTEL_LOGS_EXPORTER: "otlp" }
+        : {}
+    )))
+  )
+  const services_ = runtimeLayer({
     registry: new AgentRegistry().register(declaration, impls),
     policy: CedarPolicyLive,
     notifier,
@@ -119,7 +139,8 @@ async function withRun(
       },
       approval: async () => undefined
     })
-  }))
+  })
+  const { activities, dispose, ready } = createRuntimeActivities(Layer.merge(services_, telemetry))
   await ready
   const taskQueue = `triage-${randomUUID()}`
   const worker = await Worker.create({ connection: env.nativeConnection, taskQueue, workflowsPath, activities })
@@ -130,7 +151,9 @@ async function withRun(
         workflowId: `run-${randomUUID()}`,
         args: [{ agentId: "ticket-triage", tenant: "acme", requester: "dave", input: { ticketId: "T-100" } }]
       })
-      check({ result: (await h.result()) as RunResult, routed, audit, runs, modelCalls })
+      const result = (await h.result()) as RunResult
+      await dispose() // flushes what was buffered, so the check sees all of it
+      check({ result, runId: h.workflowId, routed, audit, runs, modelCalls })
     })
   } finally {
     await dispose()
@@ -248,5 +271,81 @@ describe("error repair and notes on the real workflow", () => {
       expect(last).toContain("the tool call failed")
       expect(last).not.toContain("secret-host-17")
     })
+  }, 60_000)
+})
+
+/** Keeps what was posted to it, as an OTLP/HTTP collector would receive it. */
+const collector = async () => {
+  const bodies: Array<{ path: string; body: any }> = []
+  const server = createServer((req, res) => {
+    let body = ""
+    req.on("data", (c) => {
+      body += c
+    })
+    req.on("end", () => {
+      bodies.push({ path: req.url ?? "", body: JSON.parse(body) })
+      res.setHeader("content-type", "application/json")
+      res.end("{}")
+    })
+  })
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r))
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  return {
+    bodies,
+    url,
+    spans: (): any[] =>
+      bodies.filter((b) => b.path.endsWith("/v1/traces")).flatMap((b) =>
+        b.body.resourceSpans.flatMap((r: any) => r.scopeSpans.flatMap((s: any) => s.spans))
+      ),
+    logs: (): any[] =>
+      bodies.filter((b) => b.path.endsWith("/v1/logs")).flatMap((b) =>
+        b.body.resourceLogs.flatMap((r: any) => r.scopeLogs.flatMap((s: any) => s.logRecords))
+      ),
+    close: () => {
+      server.closeAllConnections()
+      server.close()
+    }
+  }
+}
+
+describe("traceability on the real workflow", () => {
+  it("puts a whole run in one trace, with audit logs, and leaves content out", async () => {
+    const otlp = await collector()
+    let runId = ""
+    await withRun({
+      model: (req, n) =>
+        n === 0
+          ? toolCall("tickets__get", { note_to_self: "PRIVATE-NOTE", ticketId: "T-100" })
+          : goodModel(req),
+      approve: true,
+      ticketFailures: 1,
+      otlp: otlp.url
+    }, (t) => {
+      expect(t.result.status).toBe("succeeded")
+      runId = t.runId
+    })
+    otlp.close()
+
+    const { traceId, spanId } = runTrace(runId)
+    const spans = otlp.spans()
+    const names = new Set(spans.map((s) => s.name))
+    for (const name of ["agent.run", "gen_ai.chat", "cedar.authorize", "arc.checkPolicy", "arc.callTool"]) {
+      expect(names).toContain(name)
+    }
+    expect(new Set(spans.map((s) => s.traceId))).toEqual(new Set([traceId]))
+    expect(spans.filter((s) => !s.parentSpanId)).toMatchObject([{ name: "agent.run", spanId }])
+    const ids = new Set(spans.map((s) => s.spanId))
+    expect(spans.filter((s) => s.parentSpanId && !ids.has(s.parentSpanId))).toEqual([])
+
+    const audits = otlp.logs().filter((l) => l.body.stringValue === "audit")
+    expect(audits.every((l) => l.traceId === traceId)).toBe(true)
+    const steps = audits.map((l) => l.attributes.find((a: any) => a.key === "step").value.stringValue)
+    expect(steps).toEqual(expect.arrayContaining(["spec", "approval.requested", "approval.granted", "finish"]))
+
+    // Neither the model's note, nor what the tools returned or failed with, is in any span or log.
+    const sent = JSON.stringify(otlp.bodies)
+    expect(sent).not.toContain("PRIVATE-NOTE")
+    expect(sent).not.toContain("secret-host-17")
+    expect(sent).not.toContain("double charge")
   }, 60_000)
 })

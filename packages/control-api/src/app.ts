@@ -5,6 +5,7 @@ import { Hono } from "hono"
 import { routePath } from "hono/route"
 import { streamSSE } from "hono/streaming"
 import { createHash, timingSafeEqual } from "node:crypto"
+import { withAuditLog } from "./audit-log"
 import type { Authenticator, DevAuthenticator } from "./auth"
 import type { RunController } from "./controller"
 import { type ApiError, statusOf } from "./errors"
@@ -50,7 +51,7 @@ const sameSecret = (given: string | undefined, expected: string) =>
 export function createApp(rawDeps: Deps) {
   // Writes through the app's store notify live subscribers. Writes that bypass the app (an in-process reporter) do not.
   const hub = new ChangeHub()
-  const deps: Deps = { ...rawDeps, store: withChangeEvents(rawDeps.store, hub) }
+  const deps: Deps = { ...rawDeps, store: withAuditLog(withChangeEvents(rawDeps.store, hub)) }
   const runtime = ManagedRuntime.make(
     Layer.merge(svc.apiLayer({ ...deps, cedar: deps.cedar ?? CedarLive }), deps.telemetry ?? Layer.empty)
   )
@@ -59,14 +60,15 @@ export function createApp(rawDeps: Deps) {
   // The edge: the only place Effects run. Typed failures become status codes; defects become a bare 500.
   const respond = async <A>(c: Context, program: Effect.Effect<A, ApiError, svc.ApiServices>) => {
     const out = await runtime.runPromise(program.pipe(
-      Effect.withSpan("http.request", { attributes: { method: c.req.method, route: routePath(c) } }),
       Effect.map((value) => ({ ok: true as const, value })),
       Effect.tapError((e) =>
         e._tag === "Unavailable" ? Effect.logError("backing system failed", e.cause) : Effect.void
       ),
       Effect.catch((e) => Effect.succeed({ ok: false as const, ...statusOf(e) })),
       Effect.tapDefect((d) => Effect.logError("unexpected defect", d)),
-      Effect.catchDefect(() => Effect.succeed({ ok: false as const, status: 500 as const, error: "internal error" }))
+      Effect.catchDefect(() => Effect.succeed({ ok: false as const, status: 500 as const, error: "internal error" })),
+      Effect.tap((r) => Effect.annotateCurrentSpan({ "http.response.status_code": r.ok ? 200 : r.status })),
+      Effect.withSpan("http.request", { attributes: { method: c.req.method, route: routePath(c) } })
     ))
     return out.ok ? c.json(out.value as never) : c.json({ error: out.error }, out.status)
   }
@@ -201,6 +203,8 @@ export function createApp(rawDeps: Deps) {
   return Object.assign(app, {
     store: deps.store,
     ready: () => runtime.runPromise(svc.reconcileSchedules),
+    /** Runs a program on the app's runtime, so its spans and logs are exported like the API's own. */
+    run: <A>(program: Effect.Effect<A>) => runtime.runPromise(program),
     dispose: () => runtime.dispose()
   })
 }

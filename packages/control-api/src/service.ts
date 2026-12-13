@@ -63,7 +63,10 @@ export const apiLayer = <E>(
 /** Runs a store call; the port is Effect-native, so failures are already typed as Unavailable. */
 const store = <A>(f: (s: Store) => Effect.Effect<A, Unavailable>) => Effect.flatMap(StoreTag, f)
 
-export const authenticate = (header: string | undefined) => Effect.flatMap(AuthTag, (a) => a.authenticate(header))
+export const authenticate = (header: string | undefined) =>
+  Effect.flatMap(AuthTag, (a) => a.authenticate(header)).pipe(
+    Effect.tap((u) => Effect.annotateCurrentSpan({ userId: u.id, tenant: u.tenant }))
+  )
 
 /** Cedar check. A Cedar error is a denial (fail closed), never a pass. */
 const allowed = (user: User, action: ConsoleAction, resource: ResourceRef, ctx?: Record<string, boolean>) =>
@@ -76,8 +79,21 @@ const allowed = (user: User, action: ConsoleAction, resource: ResourceRef, ctx?:
     ),
     Effect.orElseSucceed(() => false)
   )
+/** An enforcement decision, so it is logged: every refusal, and every allowed action that is not a read. */
 const require_ = (user: User, action: ConsoleAction, resource: ResourceRef, ctx?: Record<string, boolean>) =>
-  Effect.filterOrFail(allowed(user, action, resource, ctx), (ok) => ok, () => new Forbidden())
+  allowed(user, action, resource, ctx).pipe(
+    Effect.tap((ok) => {
+      const log = ok && action.endsWith("/read") ? Effect.logDebug("authorization") : Effect.logInfo("authorization")
+      return log.pipe(Effect.annotateLogs({
+        userId: user.id,
+        tenant: user.tenant,
+        action,
+        resource: `${resource.type}::${resource.id}`,
+        decision: ok ? "allow" : "deny"
+      }))
+    }),
+    Effect.filterOrFail((ok) => ok, () => new Forbidden())
+  )
 
 const runRef = (r: Run): ResourceRef => ({ type: "Run", id: r.id, tenant: r.tenant })
 const approvalRef = (a: Approval): ResourceRef => ({
