@@ -68,3 +68,6 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 ## Working agreements
 - Prefer options with cons flagged over premature decisions; keep [Unverified] markers.
 - Ids and amounts only in audit and summaries, never payload content.
+
+## Tooling
+@.claude/RTK.md

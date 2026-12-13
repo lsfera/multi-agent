@@ -5,3 +5,10 @@ dist/
 # Playwright
 playwright-report/
 test-results/
+
+# Claude Code: per-machine overrides stay out of git
+.claude/settings.local.json
+# Claude Code memory and session history. This repo is public: never commit them.
+.claude/state/
+# Public signing key copied from the host by export-signing-key.sh
+.devcontainer/.signing-key.pub
