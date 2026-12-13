@@ -30,10 +30,13 @@ export interface ToolContext {
 }
 export type ToolImpl = (args: Args, ctx: ToolContext) => Effect.Effect<Record<string, unknown>, ToolFailed>
 
+/** One step the brain has taken: either `result` (the tool ran) or `error` (nothing usable came of it). */
 export interface StepRecord {
-  tool: string
+  tool?: string | undefined
   args: Args
-  result: Record<string, unknown>
+  note?: string | undefined
+  result?: Record<string, unknown>
+  error?: string
 }
 
 export type PolicyDecision = "allow" | "deny" | "require_approval"
