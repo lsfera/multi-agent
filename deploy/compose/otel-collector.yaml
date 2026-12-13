@@ -12,8 +12,16 @@ exporters:
     tls:
       insecure: true
   debug: {}
+  debug/logs:
+    verbosity: detailed   # prints every log record; replace with a log store to keep them
 service:
   pipelines:
     traces:
       receivers: [otlp]
       exporters: [otlp/jaeger, debug]
+    logs:
+      receivers: [otlp]
+      exporters: [debug/logs]
+    metrics:
+      receivers: [otlp]
+      exporters: [debug]

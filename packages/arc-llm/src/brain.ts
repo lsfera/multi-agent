@@ -1,6 +1,6 @@
-import { Brain, type BrainContext, BrainFailed, type ToolDescriptor } from "@agent-platform/arc-runtime"
+import { Brain, type BrainContext, BrainFailed, canonicalHash, type ToolDescriptor } from "@agent-platform/arc-runtime"
 import { Effect, Layer } from "effect"
-import { type Credential, ModelGateway } from "./model"
+import { type Credential, ModelGateway, requestKey } from "./model"
 import { buildRequest, wireName } from "./prompt"
 import { type AgentSpec, FINISH_TOOL, NOTE_PARAM, type ToolCatalog, validateOutput } from "./spec"
 
@@ -54,7 +54,26 @@ export const LlmBrain = (
             })
           }
 
+          // One span per model call: what was asked and answered is identified by hash, never copied into telemetry.
           const res = yield* gateway.complete(request, credential).pipe(
+            Effect.tap((r) =>
+              Effect.annotateCurrentSpan({
+                "gen_ai.usage.input_tokens": r.usage.inputTokens,
+                "gen_ai.usage.output_tokens": r.usage.outputTokens,
+                "gen_ai.response.finish_reason": r.stop,
+                "arc.model.response_hash": canonicalHash(r)
+              })
+            ),
+            Effect.withSpan("gen_ai.chat", {
+              kind: "client",
+              attributes: {
+                "gen_ai.operation.name": "chat",
+                "gen_ai.request.model": request.model,
+                "gen_ai.provider.name": request.provider ?? "default",
+                "arc.model.request_hash": requestKey(request),
+                "arc.spec_id": spec.id
+              }
+            }),
             Effect.mapError((e) =>
               new BrainFailed({ cause: `model call failed: ${String(e.cause)}`, retryable: e.retryable })
             )

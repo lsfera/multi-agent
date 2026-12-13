@@ -1,4 +1,5 @@
 import { Config, Context, Data, Effect, Layer } from "effect"
+import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 
@@ -47,6 +48,12 @@ export const validate = (wasm: Wasm, schema: string, policies: string): Effect.E
     return Effect.void
   })
 
+/** Cedar accepts two spellings of an entity id. */
+const uidText = (uid: Call["principal"]): string => {
+  const { type, id } = "__entity" in uid ? uid.__entity : uid
+  return `${type}::${id}`
+}
+
 let instances = 0
 
 /**
@@ -64,18 +71,35 @@ export const makeCedar = (schema: string, policies: string) => Effect.gen(functi
       return yield* Effect.fail(new CedarError({ reason: `cedar parse failed: ${JSON.stringify(r.errors)}` }))
     }
   }
+  const policyHash = createHash("sha256").update(schema).update(policies).digest("hex").slice(0, 16)
   return Cedar.of({
-    isAuthorized: (req) => Effect.suspend(() => {
-      const answer = wasm.statefulIsAuthorized({
-        ...req,
-        preparsedSchemaName: id,
-        preparsedPolicySetId: id,
-        validateRequest: true
-      })
-      return answer.type === "failure"
-        ? Effect.fail(new CedarError({ reason: `cedar error: ${JSON.stringify(answer.errors)}` }))
-        : Effect.succeed(answer.response.decision === "allow")
-    })
+    isAuthorized: (req) =>
+      Effect.suspend(() => {
+        const answer = wasm.statefulIsAuthorized({
+          ...req,
+          preparsedSchemaName: id,
+          preparsedPolicySetId: id,
+          validateRequest: true
+        })
+        if (answer.type === "failure") {
+          return Effect.fail(new CedarError({ reason: `cedar error: ${JSON.stringify(answer.errors)}` }))
+        }
+        const { decision, diagnostics } = answer.response
+        return Effect.annotateCurrentSpan({
+          "cedar.decision": decision,
+          "cedar.determining_policies": diagnostics.reason.join(",")
+        }).pipe(Effect.as(decision === "allow"))
+      }).pipe(
+        Effect.withSpan("cedar.authorize", {
+          attributes: {
+            "cedar.principal": uidText(req.principal),
+            "cedar.action": uidText(req.action),
+            "cedar.resource": uidText(req.resource),
+            "cedar.approval_granted": String(req.context["approval_granted"] ?? "n/a"),
+            "cedar.policy_set_hash": policyHash
+          }
+        })
+      )
   })
 })
 

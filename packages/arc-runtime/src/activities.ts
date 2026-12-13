@@ -2,6 +2,7 @@ import { ApplicationFailure, Context } from "@temporalio/activity"
 import { Cause, Effect, Exit, Layer, ManagedRuntime } from "effect"
 import * as core from "./core"
 import type { BrainContext, RuntimeServices } from "./services"
+import { runTrace } from "./trace"
 import type { Args, AuditRecord, RunUpdate, StepRecord } from "./types"
 
 export const POLICY_VIOLATION = "PolicyViolation"
@@ -34,17 +35,27 @@ function toTemporalError(e: unknown): Error {
  */
 export function createRuntimeActivities<E>(layer: Layer.Layer<RuntimeServices, E>) {
   const runtime = ManagedRuntime.make(layer)
-  const run = async <A, E>(program: Effect.Effect<A, E, RuntimeServices>): Promise<A> => {
+  const run = async <A, E>(name: string, program: Effect.Effect<A, E, RuntimeServices>): Promise<A> => {
     // Temporal cancels or times out an activity through this signal; passing it interrupts the fiber, so a
     // cancelled call does not keep running (a payment call, for example) after the activity is gone.
-    const signal = (() => {
+    const context = (() => {
       try {
-        return Context.current().cancellationSignal
+        return Context.current()
       } catch {
         return undefined
       }
     })()
-    const exit = await runtime.runPromiseExit(program, { signal })
+    const signal = context?.cancellationSignal
+    const runId = context?.info.workflowExecution?.workflowId
+    // Every activity joins the run's trace. The first one (startRun) is its root span.
+    const traced = runId === undefined ? program : program.pipe(
+      Effect.withSpan(name === "startRun" ? "agent.run" : `arc.activity.${name}`, {
+        parent: runTrace(runId),
+        attributes: { "arc.run_id": runId, "temporal.attempt": context!.info.attempt }
+      }),
+      Effect.annotateLogs({ runId })
+    )
+    const exit = await runtime.runPromiseExit(traced, signal ? { signal } : {})
     if (Exit.isSuccess(exit)) return exit.value
     throw toTemporalError(Cause.squash(exit.cause))
   }
@@ -55,14 +66,15 @@ export function createRuntimeActivities<E>(layer: Layer.Layer<RuntimeServices, E
   return {
     ready,
     activities: {
-      startRun: (input: unknown) => run(core.startRun(input)),
-      nextStep: (ctx: BrainContext) => run(core.nextStep(ctx)),
-      checkPolicy: (r: Parameters<typeof core.checkPolicy>[0]) => run(core.checkPolicy(r)),
-      requestApproval: (r: Parameters<typeof core.requestApproval>[0]) => run(core.requestApproval(r)),
-      callTool: (r: Parameters<typeof core.callTool>[0]) => run(core.callTool(r)),
-      describeTool: (r: Parameters<typeof core.describeTool>[0]) => run(core.describeTool(r)),
-      report: (u: RunUpdate) => run(core.report(u)),
-      audit: (e: AuditRecord) => run(core.audit(e))
+      startRun: (input: unknown) => run("startRun", core.startRun(input)),
+      nextStep: (ctx: BrainContext) => run("nextStep", core.nextStep(ctx)),
+      checkPolicy: (r: Parameters<typeof core.checkPolicy>[0]) => run("checkPolicy", core.checkPolicy(r)),
+      requestApproval: (r: Parameters<typeof core.requestApproval>[0]) =>
+        run("requestApproval", core.requestApproval(r)),
+      callTool: (r: Parameters<typeof core.callTool>[0]) => run("callTool", core.callTool(r)),
+      describeTool: (r: Parameters<typeof core.describeTool>[0]) => run("describeTool", core.describeTool(r)),
+      report: (u: RunUpdate) => run("report", core.report(u)),
+      audit: (e: AuditRecord) => run("audit", core.audit(e))
     },
     dispose: () => runtime.dispose()
   }

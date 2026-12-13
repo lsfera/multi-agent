@@ -1,8 +1,8 @@
-import { ConfigProvider, Effect, Layer } from "effect"
+import { ConfigProvider, Effect, Layer, Tracer } from "effect"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { describe, expect, it } from "vitest"
-import { TelemetryLive } from "../src/index"
+import { RUN_ROOT_SPAN, TelemetryLive } from "../src/index"
 
 const collector = async () => {
   const bodies: Array<{ path: string; body: string }> = []
@@ -44,6 +44,42 @@ describe("telemetry", () => {
     expect(traces).toBeDefined()
     expect(traces!.body).toContain("arc.test")
     expect(traces!.body).toContain("test-service")
+  })
+
+  it("removes error messages and causes from failed spans", async () => {
+    const c = await collector()
+    const env = ConfigProvider.fromUnknown({ OTEL_EXPORTER_OTLP_ENDPOINT: c.url, OTEL_TRACES_EXPORTER: "otlp" })
+    const failing = Effect.fail(new Error("card 4111 refused", { cause: new Error("password=hunter2") })).pipe(
+      Effect.withSpan("arc.failing"),
+      Effect.ignore
+    )
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.provide(failing, TelemetryLive("test-service").pipe(Layer.provide(ConfigProvider.layer(env))))
+      )
+    )
+    c.close()
+    const body = c.bodies.find((b) => b.path.endsWith("/v1/traces"))!.body
+    expect(body).toContain("arc.failing")
+    expect(body).toContain("exception")
+    expect(body).not.toMatch(/4111|hunter2/)
+  })
+
+  it("gives the run's root span the id the other spans name as their parent", async () => {
+    const c = await collector()
+    const env = ConfigProvider.fromUnknown({ OTEL_EXPORTER_OTLP_ENDPOINT: c.url, OTEL_TRACES_EXPORTER: "otlp" })
+    const parent = Tracer.externalSpan({ traceId: "a".repeat(32), spanId: "b".repeat(16) })
+    const root = Effect.void.pipe(Effect.withSpan(RUN_ROOT_SPAN, { parent }))
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.provide(root, TelemetryLive("test-service").pipe(Layer.provide(ConfigProvider.layer(env))))
+      )
+    )
+    c.close()
+    const span = JSON.parse(c.bodies.find((b) => b.path.endsWith("/v1/traces"))!.body)
+      .resourceSpans[0].scopeSpans[0].spans[0]
+    expect(span).toMatchObject({ traceId: "a".repeat(32), spanId: "b".repeat(16) })
+    expect(span.parentSpanId).toBeUndefined()
   })
 
   it("sends nothing when no endpoint is configured", async () => {

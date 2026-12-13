@@ -7,5 +7,6 @@ export { agentCapabilities, AgentRegistry, canonicalHash, descriptorHash } from 
 export * from "./schemas"
 export * from "./services"
 export type { ApprovalDecisionSignal } from "./signals"
+export { runTrace } from "./trace"
 export * from "./types"
 export { workflowsPath } from "./workflows-path"

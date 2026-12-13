@@ -1,0 +1,26 @@
+import { runTrace } from "@agent-platform/arc-runtime"
+import { Effect } from "effect"
+import type { Store } from "./store"
+import type { AuditEntry } from "./types"
+
+/** Store decorator: every audit entry that was stored is also logged, in the trace of the run it belongs to. */
+export function withAuditLog(inner: Store): Store {
+  return {
+    ...inner,
+    appendAudit: (e: AuditEntry) =>
+      inner.appendAudit(e).pipe(
+        Effect.tap(() => {
+          const logged = Effect.logInfo("audit recorded").pipe(
+            Effect.annotateLogs({ runId: e.runId, step: e.step, outcome: e.outcome })
+          )
+          // "-" marks an entry that belongs to no run (settings, grants): it stays in the request's trace.
+          return e.runId === "-" ? logged : logged.pipe(
+            Effect.withSpan("audit.recorded", {
+              parent: runTrace(e.runId),
+              attributes: { "arc.run_id": e.runId, "arc.audit.step": e.step }
+            })
+          )
+        })
+      )
+  }
+}

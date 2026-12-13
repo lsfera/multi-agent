@@ -8,7 +8,7 @@ import {
   RegistryError,
   ToolFailed
 } from "./errors"
-import { descriptorHash } from "./registry"
+import { canonicalHash, descriptorHash } from "./registry"
 import { ProposalSchema, RunInputSchema } from "./schemas"
 import { Brain, type BrainContext, Notifier, Policy, Registry, Reporter } from "./services"
 import type {
@@ -91,10 +91,17 @@ export const startRun = Effect.fn("arc.startRun")(
       Effect.mapError((e) => new InvalidRun({ reason: `invalid run input: ${e.message}` }))
     )
     const registry = yield* Registry
-    return yield* Effect.try({
+    const agent = yield* Effect.try({
       try: () => registry.agent(input.agentId),
       catch: () => new InvalidRun({ reason: `unknown agent ${input.agentId}` })
     })
+    yield* Effect.annotateCurrentSpan({
+      agentId: agent.id,
+      tenant: input.tenant,
+      requester: input.requester,
+      "arc.spec_hash": agent.specHash ?? "none"
+    })
+    return agent
   }
 )
 
@@ -106,9 +113,14 @@ export const nextStep = Effect.fn("arc.nextStep")(
     yield* Effect.annotateCurrentSpan({ agentId: ctx.agentId, step: ctx.step })
     const brain = yield* Brain
     const raw = yield* brain.next(ctx)
-    return yield* Schema.decodeUnknownEffect(ProposalSchema)(raw).pipe(
+    const proposal = yield* Schema.decodeUnknownEffect(ProposalSchema)(raw).pipe(
       Effect.mapError((e) => new BrainFailed({ cause: `invalid proposal: ${e.message}` }))
     )
+    yield* Effect.annotateCurrentSpan({
+      "arc.proposal": proposal.type,
+      ...(proposal.type !== "finish" && proposal.tool ? { tool: proposal.tool } : {})
+    })
+    return proposal
   }
 )
 
@@ -117,7 +129,14 @@ export const checkPolicy = Effect.fn("arc.checkPolicy")(
     yield* Effect.annotateCurrentSpan({ agentId: r.agentId, tool: r.tool })
     const policy = yield* Policy
     const req = yield* policyRequest(r.agentId, r.tool, r.args, r.budgetRemainingPct)
-    return yield* policy.decide(req) satisfies Effect.Effect<PolicyDecision, unknown>
+    const decision: PolicyDecision = yield* policy.decide(req)
+    yield* Effect.annotateCurrentSpan({
+      "arc.policy.decision": decision,
+      "arc.policy.amount": req.amount,
+      "arc.policy.budget_remaining_pct": req.budgetRemainingPct,
+      "arc.tool.descriptor_hash": req.descriptorHash
+    })
+    return decision
   }
 )
 
@@ -194,7 +213,14 @@ export const callTool = Effect.fn("arc.callTool")(
       yield* Effect.logWarning("tool call denied at the last gate")
       return yield* Effect.fail(new PolicyViolation({ tool: r.tool }))
     }
-    return yield* impl(r.args, { runId: r.runId, tenant: r.tenant, idempotencyKey: r.idempotencyKey })
+    // Hashes, not values: enough to prove what was sent and returned against a copy held elsewhere.
+    yield* Effect.annotateCurrentSpan({
+      "arc.tool.side_effect": req.tool.sideEffect,
+      "arc.tool.args_hash": canonicalHash(r.args)
+    })
+    const result = yield* impl(r.args, { runId: r.runId, tenant: r.tenant, idempotencyKey: r.idempotencyKey })
+    yield* Effect.annotateCurrentSpan({ "arc.tool.result_hash": canonicalHash(result) })
+    return result
   }
 )
 
@@ -207,7 +233,17 @@ export const describeTool = Effect.fn("arc.describeTool")(
   }
 )
 
-export const report = Effect.fn("arc.report")((u: RunUpdate) => Effect.flatMap(Reporter, (r) => r.run(u)))
-export const audit = Effect.fn("arc.audit")((e: AuditRecord) => Effect.flatMap(Reporter, (r) => r.audit(e)))
+export const report = Effect.fn("arc.report")(function*(u: RunUpdate) {
+  yield* Effect.logInfo("run status").pipe(
+    Effect.annotateLogs({ runId: u.runId, tenant: u.tenant, agentId: u.agentId, status: u.status })
+  )
+  return yield* (yield* Reporter).run(u)
+})
+/** Logged before it is stored, so the log stream has the entry even when the store cannot be reached. */
+export const audit = Effect.fn("arc.audit")(function*(e: AuditRecord) {
+  yield* Effect.annotateCurrentSpan({ "arc.audit.step": e.step, "arc.audit.outcome": e.outcome })
+  yield* Effect.logInfo("audit").pipe(Effect.annotateLogs({ runId: e.runId, step: e.step, outcome: e.outcome }))
+  return yield* (yield* Reporter).audit(e)
+})
 
 export type { RunInput }

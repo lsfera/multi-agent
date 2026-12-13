@@ -142,7 +142,7 @@ const main = Effect.scoped(Effect.gen(function*() {
   // Hook-started runs go through the app's store so the console gets live updates.
   if (jobs.some((j) => j.push)) {
     const hookPort = yield* Config.Number("HOOK_PORT").pipe(Config.withDefault(8788))
-    const hooks = createHookApp({ jobs, scopes, store: app.store, controller, secrets })
+    const hooks = createHookApp({ jobs, scopes, store: app.store, controller, secrets, run: app.run })
     yield* Effect.acquireRelease(
       Effect.sync(() => serve({ fetch: hooks.fetch, port: hookPort })),
       (server) =>
