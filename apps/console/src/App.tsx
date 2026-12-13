@@ -5,7 +5,9 @@ import { type ViewId, visibleViews } from "./nav"
 import { finishLogin, isCallback, startLogin } from "./oidc"
 import { AdminView } from "./views/AdminView"
 import { ApproverView } from "./views/ApproverView"
+import { CatalogView } from "./views/CatalogView"
 import { JobsView } from "./views/JobsView"
+import { KeysView } from "./views/KeysView"
 import { OperatorView } from "./views/OperatorView"
 
 export function App() {
@@ -84,6 +86,8 @@ export function App() {
         {view === "approver" && <ApproverView />}
         {view === "operator" && <OperatorView />}
         {view === "jobs" && <JobsView user={me.user} />}
+        {view === "catalog" && <CatalogView />}
+        {view === "keys" && <KeysView />}
         {view === "admin" && <AdminView />}
       </main>
     </div>

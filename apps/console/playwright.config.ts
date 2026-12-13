@@ -38,12 +38,13 @@ export default defineConfig({
         ? {
           PORT: "8787",
           TEMPORAL_ADDRESS: "",
+          DATABASE_URL: "",
           JOBS_DIR: jobsDir,
           OIDC_ISSUER: "http://localhost:5556",
           OIDC_CLIENT_ID: "console",
           OIDC_USER_CLAIM: "name"
         }
-        : { PORT: "8787", TEMPORAL_ADDRESS: "", JOBS_DIR: jobsDir }
+        : { PORT: "8787", TEMPORAL_ADDRESS: "", DATABASE_URL: "", JOBS_DIR: jobsDir }
     },
     { command: "pnpm dev --strictPort", url: "http://localhost:5173", reuseExistingServer: !process.env.CI }
   ]
