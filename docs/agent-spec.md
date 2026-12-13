@@ -26,6 +26,8 @@ LLM agent a spec. No per-use-case code beyond connectors. Items marked [Unverifi
 - **`ModelGateway`** port: provider-neutral request (system, user, tools, max tokens, effort) and response (at most one
   tool call, stop reason, usage). Adapters: Anthropic (`@agent-platform/arc-llm/anthropic`), recorder, replayer, scripted.
 
+A catalog entry can also come from an MCP server: see [mcp.md](mcp.md).
+
 ## Decisions in this slice (reading, easy to change)
 
 1. **Each step is a fresh prompt** built from the task input and the runtime's recorded tool calls. No replayed assistant

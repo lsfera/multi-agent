@@ -19,6 +19,9 @@ A change in git (definition, or agent spec) makes the admission **stale**: the j
 removed until a manager admits it again. Staleness is checked when the API starts and after each admit or revoke [Unverified:
 a schedule that is already firing is not stopped between deployments if only the agent spec changes at runtime].
 
+A job may name a `team` (from `config/scopes.json`). The admission also records which keys applied to the job; binding
+another one makes it stale (see [config-scopes.md](config-scopes.md)).
+
 ## Triggers
 
 - `manual: true`: a human with the run grant starts it. The human is the run's requester.
