@@ -65,6 +65,23 @@ signing keys). Proposal, like Kubernetes ConfigMap and Secret but cloud-neutral:
   `Redacted` values in Effect so they cannot be printed by accident.
 - Policy: a connector may only read secrets listed for it; which names a job may reference is checked at admission (a Cedar
   `jobs/admit` condition on the secret names is possible [Unverified]).
+### Installing a plugin: the administrator assesses and grants (Luca)
+
+An MCP server (or any plugin) is not trusted because it is popular. The administrator who installs it does a **security
+assessment** and is the **grantor**: nothing runs until they sign off, and the sign-off is recorded.
+
+- The install flow shows what the plugin is and what it asks for: source and version (pinned, with a digest), the tools it
+  exposes, the config keys and secret slots it needs, the network it wants to reach, and the data classes its tools touch.
+- The administrator completes an assessment checklist (source reviewed or vendor trusted, licence, known advisories, least-privilege
+  credentials, network egress allow-list, isolation level) and records a decision with a reason. The record (who, when, what version,
+  answers) goes in the audit trail.
+- Granting is per plugin version and per tenant. A new version needs a new grant, like an admission going stale. The administrator,
+  not the platform, decides the isolation (own container with minimal network and only its own secrets is the default).
+- Each tool of the plugin still needs a policy descriptor (side effect, classification, capability) before any agent can use it;
+  who writes it is part of the assessment [Unverified: administrator, with a suggested default from the manifest].
+- Cons: the assessment is only as good as the administrator's review; the platform can enforce isolation and egress but cannot
+  judge the code. A checklist that is too long gets skipped, so keep it short and make the answers auditable.
+
 ### Luca's answer on who fills values: plugins declare, an admin binds, managers fill, users inherit or override
 
 - **Plugin = connector package** (an MCP server entry, a hook source, an output). On install it publishes a **manifest** of what
@@ -89,7 +106,7 @@ signing keys). Proposal, like Kubernetes ConfigMap and Secret but cloud-neutral:
 ## Questions for Luca
 
 1. Build order: pull first (connectors), push first (webhook), or a thin slice of each?
-2. Pull: start with an MCP adapter (lean) or hand-written connectors? And may community MCP servers run in our worker's network, or only isolated?
+2. Answered (Luca): the administrator who installs a plugin performs a security assessment and is the grantor of the MCP server. See "Installing a plugin" above. Still open: MCP adapter first or hand-written connectors.
 3. Push authentication: HMAC first, JWT first, or both? Is CloudEvents the envelope?
 4. Hook runs: share the schedule waivers, or no waivers for hooks until asked?
 5. Answered (see above): plugin manifest, admin binding wizard, hierarchical config for managers, inherit and override by role. Still to confirm: levels (organization, tenant, team, job) and whether a SecretStore port with env/file first is acceptable.
