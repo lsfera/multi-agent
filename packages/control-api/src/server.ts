@@ -1,3 +1,4 @@
+import { configProvider, secretsProvider } from "@agent-platform/arc-config"
 import { TelemetryLive } from "@agent-platform/telemetry"
 import { serve } from "@hono/node-server"
 import { Cause, Config, Effect, Exit, Fiber, Option, Redacted } from "effect"
@@ -11,8 +12,9 @@ import { createHookApp } from "./hooks"
 import { type Job, loadJobs } from "./jobs"
 import { poolQueryable } from "./migrations"
 import { directoryMapping, discover, groupsMapping, OidcAuthenticator } from "./oidc"
+import { loadPluginCatalog } from "./plugins-mcp"
 import { PostgresStore } from "./postgres"
-import { envSecrets } from "./secrets"
+import { loadScopes } from "./scopes"
 import { MemoryStore, seedDemo, type Store } from "./store"
 
 // DRAFT dev server: in-memory store, dev auth, demo data. Not a production entry point.
@@ -86,11 +88,30 @@ const main = Effect.scoped(Effect.gen(function*() {
   })
 
   // Jobs live in git. `app.ready()` makes Temporal's schedules match the admitted ones before we accept traffic (a failure stops startup).
+  // CONFIG_PROVIDER says where the documents are; SCOPES_FILE and JOBS_DIR locate them for the file provider.
   const jobsDir = yield* Config.option(Config.String("JOBS_DIR"))
-  const jobs: readonly Job[] = yield* Option.match(jobsDir, {
-    onNone: () => Effect.succeed<Job[]>([]),
-    onSome: loadJobs
+  const scopesFile = yield* Config.String("SCOPES_FILE").pipe(
+    Config.withDefault(new URL("../../../config/scopes.json", import.meta.url).pathname)
+  )
+  const documents = yield* configProvider({
+    documents: { "scopes.json": scopesFile },
+    folders: Option.match(jobsDir, { onNone: () => ({}), onSome: (jobs) => ({ jobs }) })
   })
+  const jobs: readonly Job[] = yield* loadJobs(documents)
+  const scopes = yield* loadScopes(documents)
+  const secrets = yield* secretsProvider()
+  const unknownTeam = jobs.find((j) => j.team && !scopes.tenants[j.tenant]?.teams.includes(j.team))
+  if (unknownTeam) {
+    return yield* Effect.fail(new Unavailable({ cause: `job ${unknownTeam.id}: unknown team ${unknownTeam.team}` }))
+  }
+
+  const installerToken = yield* Config.Redacted("INSTALLER_TOKEN").pipe(
+    Config.withDefault(Redacted.make("dev-installer"))
+  )
+  const catalogDir = yield* Config.String("CATALOG_DIR").pipe(
+    Config.withDefault(new URL("../../../mcp-catalog", import.meta.url).pathname)
+  )
+  const plugins = yield* loadPluginCatalog(catalogDir, secrets)
 
   const app = yield* Effect.acquireRelease(
     Effect.sync(() =>
@@ -99,6 +120,9 @@ const main = Effect.scoped(Effect.gen(function*() {
         ...auth,
         controller,
         jobs,
+        scopes,
+        plugins,
+        installerToken: Redacted.value(installerToken),
         ingestToken: Redacted.value(ingestToken),
         telemetry: TelemetryLive("agent-control-api")
       })
@@ -118,7 +142,7 @@ const main = Effect.scoped(Effect.gen(function*() {
   // Hook-started runs go through the app's store so the console gets live updates.
   if (jobs.some((j) => j.push)) {
     const hookPort = yield* Config.Number("HOOK_PORT").pipe(Config.withDefault(8788))
-    const hooks = createHookApp({ jobs, store: app.store, controller, secrets: envSecrets() })
+    const hooks = createHookApp({ jobs, scopes, store: app.store, controller, secrets })
     yield* Effect.acquireRelease(
       Effect.sync(() => serve({ fetch: hooks.fetch, port: hookPort })),
       (server) =>
@@ -145,7 +169,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 }
 fiber.addObserver((exit) => {
   if (Exit.isFailure(exit) && !Cause.hasInterrupts(exit.cause)) {
-    console.error("control api failed to start", exit.cause)
+    console.error("control api failed to start", Cause.pretty(exit.cause))
     process.exit(1)
   }
 })

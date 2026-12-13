@@ -27,7 +27,14 @@ export interface RunController {
   /** Starts an agent run. Run id == workflow id. `requester` is the human who asked, or `schedule:<jobId>` for a scheduled run. */
   start(
     runId: string,
-    input: { agentId: string; tenant: string; requester: string; input: Record<string, string | number | boolean> }
+    input: {
+      agentId: string
+      tenant: string
+      requester: string
+      input: Record<string, string | number | boolean>
+      /** The job being run, when one is: keys bound to it (or its team) apply. */
+      jobId?: string
+    }
   ): Effect.Effect<{ started: boolean }, Unavailable>
   /** Makes the schedules match the jobs (create or update; schedules of removed jobs are deleted). Never changes a paused/running state. */
   syncSchedules(jobs: readonly ScheduledJob[]): Effect.Effect<void, Unavailable>
@@ -69,6 +76,7 @@ const scheduleDefinition = ({ job, approvalWaivers }: ScheduledJob, taskQueue: s
         tenant: job.tenant,
         requester: scheduleRequester(job.id),
         input: job.input,
+        jobId: job.id,
         approvalWaivers: [...approvalWaivers]
       }]
     },

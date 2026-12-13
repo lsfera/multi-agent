@@ -10,6 +10,8 @@ import type { RunController } from "./controller"
 import { type ApiError, statusOf } from "./errors"
 import { ChangeHub, withChangeEvents } from "./events"
 import type { Job } from "./jobs"
+import type { PluginCatalog } from "./plugins"
+import type { Scopes } from "./scopes"
 import * as svc from "./service"
 import type { Store } from "./store"
 import type { Approval, AuditEntry, Run, User } from "./types"
@@ -24,6 +26,12 @@ export interface Deps {
   oidc?: { clientId: string; authorizationEndpoint: string; tokenEndpoint: string }
   /** Jobs loaded from git (see jobs.ts). The server also makes the Temporal schedules match them at startup. */
   jobs?: readonly Job[]
+  /** Levels, teams and permitted secret names (config/scopes.json). Without it nothing can be bound. */
+  scopes?: Scopes
+  /** The MCP server catalog, when this deployment has one. */
+  plugins?: PluginCatalog
+  /** Shared secret of the installer, the only process that reads and reports installs. */
+  installerToken?: string
   /** Shared secret for the internal ingest endpoints used by the platform's own services. */
   ingestToken?: string
   /** Cedar evaluation. Defaults to the repo policies (POLICY_DIR overrides); tests may supply another. */
@@ -89,7 +97,31 @@ export function createApp(rawDeps: Deps) {
   ingest.post("/runs", async (c) => respond(c, Effect.as(svc.ingestRun(await json(c)), { ok: true })))
   ingest.post("/audit", async (c) => respond(c, Effect.as(svc.ingestAudit(await json(c)), { ok: true })))
   ingest.post("/approvals", async (c) => respond(c, Effect.as(svc.ingestApproval(await json(c)), { ok: true })))
+  ingest.post("/bindings/resolve", async (c) => {
+    const body = await json(c)
+    return respond(c, svc.resolveBinding(body))
+  })
+  ingest.get("/plugins/grants", (c) => respond(c, svc.workerGrants(c.req.query("tenant") ?? "")))
   app.route("/internal", ingest)
+
+  // The installer has its own secret: what it is told to run is more sensitive than what workers report.
+  const installer = new Hono()
+  installer.use("*", async (c, next) => {
+    if (!deps.installerToken || !sameSecret(c.req.header("x-installer-token"), deps.installerToken)) {
+      return c.json({ error: "forbidden" }, 403)
+    }
+    await next()
+  })
+  installer.get("/grants", (c) => respond(c, svc.installerGrants))
+  installer.post("/bindings/resolve", async (c) => {
+    const body = await json(c)
+    return respond(c, svc.resolveBinding(body))
+  })
+  installer.post("/status", async (c) => {
+    const body = await json(c)
+    return respond(c, svc.installerReport(body))
+  })
+  app.route("/installer", installer)
 
   // Everything below needs a user; every program asks Cedar. Deny by default.
   const api = new Hono()
@@ -139,6 +171,25 @@ export function createApp(rawDeps: Deps) {
     return withUser(c, (u) => svc.decideApproval(u, c.req.param("id"), body))
   })
   api.get("/agents", (c) => withUser(c, svc.listAgents))
+  api.get("/config", (c) => withUser(c, svc.getConfig))
+  api.put("/config/bindings", async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => svc.putBinding(u, body))
+  })
+  api.delete("/config/bindings", async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => svc.deleteBinding(u, body))
+  })
+  api.get("/plugins", (c) => withUser(c, svc.listPlugins))
+  api.post("/plugins/:id/grant", async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => svc.grantPlugin(u, c.req.param("id"), body))
+  })
+  api.delete("/plugins/:id/grant", (c) => withUser(c, (u) => svc.removePlugin(u, c.req.param("id"))))
+  api.post("/plugins/:id/try", async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => svc.tryPlugin(u, c.req.param("id"), body))
+  })
   api.get("/settings", (c) => withUser(c, svc.getSettings))
   api.put("/settings", async (c) => {
     const body = await json(c)

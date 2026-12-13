@@ -64,9 +64,15 @@ importers:
 
   agents/examples/triage:
     dependencies:
+      '@agent-platform/arc-config':
+        specifier: workspace:*
+        version: link:../../../packages/arc-config
       '@agent-platform/arc-llm':
         specifier: workspace:*
         version: link:../../../packages/arc-llm
+      '@agent-platform/arc-mcp':
+        specifier: workspace:*
+        version: link:../../../packages/arc-mcp
       '@agent-platform/arc-runtime':
         specifier: workspace:*
         version: link:../../../packages/arc-runtime
@@ -138,6 +144,34 @@ importers:
       vite:
         specifier: ^8.4.2
         version: 8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15)
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15))
+
+  apps/installer:
+    dependencies:
+      '@agent-platform/arc-config':
+        specifier: workspace:*
+        version: link:../../packages/arc-config
+      '@agent-platform/arc-mcp':
+        specifier: workspace:*
+        version: link:../../packages/arc-mcp
+      '@agent-platform/control-api':
+        specifier: workspace:*
+        version: link:../../packages/control-api
+      effect:
+        specifier: 4.2.1
+        version: 4.2.1
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15))
@@ -297,6 +331,15 @@ importers:
 
   packages/control-api:
     dependencies:
+      '@agent-platform/arc-config':
+        specifier: workspace:*
+        version: link:../arc-config
+      '@agent-platform/arc-mcp':
+        specifier: workspace:*
+        version: link:../arc-mcp
+      '@agent-platform/arc-runtime':
+        specifier: workspace:*
+        version: link:../arc-runtime
       '@agent-platform/cedar':
         specifier: workspace:*
         version: link:../cedar

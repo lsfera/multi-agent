@@ -1,24 +1,31 @@
 import { Cedar } from "@agent-platform/cedar"
 import { AgentRegistrationSchema, ApprovalSchema, AuditEntrySchema, RunSchema } from "@agent-platform/contracts"
 import { Context, Effect, Layer, Schedule, Schema } from "effect"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import type { Authenticator } from "./auth"
 import { type ConsoleAction, isAllowed, type ResourceRef } from "./authz"
 import { nowIso } from "./clock"
 import type { RunController, ScheduledJob } from "./controller"
 import { BadRequest, Conflict, Forbidden, NotFound, Unavailable } from "./errors"
 import { AdmitBodySchema, canonical, type Job, jobHash } from "./jobs"
+import { noPlugins, type PluginCatalog } from "./plugins"
 import { toAgent } from "./reporter"
+import { isLlmSlot, levelsFor, noScopes, resolve, type Scopes, SlotSchema } from "./scopes"
 import type { Store } from "./store"
 import type {
   AdmissionStatus,
   Agent,
   Approval,
   AuditEntry,
+  Binding,
+  ConfigView,
+  Grant,
   JobAdmission,
   JobGrants,
   JobView,
+  PluginView,
   Run,
+  ScopeView,
   TenantSettings,
   User
 } from "./types"
@@ -28,7 +35,9 @@ export class StoreTag extends Context.Service<StoreTag, Store>()("api/Store") {}
 export class AuthTag extends Context.Service<AuthTag, Authenticator>()("api/Auth") {}
 export class ControllerTag extends Context.Service<ControllerTag, RunController>()("api/Controller") {}
 export class JobsTag extends Context.Service<JobsTag, readonly Job[]>()("api/Jobs") {}
-export type ApiServices = StoreTag | AuthTag | ControllerTag | JobsTag | Cedar
+export class ScopesTag extends Context.Service<ScopesTag, Scopes>()("api/Scopes") {}
+export class PluginsTag extends Context.Service<PluginsTag, PluginCatalog>()("api/Plugins") {}
+export type ApiServices = StoreTag | AuthTag | ControllerTag | JobsTag | ScopesTag | PluginsTag | Cedar
 
 export const apiLayer = <E>(
   d: {
@@ -36,6 +45,8 @@ export const apiLayer = <E>(
     auth: Authenticator
     controller: RunController
     jobs?: readonly Job[]
+    scopes?: Scopes
+    plugins?: PluginCatalog
     cedar: Layer.Layer<Cedar, E>
   }
 ) =>
@@ -44,6 +55,8 @@ export const apiLayer = <E>(
     Layer.succeed(AuthTag, d.auth),
     Layer.succeed(ControllerTag, d.controller),
     Layer.succeed(JobsTag, d.jobs ?? []),
+    Layer.succeed(ScopesTag, d.scopes ?? noScopes),
+    Layer.succeed(PluginsTag, d.plugins ?? noPlugins),
     d.cedar
   )
 
@@ -120,18 +133,37 @@ const NO_GRANTS: JobGrants = { view: [], edit: [], run: [] }
 export const admissionStatus = (
   job: Job,
   admission: JobAdmission | undefined,
-  agent: Agent | undefined
+  agent: Agent | undefined,
+  currentBindings?: string
 ): AdmissionStatus => {
   if (!admission) return "not_admitted"
   if (admission.definitionHash !== jobHash(job)) return "stale"
   if (admission.agentSpecHash && agent?.specHash && admission.agentSpecHash !== agent.specHash) return "stale"
+  if (admission.bindingsHash && currentBindings && admission.bindingsHash !== currentBindings) return "stale"
   return "admitted"
 }
 
+/** What a manager approves about keys: for every model key slot, the name in force for this job and where it is set. */
+export const jobBindingsHash = (scopes: Scopes, bindings: readonly Binding[], job: Job): string => {
+  const slots = [...new Set([...Object.keys(scopes.organization), ...bindings.map((b) => b.slot)])]
+    .filter(isLlmSlot).sort()
+  const target = { tenant: job.tenant, team: job.team, jobId: job.id }
+  const inForce = slots.flatMap((slot) => {
+    const e = resolve(scopes, bindings, target, slot).effective
+    return e ? [[slot, e.level, e.secret]] : []
+  })
+  return `sha256:${createHash("sha256").update(canonical(inForce)).digest("hex")}`
+}
+
 /** Everything Cedar and the console need to know about one job. */
-const jobContext = (job: Job, admissions: readonly JobAdmission[], agents: readonly Agent[]) => {
+const jobContext = (
+  job: Job,
+  admissions: readonly JobAdmission[],
+  agents: readonly Agent[],
+  currentBindings: string
+) => {
   const admission = admissions.find((a) => a.jobId === job.id && a.tenant === job.tenant)
-  const status = admissionStatus(job, admission, agents.find((a) => a.id === job.agentId))
+  const status = admissionStatus(job, admission, agents.find((a) => a.id === job.agentId), currentBindings)
   const grants = status === "admitted" ? admission!.grants : NO_GRANTS
   const ref: ResourceRef = {
     type: "Job",
@@ -146,7 +178,12 @@ const tenantJobContexts = (user: User) => Effect.gen(function*() {
   const mine = (yield* JobsTag).filter((j) => j.tenant === user.tenant)
   const admissions = yield* store((s) => s.listAdmissions(user.tenant))
   const agents = yield* store((s) => s.listAgents(user.tenant))
-  return mine.map((job) => ({ job, ...jobContext(job, admissions, agents) }))
+  const bindings = yield* store((s) => s.listBindings(user.tenant))
+  const scopes = yield* ScopesTag
+  return mine.map((job) => ({
+    job,
+    ...jobContext(job, admissions, agents, jobBindingsHash(scopes, bindings, job))
+  }))
 })
 
 const ownJob = (user: User, id: string) => Effect.gen(function*() {
@@ -197,8 +234,10 @@ const activeJobs = Effect.gen(function*() {
   for (const tenant of new Set(jobs.map((j) => j.tenant))) {
     const admissions = yield* store((s) => s.listAdmissions(tenant))
     const agents = yield* store((s) => s.listAgents(tenant))
+    const bindings = yield* store((s) => s.listBindings(tenant))
+    const scopes = yield* ScopesTag
     for (const j of jobs.filter((x) => x.tenant === tenant)) {
-      const c = jobContext(j, admissions, agents)
+      const c = jobContext(j, admissions, agents, jobBindingsHash(scopes, bindings, j))
       if (c.status === "admitted") out.push({ job: j, approvalWaivers: c.admission!.waivedTools })
     }
   }
@@ -226,7 +265,13 @@ export const runJob = Effect.fn("api.runJob")(function*(user: User, id: string) 
   }
   const runId = `run-${job.id}-${yield* Effect.sync(() => randomUUID())}`
   const controller = yield* ControllerTag
-  yield* controller.start(runId, { agentId: job.agentId, tenant: job.tenant, requester: user.id, input: job.input })
+  yield* controller.start(runId, {
+    agentId: job.agentId,
+    tenant: job.tenant,
+    requester: user.id,
+    input: job.input,
+    jobId: job.id
+  })
   const startedAt = yield* nowIso
   yield* store((s) => s.appendAudit({ runId, ts: startedAt, step: "job.started", outcome: `${job.id} by ${user.id}` }))
   return { runId }
@@ -281,7 +326,8 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: stri
     grants: { view: [...grants.view], edit: [...grants.edit], run: [...grants.run] },
     waivedTools: waived,
     approvedBy: user.id,
-    approvedAt
+    approvedAt,
+    bindingsHash: jobBindingsHash(yield* ScopesTag, yield* store((s) => s.listBindings(job.tenant)), job)
   }
   yield* store((s) => s.putAdmission(admission))
   yield* store((s) =>
@@ -307,6 +353,319 @@ export const revokeJob = Effect.fn("api.revokeJob")(function*(user: User, id: st
   yield* store((s) => s.appendAudit({ runId: "-", ts: at, step: "job.revoked", outcome: `${job.id} by ${user.id}` }))
   yield* reconcileSchedules
   return { ok: true }
+})
+
+// ---- Keys and settings by scope (scopes.ts) ----
+
+type OwnScope = { level: Binding["level"]; scopeId: string; team?: string | undefined; jobId?: string | undefined }
+
+/** The tenant, its teams and its jobs, as far as this customer's levels go. */
+const ownScopes = (user: User) => Effect.gen(function*() {
+  const scopes = yield* ScopesTag
+  const teams = scopes.tenants[user.tenant]?.teams ?? []
+  const jobs = (yield* JobsTag).filter((j) => j.tenant === user.tenant)
+  const all: OwnScope[] = [
+    { level: "tenant", scopeId: "" },
+    ...teams.map((team): OwnScope => ({ level: "team", scopeId: team, team })),
+    ...jobs.map((j): OwnScope => ({ level: "job", scopeId: j.id, team: j.team, jobId: j.id }))
+  ]
+  return all.filter((s) => scopes.levels.includes(s.level))
+})
+
+const scopeRef = (user: User, s: OwnScope, overrideAllowed: boolean): ResourceRef => ({
+  type: "ConfigScope",
+  id: `${user.tenant}/${s.level}/${s.scopeId}`,
+  tenant: user.tenant,
+  scope: { level: s.level, overrideAllowed }
+})
+
+/** Writing needs config/write, and also config/override when a wider level already set this slot (or closed it). */
+const mayBind = (user: User, s: OwnScope, slot: string) => Effect.gen(function*() {
+  const scopes = yield* ScopesTag
+  const bindings = yield* store((x) => x.listBindings(user.tenant))
+  if (!levelsFor(scopes, slot).includes(s.level)) return false
+  const above = resolve(scopes, bindings, { tenant: user.tenant, team: s.team, jobId: s.jobId }, slot, s.level)
+  const ref = scopeRef(user, s, above.open)
+  if (!(yield* allowed(user, "config/write", ref))) return false
+  return above.open && !above.effective ? true : yield* allowed(user, "config/override", ref)
+})
+
+export const getConfig = (user: User) => Effect.gen(function*() {
+  yield* require_(user, "config/read", scopeRef(user, { level: "tenant", scopeId: "" }, true))
+  const scopes = yield* ScopesTag
+  const bindings = yield* store((s) => s.listBindings(user.tenant))
+  const serverSlots = (yield* PluginsTag).list().flatMap((p) => p.secrets.map((x) => x.slot))
+  const slots = [
+    ...new Set([
+      "llm.anthropic.apiKey",
+      "llm.openai.apiKey",
+      ...Object.keys(scopes.organization),
+      ...serverSlots,
+      ...bindings.map((x) => x.slot)
+    ])
+  ].sort()
+  const views: ScopeView[] = []
+  for (const s of yield* ownScopes(user)) {
+    const target = { tenant: user.tenant, team: s.team, jobId: s.jobId }
+    const own = slots.filter((slot) => levelsFor(scopes, slot).includes(s.level))
+    views.push({
+      level: s.level,
+      scopeId: s.scopeId,
+      slots: yield* Effect.forEach(own, (slot) => Effect.gen(function*() {
+        const mine = bindings.find((b) => b.level === s.level && b.scopeId === s.scopeId && b.slot === slot)
+        const narrower = s.level === "tenant" ? "team" : s.level === "team" ? "job" : undefined
+        const e = resolve(scopes, bindings, target, slot, narrower).effective
+        return {
+          slot,
+          ...(e ? { effective: { level: e.level, secret: e.secret } } : {}),
+          ...(mine
+            ? { own: { secret: mine.secret, allowOverride: mine.allowOverride, setBy: mine.setBy, setAt: mine.setAt } }
+            : {}),
+          canSet: yield* mayBind(user, s, slot)
+        }
+      }))
+    })
+  }
+  return {
+    levels: [...scopes.levels],
+    secrets: [...(scopes.tenants[user.tenant]?.secrets ?? [])],
+    scopes: views
+  } satisfies ConfigView
+})
+
+const BindingKey = Schema.Struct({
+  level: Schema.Literals(["tenant", "team", "job"]),
+  scopeId: Schema.String,
+  slot: SlotSchema
+})
+const BindingBody = Schema.Struct({ ...BindingKey.fields, secret: Schema.String, allowOverride: Schema.Boolean })
+
+const findScope = (user: User, level: string, id: string) => Effect.gen(function*() {
+  const found = (yield* ownScopes(user)).find((s) => s.level === level && s.scopeId === id)
+  return found ?? (yield* Effect.fail(new NotFound()))
+})
+
+const auditBinding = (user: User, b: { level: string; scopeId: string; slot: string }, what: string, ts: string) =>
+  store((s) =>
+    s.appendAudit({
+      runId: "-",
+      ts,
+      step: "config.binding",
+      outcome: `${user.tenant} ${b.level}${b.scopeId ? ` ${b.scopeId}` : ""} ${b.slot} ${what} by ${user.id}`
+    })
+  )
+
+export const putBinding = Effect.fn("api.putBinding")(function*(user: User, body: unknown) {
+  const b = yield* parse(BindingBody, body)
+  const scope = yield* findScope(user, b.level, b.scopeId)
+  if (!(yield* mayBind(user, scope, b.slot))) return yield* Effect.fail(new Forbidden())
+  const scopes = yield* ScopesTag
+  if (!scopes.tenants[user.tenant]?.secrets.includes(b.secret)) {
+    return yield* Effect.fail(new BadRequest({ reason: "not a secret name this tenant may use" }))
+  }
+  const setAt = yield* nowIso
+  yield* store((s) => s.putBinding({ ...b, tenant: user.tenant, setBy: user.id, setAt }))
+  yield* auditBinding(user, b, `set to ${b.secret}${b.allowOverride ? "" : " (no override below)"}`, setAt)
+  yield* reconcileSchedules // a job whose key changed is out of the catalog until admitted again
+  return { ok: true }
+})
+
+export const deleteBinding = Effect.fn("api.deleteBinding")(function*(user: User, body: unknown) {
+  const b = yield* parse(BindingKey, body)
+  const scope = yield* findScope(user, b.level, b.scopeId)
+  yield* require_(user, "config/write", scopeRef(user, scope, true))
+  yield* store((s) => s.deleteBinding({ ...b, tenant: user.tenant }))
+  yield* auditBinding(user, b, "removed", yield* nowIso)
+  yield* reconcileSchedules
+  return { ok: true }
+})
+
+const ResolveBody = Schema.Struct({
+  tenant: Schema.NonEmptyString,
+  jobId: Schema.optional(Schema.String),
+  slot: SlotSchema
+})
+
+/** For the platform's own services: which secret NAME applies. No binding is an answer, not an error. */
+export const resolveBinding = (body: unknown) => Effect.gen(function*() {
+  const q = yield* parse(ResolveBody, body)
+  const scopes = yield* ScopesTag
+  const job = (yield* JobsTag).find((j) => j.tenant === q.tenant && j.id === q.jobId)
+  const bindings = yield* store((s) => s.listBindings(q.tenant))
+  const e = resolve(scopes, bindings, { tenant: q.tenant, team: job?.team, jobId: job?.id }, q.slot).effective
+  return e ? { secret: e.secret, level: e.level } : {}
+})
+
+// ---- Catalog servers: granted by a tenant admin, installed by the installer (never by this process) ----
+
+const pluginRef = (user: User, id: string): ResourceRef => ({ type: "Plugin", id, tenant: user.tenant })
+
+const grantsOf = (tenant: string) =>
+  Effect.map(store((s) => s.listGrants()), (all) => all.filter((g) => g.tenant === tenant))
+
+export const listPlugins = (user: User) => Effect.gen(function*() {
+  const catalog = (yield* PluginsTag).list()
+  const grants = yield* grantsOf(user.tenant)
+  const agents = yield* store((s) => s.listAgents(user.tenant))
+  const visible = yield* filterAllowed([...catalog], (p) => allowed(user, "plugins/read", pluginRef(user, p.id)))
+  return yield* Effect.forEach(visible, (p) => Effect.gen(function*() {
+    const grant = grants.find((g) => g.serverId === p.id)
+    const names = new Set(p.tools.map((t) => t.name))
+    return {
+      ...p,
+      ...(grant ? { grant } : {}),
+      stale: grant !== undefined && grant.entryHash !== p.hash,
+      usedBy: agents.filter((a) => a.tools.some((t) => names.has(t.name))).map((a) => a.id),
+      canGrant: yield* allowed(user, "plugins/grant", pluginRef(user, p.id))
+    } satisfies PluginView
+  }))
+})
+
+const ownPlugin = (user: User, id: string) => Effect.gen(function*() {
+  const found = (yield* PluginsTag).list().find((p) => p.id === id)
+  if (!found) return yield* Effect.fail(new NotFound())
+  yield* require_(user, "plugins/read", pluginRef(user, id))
+  return found
+})
+
+const auditPlugin = (user: User, what: string, ts: string) =>
+  store((s) => s.appendAudit({ runId: "-", ts, step: "plugin", outcome: `${user.tenant} ${what} by ${user.id}` }))
+
+const GrantBody = Schema.Struct({
+  entryHash: Schema.String,
+  tools: Schema.Array(Schema.String),
+  reason: Schema.NonEmptyString.check(Schema.isMaxLength(500))
+})
+
+export const grantPlugin = Effect.fn("api.grantPlugin")(function*(user: User, id: string, body: unknown) {
+  const plugin = yield* ownPlugin(user, id)
+  yield* require_(user, "plugins/grant", pluginRef(user, id))
+  const { entryHash, tools, reason } = yield* parse(GrantBody, body)
+  if (entryHash !== plugin.hash) {
+    return yield* Effect.fail(new Conflict({ reason: "the catalog entry changed since you reviewed it" }))
+  }
+  const names = new Set(plugin.tools.map((t) => t.name))
+  if (tools.length === 0 || tools.some((t) => !names.has(t))) {
+    return yield* Effect.fail(new BadRequest({ reason: "choose at least one of the entry's tools" }))
+  }
+  const scopes = yield* ScopesTag
+  const bindings = yield* store((s) => s.listBindings(user.tenant))
+  const unbound = plugin.secrets.find((x) => !resolve(scopes, bindings, { tenant: user.tenant }, x.slot).effective)
+  if (unbound) return yield* Effect.fail(new BadRequest({ reason: `bind a secret for ${unbound.slot} first` }))
+  const previous = (yield* grantsOf(user.tenant)).find((g) => g.serverId === id)
+  const at = yield* nowIso
+  const grant: Grant = {
+    tenant: user.tenant,
+    serverId: id,
+    entryHash,
+    tools: [...new Set(tools)],
+    reason,
+    grantedBy: user.id,
+    grantedAt: at,
+    desired: "installed",
+    revision: (previous?.revision ?? 0) + 1,
+    phase: "pending",
+    steps: [],
+    updatedAt: at
+  }
+  yield* store((s) => s.putGrant(grant))
+  yield* auditPlugin(user, `${id} ${plugin.version} granted (${grant.tools.join(",")}): ${reason}`, at)
+  return { ok: true }
+})
+
+export const removePlugin = Effect.fn("api.removePlugin")(function*(user: User, id: string) {
+  yield* ownPlugin(user, id)
+  yield* require_(user, "plugins/grant", pluginRef(user, id))
+  const grant = (yield* grantsOf(user.tenant)).find((g) => g.serverId === id)
+  if (!grant) return yield* Effect.fail(new NotFound())
+  const at = yield* nowIso
+  const { detail: _, healthy: __, ...kept } = grant
+  yield* store((s) =>
+    s.putGrant({
+      ...kept,
+      desired: "removed",
+      revision: grant.revision + 1,
+      phase: "pending",
+      steps: [],
+      updatedAt: at
+    })
+  )
+  yield* auditPlugin(user, `${id} removal requested`, at)
+  return { ok: true }
+})
+
+const TryBody = Schema.Struct({
+  tool: Schema.String,
+  args: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number, Schema.Boolean]))
+})
+
+export const tryPlugin = Effect.fn("api.tryPlugin")(function*(user: User, id: string, body: unknown) {
+  const plugin = yield* ownPlugin(user, id)
+  yield* require_(user, "plugins/try", pluginRef(user, id))
+  const { tool, args } = yield* parse(TryBody, body)
+  const grant = (yield* grantsOf(user.tenant)).find((g) => g.serverId === id)
+  if (!grant || grant.desired !== "installed" || grant.phase !== "ready" || !grant.url) {
+    return yield* Effect.fail(new Conflict({ reason: "the server is not installed" }))
+  }
+  if (grant.entryHash !== plugin.hash || !grant.tools.includes(tool)) {
+    return yield* Effect.fail(new Conflict({ reason: "this tool is not granted" }))
+  }
+  const catalog = yield* PluginsTag
+  const result = yield* catalog.call({ serverId: id, url: grant.url, tenant: user.tenant, tool, args })
+  // The tool name only: arguments and results are payload.
+  yield* auditPlugin(user, `${id} tried ${tool}`, yield* nowIso)
+  return { result }
+})
+
+/** For a worker: the servers it may connect to for its tenant. */
+export const workerGrants = (tenant: string) =>
+  Effect.map(
+    grantsOf(tenant),
+    (grants) =>
+      grants.filter((g) => g.desired === "installed" && g.phase === "ready" && g.url)
+        .map((g) => ({ serverId: g.serverId, entryHash: g.entryHash, tools: g.tools, url: g.url! }))
+  )
+
+/** For the installer: every grant, to install, remove or check. */
+export const installerGrants = store((s) => s.listGrants())
+
+const ReportBody = Schema.Struct({
+  tenant: Schema.String,
+  serverId: Schema.String,
+  revision: Schema.Number,
+  phase: Schema.Literals(["installing", "ready", "failed", "removed"]),
+  steps: Schema.Array(Schema.String),
+  detail: Schema.optional(Schema.String),
+  url: Schema.optional(Schema.String),
+  healthy: Schema.optional(Schema.Boolean)
+})
+
+/** Progress from the installer. A report about a decision that has since been replaced is refused. */
+export const installerReport = (body: unknown) => Effect.gen(function*() {
+  const r = yield* parse(ReportBody, body)
+  const grant = (yield* grantsOf(r.tenant)).find((g) => g.serverId === r.serverId)
+  const superseded = () => Effect.fail(new Conflict({ reason: "superseded" }))
+  if (!grant || grant.revision !== r.revision) return yield* superseded()
+  if (r.phase === "removed") {
+    if (grant.desired !== "removed") return yield* superseded()
+    yield* store((s) => s.deleteGrant(grant))
+    return { ok: true }
+  }
+  const phase = r.phase
+  const at = yield* nowIso
+  const { detail: _, healthy: __, ...kept } = grant
+  const won = yield* store((s) =>
+    s.updateGrant({
+      ...kept,
+      phase,
+      steps: [...r.steps],
+      updatedAt: at,
+      ...(r.detail ? { detail: r.detail.slice(0, 500) } : {}),
+      ...(r.url ? { url: r.url } : {}),
+      ...(r.healthy !== undefined ? { healthy: r.healthy } : {})
+    })
+  )
+  return won ? { ok: true } : yield* superseded()
 })
 
 export const listApprovals = (user: User, status?: Approval["status"]) =>
