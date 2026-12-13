@@ -30,11 +30,18 @@
     "temporal:8233": { "label": "Temporal UI" },
     "jaeger:16686": { "label": "Jaeger UI" }
   },
+  // Tools installed by mise (node, pnpm), for terminals, git hooks and editor extensions.
+  "remoteEnv": { "PATH": "/home/vscode/.local/share/mise/shims:/home/vscode/.local/bin:${containerEnv:PATH}" },
   "customizations": {
     "vscode": {
+      "settings": {
+        // Format on save with dprint, the same config as the pre-commit hook and CI.
+        "editor.defaultFormatter": "dprint.dprint",
+        "editor.formatOnSave": true
+      },
       "extensions": [
         "dbaeumer.vscode-eslint",
-        "esbenp.prettier-vscode",
+        "dprint.dprint",
         "charliermarsh.ruff",
         "redhat.vscode-yaml",
         "ms-azuretools.vscode-docker",
