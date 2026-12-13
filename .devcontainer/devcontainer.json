@@ -42,6 +42,7 @@
       "extensions": [
         "dbaeumer.vscode-eslint",
         "dprint.dprint",
+        "oxc.oxc-vscode",
         "charliermarsh.ruff",
         "redhat.vscode-yaml",
         "ms-azuretools.vscode-docker",

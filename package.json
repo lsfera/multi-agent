@@ -4,10 +4,12 @@
   "scripts": {
     "format": "dprint fmt",
     "format:check": "dprint check",
+    "lint": "oxlint",
     "prepare": "git config core.hooksPath .githooks || true"
   },
   "devDependencies": {
     "@dprint/typescript": "^0.104.1",
-    "dprint": "^0.66.3"
+    "dprint": "^0.66.3",
+    "oxlint": "^1.97.0"
   }
 }

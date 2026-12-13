@@ -52,6 +52,8 @@ jobs:
           timeout 90 bash -c 'until curl -sf http://localhost:5556/dex/.well-known/openid-configuration >/dev/null; do sleep 1; done'
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Lint (architecture rules)
+        run: pnpm lint
       - name: Check formatting
         run: pnpm format:check
       - name: Typecheck and build the console

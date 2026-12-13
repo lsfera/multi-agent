@@ -1,0 +1,50 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // Only the architecture rules from CLAUDE.md. Default rule sets are off on purpose.
+  "plugins": [],
+  "categories": { "correctness": "off" },
+  "ignorePatterns": ["**/dist", "**/playwright-report", "**/test-results", ".claude"],
+  "rules": {
+    "eslint/no-restricted-imports": ["error", {
+      "patterns": [{ "group": ["@anthropic-ai/*"], "message": "Only packages/arc-llm/src/anthropic.ts imports the Anthropic SDK; go through ModelGateway." }]
+    }],
+    "eslint/no-restricted-properties": ["error",
+      { "object": "Effect", "property": "runPromise", "message": "Run effects only at the edges (see CLAUDE.md, Effect-TS rules)." },
+      { "object": "Effect", "property": "runPromiseExit", "message": "Run effects only at the edges (see CLAUDE.md, Effect-TS rules)." },
+      { "object": "Effect", "property": "runSync", "message": "Run effects only at the edges (see CLAUDE.md, Effect-TS rules)." },
+      { "object": "Effect", "property": "runSyncExit", "message": "Run effects only at the edges (see CLAUDE.md, Effect-TS rules)." },
+      { "object": "Effect", "property": "runFork", "message": "Run effects only at the edges (see CLAUDE.md, Effect-TS rules)." },
+      { "object": "Effect", "property": "runCallback", "message": "Run effects only at the edges (see CLAUDE.md, Effect-TS rules)." },
+      { "object": "ManagedRuntime", "property": "make", "message": "Run effects only at the edges (see CLAUDE.md, Effect-TS rules)." }
+    ]
+  },
+  "overrides": [
+    { "files": ["packages/arc-llm/src/anthropic.ts"], "rules": { "eslint/no-restricted-imports": "off" } },
+    {
+      // The edges, plus tests.
+      "files": [
+        "**/main.ts",
+        "**/*.test.ts",
+        "**/test/**",
+        "**/e2e/**",
+        "packages/control-api/src/{app,server,hooks,reporter}.ts",
+        "packages/arc-runtime/src/activities.ts",
+        "agents/examples/triage/src/spec.ts"
+      ],
+      "rules": { "eslint/no-restricted-properties": "off" }
+    },
+    {
+      // Workflow code and what it imports at runtime must stay deterministic: no Effect, no I/O.
+      "files": ["packages/arc-runtime/src/{workflow,signals}.ts"],
+      "rules": {
+        "eslint/no-restricted-imports": ["error", {
+          "patterns": [{
+            "group": ["*", "**", "!@temporalio/workflow", "!./signals"],
+            "allowTypeImports": true,
+            "message": "Workflow code may import only @temporalio/workflow, ./signals and types."
+          }]
+        }]
+      }
+    }
+  ]
+}
