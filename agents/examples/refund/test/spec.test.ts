@@ -26,7 +26,8 @@ describe("use case 01 as a spec", () => {
     const spec = await Effect.runPromise(decodeSpec(raw))
     const { declaration } = await Effect.runPromise(compileSpec(spec, catalog))
     const { specHash, ...rest } = declaration
-    expect(rest).toEqual(refundAgent)
+    // The only difference: a model-driven agent gets repairs by default, the hand-written (scripted) one does not.
+    expect(rest).toEqual({ ...refundAgent, limits: { ...refundAgent.limits, maxRepairs: 2 } })
     expect(specHash).toMatch(/^sha256:/)
   })
 

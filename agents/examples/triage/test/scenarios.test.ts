@@ -59,7 +59,13 @@ const goodModel = (req: ModelRequest): ModelResponse => {
 }
 
 async function withRun(
-  opts: { model: (req: ModelRequest, n: number) => ModelResponse; approve: boolean | "never"; maxTotalTokens?: number },
+  opts: {
+    model: (req: ModelRequest, n: number) => ModelResponse
+    approve: boolean | "never"
+    maxTotalTokens?: number
+    /** How many times reading a ticket fails before it works. */
+    ticketFailures?: number
+  },
   check: (
     t: { result: RunResult; routed: string[]; audit: AuditRecord[]; runs: RunUpdate[]; modelCalls: number }
   ) => void
@@ -68,6 +74,12 @@ async function withRun(
   const spec = opts.maxTotalTokens ? { ...base, limits: { ...base.limits, maxTotalTokens: opts.maxTotalTokens } } : base
   const services = demoServices()
   const routed: string[] = []
+  const get = services.tickets.get
+  let failures = opts.ticketFailures ?? 0
+  services.tickets.get = async (id) => {
+    if (failures-- > 0) throw new Error("ticket system down: secret-host-17")
+    return get(id)
+  }
   const route = services.tickets.route
   services.tickets.route = async (r) => {
     routed.push(`${r.ticketId}:${r.queue}:${r.priority}`)
@@ -185,6 +197,56 @@ describe("use case 02: spec-driven triage on the real workflow", () => {
     }, (t) => {
       expect(t.result.status).toBe("budget_exceeded")
       expect(t.modelCalls).toBe(3)
+    })
+  }, 60_000)
+})
+
+describe("error repair and notes on the real workflow", () => {
+  const route = (queue: string) => toolCall("tickets__route", { ticketId: "T-100", queue, priority: "high" })
+
+  it("lets the model correct arguments that do not fit the tool, and only the corrected call runs", async () => {
+    let sawError = false
+    await withRun({
+      model: (req) => {
+        if (results(req) < 2) return goodModel(req)
+        sawError ||= req.user.includes("kind=\"error\"")
+        if (!sawError) return route("executive")
+        return goodModel(req)
+      },
+      approve: true
+    }, (t) => {
+      expect(t.result.status).toBe("succeeded")
+      expect(t.routed).toEqual(["T-100:billing:high"])
+      expect(t.audit).toContainEqual(expect.objectContaining({ step: "repair:tickets.route", outcome: "invalid_args" }))
+    })
+  }, 60_000)
+
+  it("asks again after an invalid answer, and parks once the repairs are used up", async () => {
+    await withRun({
+      model: () => ({ text: "billing, I think", stop: "end", usage: { inputTokens: 5, outputTokens: 5 } }),
+      approve: true
+    }, (t) => {
+      expect(t.result.status).toBe("parked")
+      expect(t.modelCalls).toBe(3)
+    })
+  }, 60_000)
+
+  it("reports a failed read back to the model, without the cause, and carries its notes forward", async () => {
+    let last = ""
+    await withRun({
+      model: (req, n) => {
+        last = req.user
+        return n === 0
+          ? toolCall("tickets__get", { note_to_self: "start with the ticket", ticketId: "T-100" })
+          : goodModel(req)
+      },
+      approve: true,
+      ticketFailures: 3
+    }, (t) => {
+      expect(t.result.status).toBe("succeeded")
+      expect(last).toContain("start with the ticket")
+      expect(last).toContain("the tool call failed")
+      expect(last).not.toContain("secret-host-17")
     })
   }, 60_000)
 })

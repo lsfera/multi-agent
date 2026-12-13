@@ -42,8 +42,8 @@ const think = proxyActivities<Pick<RuntimeActivities, "nextStep">>({
 function rethrowCancellation(e: unknown): void {
   if (isCancellation(e)) throw e
 }
-const isPolicyViolation = (e: unknown) =>
-  e instanceof ActivityFailure && e.cause instanceof ApplicationFailure && e.cause.type === "PolicyViolation"
+const failureOf = (e: unknown) =>
+  e instanceof ActivityFailure && e.cause instanceof ApplicationFailure ? e.cause : undefined
 
 /** The one workflow every agent runs. Use cases declare tools and a brain; they do not write workflows. */
 export async function agentRun(input: RunInput): Promise<RunResult> {
@@ -87,6 +87,16 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
     const maxSteps = agent.limits.maxSteps
     const maxTokens = agent.limits.maxTotalTokens
     let tokensUsed = 0
+    const maxRepairs = agent.limits.maxRepairs ?? 0
+    let repairs = 0
+    /** Records a mistake for the brain to fix on a later step. False when the run has no repairs left. */
+    const repair = async (kind: string, record: StepRecord) => {
+      if (repairs >= maxRepairs) return false
+      repairs++
+      history.push(record)
+      await audit(`repair:${record.tool ?? "none"}`, kind) // ids and kinds only, never the message
+      return true
+    }
 
     for (let step = 0; step < maxSteps; step++) {
       if (killed) return await finish("cancelled")
@@ -114,6 +124,12 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       }
       if (proposal.usage) tokensUsed += proposal.usage.inputTokens + proposal.usage.outputTokens
       if (proposal.type === "finish") return await finish("succeeded", proposal.output)
+      const note = proposal.note ? { note: proposal.note } : {}
+      if (proposal.type === "invalid") {
+        const record = { tool: proposal.tool, args: {}, ...note, error: proposal.problem }
+        if (await repair("invalid_answer", record)) continue
+        return await finish("parked", undefined, "brain")
+      }
 
       const tool = tools.get(proposal.tool)
       if (!tool) return await finish("denied", undefined, `unknown tool ${proposal.tool}`) // brains cannot invent tools
@@ -124,6 +140,12 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         verdict = await act.checkPolicy({ agentId: agent.id, tool: tool.name, args: proposal.args, budgetRemainingPct })
       } catch (e) {
         rethrowCancellation(e)
+        // Arguments that do not fit the tool never reached policy, so the brain may correct them. A policy deny is final.
+        const failure = failureOf(e)
+        if (failure?.type === "InvalidArgs") {
+          const record = { tool: tool.name, args: proposal.args, ...note, error: failure.message }
+          if (await repair("invalid_args", record)) continue
+        }
         verdict = "deny"
       }
       await audit(`policy:${tool.name}`, verdict)
@@ -176,11 +198,15 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
           budgetRemainingPct
         })
         await audit(`tool:${tool.name}`, "ok")
-        history.push({ tool: tool.name, args: proposal.args, result })
+        history.push({ tool: tool.name, args: proposal.args, ...note, result })
       } catch (e) {
         rethrowCancellation(e)
-        if (isPolicyViolation(e)) return await finish("denied", undefined, `tool:${tool.name}`) // the last gate said no
-        // Bounded retries exhausted: a failed write goes to a human queue, a failed read parks the run.
+        // The last gate said no.
+        if (failureOf(e)?.type === "PolicyViolation") return await finish("denied", undefined, `tool:${tool.name}`)
+        // Bounded retries exhausted. A write may or may not have happened, so it goes to a human queue and is never
+        // retried by the brain. A failed read can be reported back; without repairs left it parks the run.
+        const record = { tool: tool.name, args: proposal.args, ...note, error: "the tool call failed" }
+        if (tool.sideEffect !== "write" && await repair("tool_failed", record)) continue
         return await finish(tool.sideEffect === "write" ? "escalated" : "parked", undefined, `tool:${tool.name}`)
       }
     }

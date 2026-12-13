@@ -14,7 +14,7 @@ LLM agent a spec. No per-use-case code beyond connectors. Items marked [Unverifi
 ```
 
 - **Spec** (`packages/arc-llm/src/spec.ts`, decoded with Effect Schema): id, instructions, tool names, output fields,
-  limits (`maxSteps`, `approvalTimeoutMs`, optional `maxTotalTokens`), model (`id`, `maxTokens`, `effort`).
+  limits (`maxSteps`, `approvalTimeoutMs`, optional `maxTotalTokens` and `maxRepairs`), model (`id`, `maxTokens`, `effort`).
   Example: `agents/examples/triage/src/triage.spec.json`.
 - **Catalog**: the connectors. A catalog entry is a tool descriptor plus an implementation. The descriptor holds every
   policy-relevant attribute (side effect, classification, capability, idempotency, amount field). A spec only names
@@ -33,16 +33,32 @@ A catalog entry can also come from an MCP server: see [mcp.md](mcp.md).
 1. **Each step is a fresh prompt** built from the task input and the runtime's recorded tool calls. No replayed assistant
    turns. This keeps the prompt a pure function of recorded state (replayable, record/replay by hash), means nothing the
    model said earlier can be edited, and avoids Claude 5.5's thinking-block replay rules. Con: no conversation-level prompt
-   cache beyond the stable prefix (system plus tools), and the model never sees its own earlier reasoning.
-2. **Finishing is a tool** (`finish_run`) whose input schema is the spec's output fields. The result is validated against
-   the spec before the run succeeds. An invalid result parks the run (no repair loop yet).
-3. **`tool_choice: auto`, parallel calls off.** Claude 5.5 models reject forced tool choice; the prompt asks for exactly one call.
-4. **Token budget**: the brain reports usage with each proposal; the workflow sums it and ends the run with the new outcome
+   cache beyond the stable prefix (system plus tools), and of its earlier reasoning the model sees only its notes (2).
+2. **Notes are the memory.** Every tool schema carries `note_to_self`: what the model knows and why it is making the call
+   (if it writes none, any text it sent with the call is used). The note is cut to 500 characters, removed from the arguments
+   before policy and the tool see them, stored with the step, and shown in later prompts as `<untrusted_data kind="note">`,
+   because it was written after reading untrusted data. Notes are in the Temporal history, not in audit or run summaries.
+   Memory across runs is not designed.
+3. **Finishing is a tool** (`finish_run`) whose input schema is the spec's output fields. The result is validated against
+   the spec before the run succeeds.
+4. **`tool_choice: auto`, parallel calls off.** Claude 5.5 models reject forced tool choice; the prompt asks for exactly one call.
+5. **Token budget**: the brain reports usage with each proposal; the workflow sums it and ends the run with the new outcome
    `budget_exceeded`. The check is before each model call, so a run can overshoot by one call. `budgetRemainingPct` for
    Cedar is the lower of step and token budget.
-5. **Failure handling**: a model refusal, a missing tool call, `max_tokens` or an invalid result is non-retryable (the run
-   parks). Rate limits, overload and network errors are retried by Temporal (3 attempts, 1s doubling, 2 minute timeout).
-6. **Model default** `claude-sonnet-5-5` in the shipped specs (routine tool choice, lower cost). Opus 5.5 is a one-line spec
+6. **Failure handling.** Some mistakes are shown to the model, which gets another step to fix them, up to `maxRepairs` per
+   run (default 2 for specs, 0 for hand-written declarations). Each uses a step and tokens and is audited as `repair:<tool>`.
+
+   | Mistake | Repaired | Once repairs run out |
+   |---|---|---|
+   | No tool call, invalid `finish_run`, non-scalar arguments | yes | parked |
+   | Arguments that do not fit the tool | yes (they never reach policy) | denied |
+   | A read fails after activity retries | yes (the model is not told the cause) | parked |
+   | A write fails after activity retries | no: it may have happened | escalated |
+   | Policy deny, unknown tool, rejected or timed-out approval | no | as before |
+   | Model refusal or `max_tokens` | no | parked |
+
+   Rate limits, overload and network errors are retried by Temporal (3 attempts, 1s doubling, 2 minute timeout).
+7. **Model default** `claude-sonnet-5-5` in the shipped specs (routine tool choice, lower cost). Opus 5.5 is a one-line spec
    change. The port is provider-neutral; the spec's model id is passed through.
 
 ## Providers

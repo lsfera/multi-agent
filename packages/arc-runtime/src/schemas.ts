@@ -13,16 +13,29 @@ export const UsageSchema = Schema.Struct({
   outputTokens: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))
 })
 
+/** What a brain says about why it took a step. Kept with the step, so later steps and a reader of the history can see it. */
+const Note = Schema.optional(Schema.String)
+
 export const ProposalSchema = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("tool"),
     tool: Schema.NonEmptyString,
     args: ArgsSchema,
+    note: Note,
     usage: Schema.optional(UsageSchema)
   }),
   Schema.Struct({
     type: Schema.Literal("finish"),
     output: Schema.Record(Schema.String, Schema.Unknown),
+    note: Note,
+    usage: Schema.optional(UsageSchema)
+  }),
+  // The brain got an answer it cannot act on. The workflow may tell it what was wrong and ask again.
+  Schema.Struct({
+    type: Schema.Literal("invalid"),
+    problem: Schema.NonEmptyString,
+    tool: Schema.optional(Schema.NonEmptyString),
+    note: Note,
     usage: Schema.optional(UsageSchema)
   })
 ])
@@ -89,6 +102,8 @@ export const AgentDeclarationSchema = Schema.Struct({
     maxSteps: Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0)),
     approvalTimeoutMs: Positive,
     /** Optional cap on model tokens (input plus output) for the whole run. */
-    maxTotalTokens: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0)))
+    maxTotalTokens: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))),
+    /** How many mistakes per run are fed back to the brain before the run ends as it otherwise would. Default 0. */
+    maxRepairs: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))
   })
 })

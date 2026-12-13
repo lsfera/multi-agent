@@ -7,6 +7,9 @@ import { createHash } from "node:crypto"
 // come from the catalog entry, so a spec cannot make a write tool look like a read.
 
 export const FINISH_TOOL = "finish_run"
+/** Added to every tool a model sees: why it made the call. Removed again before the arguments are used. */
+export const NOTE_PARAM = "note_to_self"
+const DEFAULT_MAX_REPAIRS = 2
 
 const Positive = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
 
@@ -28,7 +31,12 @@ export const AgentSpecSchema = Schema.Struct({
   tools: Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1)),
   /** What `finish_run` must contain. Validated before the run succeeds. */
   output: Schema.Record(Schema.String, OutputFieldSchema),
-  limits: Schema.Struct({ maxSteps: Positive, approvalTimeoutMs: Positive, maxTotalTokens: Schema.optional(Positive) }),
+  limits: Schema.Struct({
+    maxSteps: Positive,
+    approvalTimeoutMs: Positive,
+    maxTotalTokens: Schema.optional(Positive),
+    maxRepairs: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))
+  }),
   model: Schema.Struct({
     /** Which registered gateway serves this model (for example "anthropic"). Omit to use the deployment's default provider. */
     provider: Schema.optional(Schema.NonEmptyString),
@@ -80,11 +88,13 @@ export const compileSpec = (
       const entry = catalog[name]
       if (!entry) return yield* bad(`tool ${name} is not in the catalog`)
       if (impls[name]) return yield* bad(`tool ${name} listed twice`)
+      if (NOTE_PARAM in entry.descriptor.parameters) return yield* bad(`tool ${name} uses the reserved ${NOTE_PARAM}`)
       tools.push(entry.descriptor)
       impls[name] = entry.impl
     }
     for (const [field, f] of Object.entries(spec.output)) {
       if (!NAME.test(field)) return yield* bad(`output field ${field} has an unusable name`)
+      if (field === NOTE_PARAM) return yield* bad(`output field ${NOTE_PARAM} is reserved`)
       if (f.enum && f.type !== "string") return yield* bad(`output field ${field}: enum needs type string`)
     }
     const declaration: AgentDeclaration = {
@@ -94,7 +104,7 @@ export const compileSpec = (
       riskTier: spec.riskTier,
       specHash: specHash(spec),
       tools,
-      limits: spec.limits
+      limits: { ...spec.limits, maxRepairs: spec.limits.maxRepairs ?? DEFAULT_MAX_REPAIRS }
     }
     return { declaration, impls }
   })

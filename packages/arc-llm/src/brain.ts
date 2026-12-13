@@ -2,13 +2,18 @@ import { Brain, type BrainContext, BrainFailed, type ToolDescriptor } from "@age
 import { Effect, Layer } from "effect"
 import { type Credential, ModelGateway } from "./model"
 import { buildRequest, wireName } from "./prompt"
-import { type AgentSpec, FINISH_TOOL, type ToolCatalog, validateOutput } from "./spec"
+import { type AgentSpec, FINISH_TOOL, NOTE_PARAM, type ToolCatalog, validateOutput } from "./spec"
+
+const MAX_NOTE_CHARS = 500
+
+const isScalar = (v: unknown): v is string | number | boolean =>
+  typeof v === "string" || typeof v === "number" || typeof v === "boolean"
 
 /**
  * A Brain that asks a model. It proposes; the runtime decides: the workflow rejects unknown tools, the policy gate and
  * Cedar decide allow, deny or approval, and arguments are checked against the descriptor before anything runs.
- * Failures that retrying cannot fix (a refusal, no tool call, invalid output) are marked non-retryable so a run
- * parks instead of paying for the same bad answer three times.
+ * An unusable answer (no tool call, invalid output) is returned as `invalid`, so the workflow can show the model what
+ * was wrong instead of repeating the same request. A refusal or a cut-off answer is non-retryable and parks the run.
  */
 export const LlmBrain = (
   specs: ReadonlyArray<AgentSpec>,
@@ -57,16 +62,30 @@ export const LlmBrain = (
           const usage = res.usage
           if (res.stop === "refusal") return yield* Effect.fail(fatal("model refused"))
           if (res.stop === "max_tokens") return yield* Effect.fail(fatal("model hit max_tokens before choosing a tool"))
-          if (!res.call) return yield* Effect.fail(fatal("model chose no tool"))
+          const { [NOTE_PARAM]: written, ...input } = res.call?.input ?? {}
+          // Text the model sends next to a call is its reasoning too: use it when it wrote no note.
+          const text = (typeof written === "string" && written.trim() ? written : res.text).trim()
+          const note = text ? { note: text.slice(0, MAX_NOTE_CHARS) } : {}
+          const invalid = (problem: string, tool?: string) => ({
+            type: "invalid",
+            problem,
+            ...(tool ? { tool } : {}),
+            ...note,
+            usage
+          })
+          if (!res.call) return invalid("you did not call a tool: call exactly one")
 
           if (res.call.name === FINISH_TOOL) {
-            const problem = validateOutput(spec, res.call.input)
-            if (problem) return yield* Effect.fail(fatal(`invalid result: ${problem}`))
-            return { type: "finish", output: res.call.input, usage }
+            const problem = validateOutput(spec, input)
+            if (problem) return invalid(`invalid result: ${problem}`, FINISH_TOOL)
+            return { type: "finish", output: input, ...note, usage }
           }
           // Map the wire name back. A name outside the spec stays as it is: the workflow denies unknown tools.
           const tool = descriptors.find((d) => wireName(d.name) === res.call!.name)?.name ?? res.call.name
-          return { type: "tool", tool, args: res.call.input, usage }
+          if (!Object.values(input).every(isScalar)) {
+            return invalid("arguments must be strings, numbers or booleans", tool)
+          }
+          return { type: "tool", tool, args: input, ...note, usage }
         })
       })
     })
