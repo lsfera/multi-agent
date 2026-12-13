@@ -22,7 +22,7 @@
     ]
   },
   "overrides": [
-    { "files": ["packages/arc-llm/src/anthropic.ts", "packages/arc-mcp/src/catalog.ts", "packages/arc-mcp/test/fake-server.*"], "rules": { "eslint/no-restricted-imports": "off" } },
+    { "files": ["packages/arc-llm/src/anthropic.ts", "packages/arc-mcp/src/catalog.ts", "packages/arc-mcp/src/rest/server.ts", "packages/arc-mcp/test/fake-server.*"], "rules": { "eslint/no-restricted-imports": "off" } },
     {
       // The edges, plus tests.
       "files": [

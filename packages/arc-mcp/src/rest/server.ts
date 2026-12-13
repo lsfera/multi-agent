@@ -1,0 +1,107 @@
+import { toNodeHandler } from "@modelcontextprotocol/node"
+import { createMcpHandler, fromJsonSchema, McpServer } from "@modelcontextprotocol/server"
+import { createRemoteJWKSet, jwtVerify } from "jose"
+import { createServer, type IncomingMessage } from "node:http"
+import { inputSchemaOf, type Integration, type IntegrationTool, KEY_HEADER, SERVER_VERSION } from "./definition"
+import { get } from "./outbound"
+
+// An MCP server over one API integration: it offers the chosen GET operations and nothing else. It holds no
+// subscription key; each call brings its own, which is sent to the API and never returned or logged.
+
+export interface RestServerOptions {
+  integration: Integration
+  /** Who may call. Absent only in tests: the server's own entrypoint requires it. */
+  auth?: { issuer: string; audience: string }
+  /** Hosts that may be internal and reached without https. Everything else must be public. */
+  internalHosts?: ReadonlySet<string>
+  port?: number
+  host?: string
+}
+
+/** The request for one call, or nothing when the arguments cannot make a safe one. */
+export const urlFor = (baseUrl: string, tool: IntegrationTool, args: Record<string, unknown>): URL | undefined => {
+  let path = tool.path
+  const query = new URLSearchParams()
+  for (const p of tool.parameters) {
+    const value = args[p.name]
+    if (value === undefined) {
+      if (p.required) return undefined
+      continue
+    }
+    if (p.type === "integer" && !Number.isInteger(value)) return undefined
+    const text = String(value)
+    if (p.in === "query") query.set(p.name, text)
+    // "." and ".." survive encoding and would move the request to another path.
+    else if (text === "" || text === "." || text === "..") return undefined
+    else path = path.replace(`{${p.name}}`, () => encodeURIComponent(text))
+  }
+  if (path.includes("{")) return undefined
+  const url = new URL(baseUrl.replace(/\/+$/, "") + path)
+  url.search = query.toString()
+  return url
+}
+
+const answer = (text: string, isError = false) => ({
+  content: [{ type: "text" as const, text }],
+  ...(isError ? { isError } : {})
+})
+
+const factory = (o: RestServerOptions, key: string | undefined) => () => {
+  const server = new McpServer({ name: o.integration.id, version: SERVER_VERSION })
+  const header = o.integration.subscription?.header
+  for (const tool of o.integration.tools) {
+    server.registerTool(
+      tool.name,
+      { description: tool.description, inputSchema: fromJsonSchema(inputSchemaOf(tool)) },
+      async (args) => {
+        if (header && !key) return answer("no_key", true)
+        const url = urlFor(o.integration.baseUrl, tool, args as Record<string, unknown>)
+        if (!url) return answer("bad_arguments", true)
+        const out = await get(url, header && key ? { [header]: key } : {}, o.internalHosts ?? new Set())
+        if ("failure" in out) return answer(out.failure, true)
+        // An API may echo the key back; it must not reach the model or a trace.
+        return answer(header && key ? out.body.replaceAll(key, "[key]") : out.body)
+      }
+    )
+  }
+  return server
+}
+
+const verifier = (auth: { issuer: string; audience: string }) => {
+  let keys: ReturnType<typeof createRemoteJWKSet> | undefined
+  return async (request: IncomingMessage) => {
+    const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1]
+    if (!token) return false
+    try {
+      if (!keys) {
+        const found = await (await fetch(`${auth.issuer}/.well-known/openid-configuration`, {
+          signal: AbortSignal.timeout(3000)
+        })).json() as { issuer?: unknown; jwks_uri?: unknown }
+        if (found.issuer !== auth.issuer || typeof found.jwks_uri !== "string") return false
+        keys = createRemoteJWKSet(new URL(found.jwks_uri))
+      }
+      await jwtVerify(token, keys, { issuer: auth.issuer, audience: auth.audience })
+      return true
+    } catch {
+      return false
+    }
+  }
+}
+
+export const serveRest = async (o: RestServerOptions) => {
+  const allowed = o.auth ? verifier(o.auth) : undefined
+  const server = createServer(async (request, response) => {
+    if (request.url !== "/mcp") return void response.writeHead(404).end()
+    if (allowed && !await allowed(request)) return void response.writeHead(401).end()
+    const key = request.headers[KEY_HEADER]
+    // A handler per request, so one caller's key is never in scope for another's call.
+    await toNodeHandler(createMcpHandler(factory(o, typeof key === "string" ? key : undefined)))(request, response)
+  })
+  await new Promise<void>((resolve) => server.listen(o.port ?? 0, o.host ?? "127.0.0.1", resolve))
+  const address = server.address()
+  const port = typeof address === "object" && address ? address.port : 0
+  return {
+    url: `http://127.0.0.1:${port}/mcp`,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+}

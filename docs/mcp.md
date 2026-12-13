@@ -78,6 +78,29 @@ Descriptions and policy attributes come from the manifest. The server's own text
 digest, so pin the image yourself. Install, then `mcp-catalog inspect <id>` prints the input schemas and digests for
 `manifest.json`. Review the folder in a pull request.
 
+## REST APIs as MCP servers (DRAFT)
+
+`packages/arc-mcp/src/rest` offers chosen `GET` operations of an API as MCP tools.
+
+- `readOpenApi` reads an OpenAPI 3.x JSON document. Operations that cannot be offered say why: not `GET`, a required
+  header or cookie parameter, a non-scalar required parameter, a reference outside the document.
+- `chooseOperations` takes an allow list or a block list and returns the chosen ids.
+- An integration file holds what was chosen: base URL, subscription header if any, and the tools with their description,
+  classification, capability and parameters. The server does not read the OpenAPI document. `manifestOf` gives the
+  manifest the platform checks the server against.
+- The server holds no subscription key. The caller sends it with each call in `x-integration-key` (the `callKey` option
+  of `mcpCatalog`), and it is removed from answers.
+- The API must be https on a public address unless its host is in `REST_INTERNAL_HOSTS`. Redirects are not followed.
+  An answer over 32 KiB or slower than 3 s fails the call.
+
+```sh
+INTEGRATION_FILE=./parcels.json MCP_OIDC_ISSUER=... MCP_OIDC_AUDIENCE=... REST_PORT=5000 \
+  pnpm --filter @agent-platform/arc-mcp rest-server
+```
+
+Not built yet: storing integrations, the console wizard, installing the server, and where the key is bound (per tenant
+or per job is undecided).
+
 ## Stdio
 
 The adapter also speaks stdio (tested against a test server; no catalog entry uses it). No shell is involved and the

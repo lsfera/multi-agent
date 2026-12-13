@@ -12,6 +12,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 import { Data, Effect, Redacted, Semaphore } from "effect"
 import type { Connection, Manifest, McpTool, ResultShape } from "./manifest"
 import { clientCredentials } from "./oauth"
+import { KEY_HEADER } from "./rest/definition"
 
 // An MCP server as catalog connectors. Startup verifies the server against the reviewed manifest and fails closed.
 // A call returns only declared fields, and its failures carry a short code: never text from the server, because a
@@ -31,7 +32,7 @@ export class McpSetupError extends Data.TaggedError("McpSetupError")<{
   }
 }
 
-export type CallFailure = "timeout" | "server_error" | "bad_result" | "unbound_tenant" | "disconnected"
+export type CallFailure = "timeout" | "server_error" | "bad_result" | "unbound_tenant" | "disconnected" | "no_key"
 
 const secretValue = (server: string, secrets: SecretStore, name: string) =>
   requireSecret(secrets, name).pipe(
@@ -225,6 +226,11 @@ export const mcpCatalog = (options: {
   connections: Readonly<Record<string, Connection>>
   secrets: SecretStore
   timeoutMs?: number
+  /**
+   * The API subscription key for one call, sent with that call only. When this is given and answers nothing, the call
+   * is not made.
+   */
+  callKey?: (ctx: { tenant: string; jobId?: string | undefined }) => Effect.Effect<string | undefined, unknown>
 }) =>
   Effect.gen(function*() {
     const { manifest, secrets } = options
@@ -234,13 +240,21 @@ export const mcpCatalog = (options: {
       sessions.set(tenant, yield* session(manifest, connection, secrets))
     }
 
-    const call = (tool: McpTool, tenant: string, args: Args) =>
+    const call = (tool: McpTool, tenant: string, jobId: string | undefined, args: Args) =>
       Effect.gen(function*() {
         const s = sessions.get(tenant)
         if (!s) return yield* Effect.fail<CallFailure>("unbound_tenant")
+        const key = options.callKey
+          ? yield* options.callKey({ tenant, jobId }).pipe(Effect.mapError((): CallFailure => "no_key"))
+          : undefined
+        if (options.callKey && !key) return yield* Effect.fail<CallFailure>("no_key")
         const client = yield* s.get.pipe(Effect.mapError((): CallFailure => "disconnected"))
         const result = yield* Effect.tryPromise({
-          try: (signal) => client.callTool({ name: tool.remoteName, arguments: { ...args } }, { signal, timeout }),
+          try: (signal) =>
+            client.callTool(
+              { name: tool.remoteName, arguments: { ...args } },
+              { signal, timeout, ...(key ? { headers: { [KEY_HEADER]: key } } : {}) }
+            ),
           catch: (e): CallFailure =>
             e instanceof ProtocolError
               ? "server_error"
@@ -256,7 +270,9 @@ export const mcpCatalog = (options: {
       catalog[tool.name] = {
         descriptor: descriptorOf(tool),
         impl: (args, ctx) =>
-          call(tool, ctx.tenant, args).pipe(Effect.mapError((cause) => new ToolFailed({ tool: tool.name, cause })))
+          call(tool, ctx.tenant, ctx.jobId, args).pipe(
+            Effect.mapError((cause) => new ToolFailed({ tool: tool.name, cause }))
+          )
       }
     }
     return catalog satisfies ToolCatalog

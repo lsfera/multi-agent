@@ -9,19 +9,22 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "rest-server": "tsx src/rest/main.ts"
   },
   "dependencies": {
     "@agent-platform/arc-llm": "workspace:*",
     "@agent-platform/arc-runtime": "workspace:*",
     "@agent-platform/arc-config": "workspace:*",
     "@modelcontextprotocol/client": "^2.5.0",
-    "effect": "4.2.1"
-  },
-  "devDependencies": {
     "@modelcontextprotocol/node": "^2.1.2",
     "@modelcontextprotocol/server": "^2.5.0",
+    "effect": "4.2.1",
+    "jose": "6.3.1"
+  },
+  "devDependencies": {
     "@types/node": "^26.6.12",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }

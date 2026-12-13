@@ -4,6 +4,10 @@ export * from "./install"
 export * from "./manifest"
 export * from "./oauth"
 export { draftFromRegistry, RegistryLookupError, template } from "./registry"
+export * from "./rest/definition"
+export * from "./rest/openapi"
+export { isInternalAddress } from "./rest/outbound"
+export { type RestServerOptions, serveRest, urlFor } from "./rest/server"
 
 /** The repository's own catalog. */
 export const catalogRoot = new URL("../../../mcp-catalog", import.meta.url).pathname
