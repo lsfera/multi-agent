@@ -100,7 +100,14 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
 
       let proposal
       try {
-        proposal = await think.nextStep({ agentId: agent.id, input: input.input, step, history })
+        proposal = await think.nextStep({
+          agentId: agent.id,
+          tenant: input.tenant,
+          ...(input.jobId ? { jobId: input.jobId } : {}),
+          input: input.input,
+          step,
+          history
+        })
       } catch (e) {
         rethrowCancellation(e)
         return await finish("parked", undefined, "brain")

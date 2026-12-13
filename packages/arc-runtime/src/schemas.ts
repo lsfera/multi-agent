@@ -32,6 +32,8 @@ export const RunInputSchema = Schema.Struct({
   tenant: Schema.NonEmptyString,
   requester: Schema.NonEmptyString,
   input: ArgsSchema,
+  /** The job this run belongs to, when it was started from one: keys bound to it apply. */
+  jobId: Schema.optional(Schema.NonEmptyString),
   approvalTimeoutMs: Schema.optional(Positive),
   /**
    * Write tools whose human approval a manager waived for this run (scheduled runs of an admitted job only). Policy still
