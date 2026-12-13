@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Redacted } from "effect"
 import { ModelFailed, ModelGateway, type ModelGatewayService, type ModelRequest, type ModelResponse } from "./model"
 
 // The Anthropic adapter. The only file that imports the SDK. Messages API, one request per step, tools offered with
@@ -9,10 +9,15 @@ import { ModelFailed, ModelGateway, type ModelGatewayService, type ModelRequest,
 const retryableStatus = (status: number | undefined) =>
   status === undefined || status === 408 || status === 409 || status === 429 || status >= 500
 
-export const anthropicGateway = (client: Anthropic = new Anthropic()): ModelGatewayService => ({
-  complete: (req: ModelRequest) => Effect.tryPromise({
+/** Without a credential the SDK's own configuration applies (ANTHROPIC_API_KEY). */
+export const anthropicGateway = (
+  client?: Anthropic,
+  withKey: (apiKey: string) => Anthropic = (apiKey) => new Anthropic({ apiKey })
+): ModelGatewayService => ({
+  complete: (req: ModelRequest, credential) => Effect.tryPromise({
     try: async (signal): Promise<ModelResponse> => {
-      const msg = await client.messages.create(
+      const scoped = credential ? withKey(Redacted.value(credential.apiKey)) : (client ??= new Anthropic())
+      const msg = await scoped.messages.create(
         {
           model: req.model,
           max_tokens: req.maxTokens,

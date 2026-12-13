@@ -14,11 +14,13 @@ const sortKeys = (v: unknown): unknown =>
     )
     : v
 
-/** Canonical hash of a tool descriptor: pins what policy decided about. Changing a descriptor changes the hash. */
-export function descriptorHash(d: ToolDescriptor): string {
-  const canonical = JSON.stringify(sortKeys(d))
-  return `sha256:${createHash("sha256").update(canonical).digest("hex")}`
+/** Hash of a JSON value that does not depend on key order. */
+export function canonicalHash(v: unknown): string {
+  return `sha256:${createHash("sha256").update(JSON.stringify(sortKeys(v))).digest("hex")}`
 }
+
+/** Canonical hash of a tool descriptor: pins what policy decided about. Changing a descriptor changes the hash. */
+export const descriptorHash = (d: ToolDescriptor): string => canonicalHash(d)
 
 export function agentCapabilities(a: AgentDeclaration): readonly string[] {
   return a.capabilities ?? [...new Set(a.tools.map((t) => t.capability))]

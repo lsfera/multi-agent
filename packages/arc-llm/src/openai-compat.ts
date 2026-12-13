@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect"
+import { Effect, Redacted, Schema } from "effect"
 import { ModelFailed, type ModelGatewayService, type ModelRequest, type ModelResponse } from "./model"
 
 // Adapter for any OpenAI-compatible chat completions endpoint: OpenAI, Azure OpenAI (deployment URL), vLLM, Ollama
@@ -36,14 +36,15 @@ export const openAICompatGateway = (cfg: OpenAICompatConfig): ModelGatewayServic
   const doFetch = cfg.fetch ?? fetch
   const url = `${cfg.baseUrl.replace(/\/+$/, "")}/chat/completions`
   return {
-    complete: (req: ModelRequest) => Effect.gen(function*() {
+    complete: (req: ModelRequest, credential) => Effect.gen(function*() {
+      const apiKey = credential ? Redacted.value(credential.apiKey) : cfg.apiKey
       const res = yield* Effect.tryPromise({
         try: (signal) => doFetch(url, {
           method: "POST",
           signal,
           headers: {
             "content-type": "application/json",
-            ...(cfg.apiKey ? { authorization: `Bearer ${cfg.apiKey}` } : {}),
+            ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
             ...cfg.headers
           },
           body: JSON.stringify({

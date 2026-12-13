@@ -10,7 +10,7 @@ import {
 } from "./errors"
 import { descriptorHash } from "./registry"
 import { ProposalSchema, RunInputSchema } from "./schemas"
-import { Brain, Notifier, Policy, Registry, Reporter } from "./services"
+import { Brain, type BrainContext, Notifier, Policy, Registry, Reporter } from "./services"
 import type {
   AgentDeclaration,
   ApprovalRecord,
@@ -101,7 +101,7 @@ export const startRun = Effect.fn("arc.startRun")(
 /** Asks the brain and validates what it proposed: a brain cannot hand the runtime a malformed step. */
 export const nextStep = Effect.fn("arc.nextStep")(
   function*(
-    ctx: { agentId: string; input: Args; step: number; history: StepRecord[] }
+    ctx: BrainContext
   ): Effect.fn.Return<Proposal, BrainFailed, Brain> {
     yield* Effect.annotateCurrentSpan({ agentId: ctx.agentId, step: ctx.step })
     const brain = yield* Brain

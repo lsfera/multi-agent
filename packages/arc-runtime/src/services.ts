@@ -21,9 +21,19 @@ export class Policy extends Context.Service<Policy, {
   isAllowed(req: PolicyRequest, approvalGranted: boolean): Effect.Effect<boolean, PolicyUnavailable>
 }>()("arc/Policy") {}
 
+export interface BrainContext {
+  agentId: string
+  /** Whose run it is. The workflow always says; used to choose which key pays for the model. */
+  tenant?: string
+  jobId?: string
+  input: Args
+  step: number
+  history: StepRecord[]
+}
+
 /** The part that decides what to do next: a scripted function, a model call, or a framework adapter. */
 export class Brain extends Context.Service<Brain, {
-  next(ctx: { agentId: string; input: Args; step: number; history: StepRecord[] }): Effect.Effect<unknown, BrainFailed>
+  next(ctx: BrainContext): Effect.Effect<unknown, BrainFailed>
 }>()("arc/Brain") {}
 
 /** Where runs, audit entries and approval requests go: the control API, or memory in tests. */
