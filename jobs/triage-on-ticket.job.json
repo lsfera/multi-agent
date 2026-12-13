@@ -5,6 +5,7 @@
   "description": "Started by the ticketing system's webhook (CloudEvent). Every write still waits for a human.",
   "agentId": "ticket-triage",
   "input": {},
+  "manual": false,
   "push": {
     "eventType": "com.acme.ticket.created",
     "secret": "triage-hook",
