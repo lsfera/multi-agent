@@ -6,6 +6,8 @@ services:
     volumes:
       # Relative paths resolve against the FIRST compose file (deploy/compose), hence ../..
       - ../..:/workspaces/agent-platform:cached
+      # Claude Code login and settings persist across rebuilds (no keys in the image or repo).
+      - claude-config:/home/vscode/.claude
     environment:
       DATABASE_URL: postgres://platform:platform@postgres:5432/platform
       TEMPORAL_ADDRESS: temporal:7233
@@ -14,3 +16,6 @@ services:
       - postgres
       - temporal
       - otel-collector
+
+volumes:
+  claude-config:
