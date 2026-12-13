@@ -25,29 +25,30 @@ describe.skipIf(!address)("Temporal schedules and manual starts", () => {
   it("creates a schedule that starts agentRun with the schedule as requester, then updates it without changing paused state", async () => {
     const controller = await createTemporalController(address, queue);
     const job = await mk();
-    await run(controller.syncSchedules([job]));
+    await run(controller.syncSchedules([{ job, approvalWaivers: [] }]));
     const client = new Client({ connection: await Connection.connect({ address }) });
     const handle = client.schedule.getHandle(`job-${job.id}`);
     const first = await handle.describe();
     expect(first.action).toMatchObject({ type: "startWorkflow", workflowType: "agentRun", taskQueue: queue });
-    expect((first.action as { args: unknown[] }).args[0]).toEqual({ agentId: "a", tenant: "acme", requester: `schedule:${job.id}`, input: { x: 1 } });
+    expect((first.action as { args: unknown[] }).args[0]).toEqual({ agentId: "a", tenant: "acme", requester: `schedule:${job.id}`, input: { x: 1 }, approvalWaivers: [] });
     expect(first.state.paused).toBe(false);
 
     await run(controller.setSchedulePaused(job.id, true, "test"));
-    await run(controller.syncSchedules([{ ...job, schedule: { every: "2h", overlap: "buffer_one" } }])); // a git change
+    await run(controller.syncSchedules([{ job: { ...job, schedule: { every: "2h", overlap: "buffer_one" } }, approvalWaivers: ["payments.refund"] }])); // a git change and a new waiver
     const second = await handle.describe();
     expect(second.state.paused).toBe(true); // operators' pause survives a redeploy
     expect(second.spec.intervals?.[0]?.every).toBe(2 * 3_600_000);
     expect((await run(controller.scheduleStates([job.id])))[job.id]).toMatchObject({ paused: true });
+    expect((second.action as { args: Array<{ approvalWaivers: string[] }> }).args[0]!.approvalWaivers).toEqual(["payments.refund"]);
   });
 
   it("starts paused when the job says so, and deletes schedules of removed jobs", async () => {
     const controller = await createTemporalController(address, queue);
     const keep = await mk();
     const paused = await mk({ schedule: { every: "1h", overlap: "skip", startPaused: true } });
-    await run(controller.syncSchedules([keep, paused]));
+    await run(controller.syncSchedules([{ job: keep, approvalWaivers: [] }, { job: paused, approvalWaivers: [] }]));
     expect((await run(controller.scheduleStates([paused.id])))[paused.id]?.paused).toBe(true);
-    await run(controller.syncSchedules([keep]));
+    await run(controller.syncSchedules([{ job: keep, approvalWaivers: [] }]));
     expect(await run(controller.scheduleStates([paused.id]))).toEqual({});
     expect(Object.keys(await run(controller.scheduleStates([keep.id])))).toEqual([keep.id]);
   });

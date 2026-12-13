@@ -9,6 +9,9 @@ It reaches people in three steps.
 2. **Admission.** A user with the `manager` role admits the job to the catalog and assigns roles to three grants:
    **view** (see it), **run** (start it by hand), **edit** (pause or resume its schedule). The admission records who approved,
    when, the grants, and the hash of the definition (and of the agent spec, when the agent reported one).
+   A manager may also **waive human approval for named write tools of scheduled runs** (Cedar `jobs/waive`, manager only).
+   It applies to schedule-fired runs only, never to runs started by hand; it is recorded in the admission, the audit trail
+   and each run (`approval.waived`), and it lifts nothing else: hard caps, classification and budget rules still deny.
 3. **Use.** Runs are authorized by those grants through Cedar. There is no per-run approval. Writes inside a run still need a
    human approval wherever policy says so (unchanged, separation of duties included).
 
@@ -24,6 +27,12 @@ a schedule that is already firing is not stopped between deployments if only the
   Scheduled runs are requested by `schedule:<jobId>`. Pause state belongs to operators and survives a redeploy; re-admission
   after revoke creates the schedule again, with its initial state.
 - `auto` (started by an event or condition): not built; waiting for what Luca means by it.
+
+## Scheduled input: pull and push [Unverified, awaiting Luca]
+
+Luca: scheduled input can be in pull or push mode, and pull mode needs connectors to be developed or adopted. Today a job has
+fixed input only. Reading: **pull** = the agent fetches its own work from a connector when the schedule fires (for example the next
+unassigned ticket); **push** = a producer hands the run its input (an event, a queue item, an inbound call).
 
 ## Known gaps
 

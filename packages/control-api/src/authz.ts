@@ -7,7 +7,7 @@ import type { User } from "./types";
 export type ConsoleAction =
   | "approvals/read" | "approvals/decide" | "runs/read" | "runs/kill"
   | "agents/read" | "settings/read" | "settings/write"
-  | "jobs/read" | "jobs/run" | "jobs/pause" | "jobs/admit";
+  | "jobs/read" | "jobs/run" | "jobs/pause" | "jobs/admit" | "jobs/waive";
 
 export interface ResourceRef {
   type: "Approval" | "Run" | "Settings" | "Job";

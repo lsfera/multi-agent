@@ -83,8 +83,10 @@ const canonical = (v: unknown): string =>
 /** Identity of a definition: what a manager approves. Key order does not matter; any real change does. */
 export const jobHash = (job: Job): string => `sha256:${createHash("sha256").update(canonical(job)).digest("hex")}`;
 
-export const GrantsSchema = Schema.Struct({
+export const AdmitBodySchema = Schema.Struct({
   view: Schema.Array(Schema.Literals(roleNames)),
   edit: Schema.Array(Schema.Literals(roleNames)),
   run: Schema.Array(Schema.Literals(roleNames)),
+  /** Write tools that skip human approval when the job runs on its schedule. Optional; absent means none. */
+  waiveApproval: Schema.optional(Schema.Array(Schema.NonEmptyString)),
 });

@@ -106,4 +106,25 @@ describe("use case 01: refund agent", () => {
     expect((await result(h)).status).toBe("cancelled");
     expect(t.mocks.state.refunds.size).toBe(0);
   }, 30_000);
+
+  it("14 approval waived for the write tool (scheduled run of an admitted job): refund without a human, waiver audited", async () => {
+    const t = await setup({ approval: "never" }); // nobody would ever answer
+    expect((await result(await t.start({ approvalWaivers: ["payments.refund"] }))).status).toBe("succeeded");
+    expect(t.mocks.state.refunds.size).toBe(1);
+    const steps = t.mocks.state.audit.map((a) => a.step);
+    expect(steps).toContain("approval.waived");
+    expect(steps).not.toContain("approval.requested");
+  }, 30_000);
+
+  it("15 a waiver for another tool changes nothing: the refund still waits for a human", async () => {
+    const t = await setup({ approval: "never" });
+    expect((await result(await t.start({ approvalWaivers: ["orders.get"], approvalTimeoutMs: 500 }))).status).toBe("approval_timeout");
+    expect(t.mocks.state.refunds.size).toBe(0);
+  }, 30_000);
+
+  it("16 a waiver does not lift the hard cap: over the limit is denied", async () => {
+    const t = await setup({ orderAmount: 5000 });
+    expect((await result(await t.start({ approvalWaivers: ["payments.refund"] }))).status).toBe("denied");
+    expect(t.mocks.state.refunds.size).toBe(0);
+  }, 30_000);
 });

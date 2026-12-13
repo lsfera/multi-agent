@@ -46,6 +46,7 @@ function JobCard({ job, user, onChanged }: { job: JobView; user: User; onChanged
         <div><dt>Trigger</dt><dd>{trigger(job)}</dd></div>
         {s && admitted && <div><dt>Schedule</dt><dd>{s.paused ? "paused" : "active"} · overlap {s.overlap} · next {when(s.nextRuns?.[0])} · last {when(s.lastRunAt)}</dd></div>}
         {s && !admitted && <div><dt>Schedule</dt><dd>not running until a manager admits this job</dd></div>}
+        {admitted && (job.admission.waivedTools?.length ?? 0) > 0 && <div><dt>Approval waived</dt><dd>{job.admission.waivedTools!.join(", ")} (scheduled runs only; runs started by hand still ask a human)</dd></div>}
         {grants && admitted && <div><dt>Assignments</dt><dd>view: {grants.view.join(", ") || "-"} · edit: {grants.edit.join(", ") || "-"} · run: {grants.run.join(", ") || "-"} · admitted by {job.admission.approvedBy}</dd></div>}
       </dl>
       {status === "stale" && <p className="error">The definition changed after it was admitted. It is out of the catalog until a manager admits it again.</p>}
@@ -55,7 +56,7 @@ function JobCard({ job, user, onChanged }: { job: JobView; user: User; onChanged
         {isManager && <button onClick={() => setEditing(!editing)}>{admitted ? "Change assignments" : "Admit to catalog"}</button>}
         {isManager && status !== "not_admitted" && <button className="danger" onClick={() => void act(async () => { await api.revokeJob(job.id); return "Removed from the catalog."; })}>Remove from catalog</button>}
       </div>
-      {editing && isManager && <AdmitForm initial={grants} onSave={(g) => act(async () => { await api.admitJob(job.id, g); setEditing(false); return "Admitted."; })} />}
+      {editing && isManager && <AdmitForm initial={grants} writeTools={job.writeTools} waived={job.admission.waivedTools ?? []} onSave={(g) => act(async () => { await api.admitJob(job.id, g); setEditing(false); return "Admitted."; })} />}
       {message && <p className="muted">{message}</p>}
     </div>
   );
@@ -63,8 +64,9 @@ function JobCard({ job, user, onChanged }: { job: JobView; user: User; onChanged
 
 const ASSIGNABLE: Role[] = roleNames.filter((r) => r !== "manager");
 
-function AdmitForm({ initial, onSave }: { initial?: JobGrants; onSave: (g: JobGrants) => Promise<void> }) {
+function AdmitForm({ initial, writeTools, waived: initialWaived, onSave }: { initial?: JobGrants; writeTools: string[]; waived: string[]; onSave: (g: JobGrants & { waiveApproval: string[] }) => Promise<void> }) {
   const [g, setG] = useState<JobGrants>(initial ?? { view: [], edit: [], run: [] });
+  const [waived, setWaived] = useState<string[]>(initialWaived);
   const toggle = (k: keyof JobGrants, r: Role) => setG({ ...g, [k]: g[k].includes(r) ? g[k].filter((x) => x !== r) : [...g[k], r] });
   return (
     <div className="card">
@@ -79,7 +81,16 @@ function AdmitForm({ initial, onSave }: { initial?: JobGrants; onSave: (g: JobGr
           ))}
         </tbody>
       </table>
-      <button className="primary" onClick={() => void onSave(g)}>Save assignments</button>
+      {writeTools.length > 0 && (
+        <>
+          <p className="muted">Write tools that skip human approval when the job runs on its schedule. Runs started by hand still ask a human, and hard limits still apply.</p>
+          {writeTools.map((t) => (
+            <label key={t}><input type="checkbox" aria-label={`waive approval ${t}`} checked={waived.includes(t)}
+              onChange={() => setWaived(waived.includes(t) ? waived.filter((x) => x !== t) : [...waived, t])} /> {t}</label>
+          ))}
+        </>
+      )}
+      <button className="primary" onClick={() => void onSave({ ...g, waiveApproval: waived })}>Save assignments</button>
     </div>
   );
 }

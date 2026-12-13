@@ -66,7 +66,7 @@ beforeEach(async () => {
   jobs = [await decoded(job()), await decoded(job({ id: "manual-only", name: "Manual", schedule: undefined })), await decoded(job({ id: "sched-only", name: "S", manual: false })), await decoded(job({ id: "other-tenant", tenant: "globex" }))];
   t = setup(jobs);
 });
-const lastSynced = (c: InstanceType<typeof RecordingController>) => (c.synced.at(-1) ?? []).map((j) => j.id);
+const lastSynced = (c: InstanceType<typeof RecordingController>) => (c.synced.at(-1) ?? []).map((j) => j.job.id);
 
 describe("catalog admission", () => {
   it("keeps a job out of the catalog until a manager admits it: nobody but managers and tenant admins sees it, nobody runs it, no schedule exists", async () => {
@@ -158,6 +158,30 @@ describe("catalog admission", () => {
     expect(lastSynced(restarted.controller)).toEqual(["refund-nightly"]);
   });
 
+  it("a manager can waive human approval for named write tools of scheduled runs; manual runs never get the waiver", async () => {
+    const waived = (await t.call("POST", "/refund-nightly/admit", "mia", { ...grants, waiveApproval: ["payments.refund"] }));
+    expect(waived.status).toBe(200);
+    expect(t.controller.synced.at(-1)).toEqual([{ job: expect.objectContaining({ id: "refund-nightly" }), approvalWaivers: ["payments.refund"] }]);
+    const [view] = await (await t.call("GET", "", "mia")).json();
+    expect(view).toMatchObject({ writeTools: ["payments.refund"], admission: { waivedTools: ["payments.refund"] } });
+    expect((await t.call("POST", "/refund-nightly/run", "bob")).status).toBe(200);
+    expect(t.controller.started[0]).not.toHaveProperty("approvalWaivers"); // a human is there to approve
+    const steps = (await t.store.listAudit("-").pipe(Effect.runPromise)).map((a) => a.outcome).join("\n");
+    expect(steps).toContain("approval waived for scheduled runs: payments.refund");
+    // renewing without the waiver takes it away
+    await t.call("POST", "/refund-nightly/admit", "mia", grants);
+    expect(t.controller.synced.at(-1)).toEqual([{ job: expect.objectContaining({ id: "refund-nightly" }), approvalWaivers: [] }]);
+  });
+
+  it("refuses to waive approval for reads, unknown tools, or an agent that is not registered", async () => {
+    expect((await t.call("POST", "/refund-nightly/admit", "mia", { ...grants, waiveApproval: ["orders.get"] })).status).toBe(400);
+    expect((await t.call("POST", "/refund-nightly/admit", "mia", { ...grants, waiveApproval: ["nope"] })).status).toBe(400);
+    expect((await t.call("POST", "/refund-nightly/admit", "bob", { ...grants, waiveApproval: ["payments.refund"] })).status).toBe(403);
+    t.store.agents = [];
+    expect((await t.call("POST", "/refund-nightly/admit", "mia", { ...grants, waiveApproval: ["payments.refund"] })).status).toBe(400);
+    expect(await t.store.listAdmissions("acme").pipe(Effect.runPromise)).toEqual([]);
+  });
+
   it("lists schedule state with the job, only for admitted ones", async () => {
     await t.call("POST", "/refund-nightly/admit", "mia", grants);
     t.controller.states["refund-nightly"] = { paused: false, nextRuns: ["2026-12-13T01:00:00.000Z"] };
@@ -207,5 +231,7 @@ describe("Cedar: job actions", () => {
     expect(await isAllowed(user("mia"), "jobs/admit", not)).toBe(true);
     for (const u of ["bob", "carol", "alice", "dave"]) expect(await isAllowed(user(u), "jobs/admit", not)).toBe(false);
     expect(await isAllowed(user("zed"), "jobs/admit", not)).toBe(false);
+    expect(await isAllowed(user("mia"), "jobs/waive", not)).toBe(true);
+    for (const u of ["bob", "carol", "alice", "dave", "zed"]) expect(await isAllowed(user(u), "jobs/waive", not)).toBe(false);
   });
 });

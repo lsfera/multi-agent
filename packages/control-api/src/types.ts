@@ -31,6 +31,8 @@ export interface JobGrants { view: Role[]; edit: Role[]; run: Role[] }
 export interface JobAdmission {
   tenant: string; jobId: string; definitionHash: string; agentSpecHash?: string;
   grants: JobGrants; approvedBy: string; approvedAt: string;
+  /** Write tools whose human approval is waived for SCHEDULED runs of this job (never for runs started by hand). */
+  waivedTools: string[];
 }
 
 export type AdmissionStatus = "not_admitted" | "admitted" | "stale";
@@ -38,6 +40,8 @@ export type AdmissionStatus = "not_admitted" | "admitted" | "stale";
 /** What the console shows for a job (see service.listJobs). */
 export interface JobView {
   id: string; name: string; description?: string; agentId: string; manual: boolean;
-  admission: { status: AdmissionStatus; grants?: JobGrants; approvedBy?: string; approvedAt?: string };
+  admission: { status: AdmissionStatus; grants?: JobGrants; approvedBy?: string; approvedAt?: string; waivedTools?: string[] };
+  /** Write tools of the agent: the ones a manager may waive approval for. */
+  writeTools: string[];
   schedule?: { cron?: string; every?: string; timezone?: string; overlap: string; paused?: boolean; nextRuns?: string[]; lastRunAt?: string };
 }

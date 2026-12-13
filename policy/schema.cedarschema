@@ -61,4 +61,5 @@ action "settings/write" appliesTo { principal: [User], resource: [Settings], con
 action "jobs/read" appliesTo { principal: [User], resource: [Job], context: {} };
 action "jobs/run" appliesTo { principal: [User], resource: [Job], context: {} };
 action "jobs/pause" appliesTo { principal: [User], resource: [Job], context: {} };
+action "jobs/waive" appliesTo { principal: [User], resource: [Job], context: {} };   // waive human approval of write tools for scheduled runs
 action "jobs/admit" appliesTo { principal: [User], resource: [Job], context: {} };   // admit, re-admit or revoke
