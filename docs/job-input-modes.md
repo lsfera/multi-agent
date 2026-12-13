@@ -6,6 +6,21 @@ scalability, throttling and parallelisation**.
 
 Today a job has fixed input only (`input` in the job file).
 
+## Luca's preference: reuse community connectors and standards, build as little as possible
+
+Candidates, none verified in this repo [Unverified]. Examples Luca gave: a **database connector** (pull) and a **mail subscription** (push).
+
+| Option | Fits | Pros | Cons |
+| --- | --- | --- | --- |
+| **MCP servers** | Pull and tools: query a database, read a mailbox, call a SaaS | An open standard with many community servers; one adapter in our catalog covers all of them | We must write the policy descriptor per tool (side effect, classification) because a server's own hints are not trusted; third-party server code runs with the credentials we give it, so each needs review and isolation (own container, minimal network and secrets) |
+| **CloudEvents** (HTTP binding) as the hook envelope | Push | A standard envelope with ids, source, type and time; the id gives idempotency; many producers and clouds emit it natively | Only an envelope: authentication and throttling are still ours; payload schemas are per type |
+| **Redpanda Connect** (or Camel, Airbyte) as a source runtime | Push from systems that cannot call a webhook: mail (IMAP), database change capture, queues | Large catalog of inputs and outputs, configured not coded; can post to our hook as CloudEvents, so the platform needs no source-specific code | One more component to run and secure; license and version terms to check; Airbyte is batch sync oriented and heavy, Camel is JVM. Lean: Redpanda Connect first if the need is real |
+| Cloud-native event services | Push on one cloud (for example mail provider push notifications, cloud queues and event buses) | No runtime to operate | Not portable across clouds: this goes against the portability goal, so it would be an adapter per cloud |
+
+Lean (unconfirmed): **MCP adapter for pull**, **CloudEvents on the hook ingress for push**, and a connector runtime only as an
+optional sidecar that turns hard-to-reach sources (mail, database changes) into CloudEvents posts. Each connector instance gets
+its own config and secrets (next section).
+
 ## Pull: the agent fetches its own work
 
 The job has no (or minimal) input. When the schedule fires, the agent calls a read tool from its catalog, for example
@@ -56,7 +71,7 @@ signing keys). Proposal, like Kubernetes ConfigMap and Secret but cloud-neutral:
 ## Questions for Luca
 
 1. Build order: pull first (connectors), push first (webhook), or a thin slice of each?
-2. Pull: develop connectors by hand first, or start with an MCP adapter?
-3. Push authentication: HMAC first, JWT first, or both?
+2. Pull: start with an MCP adapter (lean) or hand-written connectors? And may community MCP servers run in our worker's network, or only isolated?
+3. Push authentication: HMAC first, JWT first, or both? Is CloudEvents the envelope?
 4. Hook runs: share the schedule waivers, or no waivers for hooks until asked?
 5. Secrets: who writes values (console, cloud console, infrastructure code), and is a SecretStore port with env/file first acceptable?
