@@ -12,7 +12,12 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       # Demo secret of the SELECT-only role behind the postgres-kb MCP server (pnpm mcp-catalog install postgres-kb).
       SECRET_KB_READER: dev-kb-reader
+      # Tokens for MCP servers (deploy/compose/dex-mcp.yaml). Demo secrets, one client per tenant and server.
+      MCP_OIDC_ISSUER: http://dex-mcp:5557/dex
+      SECRET_MCP_POSTGRES_KB_ACME: dev-mcp-postgres-kb-acme
+      SECRET_MCP_POSTGRES_KB_GLOBEX: dev-mcp-postgres-kb-globex
     depends_on:
       - postgres
       - temporal
       - otel-collector
+      - dex-mcp

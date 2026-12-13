@@ -8,6 +8,13 @@ database: kb
 user: mcp_reader
 password: ${KB_PASSWORD}
 ---
+kind: authService
+name: platform
+type: generic
+mcpEnabled: true
+authorizationServer: ${MCP_OIDC_ISSUER}
+audience: ${MCP_OIDC_AUDIENCE}
+---
 kind: tool
 name: search_articles
 type: postgres-sql

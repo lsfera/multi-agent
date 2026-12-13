@@ -11,6 +11,7 @@ import {
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 import { Data, Effect, Redacted, Semaphore } from "effect"
 import type { Connection, Manifest, McpTool, ResultShape } from "./manifest"
+import { clientCredentials } from "./oauth"
 
 // An MCP server as catalog connectors. Startup verifies the server against the reviewed manifest and fails closed.
 // A call returns only declared fields, and its failures carry a short code: never text from the server, because a
@@ -38,16 +39,22 @@ const secretValue = (server: string, secrets: SecretStore, name: string) =>
     Effect.mapError((e) => new McpSetupError({ server, reason: e.message }))
   )
 
+const authFor = (server: string, connection: Connection & { transport: "http" }, secrets: SecretStore) =>
+  Effect.gen(function*() {
+    if (connection.oauth) {
+      const { issuer, clientId, clientSecret } = connection.oauth
+      return clientCredentials({ issuer, clientId, clientSecret: yield* secretValue(server, secrets, clientSecret) })
+    }
+    if (!connection.tokenSecret) return undefined
+    const token = yield* secretValue(server, secrets, connection.tokenSecret)
+    return { token: async () => token }
+  })
+
 const transportFor = (server: string, connection: Connection, secrets: SecretStore) =>
   Effect.gen(function*() {
     if (connection.transport === "http") {
-      const token = connection.tokenSecret
-        ? yield* secretValue(server, secrets, connection.tokenSecret)
-        : undefined
-      return new StreamableHTTPClientTransport(
-        new URL(connection.url),
-        token ? { authProvider: { token: async () => token } } : {}
-      )
+      const authProvider = yield* authFor(server, connection, secrets)
+      return new StreamableHTTPClientTransport(new URL(connection.url), authProvider ? { authProvider } : {})
     }
     const env: Record<string, string> = {}
     for (const [variable, name] of Object.entries(connection.env)) {

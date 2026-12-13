@@ -56,8 +56,14 @@ export const ConnectionSchema = Schema.Union([
   Schema.Struct({
     transport: Schema.Literal("http"),
     url: Schema.NonEmptyString,
-    /** Secret name of a bearer token, when the server wants one. */
-    tokenSecret: Schema.optional(SecretName)
+    /** Secret name of a fixed bearer token, when the server wants one. */
+    tokenSecret: Schema.optional(SecretName),
+    /** Or tokens from an OIDC issuer, renewed as they run out. Takes precedence over `tokenSecret`. */
+    oauth: Schema.optional(Schema.Struct({
+      issuer: Schema.NonEmptyString,
+      clientId: Schema.NonEmptyString,
+      clientSecret: SecretName
+    }))
   }),
   Schema.Struct({
     transport: Schema.Literal("stdio"),

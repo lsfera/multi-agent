@@ -1,6 +1,7 @@
 import { staticSecrets } from "@agent-platform/arc-config"
 import { canonicalHash } from "@agent-platform/arc-runtime"
 import { Effect, Exit, Schema } from "effect"
+import { createServer } from "node:http"
 import { fileURLToPath } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { type Connection, type Manifest, ManifestSchema, mcpCatalog, mergeCatalogs } from "../src"
@@ -88,6 +89,31 @@ describe("a server over HTTP", () => {
 
   it("refuses a tenant without an installation", async () => {
     expect(await search("billing", { tenant: "globex" })).toEqual({ failed: "unbound_tenant" })
+  })
+})
+
+describe("a server that wants tokens from an issuer", () => {
+  it("is reached with one", async () => {
+    let origin = ""
+    const issuer = createServer((req, res) => {
+      res.setHeader("content-type", "application/json")
+      res.end(JSON.stringify(
+        req.url === "/token"
+          ? { access_token: "t0ken", expires_in: 600 }
+          : { issuer: origin, token_endpoint: `${origin}/token` }
+      ))
+    })
+    await new Promise<void>((r) => issuer.listen(0, "127.0.0.1", r))
+    origin = `http://127.0.0.1:${(issuer.address() as { port: number }).port}`
+    const connection: Connection = {
+      transport: "http",
+      url: server.url,
+      oauth: { issuer: origin, clientId: "c", clientSecret: "client" }
+    }
+    expect(await startup(manifest, connection, staticSecrets({ client: ["s"] }))).toBe("started")
+    expect(await startup(manifest, connection, staticSecrets({}))).toMatch(/client is not configured/)
+    issuer.closeAllConnections()
+    issuer.close()
   })
 })
 

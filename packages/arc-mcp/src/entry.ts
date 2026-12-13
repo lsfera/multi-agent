@@ -28,6 +28,11 @@ export const EntrySchema = Schema.Struct({
   /** Always by digest: a tag can be moved after the review. */
   image: Pinned,
   port: Port,
+  /**
+   * The server takes only tokens from the deployment's OIDC issuer (`MCP_OIDC_ISSUER`). Its configuration reads the
+   * issuer and audience from `MCP_OIDC_ISSUER` and `MCP_OIDC_AUDIENCE`, which the installer sets.
+   */
+  auth: Schema.optional(Schema.Literal("oidc")),
   /** `{{host}}` becomes `<container name>:<port>`. */
   args: Schema.Array(Schema.String),
   env: Schema.Record(Variable, Schema.String),

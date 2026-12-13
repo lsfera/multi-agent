@@ -87,7 +87,7 @@ const run = Effect.gen(function*() {
     }
     case "inspect": {
       const loaded = yield* loadEntry(catalogRoot, id)
-      const out = yield* inspectServer(id, connectionFor(loaded, values.tenant), yield* secretsProvider())
+      const out = yield* inspectServer(id, yield* connectionFor(loaded, values.tenant), yield* secretsProvider())
       return yield* say(JSON.stringify(out, undefined, 2))
     }
     case "uninstall": {

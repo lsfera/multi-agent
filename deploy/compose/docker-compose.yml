@@ -50,6 +50,12 @@ services:
     volumes: ["./dex.yaml:/etc/dex/config.yaml:ro"]
     ports: ["5556:5556"]
 
+  dex-mcp:                               # tokens between the platform and MCP servers (client credentials). DEV ONLY
+    image: ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab   # 2.46.0 added client credentials
+    command: ["dex", "serve", "/etc/dex/config.yaml"]
+    volumes: ["./dex-mcp.yaml:/etc/dex/config.yaml:ro"]
+    ports: ["5557:5557"]
+
   # TODO gateway:    agentgateway (standalone binary or container) with a Cedar decision call
   # TODO model gw:   LiteLLM or mock-llm with recorded fixtures
 

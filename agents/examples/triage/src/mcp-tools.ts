@@ -28,7 +28,7 @@ export const withMcpTools = (
     const secrets = yield* secretsProvider()
     if (o.mode !== "granted") {
       const loaded = yield* loadEntry(catalogRoot, o.mode)
-      const connection = o.url ? { transport: "http" as const, url: o.url } : connectionFor(loaded, o.tenant)
+      const connection = yield* connectionFor(loaded, o.tenant, { url: o.url })
       const served = yield* mcpCatalog({
         manifest: loaded.manifest,
         connections: { [o.tenant]: connection },
@@ -51,7 +51,7 @@ export const withMcpTools = (
       const manifest = { ...loaded.manifest, tools: loaded.manifest.tools.filter((t) => grant.tools.includes(t.name)) }
       const served = yield* mcpCatalog({
         manifest,
-        connections: { [o.tenant]: { transport: "http", url: grant.url } },
+        connections: { [o.tenant]: yield* connectionFor(loaded, o.tenant, { url: grant.url }) },
         secrets
       })
       catalog = yield* mergeCatalogs(catalog, served)

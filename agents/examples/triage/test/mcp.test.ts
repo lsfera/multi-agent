@@ -1,7 +1,7 @@
 // The triage spec with `kb.search` served by the installed MCP server, on a scripted model. Set MCP_KB_URL to run.
-import { staticSecrets } from "@agent-platform/arc-config"
+import { envSecrets } from "@agent-platform/arc-config"
 import { compileSpec, LlmBrain, ModelGateway, scriptedGateway, toolCall } from "@agent-platform/arc-llm"
-import { catalogRoot, loadEntry, mcpCatalog, mergeCatalogs } from "@agent-platform/arc-mcp"
+import { catalogRoot, connectionFor, loadEntry, mcpCatalog, mergeCatalogs } from "@agent-platform/arc-mcp"
 import { AgentRegistry, CedarPolicyLive, core, Registry } from "@agent-platform/arc-runtime"
 import { Effect, Layer } from "effect"
 import { describe, expect, it } from "vitest"
@@ -15,11 +15,11 @@ describe.skipIf(!url)("triage with the MCP knowledge base", () => {
   it("proposes a search, passes policy and reads real rows", async () => {
     const result = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const spec = yield* triageSpec
-      const { manifest } = yield* loadEntry(catalogRoot, "postgres-kb")
+      const loaded = yield* loadEntry(catalogRoot, "postgres-kb")
       const served = yield* mcpCatalog({
-        manifest,
-        connections: { acme: { transport: "http", url: url! } },
-        secrets: staticSecrets({})
+        manifest: loaded.manifest,
+        connections: { acme: yield* connectionFor(loaded, "acme", { url }) },
+        secrets: envSecrets()
       })
       const { "kb.search": standIn, ...rest } = triageCatalog(demoServices())
       const catalog = yield* mergeCatalogs(rest, served)

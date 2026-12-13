@@ -1,5 +1,5 @@
 import type { SecretStore } from "@agent-platform/arc-config"
-import { type LoadedEntry, loadEntry, mcpCatalog } from "@agent-platform/arc-mcp"
+import { connectionFor, type LoadedEntry, loadEntry, mcpCatalog } from "@agent-platform/arc-mcp"
 import { core } from "@agent-platform/arc-runtime"
 import { Effect } from "effect"
 import { readdir } from "node:fs/promises"
@@ -45,9 +45,12 @@ export const loadPluginCatalog = (root: string, secrets: SecretStore) =>
       call: (q) =>
         Effect.scoped(Effect.gen(function*() {
           const found = loaded.get(q.serverId)!
+          const connection = yield* connectionFor(found, q.tenant, { url: q.url }).pipe(
+            Effect.mapError((cause) => new Unavailable({ cause }))
+          )
           const served = yield* mcpCatalog({
             manifest: found.manifest,
-            connections: { [q.tenant]: { transport: "http", url: q.url } },
+            connections: { [q.tenant]: connection },
             secrets
           }).pipe(Effect.mapError((cause) => new Unavailable({ cause })))
           const tool = served[q.tool]

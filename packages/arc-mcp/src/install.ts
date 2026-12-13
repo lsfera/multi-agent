@@ -1,10 +1,10 @@
 import { requireSecret, type SecretStore } from "@agent-platform/arc-config"
-import { Data, Effect, Redacted, Schedule, Schema } from "effect"
+import { Config, Data, Effect, Redacted, Schedule, Schema } from "effect"
 import { execFile } from "node:child_process"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { mcpCatalog } from "./catalog"
+import { mcpCatalog, McpSetupError } from "./catalog"
 import type { LoadedEntry } from "./entry"
 import { type Connection, Slug } from "./manifest"
 
@@ -53,10 +53,29 @@ export const containerName = (id: string, tenant: string) => `mcp-${id}-${tenant
 export const hostFor = (loaded: LoadedEntry, tenant: string, publish?: number) =>
   publish ? `localhost:${publish}` : `${containerName(loaded.entry.id, tenant)}:${loaded.entry.port}`
 
-export const connectionFor = (loaded: LoadedEntry, tenant: string, publish?: number): Connection => ({
-  transport: "http",
-  url: `http://${hostFor(loaded, tenant, publish)}/mcp`
-})
+/**
+ * How to reach a tenant's installation. An entry that wants OIDC cannot be reached without an issuer. Its client is
+ * named after the container, so each installation has its own audience and refuses another tenant's tokens.
+ */
+export const connectionFor = (
+  loaded: LoadedEntry,
+  tenant: string,
+  at: { url?: string | undefined; publish?: number | undefined } = {}
+) =>
+  Effect.gen(function*() {
+    const url = at.url ?? `http://${hostFor(loaded, tenant, at.publish)}/mcp`
+    if (!loaded.entry.auth) return { transport: "http", url } satisfies Connection
+    const server = loaded.entry.id
+    const issuer = yield* Config.String("MCP_OIDC_ISSUER").pipe(
+      Effect.mapError(() => new McpSetupError({ server, reason: "MCP_OIDC_ISSUER is not set" }))
+    )
+    const client = containerName(server, tenant)
+    return {
+      transport: "http",
+      url,
+      oauth: { issuer, clientId: client, clientSecret: client }
+    } satisfies Connection
+  })
 
 export interface InstallOptions {
   loaded: LoadedEntry
@@ -126,6 +145,17 @@ export const install = (o: InstallOptions) =>
     const name = containerName(entry.id, tenant)
 
     // Everything that can be checked is checked before anything changes.
+    const connection = yield* connectionFor(o.loaded, tenant, { publish: o.publish }).pipe(
+      Effect.mapError((e) => new InstallError({ step: "auth", reason: e.message }))
+    )
+    const authEnv: Record<string, string> = {}
+    if (connection.oauth) {
+      yield* requireSecret(o.secrets, connection.oauth.clientSecret).pipe(
+        Effect.mapError((e) => new InstallError({ step: "secrets", reason: e.message }))
+      )
+      authEnv.MCP_OIDC_ISSUER = connection.oauth.issuer
+      authEnv.MCP_OIDC_AUDIENCE = connection.oauth.clientId
+    }
     const secrets = yield* resolveSecrets(o)
     const replacing = yield* existing(docker, name)
 
@@ -181,7 +211,7 @@ export const install = (o: InstallOptions) =>
     yield* step("image built from the pinned digest")
 
     if (replacing) yield* docker({ step: "remove", args: ["rm", "-f", name] })
-    const env = { ...entry.env, ...secrets.env }
+    const env = { ...entry.env, ...secrets.env, ...authEnv }
     yield* docker({
       step: "start",
       args: [
@@ -205,7 +235,6 @@ export const install = (o: InstallOptions) =>
     yield* step("server started")
 
     // Installed means verified: connect exactly as a worker would. A server that fails is removed.
-    const connection = connectionFor(o.loaded, tenant, o.publish)
     yield* Effect.scoped(mcpCatalog({ manifest, connections: { [tenant]: connection }, secrets: o.secrets })).pipe(
       Effect.retry({ times: 10, schedule: Schedule.spaced("500 millis") }),
       Effect.onError(() => docker({ step: "remove", args: ["rm", "-f", name] }).pipe(Effect.ignore))

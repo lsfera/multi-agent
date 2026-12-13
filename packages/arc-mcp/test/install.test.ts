@@ -1,5 +1,5 @@
 import { staticSecrets } from "@agent-platform/arc-config"
-import { Effect, Exit, Schema } from "effect"
+import { ConfigProvider, Effect, Exit, Schema } from "effect"
 import { describe, expect, it } from "vitest"
 import { catalogRoot, type Command, EntrySchema, install, loadEntry, uninstall } from "../src"
 
@@ -41,18 +41,44 @@ describe("the shipped entry", () => {
   })
 })
 
+/** The deployment's settings, given to a program instead of the process environment. */
+const configured = (env: Record<string, string>) =>
+  Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env }))
+const deployed = configured({ MCP_OIDC_ISSUER: "http://issuer.test/dex" })
+
 describe("install", () => {
+  const client = { "mcp-postgres-kb-acme": ["s"] }
+
   it("changes nothing when a secret is missing", async () => {
     const d = fakeDocker()
-    const out = await failureOf(install({ ...options, loaded: await load(), secrets: staticSecrets({}), ...d }))
+    const secrets = staticSecrets(client)
+    const out = await failureOf(install({ ...options, loaded: await load(), secrets, ...d }).pipe(deployed))
     expect(out).toMatch(/kb-reader is not configured/)
+    expect(d.commands).toEqual([])
+  })
+
+  it("changes nothing without a client secret for the server's tokens", async () => {
+    const d = fakeDocker()
+    const secrets = staticSecrets({ "kb-reader": ["pw"] })
+    const out = await failureOf(install({ ...options, loaded: await load(), secrets, ...d }).pipe(deployed))
+    expect(out).toMatch(/mcp-postgres-kb-acme is not configured/)
+    expect(d.commands).toEqual([])
+  })
+
+  it("changes nothing without an issuer", async () => {
+    const d = fakeDocker()
+    const secrets = staticSecrets({ ...client, "kb-reader": ["pw"] })
+    const out = await failureOf(install({ ...options, loaded: await load(), secrets, ...d }).pipe(configured({})))
+    expect(out).toMatch(/MCP_OIDC_ISSUER is not set/)
     expect(d.commands).toEqual([])
   })
 
   it("never touches a container it did not install", async () => {
     const d = fakeDocker("mcp-postgres-kb-acme|")
-    const secrets = staticSecrets({ "kb-reader": ["pw"] })
-    expect(await failureOf(install({ ...options, loaded: await load(), secrets, ...d }))).toMatch(/was not installed/)
+    const secrets = staticSecrets({ ...client, "kb-reader": ["pw"] })
+    expect(await failureOf(install({ ...options, loaded: await load(), secrets, ...d }).pipe(deployed))).toMatch(
+      /was not installed/
+    )
     expect(await failureOf(uninstall("postgres-kb", "acme", d.docker))).toMatch(/was not installed/)
     expect(d.commands.every((c) => c.args[0] === "ps")).toBe(true)
   })

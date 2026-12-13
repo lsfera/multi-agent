@@ -50,6 +50,9 @@ jobs:
         run: |
           timeout 90 bash -c 'until (echo > /dev/tcp/localhost/7233) 2>/dev/null; do sleep 1; done'
           timeout 90 bash -c 'until curl -sf http://localhost:5556/dex/.well-known/openid-configuration >/dev/null; do sleep 1; done'
+          # The MCP issuer has one name for containers and for this host.
+          echo "127.0.0.1 dex-mcp" | sudo tee -a /etc/hosts
+          timeout 90 bash -c 'until curl -sf http://dex-mcp:5557/dex/.well-known/openid-configuration >/dev/null; do sleep 1; done'
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Lint (architecture rules)
@@ -63,6 +66,8 @@ jobs:
       - name: Install the MCP server from the catalog
         env:
           SECRET_KB_READER: ci-kb-reader
+          MCP_OIDC_ISSUER: http://dex-mcp:5557/dex
+          SECRET_MCP_POSTGRES_KB_ACME: dev-mcp-postgres-kb-acme
         run: pnpm --filter @agent-platform/installer mcp-catalog install postgres-kb --publish 5055
       - name: Tests (control API, console, use case 01 scenarios)
         env:
@@ -70,6 +75,9 @@ jobs:
           DEX_ISSUER: http://localhost:5556/dex
           DATABASE_URL: postgresql://platform:platform@localhost:5432/platform
           MCP_KB_URL: http://localhost:5055/mcp
+          MCP_OIDC_ISSUER: http://dex-mcp:5557/dex
+          SECRET_MCP_POSTGRES_KB_ACME: dev-mcp-postgres-kb-acme
+          SECRET_MCP_POSTGRES_KB_GLOBEX: dev-mcp-postgres-kb-globex
         run: pnpm -r test
       - name: Logs on failure
         if: failure()

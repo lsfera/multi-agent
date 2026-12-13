@@ -106,9 +106,7 @@ const installGrant = (o: DaemonOptions, g: Grant) => {
 const checkHealth = (o: DaemonOptions, g: Grant) =>
   Effect.gen(function*() {
     const loaded = yield* loadEntry(o.root ?? catalogRoot, g.serverId)
-    const connection = g.url
-      ? { transport: "http" as const, url: g.url }
-      : connectionFor(loaded, g.tenant, o.publish)
+    const connection = yield* connectionFor(loaded, g.tenant, { url: g.url, publish: o.publish })
     const healthy = yield* Effect.scoped(
       mcpCatalog({ manifest: loaded.manifest, connections: { [g.tenant]: connection }, secrets: o.secrets })
     ).pipe(Effect.as(true), Effect.orElseSucceed(() => false))
