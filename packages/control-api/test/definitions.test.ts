@@ -1,0 +1,293 @@
+import { decodeSpec, specHash } from "@agent-platform/arc-llm"
+import { Effect } from "effect"
+import { describe, expect, it } from "vitest"
+import {
+  createApp,
+  decodeJob,
+  demoUsers,
+  DevAuthenticator,
+  type Job,
+  MemoryStore,
+  RecordingController,
+  seedDemo
+} from "../src/index"
+import type { DefinitionsView, JobView } from "../src/types"
+
+const agent = (over: Record<string, unknown> = {}) => ({
+  id: "stock-helper",
+  name: "Stock helper",
+  description: "Says what is out of stock",
+  riskTier: "standard",
+  instructions: "Answer from the tools.",
+  tools: ["stock.listItems"],
+  output: { answer: { type: "string", description: "The answer" } },
+  limits: { maxSteps: 4, approvalTimeoutMs: 60_000 },
+  model: { provider: "ollama", id: "stand-in" },
+  ...over
+})
+const job = (over: Record<string, unknown> = {}) => ({
+  id: "stock-daily",
+  name: "Daily stock",
+  agentId: "stock-helper",
+  input: { question: "What is out?" },
+  manual: true,
+  schedule: { every: "1d", overlap: "skip" },
+  ...over
+})
+const grants = { view: ["operator"], edit: [], run: ["operator"] }
+
+const setup = async (gitJobs: Job[] = [], store = new MemoryStore()) => {
+  if (store.agents.length === 0) seedDemo(store)
+  const devAuth = new DevAuthenticator("test-secret", demoUsers)
+  const controller = new RecordingController()
+  const app = createApp({ store, auth: devAuth, devAuth, controller, jobs: gitJobs, ingestToken: "ingest" })
+  const call = (method: string, path: string, user: string, body?: unknown) =>
+    app.request(path, {
+      method,
+      headers: { authorization: `Bearer ${devAuth.issue(user)}`, "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    })
+  const reason = async (r: Response) => ((await r.json()) as { error: string }).error
+  const addIntegration = () =>
+    call("POST", "/api/integrations", "carol", {
+      id: "stock",
+      baseUrl: "https://stock.example",
+      document: {
+        openapi: "3.0.0",
+        info: { title: "Stock" },
+        paths: { "/items": { get: { operationId: "listItems" } } }
+      },
+      operations: [{ id: "listItems", description: "Items", classification: "internal" }]
+    })
+  const createAgent = (over: Record<string, unknown> = {}, user = "carol") =>
+    call("POST", "/api/definitions/agents", user, agent(over))
+  const createJob = (over: Record<string, unknown> = {}, user = "carol") =>
+    call("POST", "/api/definitions/jobs", user, job(over))
+  const view = async (user = "carol") => (await (await call("GET", "/api/definitions", user)).json()) as DefinitionsView
+  const jobs = async (user = "mia") => (await (await call("GET", "/api/jobs", user)).json()) as JobView[]
+  const admit = () => call("POST", "/api/jobs/stock-daily/admit", "mia", grants)
+  const scheduled = () => controller.synced.at(-1)?.map((s) => s.job.id) ?? []
+  /** What a worker sends once it serves a console agent. */
+  const register = async (over: Record<string, unknown> = {}) => {
+    const spec = await Effect.runPromise(decodeSpec(agent(over)))
+    return app.request("/internal/agents", {
+      method: "POST",
+      headers: { "x-ingest-token": "ingest", "content-type": "application/json" },
+      body: JSON.stringify({
+        tenant: "acme",
+        id: spec.id,
+        name: spec.name,
+        description: spec.description,
+        riskTier: spec.riskTier,
+        specHash: specHash(spec),
+        source: "console",
+        tools: [{
+          name: "stock.listItems",
+          description: "Items",
+          sideEffect: "read",
+          classification: "internal",
+          capability: "stock.read"
+        }],
+        limits: spec.limits
+      })
+    })
+  }
+  return {
+    app,
+    store,
+    controller,
+    call,
+    reason,
+    addIntegration,
+    createAgent,
+    createJob,
+    view,
+    jobs,
+    admit,
+    scheduled,
+    register
+  }
+}
+
+/** An integration, a console agent a worker has picked up, and a console job for it. */
+const made = async () => {
+  const t = await setup()
+  await t.addIntegration()
+  expect((await t.createAgent()).status).toBe(200)
+  expect((await t.register()).status).toBe(200)
+  expect((await t.createJob()).status).toBe(200)
+  return t
+}
+
+describe("agents and jobs made in the console: who may", () => {
+  it("lets the tenant admin write them, operators and managers look, and nobody else", async () => {
+    const t = await setup()
+    await t.addIntegration()
+    for (const user of ["alice", "bob", "mia"]) {
+      expect((await t.createAgent({}, user)).status).toBe(403)
+      expect((await t.createJob({}, user)).status).toBe(403)
+    }
+    expect((await t.createAgent()).status).toBe(200)
+    expect((await t.createJob()).status).toBe(200)
+    for (const user of ["alice", "bob", "mia"]) {
+      expect((await t.call("DELETE", "/api/definitions/agents/stock-helper", user)).status).toBe(403)
+      expect((await t.call("DELETE", "/api/definitions/jobs/stock-daily", user)).status).toBe(403)
+    }
+    expect((await t.view("mia")).canCreate).toBe(false)
+    expect((await t.view("bob")).agents).toHaveLength(1)
+    expect((await t.call("GET", "/api/definitions", "alice")).status).toBe(403)
+  })
+
+  it("keeps tenants apart, and a job id is used once across them", async () => {
+    const t = await made()
+    expect((await t.view("zed")).agents).toEqual([])
+    expect(await t.jobs("zed")).toEqual([])
+    expect((await t.call("DELETE", "/api/definitions/jobs/stock-daily", "zed")).status).toBe(404)
+    expect((await t.call("DELETE", "/api/definitions/agents/stock-helper", "zed")).status).toBe(404)
+    // globex has its own agent, and may not take acme's job id: their schedules would share a name.
+    const theirs = await t.call("POST", "/api/definitions/jobs", "zed", job({ agentId: "absent" }))
+    expect(await t.reason(theirs)).toBe("there is no agent absent")
+    t.store.agents = [...t.store.agents, { ...t.store.agents[0]!, id: "theirs", tenant: "globex" }]
+    const same = await t.call("POST", "/api/definitions/jobs", "zed", job({ agentId: "theirs" }))
+    expect([same.status, await t.reason(same)]).toEqual([409, "this job id is already taken"])
+  })
+})
+
+describe("agents made in the console", () => {
+  it("may use only what the saved integrations offer, within limits", async () => {
+    const t = await setup()
+    expect(await t.reason(await t.createAgent())).toBe("tool stock.listItems is not in the catalog")
+    await t.addIntegration()
+    for (
+      const [over, said] of [
+        [{ tools: ["orders.get"] }, "tool orders.get is not in the catalog"],
+        [{ tools: ["finish_run"] }, "finish_run is reserved"],
+        [{ id: "Bad Id" }, "the id must be lower case letters, digits and dashes"],
+        [{ limits: { maxSteps: 1000, approvalTimeoutMs: 1 } }, "no more than 25 steps"],
+        [{ instructions: "x".repeat(8_001) }, "the instructions are longer than 8000 characters"],
+        [{ riskTier: "trusted" }, "the risk tier is standard or low_trust"],
+        [{ model: { id: "m" } }, "choose the model provider: ollama, anthropic or openai"],
+        [{ id: "refund-agent" }, "an agent with this id already exists"]
+      ] as const
+    ) expect(await t.reason(await t.createAgent(over))).toBe(said)
+    expect((await t.createAgent({ tools: [] })).status).toBe(400)
+    expect((await t.createAgent()).status).toBe(200)
+    expect((await t.createAgent()).status).toBe(409)
+    expect((await t.view()).agents).toMatchObject([{ id: "stock-helper", createdBy: "carol", ready: false }])
+    await t.register()
+    expect((await t.view()).agents[0]!.ready).toBe(true)
+  })
+
+  it("is handed to its tenant's workers only with their token", async () => {
+    const t = await made()
+    const ask = (tenant: string, token: string) =>
+      t.app.request(`/internal/definitions/agents?tenant=${tenant}`, { headers: { "x-ingest-token": token } })
+    expect((await (await ask("acme", "ingest")).json()) as unknown[]).toMatchObject([{ id: "stock-helper" }])
+    expect(await (await ask("globex", "ingest")).json()).toEqual([])
+    expect((await ask("acme", "nope")).status).toBe(403)
+  })
+
+  it("cannot be deleted while a job names it, and once deleted a late registration does not bring it back", async () => {
+    const t = await made()
+    const held = await t.call("DELETE", "/api/definitions/agents/stock-helper", "carol")
+    expect([held.status, await t.reason(held)]).toEqual([409, "job stock-daily uses this agent: delete that job first"])
+    expect((await t.call("DELETE", "/api/definitions/jobs/stock-daily", "carol")).status).toBe(200)
+    expect((await t.call("DELETE", "/api/definitions/agents/stock-helper", "carol")).status).toBe(200)
+    const listed = () => t.store.agents.filter((a) => a.id === "stock-helper")
+    expect(listed()).toEqual([])
+    expect((await t.register()).status).toBe(200)
+    expect(listed()).toEqual([])
+  })
+})
+
+describe("jobs made in the console", () => {
+  it("must name an agent, start somehow, and repeat by interval only", async () => {
+    const t = await setup()
+    await t.addIntegration()
+    await t.createAgent()
+    for (
+      const [over, said] of [
+        [{ agentId: "nobody" }, "there is no agent nobody"],
+        [{ manual: false, schedule: undefined }, "choose how the job starts: by hand, on a schedule, or both"],
+        [{ schedule: { every: "10s", overlap: "skip" } }, "repeat between every 1m and every 365d"],
+        [{ schedule: { every: "400d", overlap: "skip" } }, "repeat between every 1m and every 365d"],
+        [{ id: "Bad Id" }, "check the id, the name and the interval (for example 1h)"]
+      ] as const
+    ) expect(await t.reason(await t.createJob(over))).toBe(said)
+    // A cron line is not part of the form: Temporal refusing one would stop every job's schedule.
+    await t.createJob({ schedule: { cron: "* * * * *", every: "1h", overlap: "skip" } })
+    expect(t.store.jobDefinitions.get("stock-daily")!.job.schedule).toEqual({ every: "1h", overlap: "skip" })
+  })
+
+  it("is admitted by a manager, who sees what it does, only once a worker runs that version of the agent", async () => {
+    const t = await setup()
+    await t.addIntegration()
+    await t.createAgent()
+    await t.createJob()
+    expect(await t.jobs()).toMatchObject([{
+      id: "stock-daily",
+      origin: "console",
+      input: { question: "What is out?" },
+      agent: { name: "Stock helper", tools: ["stock.listItems"], instructions: "Answer from the tools." },
+      admission: { status: "not_admitted" }
+    }])
+    const early = await t.admit()
+    expect([early.status, await t.reason(early)])
+      .toEqual([409, "the worker has not picked up this agent yet: try again shortly"])
+    await t.register({ instructions: "An older version." })
+    expect((await t.admit()).status).toBe(409)
+    await t.register()
+    expect((await t.admit()).status).toBe(200)
+    expect([(await t.jobs())[0]!.admission.status, t.scheduled()]).toEqual(["admitted", ["stock-daily"]])
+    expect((await t.call("POST", "/api/jobs/stock-daily/run", "bob")).status).toBe(200)
+    expect(t.controller.started[0]).toMatchObject({ agentId: "stock-helper", jobId: "stock-daily" })
+  })
+
+  it("loses its schedule and its admission when deleted, so writing it again starts over", async () => {
+    const t = await made()
+    await t.admit()
+    expect(t.scheduled()).toEqual(["stock-daily"])
+    expect((await t.call("DELETE", "/api/definitions/jobs/stock-daily", "carol")).status).toBe(200)
+    expect([t.scheduled(), await t.jobs()]).toEqual([[], []])
+    expect((await t.createJob()).status).toBe(200)
+    expect((await t.jobs())[0]!.admission.status).toBe("not_admitted")
+  })
+
+  it("keeps its schedule after a restart", async () => {
+    const t = await made()
+    await t.admit()
+    const again = await setup([], t.store)
+    await again.app.ready()
+    expect(again.scheduled()).toEqual(["stock-daily"])
+  })
+
+  it("gives way to a job in git with the same id, which cannot be deleted from the console", async () => {
+    const t = await made()
+    await t.admit()
+    const inGit = await Effect.runPromise(decodeJob({
+      id: "stock-daily",
+      tenant: "acme",
+      name: "From git",
+      agentId: "refund-agent",
+      input: {},
+      manual: true
+    }))
+    const next = await setup([inGit], t.store)
+    expect(await next.jobs()).toMatchObject([{ name: "From git", origin: "git", admission: { status: "stale" } }])
+  })
+
+  it("says a job in git is not the console's to delete", async () => {
+    const inGit = await Effect.runPromise(
+      decodeJob({ id: "from-git", tenant: "acme", name: "G", agentId: "refund-agent", input: {}, manual: true })
+    )
+    const t = await setup([inGit])
+    const refused = await t.call("DELETE", "/api/definitions/jobs/from-git", "carol")
+    expect([refused.status, await t.reason(refused)]).toEqual([409, "this job is defined in git"])
+    expect(
+      await t.reason(
+        await t.call("POST", "/api/definitions/jobs", "carol", job({ id: "from-git", agentId: "refund-agent" }))
+      )
+    )
+      .toBe("this job id is already taken")
+  })
+})

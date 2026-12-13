@@ -13,7 +13,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 - `packages/arc-config`: `SecretStore` and `ConfigSource` ports; `SECRETS_PROVIDER` (env|file|postgres) and `CONFIG_PROVIDER` (file|env|postgres) pick the provider; postgres writes go through `pnpm --filter @agent-platform/arc-config platform-config` (secrets encrypted with `SECRETS_KEY`). Read secrets, `scopes.json` and jobs only through them.
 - `packages/arc-mcp`: MCP servers as catalog connectors (manifest, adapter, install logic). Only it imports `@modelcontextprotocol/*`. See `docs/mcp.md`.
 - `packages/arc-db`: PostgreSQL queries as catalog connectors (`db-catalog/<id>/`), login resolved per job. See `docs/database.md`.
-- `apps/worker`: generic worker for every spec in `agents/specs`, with tools from console API integrations (no code per scenario; `docs/agent-spec.md`).
+- `apps/worker`: generic worker for every spec in `agents/specs` and every agent made in the console, with tools from console API integrations (no code per scenario; `docs/agent-spec.md`).
 - `apps/installer`: installs granted servers with Docker, apart from the web API (own token, `INSTALLER_TOKEN`); also the `mcp-catalog` command.
 - `mcp-catalog/<id>/`: reviewed server entries. `config/scopes.json`: levels, teams and permitted secret names (`docs/config-scopes.md`).
 - `agents/examples/triage`: use case 02 = LLM-driven ticket triage: a JSON spec plus catalog connectors, no workflow or brain code.
@@ -65,7 +65,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 
 ## Jobs (catalog and triggers, see docs/jobs.md)
 - Push jobs (`push` in a job file) are served by a separate hook port (`HOOK_PORT`), HMAC-signed CloudEvents, secrets via the `SecretStore` port (`SECRET_<NAME>` env by default); hook runs never get approval waivers.
-- Jobs are `jobs/*.job.json` (`JOBS_DIR`). A manager admits a job with view/edit/run role grants (`jobs/admit`); runs are authorized by those grants via Cedar, no per-run approval, writes inside runs still follow policy. Admission is bound to the definition hash; a git change makes it stale and removes the schedule. Schedules are Temporal Schedules (cron+timezone or interval, explicit overlap), reconciled at startup and after admit/revoke.
+- Jobs are `jobs/*.job.json` (`JOBS_DIR`), or written by a tenant admin in the console and stored by the platform, as agents are (`definitions.ts`; no cron or webhooks there; a file wins an id). A manager admits a job with view/edit/run role grants (`jobs/admit`); runs are authorized by those grants via Cedar, no per-run approval, writes inside runs still follow policy. Admission is bound to the definition hash; a change to the job, its agent or its integrations makes it stale and removes the schedule. Schedules are Temporal Schedules (cron+timezone or interval, explicit overlap), reconciled at startup and after admit/revoke.
 
 ## Contracts
 - Wire contract is JSON Schema (`contracts/schema/envelope.v1.schema.json`); protobuf is only a kept alternative. Version contracts; do not edit a released version in place.

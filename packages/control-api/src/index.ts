@@ -1,6 +1,6 @@
 export { createApp, type Deps } from "./app"
 export { type Authenticator, demoUsers, DevAuthenticator } from "./auth"
-export { fetchBinding, fetchGrants, fetchIntegrations } from "./bindings-client"
+export { fetchAgentDefinitions, fetchBinding, fetchGrants, fetchIntegrations } from "./bindings-client"
 export { createTemporalController, RecordingController, type RunController } from "./controller"
 export type { ScheduledJob } from "./controller"
 export { createHookApp, type HookDeps, hookRunId, verifySignature } from "./hooks"

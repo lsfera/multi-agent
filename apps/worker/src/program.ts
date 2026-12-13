@@ -2,6 +2,7 @@ import { configProvider, secretsProvider } from "@agent-platform/arc-config"
 import {
   type AgentSpec,
   compileSpec,
+  decodeSpec,
   LlmBrain,
   ModelGateway,
   openAICompatGateway,
@@ -12,48 +13,47 @@ import { anthropicGateway } from "@agent-platform/arc-llm/anthropic"
 import { mergeCatalogs } from "@agent-platform/arc-mcp"
 import { AgentRegistry, CedarPolicyLive, reporterLayerFromPromises, runtimeLayer } from "@agent-platform/arc-runtime"
 import { runWorker } from "@agent-platform/arc-runtime/worker"
-import { httpReporter, keepAgentRegistered, postAgentRegistration } from "@agent-platform/control-api"
+import {
+  fetchAgentDefinitions,
+  httpReporter,
+  keepAgentRegistered,
+  postAgentRegistration
+} from "@agent-platform/control-api"
 import { TelemetryLive } from "@agent-platform/telemetry"
-import { Config, Data, Effect, Layer, Option, Redacted, Schedule } from "effect"
-import { type ControlApi, plan, savedIntegrations, serveIntegration } from "./integrations"
+import { Config, Effect, Layer, Option, Redacted } from "effect"
+import { type ControlApi, plan, savedIntegrations, serveIntegration, versionOf } from "./integrations"
 import { loadSpecs } from "./specs"
 
-// One worker for every agent spec in a folder: adding a scenario needs no code, only a spec, an API integration saved
-// in the console and, to run it, a job. Configuration: TEMPORAL_ADDRESS, TASK_QUEUE, CONTROL_API_URL, INGEST_TOKEN,
-// TENANT, AGENTS_DIR (default agents/specs), REST_INTERNAL_HOSTS (none). A spec picks its model with model.provider:
-// `ollama` (OLLAMA_URL), `anthropic` (ANTHROPIC_API_KEY) or `openai` (OPENAI_BASE_URL, OPENAI_API_KEY); without one,
-// MODEL_PROVIDER (default anthropic).
+// One worker for every agent, whether a spec file in a folder or one made in the console: adding a scenario needs no
+// code, only an agent, an API integration saved in the console and, to run it, a job. When agents or integrations
+// change, the worker stops and starts again with the new set; runs wait in Temporal meanwhile. Configuration:
+// TEMPORAL_ADDRESS, TASK_QUEUE, CONTROL_API_URL, INGEST_TOKEN, TENANT, AGENTS_DIR (default agents/specs),
+// REST_INTERNAL_HOSTS (none). A spec picks its model with model.provider: `ollama` (OLLAMA_URL), `anthropic`
+// (ANTHROPIC_API_KEY) or `openai` (OPENAI_BASE_URL, OPENAI_API_KEY); without one, MODEL_PROVIDER (default anthropic).
 
-class NothingToServe extends Data.TaggedError("NothingToServe")<{ readonly reason: string }> {
-  override get message() {
-    return this.reason
-  }
-}
-
-/** Waits until at least one agent can be served: the worker may be started before the API or its integrations exist. */
-const waitForAgents = (api: ControlApi, specs: ReadonlyArray<AgentSpec>) => {
-  let said = ""
-  return Effect.gen(function*() {
-    const planned = yield* plan(
-      specs,
-      yield* savedIntegrations(api).pipe(
-        Effect.mapError(() => new NothingToServe({ reason: "cannot reach the control API" }))
-      )
-    )
-    if (planned.ready.length > 0) return planned
-    return yield* Effect.fail(
-      new NothingToServe({ reason: planned.skipped.map((s) => `${s.agent}: ${s.reason}`).join("; ") })
-    )
-  }).pipe(
-    // Once per new reason, not once per attempt.
-    Effect.tapError((e) => {
-      if (e.message === said) return Effect.void
-      said = e.message
-      return Effect.logWarning(`${e.message}; waiting`)
-    }),
-    Effect.retry(Schedule.spaced("5 seconds"))
+/** The agents made in the console. One that cannot be read is left out: it must not stop the others. */
+const consoleSpecs = (api: ControlApi) =>
+  fetchAgentDefinitions(api.apiUrl, api.ingestToken, api.tenant).pipe(
+    Effect.flatMap((all) =>
+      Effect.forEach(all, (raw) =>
+        decodeSpec(raw).pipe(
+          Effect.tapError((e) => Effect.logWarning(`a console agent cannot be read: ${e.reason}`)),
+          Effect.option
+        ))
+    ),
+    Effect.map((all) => all.flatMap((o) => Option.isSome(o) ? [o.value] : []))
   )
-}
+
+/** What could be served right now. An agent file wins over a console agent with its id. */
+const lookNow = (api: ControlApi, files: ReadonlyArray<AgentSpec>) =>
+  Effect.gen(function*() {
+    const made = (yield* consoleSpecs(api)).filter((m) => !files.some((f) => f.id === m.id))
+    const planned = yield* plan([...files, ...made], yield* savedIntegrations(api))
+    return { ...planned, fromConsole: new Set(made.map((m) => m.id)), version: versionOf(planned) }
+  })
+type Look = Effect.Success<ReturnType<typeof lookNow>>
+
+const notServed = (l: Look) => l.skipped.map((s) => `not serving ${s.agent}: ${s.reason}`).join("; ")
 
 export const program = Effect.scoped(Effect.gen(function*() {
   const address = yield* Config.String("TEMPORAL_ADDRESS").pipe(Config.withDefault("localhost:7233"))
@@ -71,22 +71,8 @@ export const program = Effect.scoped(Effect.gen(function*() {
   const internal = yield* Config.String("REST_INTERNAL_HOSTS").pipe(Config.withDefault(""))
   const internalHosts = new Set(internal.split(",").map((h) => h.trim()).filter(Boolean))
 
-  const specs = yield* loadSpecs(yield* configProvider({ documents: {}, folders: { agents: agentsDir } }))
+  const files = yield* loadSpecs(yield* configProvider({ documents: {}, folders: { agents: agentsDir } }))
   const secrets = yield* secretsProvider()
-  const planned = yield* waitForAgents(api, specs)
-  for (const s of planned.skipped) yield* Effect.logWarning(`not serving ${s.agent}: ${s.reason}`)
-
-  let catalog: ToolCatalog = {}
-  for (const saved of planned.needed) {
-    catalog = yield* mergeCatalogs(catalog, yield* serveIntegration(saved, { ...api, secrets, internalHosts }))
-  }
-  const registry = new AgentRegistry()
-  const declarations = []
-  for (const spec of planned.ready) {
-    const { declaration, impls } = yield* compileSpec(spec, catalog)
-    registry.register(declaration, impls)
-    declarations.push(declaration)
-  }
 
   const defaultProvider = yield* Config.String("MODEL_PROVIDER").pipe(Config.withDefault("anthropic"))
   const ollamaUrl = yield* Config.String("OLLAMA_URL").pipe(Config.withDefault("http://host.docker.internal:11434"))
@@ -104,19 +90,84 @@ export const program = Effect.scoped(Effect.gen(function*() {
       }
       : {})
   })
-  const services = runtimeLayer({
-    registry,
-    policy: CedarPolicyLive,
-    brain: LlmBrain(planned.ready, catalog).pipe(Layer.provide(Layer.succeed(ModelGateway, gateway))),
-    reporter: reporterLayerFromPromises(httpReporter(api.apiUrl, api.ingestToken))
-  })
-  for (const declaration of declarations) {
-    yield* Effect.forkScoped(
-      keepAgentRegistered((signal) =>
-        postAgentRegistration(api.apiUrl, api.ingestToken, { ...declaration, tenant: api.tenant }, fetch, signal)
-      )
-    )
+
+  // Once per new message, not once per look.
+  let said = ""
+  const tell = (message: string) => {
+    if (message === said) return Effect.void
+    said = message
+    return message === "" ? Effect.void : Effect.logWarning(message)
   }
-  yield* Effect.logInfo(`serving ${declarations.map((d) => d.id).join(", ")} for ${api.tenant}`)
-  return yield* runWorker({ layer: Layer.merge(services, TelemetryLive("agent-worker")), taskQueue, address })
+  const look = lookNow(api, files).pipe(Effect.option)
+
+  /** Waits until at least one agent can be served: the worker may start before the API or its integrations exist. */
+  const untilServable = Effect.gen(function*() {
+    while (true) {
+      const now = yield* look
+      if (Option.isNone(now)) yield* tell("cannot reach the control API; waiting")
+      else if (now.value.ready.length > 0) return now.value
+      else {
+        yield* tell(
+          `${notServed(now.value) || "no agents yet: add a file or make one in the console"}; waiting`
+        )
+      }
+      yield* Effect.sleep("5 seconds")
+    }
+  })
+
+  /** Returns when what should be served is no longer `version`. While the API cannot be reached, nothing changes. */
+  const untilChanged = (version: string) =>
+    Effect.gen(function*() {
+      while (true) {
+        yield* Effect.sleep("5 seconds")
+        const now = yield* look
+        if (Option.isNone(now)) continue
+        yield* tell(notServed(now.value))
+        if (now.value.version !== version) return
+      }
+    })
+
+  const serve = (now: Look) =>
+    Effect.scoped(Effect.gen(function*() {
+      let catalog: ToolCatalog = {}
+      for (const saved of now.needed) {
+        catalog = yield* mergeCatalogs(catalog, yield* serveIntegration(saved, { ...api, secrets, internalHosts }))
+      }
+      const registry = new AgentRegistry()
+      const registrations = []
+      for (const spec of now.ready) {
+        const { declaration, impls } = yield* compileSpec(spec, catalog)
+        registry.register(declaration, impls)
+        const source = now.fromConsole.has(spec.id) ? { source: "console" as const } : {}
+        registrations.push({ ...declaration, ...source, tenant: api.tenant })
+      }
+      const services = runtimeLayer({
+        registry,
+        policy: CedarPolicyLive,
+        brain: LlmBrain(now.ready, catalog).pipe(Layer.provide(Layer.succeed(ModelGateway, gateway))),
+        reporter: reporterLayerFromPromises(httpReporter(api.apiUrl, api.ingestToken))
+      })
+      for (const registration of registrations) {
+        yield* Effect.forkScoped(
+          keepAgentRegistered((signal) =>
+            postAgentRegistration(api.apiUrl, api.ingestToken, registration, fetch, signal)
+          )
+        )
+      }
+      yield* Effect.logInfo(`serving ${registrations.map((r) => r.id).join(", ")} for ${api.tenant}`)
+      return yield* runWorker({
+        layer: Layer.merge(services, TelemetryLive("agent-worker")),
+        taskQueue,
+        address,
+        // Starting again for a new agent must not cancel a call under way for another. As long as a model call may take.
+        drainTime: "2 minutes"
+      })
+    }))
+
+  while (true) {
+    const now = yield* untilServable
+    yield* tell(notServed(now))
+    yield* Effect.raceFirst(serve(now), untilChanged(now.version))
+    yield* Effect.logInfo("agents or integrations changed: starting again")
+  }
 }))

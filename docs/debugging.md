@@ -40,7 +40,7 @@ up afterwards, so the result can be looked at in the console and in Temporal's w
 | Control API (demo) | API on port 8787, webhooks on 8788 | Nothing |
 | Control API (stand-ins) | The same, on Postgres and Temporal | Stand-ins |
 | Control API (demo, runs execute) | The demo API on the devcontainer's Temporal | Temporal |
-| Worker: generic | Every agent in `agents/specs`, with tools from the console's API integrations | Temporal, a control API, the spec's model |
+| Worker: generic | Every agent in `agents/specs` or made in the console, with tools from the console's API integrations | Temporal, a control API, the spec's model |
 | Test: holidays demo | Sets up, runs and checks the holidays demo | The two above |
 | Console | Vite on port 5173 and a Chrome debug session | A running control API |
 | Worker: refund | Use case 01 worker, scripted (no model calls) | Temporal and a control API |

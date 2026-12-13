@@ -32,7 +32,49 @@ export interface Agent {
   capabilities: string[]
   tools: ToolInfo[]
   specHash?: string
+  /** "console": made in the console rather than in git. */
+  source?: "console"
   limits: { maxSteps: number; approvalTimeoutMs: number }
+}
+
+/** What a console agent says: the shape of a file in agents/specs. */
+export interface AgentSpecData {
+  id: string
+  name: string
+  description: string
+  riskTier: string
+  instructions: string
+  tools: readonly string[]
+  output: Readonly<
+    Record<
+      string,
+      { type: "string" | "number" | "boolean"; description: string; enum?: readonly string[]; required?: boolean }
+    >
+  >
+  limits: { maxSteps: number; approvalTimeoutMs: number; maxTotalTokens?: number; maxRepairs?: number }
+  model: { provider?: string; id: string; maxTokens?: number; effort?: "low" | "medium" | "high" | "xhigh" | "max" }
+}
+
+/** What the console's forms start from (see definitions.ts). */
+export interface DefinitionsView {
+  /** `ready`: a worker has picked up this version. */
+  agents: Array<{ id: string; spec: AgentSpecData; createdBy: string; createdAt: string; ready: boolean }>
+  /** Every agent a job may name. */
+  agentIds: string[]
+  /** What an agent may be given: the operations of the saved API integrations. */
+  tools: Array<{ name: string; description: string; classification: string }>
+  canCreate: boolean
+}
+
+/** A job as the console's form sends it. */
+export interface NewJob {
+  id: string
+  name: string
+  description?: string
+  agentId: string
+  input: Record<string, string | number | boolean>
+  manual: boolean
+  schedule?: { every: string; overlap: "skip" | "buffer_one" | "allow_all" }
 }
 
 export interface TenantSettings {
@@ -81,6 +123,11 @@ export interface JobView {
   description?: string
   agentId: string
   manual: boolean
+  /** Where the definition lives: a file in git, or made in the console. */
+  origin: "git" | "console"
+  /** What every run is given, and what the agent may do: what a manager admits. */
+  input: Record<string, string | number | boolean>
+  agent?: { name: string; tools: string[]; instructions?: string }
   admission: {
     status: AdmissionStatus
     grants?: JobGrants

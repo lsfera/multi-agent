@@ -69,6 +69,31 @@ const IntegrationsAnswer = Schema.Array(Schema.Struct({
   tools: Schema.Array(Schema.Unknown)
 }))
 
+/** The agents made in the console for a worker's tenant: undecoded specs, for the worker to decode strictly. */
+export const fetchAgentDefinitions = (
+  apiUrl: string,
+  ingestToken: string,
+  tenant: string,
+  fetchImpl: typeof fetch = fetch
+) =>
+  Effect.tryPromise({
+    try: async (signal) => {
+      const res = await fetchImpl(`${apiUrl}/internal/definitions/agents?tenant=${encodeURIComponent(tenant)}`, {
+        signal,
+        headers: { "x-ingest-token": ingestToken }
+      })
+      if (!res.ok) throw new Error(`control api returned ${res.status}`)
+      return await res.json() as unknown
+    },
+    catch: (cause) => new Unavailable({ cause })
+  }).pipe(
+    Effect.flatMap((raw) =>
+      Schema.decodeUnknownEffect(Schema.Array(Schema.Unknown))(raw).pipe(
+        Effect.mapError((cause) => new Unavailable({ cause }))
+      )
+    )
+  )
+
 /** The API integrations saved for a worker's tenant. */
 export const fetchIntegrations = (
   apiUrl: string,

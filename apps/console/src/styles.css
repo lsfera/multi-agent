@@ -31,4 +31,9 @@ textarea { font-family: ui-monospace, monospace; font-size: .85rem; padding: .4r
 fieldset { border: 1px solid #dde1e7; border-radius: 6px; }
 select { padding: .35rem .5rem; border: 1px solid #c3cad4; border-radius: 6px; }
 pre { background: #f6f7f9; border: 1px solid #dde1e7; border-radius: 6px; padding: .6rem; overflow: auto; margin: 0; }
+label textarea { display: block; width: 100%; box-sizing: border-box; }
+.wrap { white-space: pre-wrap; }
+.grow { flex: 1; }
+.choices label { display: block; }
+button:disabled { opacity: .45; cursor: default; }
 .badge-ready { background: #d9f2e0; } .badge-installing { background: #fff1d6; }

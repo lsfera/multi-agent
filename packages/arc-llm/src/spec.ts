@@ -73,30 +73,45 @@ export const specHash = (spec: AgentSpec): string => {
 
 const NAME = /^[A-Za-z0-9_.-]{1,60}$/
 
+/**
+ * What is wrong with a spec against the tools on offer, if anything. `paramsOf` gives a tool's parameter names, or
+ * nothing when there is no such tool.
+ */
+export const specProblem = (
+  spec: AgentSpec,
+  paramsOf: (tool: string) => readonly string[] | undefined
+): string | undefined => {
+  const seen = new Set<string>()
+  for (const name of spec.tools) {
+    if (name === FINISH_TOOL) return `${FINISH_TOOL} is reserved`
+    if (!NAME.test(name)) return `tool name ${name} is not usable by a model`
+    const params = paramsOf(name)
+    if (!params) return `tool ${name} is not in the catalog`
+    if (seen.has(name)) return `tool ${name} listed twice`
+    if (params.includes(NOTE_PARAM)) return `tool ${name} uses the reserved ${NOTE_PARAM}`
+    seen.add(name)
+  }
+  for (const [field, f] of Object.entries(spec.output)) {
+    if (!NAME.test(field)) return `output field ${field} has an unusable name`
+    if (field === NOTE_PARAM) return `output field ${NOTE_PARAM} is reserved`
+    if (f.enum && f.type !== "string") return `output field ${field}: enum needs type string`
+  }
+  return undefined
+}
+
 /** Resolves a spec against the catalog. Fails with a typed error on anything the spec cannot be trusted with. */
 export const compileSpec = (
   spec: AgentSpec,
   catalog: ToolCatalog
 ): Effect.Effect<{ declaration: AgentDeclaration; impls: Record<string, ToolImpl> }, InvalidSpec> =>
   Effect.gen(function*() {
-    const bad = (reason: string) => Effect.fail(new InvalidSpec({ spec: spec.id, reason }))
-    const tools: ToolDescriptor[] = []
-    const impls: Record<string, ToolImpl> = {}
-    for (const name of spec.tools) {
-      if (name === FINISH_TOOL) return yield* bad(`${FINISH_TOOL} is reserved`)
-      if (!NAME.test(name)) return yield* bad(`tool name ${name} is not usable by a model`)
-      const entry = catalog[name]
-      if (!entry) return yield* bad(`tool ${name} is not in the catalog`)
-      if (impls[name]) return yield* bad(`tool ${name} listed twice`)
-      if (NOTE_PARAM in entry.descriptor.parameters) return yield* bad(`tool ${name} uses the reserved ${NOTE_PARAM}`)
-      tools.push(entry.descriptor)
-      impls[name] = entry.impl
-    }
-    for (const [field, f] of Object.entries(spec.output)) {
-      if (!NAME.test(field)) return yield* bad(`output field ${field} has an unusable name`)
-      if (field === NOTE_PARAM) return yield* bad(`output field ${NOTE_PARAM} is reserved`)
-      if (f.enum && f.type !== "string") return yield* bad(`output field ${field}: enum needs type string`)
-    }
+    const problem = specProblem(
+      spec,
+      (name) => Object.hasOwn(catalog, name) ? Object.keys(catalog[name]!.descriptor.parameters) : undefined
+    )
+    if (problem) return yield* Effect.fail(new InvalidSpec({ spec: spec.id, reason: problem }))
+    const tools: ToolDescriptor[] = spec.tools.map((name) => catalog[name]!.descriptor)
+    const impls: Record<string, ToolImpl> = Object.fromEntries(spec.tools.map((name) => [name, catalog[name]!.impl]))
     const declaration: AgentDeclaration = {
       id: spec.id,
       name: spec.name,

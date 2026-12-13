@@ -10,7 +10,7 @@ export class BadSpecs extends Data.TaggedError("BadSpecs")<{ readonly reason: st
 
 /**
  * Every `*.spec.json` of the agents folder. One bad file stops the worker: an agent that silently did not load would
- * look like a job nobody answers. Ids must be unique.
+ * look like a job nobody answers. Ids must be unique. None at all is fine: agents can also be made in the console.
  */
 export const loadSpecs = (source: ConfigSource) =>
   Effect.gen(function*() {
@@ -29,6 +29,5 @@ export const loadSpecs = (source: ConfigSource) =>
       if (specs.some((s) => s.id === spec.id)) return yield* Effect.fail(bad(`two agents are called ${spec.id}`))
       specs.push(spec)
     }
-    if (specs.length === 0) return yield* Effect.fail(bad("no *.spec.json in the agents folder"))
     return specs
   })

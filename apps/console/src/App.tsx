@@ -4,6 +4,7 @@ import { api, type AuthConfig, hasToken, setToken } from "./api"
 import { type ViewId, visibleViews } from "./nav"
 import { finishLogin, isCallback, startLogin } from "./oidc"
 import { AdminView } from "./views/AdminView"
+import { AgentsView } from "./views/AgentsView"
 import { ApproverView } from "./views/ApproverView"
 import { CatalogView } from "./views/CatalogView"
 import { IntegrationsView } from "./views/IntegrationsView"
@@ -87,6 +88,7 @@ export function App() {
         {view === "approver" && <ApproverView />}
         {view === "operator" && <OperatorView />}
         {view === "jobs" && <JobsView user={me.user} />}
+        {view === "agents" && <AgentsView />}
         {view === "catalog" && <CatalogView />}
         {view === "integrations" && <IntegrationsView />}
         {view === "keys" && <KeysView />}

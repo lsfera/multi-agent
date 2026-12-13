@@ -63,6 +63,51 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     ...over
   })
 
+  it("saves console agents per tenant, and a console job id once across tenants", async () => {
+    const { store } = await make()
+    const tenant = id(), other = id(), name = id()
+    const agent = {
+      tenant,
+      id: "helper",
+      spec: {
+        id: "helper",
+        name: "Helper",
+        description: "",
+        riskTier: "standard",
+        instructions: "Help.",
+        tools: ["a.b"],
+        output: {},
+        limits: { maxSteps: 1, approvalTimeoutMs: 1 },
+        model: { id: "m" }
+      },
+      createdBy: "carol",
+      createdAt: "2026-12-13T10:00:00.000Z"
+    }
+    expect(await run(store.insertAgentDefinition(agent))).toBe(true)
+    expect(await run(store.insertAgentDefinition(agent))).toBe(false)
+    expect(await run(store.insertAgentDefinition({ ...agent, tenant: other }))).toBe(true)
+    expect(await run(store.listAgentDefinitions(tenant))).toEqual([agent])
+    await run(store.deleteAgentDefinition(tenant, "helper"))
+    expect(await run(store.listAgentDefinitions(tenant))).toEqual([])
+    expect(await run(store.listAgentDefinitions(other))).toHaveLength(1)
+
+    const job = {
+      tenant,
+      id: name,
+      job: { id: name, tenant, name: "J", agentId: "helper", input: { q: "x" }, manual: true },
+      createdBy: "carol",
+      createdAt: "2026-12-13T10:00:00.000Z"
+    }
+    expect(await run(store.insertJobDefinition(job))).toBe(true)
+    expect(await run(store.insertJobDefinition({ ...job, tenant: other }))).toBe(false)
+    expect(await run(store.listJobDefinitions(tenant))).toEqual([job])
+    expect((await run(store.listAllJobDefinitions())).map((d) => d.id)).toContain(name)
+    await run(store.deleteJobDefinition(other, name)) // another tenant's: nothing happens
+    expect(await run(store.listJobDefinitions(tenant))).toHaveLength(1)
+    await run(store.deleteJobDefinition(tenant, name))
+    expect(await run(store.listJobDefinitions(tenant))).toEqual([])
+  })
+
   it("saves an API integration once per tenant and id", async () => {
     const { store } = await make()
     const tenant = id(), other = id()

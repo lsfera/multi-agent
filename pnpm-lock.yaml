@@ -457,6 +457,9 @@ importers:
       '@agent-platform/arc-config':
         specifier: workspace:*
         version: link:../arc-config
+      '@agent-platform/arc-llm':
+        specifier: workspace:*
+        version: link:../arc-llm
       '@agent-platform/arc-mcp':
         specifier: workspace:*
         version: link:../arc-mcp

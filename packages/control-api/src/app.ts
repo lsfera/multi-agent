@@ -10,6 +10,7 @@ import { createHash, timingSafeEqual } from "node:crypto"
 import { withAuditLog } from "./audit-log"
 import type { Authenticator, DevAuthenticator } from "./auth"
 import type { RunController } from "./controller"
+import * as definitions from "./definitions"
 import { type ApiError, statusOf } from "./errors"
 import { ChangeHub, withChangeEvents } from "./events"
 import * as integrations from "./integrations"
@@ -112,6 +113,7 @@ export function createApp(rawDeps: Deps) {
   })
   ingest.get("/plugins/grants", (c) => respond(c, svc.workerGrants(c.req.query("tenant") ?? "")))
   ingest.get("/integrations", (c) => respond(c, integrations.workerIntegrations(c.req.query("tenant") ?? "")))
+  ingest.get("/definitions/agents", (c) => respond(c, definitions.workerAgentDefinitions(c.req.query("tenant") ?? "")))
   app.route("/internal", ingest)
 
   // The installer has its own secret: what it is told to run is more sensitive than what workers report.
@@ -215,6 +217,18 @@ export function createApp(rawDeps: Deps) {
     return withUser(c, (u) => integrations.createIntegration(u, body))
   })
   api.delete("/integrations/:id", (c) => withUser(c, (u) => integrations.deleteIntegration(u, c.req.param("id"))))
+  const formLimit = bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: "too large" }, 413) })
+  api.get("/definitions", (c) => withUser(c, definitions.listDefinitions))
+  api.post("/definitions/agents", formLimit, async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => definitions.createAgent(u, body))
+  })
+  api.delete("/definitions/agents/:id", (c) => withUser(c, (u) => definitions.deleteAgent(u, c.req.param("id"))))
+  api.post("/definitions/jobs", formLimit, async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => definitions.createJob(u, body))
+  })
+  api.delete("/definitions/jobs/:id", (c) => withUser(c, (u) => definitions.deleteJob(u, c.req.param("id"))))
   api.get("/settings", (c) => withUser(c, svc.getSettings))
   api.put("/settings", async (c) => {
     const body = await json(c)

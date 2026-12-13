@@ -3,6 +3,7 @@ import { roleNames } from "@agent-platform/control-api/types"
 import { useState } from "react"
 import { api } from "../api"
 import { usePoll } from "../usePoll"
+import { NewJobForm } from "./NewJobForm"
 
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString() : "none")
 const trigger = (j: JobView) =>
@@ -18,18 +19,30 @@ const trigger = (j: JobView) =>
 const STATUS_TEXT = { admitted: "admitted", not_admitted: "not admitted", stale: "changed since admitted" } as const
 
 export function JobsView({ user }: { user: User }) {
-  const jobs = usePoll(api.jobs, ["jobs", "integrations"])
+  const jobs = usePoll(api.jobs, ["jobs", "integrations", "agents"])
+  const [adding, setAdding] = useState(false)
   return (
     <section>
       <h2>Jobs</h2>
       <p className="muted">
-        A job is a workflow defined in git. It enters the catalog when a manager admits it and assigns who may view,
-        edit and run it. Runs are then authorized by those assignments; writes inside a run still need a human approval
-        wherever policy says so.
+        A job is a workflow defined in git or made here by a tenant administrator. It enters the catalog when a manager
+        admits it and assigns who may view, edit and run it. Runs are then authorized by those assignments; writes
+        inside a run still need a human approval wherever policy says so.
       </p>
       {jobs.error && <p className="error">{jobs.error}</p>}
       {jobs.data?.length === 0 && <p className="muted">No jobs are visible to you.</p>}
       {jobs.data?.map((j) => <JobCard key={j.id} job={j} user={user} onChanged={() => void jobs.refresh()} />)}
+      {user.roles.includes("tenant_admin") && !adding && (
+        <button className="primary" onClick={() => setAdding(true)}>New job</button>
+      )}
+      {adding && (
+        <NewJobForm
+          onClose={() => {
+            setAdding(false)
+            void jobs.refresh()
+          }}
+        />
+      )}
     </section>
   )
 }
@@ -37,6 +50,7 @@ export function JobsView({ user }: { user: User }) {
 function JobCard({ job, user, onChanged }: { job: JobView; user: User; onChanged: () => void }) {
   const [message, setMessage] = useState<string>()
   const [editing, setEditing] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const act = async (f: () => Promise<string>) => {
     try {
       setMessage(await f())
@@ -62,6 +76,22 @@ function JobCard({ job, user, onChanged }: { job: JobView; user: User; onChanged
           <dt>Trigger</dt>
           <dd>{trigger(job)}</dd>
         </div>
+        <div>
+          <dt>Input</dt>
+          <dd className="wrap">{Object.entries(job.input).map(([k, v]) => `${k}: ${v}`).join("\n") || "none"}</dd>
+        </div>
+        {job.agent && (
+          <div>
+            <dt>Agent may call</dt>
+            <dd>{job.agent.tools.join(", ")}</dd>
+          </div>
+        )}
+        {job.agent?.instructions && (
+          <div>
+            <dt>Instructions</dt>
+            <dd className="wrap">{job.agent.instructions}</dd>
+          </div>
+        )}
         {s && admitted && (
           <div>
             <dt>Schedule</dt>
@@ -134,6 +164,21 @@ function JobCard({ job, user, onChanged }: { job: JobView; user: User; onChanged
               })}
           >
             Remove from catalog
+          </button>
+        )}
+        {job.origin === "console" && has("tenant_admin") && (
+          <button
+            className="danger"
+            onClick={() => {
+              if (!confirmDelete) return setConfirmDelete(true)
+              setConfirmDelete(false)
+              void act(async () => {
+                await api.deleteJob(job.id)
+                return "Deleted."
+              })
+            }}
+          >
+            {confirmDelete ? "Click again to delete this job" : "Delete job"}
           </button>
         )}
       </div>

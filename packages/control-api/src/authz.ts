@@ -25,9 +25,11 @@ export type ConsoleAction =
   "plugins/try"
   | "integrations/read" |
   "integrations/write"
+  | "definitions/read" |
+  "definitions/write"
 
 export interface ResourceRef {
-  type: "Approval" | "Run" | "Settings" | "Job" | "ConfigScope" | "Plugin" | "Integration"
+  type: "Approval" | "Run" | "Settings" | "Job" | "ConfigScope" | "Plugin" | "Integration" | "Definition"
   id: string
   tenant: string
   requester?: string

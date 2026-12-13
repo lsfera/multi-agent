@@ -2,10 +2,11 @@
 
 Items marked [Unverified] or "lean" are not decisions.
 
-A **job** is a workflow that can be started: an agent id plus fixed input, defined in git (`jobs/*.job.json`, loaded with `JOBS_DIR`).
-It reaches people in three steps.
+A **job** is a workflow that can be started: an agent id plus fixed input. It is defined in git (`jobs/*.job.json`, loaded
+with `JOBS_DIR`) or written in the console (below). It reaches people in three steps.
 
-1. **Deployment.** The definition (and the agent spec it names) is deployed from git. Nothing can run or be scheduled yet.
+1. **Definition.** The job, and the agent it names, is deployed from git or saved in the console. Nothing can run or be
+   scheduled yet.
 2. **Admission.** A user with the `manager` role admits the job to the catalog and assigns roles to three grants:
    **view** (see it), **run** (start it by hand), **edit** (pause or resume its schedule). The admission records who approved,
    when, the grants, and the hash of the definition (and of the agent spec, when the agent reported one), of the keys in
@@ -16,7 +17,7 @@ It reaches people in three steps.
 3. **Use.** Runs are authorized by those grants through Cedar. There is no per-run approval. Writes inside a run still need a
    human approval wherever policy says so (unchanged, separation of duties included).
 
-A change in git (definition, or agent spec) makes the admission **stale**: the job leaves the catalog and its schedule is
+A change to the definition or the agent spec makes the admission **stale**: the job leaves the catalog and its schedule is
 removed until a manager admits it again. Staleness is checked when the API starts and after each admit, revoke, key
 binding, integration change, and new or changed agent registration. If the check fails when an agent registers (Temporal
 unreachable), the next registration retries it; workers repeat theirs every 15 s. Removing a schedule does not stop a run
@@ -29,6 +30,25 @@ turns stale when it registers.
 
 A job may name a `team` (from `config/scopes.json`). The admission also records which keys applied to the job; binding
 another one makes it stale (see [config-scopes.md](config-scopes.md)).
+
+## Made in the console
+
+A tenant administrator makes agents (**Agents**) and jobs (**Jobs**, then **New job**) from the same data a spec file and
+a job file hold, stored by the platform (`DATABASE_URL`; without it, in memory and lost on restart). No review comes
+before saving: the manager's admission is the check, and the admission screen shows the instructions, the tools and the
+input. Operators and managers can read these definitions; only the administrator writes them (Cedar
+`definitions/read|write`).
+
+- An agent may call only tools of the tenant's saved API integrations, which are read-only. It has bounds: 20 tools, 25
+  steps, 8000 characters of instructions, an approval wait of 7 days.
+- A job starts by hand, on an interval (`1m` to `365d`), or both. No `cron` (a line Temporal refuses would stop every
+  schedule from being set) and no webhooks: those stay in git.
+- An id is used once: a job id across git and all tenants, an agent id within its tenant. Where a file and the console
+  clash, the file wins.
+- Nothing is edited: delete it and make it again. An agent cannot be deleted while a job uses it, and deleting a job
+  removes its admission and schedule. Files in git are changed in git.
+- The generic worker ([agent-spec.md](agent-spec.md)) picks up a saved agent within seconds. Until then the job cannot
+  be admitted.
 
 ## Triggers
 
@@ -58,3 +78,8 @@ unassigned ticket); **push** = a producer hands the run its input (an event, a q
 - A manual start needs the agent to be registered. Workers register theirs at startup (`POST /internal/agents`, ingest token) and repeat it every 15 s, for the tenant in `TENANT` (default `acme`). The ingest token is not tied to a tenant, and agents are never unregistered when a worker stops.
 - Scheduled input is fixed. Work that changes per run must come from a connector the agent calls.
 - Admission is per definition, not a staged review: there is no draft/diff view for the manager yet.
+- A person with both `tenant_admin` and `manager` can write a job in the console and admit it: no separation of duties
+  is enforced between the two.
+- The text of a deleted console agent is not kept. Its runs and the audit entry of its creation carry the spec hash, but
+  the instructions can no longer be read.
+- "This job id is already taken" tells a tenant administrator that another tenant uses the id.

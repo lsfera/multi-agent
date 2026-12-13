@@ -84,6 +84,20 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
         if (inserted) hub.publish(i.tenant, "integrations")
       }),
     deleteIntegration: (t, id) => after(inner.deleteIntegration(t, id), () => hub.publish(t, "integrations")),
+    listAgentDefinitions: (t) => inner.listAgentDefinitions(t),
+    insertAgentDefinition: (d) =>
+      after(inner.insertAgentDefinition(d), (inserted) => {
+        if (inserted) hub.publish(d.tenant, "agents")
+      }),
+    deleteAgentDefinition: (t, id) => after(inner.deleteAgentDefinition(t, id), () => hub.publish(t, "agents")),
+    deleteAgent: (t, id) => after(inner.deleteAgent(t, id), () => hub.publish(t, "agents")),
+    listJobDefinitions: (t) => inner.listJobDefinitions(t),
+    listAllJobDefinitions: () => inner.listAllJobDefinitions(),
+    insertJobDefinition: (d) =>
+      after(inner.insertJobDefinition(d), (inserted) => {
+        if (inserted) hub.publish(d.tenant, "jobs")
+      }),
+    deleteJobDefinition: (t, id) => after(inner.deleteJobDefinition(t, id), () => hub.publish(t, "jobs")),
     getSettings: (t) => inner.getSettings(t),
     putSettings: (s: TenantSettings) => after(inner.putSettings(s), () => hub.publish(s.tenant, "settings"))
   }

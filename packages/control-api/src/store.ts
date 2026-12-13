@@ -1,5 +1,7 @@
+import type { AgentSpec } from "@agent-platform/arc-llm"
 import { Effect } from "effect"
 import type { Unavailable } from "./errors"
+import type { Job } from "./jobs"
 import type {
   Agent,
   ApiIntegration,
@@ -11,6 +13,24 @@ import type {
   Run,
   TenantSettings
 } from "./types"
+
+/** An agent written in the console. */
+export interface AgentDefinition {
+  tenant: string
+  id: string
+  spec: AgentSpec
+  createdBy: string
+  createdAt: string
+}
+
+/** A job written in the console. Its id is used once across tenants. */
+export interface JobDefinition {
+  tenant: string
+  id: string
+  job: Job
+  createdBy: string
+  createdAt: string
+}
 
 /**
  * Storage port. Effect-native: adapters (in-memory, Postgres) map their own failures to `Unavailable`,
@@ -49,6 +69,18 @@ export interface Store {
   /** Saves a new integration. False when the tenant already has one with this id: nothing is replaced. */
   insertIntegration(i: ApiIntegration): Effect.Effect<boolean, Unavailable>
   deleteIntegration(tenant: string, id: string): Effect.Effect<void, Unavailable>
+  listAgentDefinitions(tenant: string): Effect.Effect<AgentDefinition[], Unavailable>
+  /** Saves a new one. False when the tenant already has one with this id: nothing is replaced. */
+  insertAgentDefinition(d: AgentDefinition): Effect.Effect<boolean, Unavailable>
+  deleteAgentDefinition(tenant: string, id: string): Effect.Effect<void, Unavailable>
+  /** Forgets what a worker registered. */
+  deleteAgent(tenant: string, id: string): Effect.Effect<void, Unavailable>
+  listJobDefinitions(tenant: string): Effect.Effect<JobDefinition[], Unavailable>
+  /** Every tenant's: schedules are set for all of them at once. */
+  listAllJobDefinitions(): Effect.Effect<JobDefinition[], Unavailable>
+  /** False when any tenant already has a job with this id. */
+  insertJobDefinition(d: JobDefinition): Effect.Effect<boolean, Unavailable>
+  deleteJobDefinition(tenant: string, id: string): Effect.Effect<void, Unavailable>
   getSettings(tenant: string): Effect.Effect<TenantSettings, Unavailable>
   putSettings(s: TenantSettings): Effect.Effect<void, Unavailable>
 }
@@ -69,6 +101,42 @@ export class MemoryStore implements Store {
   bindings = new Map<string, Binding>()
   grants = new Map<string, Grant>()
   integrations = new Map<string, ApiIntegration>()
+  agentDefinitions = new Map<string, AgentDefinition>()
+  jobDefinitions = new Map<string, JobDefinition>()
+
+  listAgentDefinitions = (tenant: string) =>
+    Effect.sync(() =>
+      [...this.agentDefinitions.values()].filter((d) => d.tenant === tenant).sort((a, b) => a.id.localeCompare(b.id))
+    )
+  insertAgentDefinition = (d: AgentDefinition) =>
+    Effect.sync(() => {
+      const key = JSON.stringify([d.tenant, d.id])
+      if (this.agentDefinitions.has(key)) return false
+      this.agentDefinitions.set(key, d)
+      return true
+    })
+  deleteAgentDefinition = (tenant: string, id: string) =>
+    Effect.sync(() => {
+      this.agentDefinitions.delete(JSON.stringify([tenant, id]))
+    })
+  deleteAgent = (tenant: string, id: string) =>
+    Effect.sync(() => {
+      this.agents = this.agents.filter((a) => !(a.id === id && a.tenant === tenant))
+    })
+  listAllJobDefinitions = () =>
+    Effect.sync(() => [...this.jobDefinitions.values()].sort((a, b) => a.id.localeCompare(b.id)))
+  listJobDefinitions = (tenant: string) =>
+    Effect.map(this.listAllJobDefinitions(), (all) => all.filter((d) => d.tenant === tenant))
+  insertJobDefinition = (d: JobDefinition) =>
+    Effect.sync(() => {
+      if (this.jobDefinitions.has(d.id)) return false
+      this.jobDefinitions.set(d.id, d)
+      return true
+    })
+  deleteJobDefinition = (tenant: string, id: string) =>
+    Effect.sync(() => {
+      if (this.jobDefinitions.get(id)?.tenant === tenant) this.jobDefinitions.delete(id)
+    })
 
   listIntegrations = (tenant: string) =>
     Effect.sync(() =>

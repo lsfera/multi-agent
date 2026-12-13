@@ -92,6 +92,15 @@ export const migrations: readonly Migration[] = [
     version: 7,
     name: "integrations on job admissions",
     statements: [`ALTER TABLE job_admissions ADD COLUMN IF NOT EXISTS integrations_hash text`]
+  },
+  {
+    version: 8,
+    name: "agents and jobs made in the console",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS agent_definitions (tenant text NOT NULL, id text NOT NULL, doc jsonb NOT NULL,
+         PRIMARY KEY (tenant, id))`,
+      `CREATE TABLE IF NOT EXISTS job_definitions (id text PRIMARY KEY, tenant text NOT NULL, doc jsonb NOT NULL)`
+    ]
   }
 ]
 

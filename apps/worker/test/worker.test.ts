@@ -45,13 +45,17 @@ const model = createServer((request, response) => {
     const [name, args] = /kind=\\?"(tool_result|error)/.test(user)
       ? ["finish_run", { answer: "I-1 is out of stock" }]
       : ["stock__listItems", {}]
-    response.setHeader("content-type", "application/json")
-    response.end(JSON.stringify({
-      choices: [{
-        finish_reason: "tool_calls",
-        message: { content: "", tool_calls: [{ function: { name, arguments: JSON.stringify(args) } }] }
-      }]
-    }))
+    // One question is answered slowly at first, so a test can act while the call is under way.
+    const wait = user.includes("take your time") && name === "stock__listItems" ? 8_000 : 0
+    setTimeout(() => {
+      response.setHeader("content-type", "application/json")
+      response.end(JSON.stringify({
+        choices: [{
+          finish_reason: "tool_calls",
+          message: { content: "", tool_calls: [{ function: { name, arguments: JSON.stringify(args) } }] }
+        }]
+      }))
+    }, wait)
   })
 })
 
@@ -135,7 +139,7 @@ describe("agent specs", () => {
     expect(specs.map((s) => s.id)).toContain("holidays-assistant")
   })
 
-  it("stops on a bad file, two agents with one id, or an empty folder", async () => {
+  it("stops on a bad file or two agents with one id; an empty folder is fine", async () => {
     const failure = async (documents: Record<string, string>) =>
       (await Effect.runPromise(Effect.flip(loadSpecs(staticConfig(documents))))).message
     expect(await failure({ "agents/a.spec.json": "{" })).toBe("a.spec.json: not JSON")
@@ -144,7 +148,7 @@ describe("agent specs", () => {
     expect(await failure({ "agents/a.spec.json": one, "agents/b.spec.json": one })).toBe(
       "two agents are called stock-assistant"
     )
-    expect(await failure({})).toBe("no *.spec.json in the agents folder")
+    expect(await Effect.runPromise(loadSpecs(staticConfig({})))).toEqual([])
   })
 })
 
@@ -195,7 +199,8 @@ describe("the worker", () => {
   let temporal: TestWorkflowEnvironment
   let folder = ""
   beforeAll(async () => {
-    temporal = await TestWorkflowEnvironment.createTimeSkipping()
+    // A real dev server: the time-skipping one does not hand on the tasks of a worker that stopped.
+    temporal = await TestWorkflowEnvironment.createLocal()
     folder = await mkdtemp(join(tmpdir(), "specs-"))
     await writeFile(join(folder, "stock.spec.json"), JSON.stringify(spec))
     await writeFile(
@@ -245,4 +250,72 @@ describe("the worker", () => {
       await Effect.runPromise(Fiber.interrupt(worker))
     }
   }, 60_000)
+
+  it("picks up an agent made in the console while it runs, and drops it once deleted", async () => {
+    const env = {
+      TEMPORAL_ADDRESS: temporal.address,
+      TASK_QUEUE: "console-agent-test",
+      CONTROL_API_URL: apiUrl,
+      INGEST_TOKEN: "ingest",
+      AGENTS_DIR: folder,
+      REST_INTERNAL_HOSTS: "127.0.0.1",
+      OLLAMA_URL: modelUrl
+    }
+    const ids = () => store.agents.map((a) => a.id).sort()
+    const worker = Effect.runFork(
+      program.pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env })))
+    )
+    try {
+      await expect.poll(ids, { timeout: 20_000 }).toContain("stock-assistant")
+      const made = { ...spec, id: "made-here", name: "Made here" }
+      expect((await asCarol("/api/definitions/agents", "POST", made)).status).toBe(200)
+      await expect.poll(ids, { timeout: 30_000 }).toContain("made-here")
+      const result = await temporal.client.workflow.execute("agentRun", {
+        taskQueue: env.TASK_QUEUE,
+        workflowId: "console-agent-run",
+        args: [{ agentId: "made-here", tenant: "acme", requester: "dave", input: { question: "What is out?" } }]
+      })
+      expect(result).toMatchObject({ status: "succeeded", output: { answer: "I-1 is out of stock" } })
+
+      expect((await asCarol("/api/definitions/agents/made-here", "DELETE")).status).toBe(200)
+      // Longer than one look, so the worker has had the chance to register it again.
+      await new Promise((r) => setTimeout(r, 7_000))
+      expect(ids()).not.toContain("made-here")
+    } finally {
+      await Effect.runPromise(Fiber.interrupt(worker))
+    }
+  }, 90_000)
+  it("finishes a run that is under way when it starts again for a new agent", async () => {
+    const env = {
+      TEMPORAL_ADDRESS: temporal.address,
+      TASK_QUEUE: "restart-test",
+      CONTROL_API_URL: apiUrl,
+      INGEST_TOKEN: "ingest",
+      AGENTS_DIR: folder,
+      REST_INTERNAL_HOSTS: "127.0.0.1",
+      OLLAMA_URL: modelUrl
+    }
+    const worker = Effect.runFork(
+      program.pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env })))
+    )
+    try {
+      prompts.length = 0
+      const run = temporal.client.workflow.execute("agentRun", {
+        taskQueue: env.TASK_QUEUE,
+        workflowId: "restart-run",
+        args: [{ agentId: "stock-assistant", tenant: "acme", requester: "dave", input: { question: "take your time" } }]
+      })
+      await expect.poll(() => prompts.length, { timeout: 20_000 }).toBe(1)
+      const made = { ...spec, id: "added-meanwhile", name: "Added meanwhile" }
+      expect((await asCarol("/api/definitions/agents", "POST", made)).status).toBe(200)
+
+      expect(await run).toMatchObject({ status: "succeeded", output: { answer: "I-1 is out of stock" } })
+      // Two steps, two calls: the one under way when the worker stopped was not asked again.
+      expect(prompts.length).toBe(2)
+      await expect.poll(() => store.agents.map((a) => a.id), { timeout: 30_000 }).toContain("added-meanwhile")
+      expect((await asCarol("/api/definitions/agents/added-meanwhile", "DELETE")).status).toBe(200)
+    } finally {
+      await Effect.runPromise(Fiber.interrupt(worker))
+    }
+  }, 90_000)
 })

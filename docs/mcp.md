@@ -108,7 +108,8 @@ server inside its own process, with a token made at startup, and checks before e
 unchanged and its key still allowed for the host. A job's admission covers the integrations its agent reads
 ([jobs.md](jobs.md)).
 
-Not built yet: a test call, editing a saved integration, and installing its server apart from the worker. Whether jobs
+Not built yet: a test call, editing a saved integration, and installing its server apart from the worker (the
+`rest-server` command above serves one integration from a file; nothing yet feeds it the saved ones). Whether jobs
 get their own key is undecided.
 
 ### Try it

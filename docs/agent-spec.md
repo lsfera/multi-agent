@@ -30,20 +30,24 @@ A catalog entry can also come from an MCP server: see [mcp.md](mcp.md).
 
 ## Running a spec without code
 
-`apps/worker` serves every `*.spec.json` in `agents/specs` (`AGENTS_DIR`; read through the configuration port) whose
-tools all come from API integrations saved in the console:
+`apps/worker` serves every `*.spec.json` in `agents/specs` (`AGENTS_DIR`; read through the configuration port), and every
+agent made in the console under **Agents**, whose tools all come from API integrations saved there:
 
 ```sh
 pnpm --filter @agent-platform/worker start
 ```
 
-A new scenario is then an integration, a spec, and a job in `jobs/`: no TypeScript.
+A new scenario is then an integration, an agent and a job, as files (the spec, and a job in `jobs/`) or all in the
+console ([jobs.md](jobs.md)): no TypeScript.
 
 - A tool is named `<integration>.<operation>`, as the wizard shows it.
 - The spec picks its model: `"model": { "provider": "ollama" | "anthropic" | "openai", "id": "..." }`.
 - The worker serves one tenant (`TENANT`). An agent whose integration or operation is missing is left out, with a
   warning; while no agent can be served, the worker waits.
-- It reads specs and integrations at startup: restart it after adding or changing one.
+- It reads spec files at startup: restart it after adding or changing one.
+- It looks for changes to console agents and integrations every 5 s, and starts its Temporal worker again when what it
+  serves changes. Calls under way are finished first (up to 2 minutes, also when the process is stopped); new work waits
+  until then.
 - Database queries, catalog MCP servers, keys per job and recorded model runs are not served by this worker; the example
   workers still cover those.
 
@@ -111,7 +115,8 @@ Defence is structural first, wording second:
 
 ## Traceability
 
-`compileSpec` stamps the declaration with `specHash` (sha256 of the canonical spec). The workflow reports it as `summary.spec` on the run and writes an audit step `spec`, so any run can be traced to the exact spec without a spec store (option A: specs stay files in git).
+`compileSpec` stamps the declaration with `specHash` (sha256 of the canonical spec). The workflow reports it as `summary.spec` on the run and writes an audit step `spec`, so any run can be traced to the exact spec. A spec file is found again in git; the text of a deleted console agent is
+not kept.
 
 ## Record and replay
 
@@ -129,6 +134,6 @@ Fixtures contain prompts including tool results: record against synthetic data o
   blocked); their first run is CI.
 - Triage always requires approval for the write. A "low priority routes automatically" rule needs a Cedar attribute beyond
   `amount` (not designed).
-- No per-tenant spec storage, versioning or console editor yet: specs are files compiled at worker start. A control-API
-  spec store plus a console view is the natural next step for "tenant admin configures an agent".
+- Console agents are stored per tenant and can be made and deleted, not edited or versioned. No console editor for
+  spec files, which stay in git.
 - Free-text tool arguments: `ArgsSchema` is scalars only; structured arguments and per-argument approval display are open.

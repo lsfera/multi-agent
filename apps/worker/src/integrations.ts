@@ -1,5 +1,5 @@
 import { requireSecret, type SecretStore, staticSecrets } from "@agent-platform/arc-config"
-import type { AgentSpec, ToolCatalog } from "@agent-platform/arc-llm"
+import { type AgentSpec, specHash, type ToolCatalog } from "@agent-platform/arc-llm"
 import { decodeIntegration, type Integration, manifestOf, mcpCatalog, serveRest } from "@agent-platform/arc-mcp"
 import { canonicalHash, ToolFailed } from "@agent-platform/arc-runtime"
 import { fetchIntegrations } from "@agent-platform/control-api"
@@ -64,6 +64,13 @@ export const plan = (specs: ReadonlyArray<AgentSpec>, saved: ReadonlyMap<string,
       for (const i of uses) needed.set(i.id, i)
     }
     return { ready, skipped, needed: [...needed.values()] }
+  })
+
+/** Changes exactly when what is served would: the agents that can be served and the integrations behind them. */
+export const versionOf = (p: { ready: ReadonlyArray<AgentSpec>; needed: ReadonlyArray<Saved> }) =>
+  canonicalHash({
+    agents: p.ready.map(specHash).sort(),
+    integrations: [...p.needed].sort((a, b) => a.id.localeCompare(b.id)).map(definitionOf)
   })
 
 const TOKEN_NAME = "rest-server-token"

@@ -68,6 +68,11 @@ entity Integration in [Tenant] { tenant: Tenant };
 
 action "integrations/read" appliesTo { principal: [User], resource: [Integration], context: {} };
 action "integrations/write" appliesTo { principal: [User], resource: [Integration], context: {} };
+// An agent or job written in the console instead of git.
+entity Definition in [Tenant] { tenant: Tenant };
+
+action "definitions/read" appliesTo { principal: [User], resource: [Definition], context: {} };
+action "definitions/write" appliesTo { principal: [User], resource: [Definition], context: {} };
 action "approvals/read" appliesTo { principal: [User], resource: [Approval], context: {} };
 action "approvals/decide" appliesTo {
   principal: [User],

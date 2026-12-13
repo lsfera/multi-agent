@@ -98,6 +98,8 @@ export const AgentRegistrationSchema = Schema.Struct({
   description: Schema.String,
   riskTier: Schema.NonEmptyString,
   specHash: Schema.optional(Schema.NonEmptyString),
+  /** Set for an agent made in the console: the API ignores it once that agent is deleted. */
+  source: Schema.optional(Schema.Literals(["console"])),
   capabilities: Schema.optional(Schema.Array(Schema.String)),
   tools: Schema.Array(Schema.Struct({
     name: Schema.NonEmptyString,

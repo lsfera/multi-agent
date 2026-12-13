@@ -65,8 +65,8 @@ pnpm --filter @agent-platform/worker start
 ```
 
 This is the generic worker: it serves every agent in `agents/specs`. It reads the integration, runs its MCP server,
-registers the **Holidays assistant** agent and waits for runs. Restart it if you change the integration or an agent
-file. `OLLAMA_URL` defaults to `http://host.docker.internal:11434`.
+registers the **Holidays assistant** agent and waits for runs. It picks up changes to integrations by itself; restart it
+if you change an agent file. `OLLAMA_URL` defaults to `http://host.docker.internal:11434`.
 
 ## 4. Admit the job (manager)
 
@@ -97,10 +97,12 @@ The right answer is six holidays: 15 August, 4 October, 1 November, 8, 25 and 26
 - **Another model:** change `model.id` in the agent file, restart the worker, then admit the job again, because the
   model is part of the agent's definition.
 - **Least privilege:** delete the integration while the worker runs: the job shows *changed since admitted*, a run is
-  refused, and a run already under way gets nothing more from the API. Add it again with a different operation ticked and
-  restart the worker: it leaves the agent out, because its file names a tool that is not offered.
-- **Your own scenario:** copy the agent file and the job file and edit both, restart the control API, add your API in the
-  console, restart the worker, and admit the new job.
+  refused, and a run already under way gets nothing more from the API. Add it again with a different operation ticked:
+  the worker leaves the agent out, because its file names a tool that is not offered.
+- **Your own scenario, in the console:** as Carol, add your API under **APIs**, make an agent under **Agents** and a job
+  under **Jobs**. Wait until the agent shows *served by the worker*, then admit the job as Mia. Nothing is restarted.
+- **Your own scenario, as files:** copy the agent file and the job file and edit both, restart the control API, add your
+  API in the console, restart the worker, and admit the new job.
 
 ## How reliable it is
 

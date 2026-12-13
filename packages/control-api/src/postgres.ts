@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import { Unavailable } from "./errors"
-import type { Store } from "./store"
+import type { AgentDefinition, JobDefinition, Store } from "./store"
 import type {
   Agent,
   ApiIntegration,
@@ -236,6 +236,36 @@ export class PostgresStore implements Store {
     ).pipe(Effect.map((rows) => rows.length === 1))
   deleteIntegration = (tenant: string, id: string) =>
     this.q("DELETE FROM api_integrations WHERE tenant = $1 AND id = $2", [tenant, id]).pipe(Effect.asVoid)
+
+  listAgentDefinitions = (tenant: string) =>
+    this.q("SELECT doc FROM agent_definitions WHERE tenant = $1 ORDER BY id", [tenant]).pipe(
+      Effect.map((rows) => rows.map((r): AgentDefinition => r.doc))
+    )
+  insertAgentDefinition = (d: AgentDefinition) =>
+    this.q(
+      "INSERT INTO agent_definitions (tenant, id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, id) DO NOTHING RETURNING id",
+      [d.tenant, d.id, json(d)]
+    ).pipe(Effect.map((rows) => rows.length === 1))
+  deleteAgentDefinition = (tenant: string, id: string) =>
+    this.q("DELETE FROM agent_definitions WHERE tenant = $1 AND id = $2", [tenant, id]).pipe(Effect.asVoid)
+  deleteAgent = (tenant: string, id: string) =>
+    this.q("DELETE FROM agents WHERE tenant = $1 AND id = $2", [tenant, id]).pipe(Effect.asVoid)
+
+  listJobDefinitions = (tenant: string) =>
+    this.q("SELECT doc FROM job_definitions WHERE tenant = $1 ORDER BY id", [tenant]).pipe(
+      Effect.map((rows) => rows.map((r): JobDefinition => r.doc))
+    )
+  listAllJobDefinitions = () =>
+    this.q("SELECT doc FROM job_definitions ORDER BY id", []).pipe(
+      Effect.map((rows) => rows.map((r): JobDefinition => r.doc))
+    )
+  insertJobDefinition = (d: JobDefinition) =>
+    this.q(
+      "INSERT INTO job_definitions (id, tenant, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (id) DO NOTHING RETURNING id",
+      [d.id, d.tenant, json(d)]
+    ).pipe(Effect.map((rows) => rows.length === 1))
+  deleteJobDefinition = (tenant: string, id: string) =>
+    this.q("DELETE FROM job_definitions WHERE tenant = $1 AND id = $2", [tenant, id]).pipe(Effect.asVoid)
 
   // A missing row means "never configured": the safe default is separation of duties ON.
   getSettings = (tenant: string) =>

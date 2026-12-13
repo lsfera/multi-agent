@@ -10,8 +10,8 @@ export function IntegrationsView() {
     <section>
       <h2>APIs</h2>
       <p className="muted">
-        REST APIs turned into agent tools from their OpenAPI document. A saved integration does not run yet: nothing
-        calls the API, and no agent can use it.
+        REST APIs turned into agent tools from their OpenAPI document. Agents get them through the generic worker, which
+        calls only the operations listed here.
       </p>
       {view.error && <p className="error">{view.error}</p>}
       {view.data?.integrations.length === 0 && <p className="muted">No API integrations yet.</p>}
@@ -56,8 +56,7 @@ function Saved(
   return (
     <div className="card" aria-label={`integration ${i.id}`}>
       <div>
-        <strong>{i.id}</strong> <span className="muted">{i.title}</span>{" "}
-        <span className="badge">saved, not running</span>
+        <strong>{i.id}</strong> <span className="muted">{i.title}</span>
       </div>
       <div className="muted">{i.baseUrl} · created by {i.createdBy}</div>
       <div className="muted">

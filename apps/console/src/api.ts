@@ -1,10 +1,13 @@
 import type {
+  AgentSpecData,
   ApiPreview,
   Classification,
   ConfigView,
+  DefinitionsView,
   IntegrationsView,
   JobGrants,
   JobView,
+  NewJob,
   PluginView
 } from "@agent-platform/control-api/types"
 import type { Agent, Approval, AuditEntry, Me, Run, TenantSettings, User } from "@agent-platform/control-api/types"
@@ -79,6 +82,13 @@ export const api = {
     subscription?: { header: string; secret: string }
   }) => call<{ ok: true }>("/api/integrations", { method: "POST", body: JSON.stringify(i) }),
   deleteIntegration: (id: string) => call<{ ok: true }>(`/api/integrations/${id}`, { method: "DELETE" }),
+  definitions: () => call<DefinitionsView>("/api/definitions"),
+  createAgent: (spec: AgentSpecData) =>
+    call<{ ok: true }>("/api/definitions/agents", { method: "POST", body: JSON.stringify(spec) }),
+  deleteAgent: (id: string) => call<{ ok: true }>(`/api/definitions/agents/${id}`, { method: "DELETE" }),
+  createJob: (job: NewJob) =>
+    call<{ ok: true }>("/api/definitions/jobs", { method: "POST", body: JSON.stringify(job) }),
+  deleteJob: (id: string) => call<{ ok: true }>(`/api/definitions/jobs/${id}`, { method: "DELETE" }),
   config: () => call<ConfigView>("/api/config"),
   bind: (b: { level: string; scopeId: string; slot: string; secret: string; allowOverride: boolean }) =>
     call<{ ok: true }>("/api/config/bindings", { method: "PUT", body: JSON.stringify(b) }),

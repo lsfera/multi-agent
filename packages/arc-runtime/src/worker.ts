@@ -1,5 +1,5 @@
 import { NativeConnection, Worker } from "@temporalio/worker"
-import { Data, Effect, type Layer, type Scope } from "effect"
+import { Data, Duration, Effect, type Layer, type Scope } from "effect"
 import { createRuntimeActivities } from "./activities"
 import type { RuntimeServices } from "./services"
 import { workflowsPath } from "./workflows-path"
@@ -15,6 +15,8 @@ export interface WorkerOptions<E> {
   readonly layer: Layer.Layer<RuntimeServices, E>
   readonly taskQueue: string
   readonly address?: string
+  /** How long a stopping worker lets calls under way finish. Without it they are cancelled at once and retried. */
+  readonly drainTime?: Duration.Input
 }
 
 const start = <A>(stage: string, f: () => Promise<A>) =>
@@ -22,9 +24,9 @@ const start = <A>(stage: string, f: () => Promise<A>) =>
 
 /**
  * Runs a Temporal worker for the generic agent workflow until the surrounding fiber is interrupted.
- * Everything is a scoped resource: on interruption (SIGTERM) the worker stops polling and drains in-flight
- * activities, then the runtime layers are released, then the connection closes. It only returns if the worker
- * itself fails.
+ * Everything is a scoped resource: on interruption (SIGTERM) the worker stops polling and ends its in-flight
+ * activities (see drainTime), then the runtime layers are released, then the connection closes. It only returns if
+ * the worker itself fails.
  */
 export const runWorker = <E>(
   o: WorkerOptions<E>
@@ -41,7 +43,14 @@ export const runWorker = <E>(
     )
     const worker = yield* start(
       "worker",
-      () => Worker.create({ connection, taskQueue: o.taskQueue, workflowsPath, activities: rt.activities })
+      () =>
+        Worker.create({
+          connection,
+          taskQueue: o.taskQueue,
+          workflowsPath,
+          activities: rt.activities,
+          ...(o.drainTime === undefined ? {} : { shutdownGraceTime: Duration.toMillis(o.drainTime) })
+        })
     )
     const running = worker.run()
     yield* Effect.addFinalizer(() =>

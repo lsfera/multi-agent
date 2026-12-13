@@ -1,3 +1,4 @@
+import { specHash } from "@agent-platform/arc-llm"
 import { captureContent } from "@agent-platform/arc-runtime"
 import { Cedar } from "@agent-platform/cedar"
 import { AgentRegistrationSchema, ApprovalSchema, AuditEntrySchema, RunSchema } from "@agent-platform/contracts"
@@ -228,8 +229,15 @@ const jobContext = (
   return { admission, status, grants, ref }
 }
 
+/** A tenant's jobs: those in git and those made in the console. A job in git wins its id. */
+export const tenantJobs = (tenant: string) => Effect.gen(function*() {
+  const git = yield* JobsTag
+  const made = (yield* store((s) => s.listJobDefinitions(tenant))).map((d) => d.job)
+  return [...git.filter((j) => j.tenant === tenant), ...made.filter((j) => !git.some((g) => g.id === j.id))]
+})
+
 const tenantJobContexts = (user: User) => Effect.gen(function*() {
-  const mine = (yield* JobsTag).filter((j) => j.tenant === user.tenant)
+  const mine = yield* tenantJobs(user.tenant)
   const admissions = yield* store((s) => s.listAdmissions(user.tenant))
   const agents = yield* store((s) => s.listAgents(user.tenant))
   const integrations = yield* store((s) => s.listIntegrations(user.tenant))
@@ -253,12 +261,24 @@ export const listJobs = (user: User) => Effect.gen(function*() {
     visible.filter((c) => c.job.schedule && c.status === "admitted").map((c) => c.job.id)
   )
   const agents = yield* store((s) => s.listAgents(user.tenant))
+  const made = yield* store((s) => s.listAgentDefinitions(user.tenant))
+  const git = yield* JobsTag
+  // What the agent is, as far as the API knows: the console's words when it wrote them, else what a worker registered.
+  const agentOf = (id: string): JobView["agent"] => {
+    const spec = made.find((d) => d.id === id)?.spec
+    if (spec) return { name: spec.name, tools: [...spec.tools], instructions: spec.instructions }
+    const known = agents.find((a) => a.id === id)
+    return known && { name: known.name, tools: known.tools.map((t) => t.name) }
+  }
   return visible.map(({ job: j, status, admission }): JobView => ({
     id: j.id,
     name: j.name,
     description: j.description,
     agentId: j.agentId,
     manual: j.manual,
+    origin: git.some((g) => g.id === j.id) ? "git" : "console",
+    input: { ...j.input },
+    agent: agentOf(j.agentId),
     admission: {
       status,
       grants: admission?.grants,
@@ -284,15 +304,16 @@ export const listJobs = (user: User) => Effect.gen(function*() {
 
 /** Jobs whose admission is current, across tenants: exactly the ones allowed to have a schedule. */
 const activeJobs = Effect.gen(function*() {
-  const jobs = yield* JobsTag
+  const git = yield* JobsTag
+  const made = yield* store((s) => s.listAllJobDefinitions())
   const out: ScheduledJob[] = []
-  for (const tenant of new Set(jobs.map((j) => j.tenant))) {
+  for (const tenant of new Set([...git.map((j) => j.tenant), ...made.map((d) => d.tenant)])) {
     const admissions = yield* store((s) => s.listAdmissions(tenant))
     const agents = yield* store((s) => s.listAgents(tenant))
     const integrations = yield* store((s) => s.listIntegrations(tenant))
     const bindings = yield* store((s) => s.listBindings(tenant))
     const scopes = yield* ScopesTag
-    for (const j of jobs.filter((x) => x.tenant === tenant)) {
+    for (const j of yield* tenantJobs(tenant)) {
       const c = jobContext(j, admissions, agents, integrations, jobBindingsHash(scopes, bindings, j))
       if (c.status === "admitted") out.push({ job: j, approvalWaivers: c.admission!.waivedTools })
     }
@@ -365,6 +386,13 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: stri
   yield* require_(user, "jobs/admit", ref)
   const { waiveApproval = [], ...grants } = yield* parse(AdmitBodySchema, body)
   const agent = (yield* store((s) => s.listAgents(user.tenant))).find((a) => a.id === job.agentId)
+  // A console agent is admitted only once a worker runs the version the manager is looking at.
+  const made = (yield* store((s) => s.listAgentDefinitions(user.tenant))).find((d) => d.id === job.agentId)
+  if (made && agent?.specHash !== specHash(made.spec)) {
+    return yield* Effect.fail(
+      new Conflict({ reason: "the worker has not picked up this agent yet: try again shortly" })
+    )
+  }
   const waived = [...new Set(waiveApproval)]
   if (waived.length > 0) {
     yield* require_(user, "jobs/waive", ref) // a narrower power than admitting
@@ -425,7 +453,7 @@ type OwnScope = { level: Binding["level"]; scopeId: string; team?: string | unde
 const ownScopes = (user: User) => Effect.gen(function*() {
   const scopes = yield* ScopesTag
   const teams = scopes.tenants[user.tenant]?.teams ?? []
-  const jobs = (yield* JobsTag).filter((j) => j.tenant === user.tenant)
+  const jobs = yield* tenantJobs(user.tenant)
   const all: OwnScope[] = [
     { level: "tenant", scopeId: "" },
     ...teams.map((team): OwnScope => ({ level: "team", scopeId: team, team })),
@@ -556,7 +584,7 @@ const ResolveBody = Schema.Struct({
 export const resolveBinding = (body: unknown) => Effect.gen(function*() {
   const q = yield* parse(ResolveBody, body)
   const scopes = yield* ScopesTag
-  const job = (yield* JobsTag).find((j) => j.tenant === q.tenant && j.id === q.jobId)
+  const job = (yield* tenantJobs(q.tenant)).find((j) => j.id === q.jobId)
   const bindings = yield* store((s) => s.listBindings(q.tenant))
   // A job this API does not know gets no database: it must not inherit the tenant's login.
   if (isDbSlot(q.slot) && q.jobId && !job) return {}
@@ -832,6 +860,11 @@ export const ingestApproval = (body: unknown) =>
 export const ingestAgent = (body: unknown) =>
   Effect.gen(function*() {
     const agent = toAgent(yield* parse(AgentRegistrationSchema, body))
+    // A worker that has not yet noticed a deletion must not bring the agent back.
+    if (agent.source === "console") {
+      const made = yield* store((s) => s.listAgentDefinitions(agent.tenant))
+      if (!made.some((d) => d.id === agent.id)) return
+    }
     const known = (yield* store((s) => s.listAgents(agent.tenant))).find((a) => a.id === agent.id)
     const changed = !known || canonical(known) !== canonical(agent)
     const { owed } = yield* SchedulesTag
