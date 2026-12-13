@@ -28,6 +28,25 @@ LLM agent a spec. No per-use-case code beyond connectors. Items marked [Unverifi
 
 A catalog entry can also come from an MCP server: see [mcp.md](mcp.md).
 
+## Running a spec without code
+
+`apps/worker` serves every `*.spec.json` in `agents/specs` (`AGENTS_DIR`; read through the configuration port) whose
+tools all come from API integrations saved in the console:
+
+```sh
+pnpm --filter @agent-platform/worker start
+```
+
+A new scenario is then an integration, a spec, and a job in `jobs/`: no TypeScript.
+
+- A tool is named `<integration>.<operation>`, as the wizard shows it.
+- The spec picks its model: `"model": { "provider": "ollama" | "anthropic" | "openai", "id": "..." }`.
+- The worker serves one tenant (`TENANT`). An agent whose integration or operation is missing is left out, with a
+  warning; while no agent can be served, the worker waits.
+- It reads specs and integrations at startup: restart it after adding or changing one.
+- Database queries, catalog MCP servers, keys per job and recorded model runs are not served by this worker; the example
+  workers still cover those.
+
 ## Decisions in this slice (reading, easy to change)
 
 1. **Each step is a fresh prompt** built from the task input and the runtime's recorded tool calls. No replayed assistant

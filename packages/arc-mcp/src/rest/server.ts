@@ -1,6 +1,7 @@
 import { toNodeHandler } from "@modelcontextprotocol/node"
 import { createMcpHandler, fromJsonSchema, McpServer } from "@modelcontextprotocol/server"
 import { createRemoteJWKSet, jwtVerify } from "jose"
+import { createHash, timingSafeEqual } from "node:crypto"
 import { createServer, type IncomingMessage } from "node:http"
 import { inputSchemaOf, type Integration, type IntegrationTool, KEY_HEADER, SERVER_VERSION } from "./definition"
 import { get } from "./outbound"
@@ -10,8 +11,11 @@ import { get } from "./outbound"
 
 export interface RestServerOptions {
   integration: Integration
-  /** Who may call. Absent only in tests: the server's own entrypoint requires it. */
-  auth?: { issuer: string; audience: string }
+  /**
+   * Who may call: an issuer's tokens, or one fixed token for a server that only its own process calls. Absent in tests
+   * and examples; the server's own entrypoint requires the first.
+   */
+  auth?: { issuer: string; audience: string } | { token: string }
   /** Hosts that may be internal and reached without https. Everything else must be public. */
   internalHosts?: ReadonlySet<string>
   port?: number
@@ -67,10 +71,22 @@ const factory = (o: RestServerOptions, key: string | undefined) => () => {
   return server
 }
 
+const bearer = (request: IncomingMessage) => /^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1]
+
+/** Compared as hashes, so neither the length nor the content can be learned from the time it takes. */
+const exactly = (expected: string) => {
+  const digest = (value: string) => createHash("sha256").update(value).digest()
+  const want = digest(expected)
+  return async (request: IncomingMessage) => {
+    const token = bearer(request)
+    return token !== undefined && timingSafeEqual(digest(token), want)
+  }
+}
+
 const verifier = (auth: { issuer: string; audience: string }) => {
   let keys: ReturnType<typeof createRemoteJWKSet> | undefined
   return async (request: IncomingMessage) => {
-    const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1]
+    const token = bearer(request)
     if (!token) return false
     try {
       if (!keys) {
@@ -89,7 +105,7 @@ const verifier = (auth: { issuer: string; audience: string }) => {
 }
 
 export const serveRest = async (o: RestServerOptions) => {
-  const allowed = o.auth ? verifier(o.auth) : undefined
+  const allowed = !o.auth ? undefined : "token" in o.auth ? exactly(o.auth.token) : verifier(o.auth)
   const server = createServer(async (request, response) => {
     if (request.url !== "/mcp") return void response.writeHead(404).end()
     if (allowed && !await allowed(request)) return void response.writeHead(401).end()

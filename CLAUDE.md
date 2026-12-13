@@ -13,10 +13,11 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 - `packages/arc-config`: `SecretStore` and `ConfigSource` ports; `SECRETS_PROVIDER` (env|file|postgres) and `CONFIG_PROVIDER` (file|env|postgres) pick the provider; postgres writes go through `pnpm --filter @agent-platform/arc-config platform-config` (secrets encrypted with `SECRETS_KEY`). Read secrets, `scopes.json` and jobs only through them.
 - `packages/arc-mcp`: MCP servers as catalog connectors (manifest, adapter, install logic). Only it imports `@modelcontextprotocol/*`. See `docs/mcp.md`.
 - `packages/arc-db`: PostgreSQL queries as catalog connectors (`db-catalog/<id>/`), login resolved per job. See `docs/database.md`.
+- `apps/worker`: generic worker for every spec in `agents/specs`, with tools from console API integrations (no code per scenario; `docs/agent-spec.md`).
 - `apps/installer`: installs granted servers with Docker, apart from the web API (own token, `INSTALLER_TOKEN`); also the `mcp-catalog` command.
 - `mcp-catalog/<id>/`: reviewed server entries. `config/scopes.json`: levels, teams and permitted secret names (`docs/config-scopes.md`).
 - `agents/examples/triage`: use case 02 = LLM-driven ticket triage: a JSON spec plus catalog connectors, no workflow or brain code.
-- `agents/examples/parcels`: use case 04 = filter and extract over a REST API integration; `OLLAMA_MODEL` for a local model.
+- `agents/examples/holidays`: use case 04 = a job over a real public API on the generic worker: runbook and `demo.json` (spec in `agents/specs`); the "Demo: holidays test" launch runs and checks it.
 - `agents/examples/staff`: use case 03 = staff questions over a private database (`arc-db`), login per job.
 - `agents/examples/refund`: use case 01 = declaration + domain tools + brain + mocks + scenario tests.
 - `policy/` (Cedar schema and baseline), `contracts/schema/` (JSON Schema envelope), `deploy/compose/` (local stand-ins), `docs/`.

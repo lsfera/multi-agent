@@ -22,46 +22,6 @@ importers:
         specifier: ^1.97.0
         version: 1.97.0
 
-  agents/examples/parcels:
-    dependencies:
-      '@agent-platform/arc-config':
-        specifier: workspace:*
-        version: link:../../../packages/arc-config
-      '@agent-platform/arc-llm':
-        specifier: workspace:*
-        version: link:../../../packages/arc-llm
-      '@agent-platform/arc-mcp':
-        specifier: workspace:*
-        version: link:../../../packages/arc-mcp
-      '@agent-platform/arc-runtime':
-        specifier: workspace:*
-        version: link:../../../packages/arc-runtime
-      '@agent-platform/control-api':
-        specifier: workspace:*
-        version: link:../../../packages/control-api
-      '@temporalio/testing':
-        specifier: ^1.28.0
-        version: 1.28.0(esbuild@0.28.2)(lightningcss@1.33.0)(long@5.3.2)(postcss@8.5.35)(protobufjs@8.8.1)
-      '@temporalio/worker':
-        specifier: ^1.28.0
-        version: 1.28.0(esbuild@0.28.2)(lightningcss@1.33.0)(long@5.3.2)(postcss@8.5.35)(protobufjs@8.8.1)
-      effect:
-        specifier: 4.2.1
-        version: 4.2.1
-    devDependencies:
-      '@types/node':
-        specifier: ^26.6.12
-        version: 26.6.12
-      tsx:
-        specifier: ^4.23.15
-        version: 4.23.15
-      typescript:
-        specifier: ^7.0.2
-        version: 7.0.2
-      vitest:
-        specifier: ^5.1.2
-        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15))
-
   agents/examples/refund:
     dependencies:
       '@agent-platform/arc-llm':
@@ -243,6 +203,52 @@ importers:
         specifier: 4.2.1
         version: 4.2.1
     devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15))
+
+  apps/worker:
+    dependencies:
+      '@agent-platform/arc-config':
+        specifier: workspace:*
+        version: link:../../packages/arc-config
+      '@agent-platform/arc-llm':
+        specifier: workspace:*
+        version: link:../../packages/arc-llm
+      '@agent-platform/arc-mcp':
+        specifier: workspace:*
+        version: link:../../packages/arc-mcp
+      '@agent-platform/arc-runtime':
+        specifier: workspace:*
+        version: link:../../packages/arc-runtime
+      '@agent-platform/control-api':
+        specifier: workspace:*
+        version: link:../../packages/control-api
+      '@agent-platform/telemetry':
+        specifier: workspace:*
+        version: link:../../packages/telemetry
+      '@temporalio/client':
+        specifier: ^1.28.0
+        version: 1.28.0(long@5.3.2)(protobufjs@8.8.1)
+      effect:
+        specifier: 4.2.1
+        version: 4.2.1
+    devDependencies:
+      '@hono/node-server':
+        specifier: ^2.1.11
+        version: 2.1.11(hono@5.0.1)
+      '@temporalio/testing':
+        specifier: ^1.28.0
+        version: 1.28.0(esbuild@0.28.2)(lightningcss@1.33.0)(long@5.3.2)(postcss@8.5.35)(protobufjs@8.8.1)
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12

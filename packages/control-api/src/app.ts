@@ -111,6 +111,7 @@ export function createApp(rawDeps: Deps) {
     return respond(c, svc.resolveBinding(body))
   })
   ingest.get("/plugins/grants", (c) => respond(c, svc.workerGrants(c.req.query("tenant") ?? "")))
+  ingest.get("/integrations", (c) => respond(c, integrations.workerIntegrations(c.req.query("tenant") ?? "")))
   app.route("/internal", ingest)
 
   // The installer has its own secret: what it is told to run is more sensitive than what workers report.

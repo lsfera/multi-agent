@@ -1,0 +1,248 @@
+// The generic worker against the real control API, REST server, workflow and policy. The API behind the integration and
+// the model are local stand-ins, so nothing outside this process is called.
+import { fileConfig, staticConfig, staticSecrets } from "@agent-platform/arc-config"
+import { decodeSpec } from "@agent-platform/arc-llm"
+import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController } from "@agent-platform/control-api"
+import { serve } from "@hono/node-server"
+import { TestWorkflowEnvironment } from "@temporalio/testing"
+import { ConfigProvider, Effect, Fiber } from "effect"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { createServer, type Server } from "node:http"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { plan, savedIntegrations, serveIntegration } from "../src/integrations"
+import { program } from "../src/program"
+import { loadSpecs } from "../src/specs"
+
+const KEY = "stock-subscription-key"
+
+const listen = (server: Server) =>
+  new Promise<string>((resolve) =>
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address()
+      resolve(`http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`)
+    })
+  )
+
+// An invented API that wants a key.
+const received: Array<{ url: string; key: string }> = []
+const upstream = createServer((request, response) => {
+  const key = String(request.headers["x-stock-key"] ?? "")
+  received.push({ url: request.url ?? "", key })
+  if (key !== KEY) return void response.writeHead(401).end()
+  response.end(JSON.stringify([{ id: "I-1", count: 0 }, { id: "I-2", count: 7 }]))
+})
+
+// Answers as an OpenAI-compatible model would: one tool call, then a result once it has seen what came back.
+const prompts: string[] = []
+const model = createServer((request, response) => {
+  let body = ""
+  request.on("data", (d) => (body += d))
+  request.on("end", () => {
+    prompts.push(body)
+    const user = (JSON.parse(body) as { messages: Array<{ content: string }> }).messages[1]!.content
+    const [name, args] = /kind=\\?"(tool_result|error)/.test(user)
+      ? ["finish_run", { answer: "I-1 is out of stock" }]
+      : ["stock__listItems", {}]
+    response.setHeader("content-type", "application/json")
+    response.end(JSON.stringify({
+      choices: [{
+        finish_reason: "tool_calls",
+        message: { content: "", tool_calls: [{ function: { name, arguments: JSON.stringify(args) } }] }
+      }]
+    }))
+  })
+})
+
+const spec = {
+  id: "stock-assistant",
+  name: "Stock assistant",
+  description: "Answers questions about stock",
+  riskTier: "standard",
+  instructions: "Answer from the tools.",
+  tools: ["stock.listItems"],
+  output: { answer: { type: "string", description: "The answer" } },
+  limits: { maxSteps: 4, approvalTimeoutMs: 1000 },
+  model: { provider: "ollama", id: "stand-in" }
+}
+
+const auth = new DevAuthenticator("test", demoUsers)
+const store = new MemoryStore()
+const allowedHosts: Record<string, string[]> = { "api-acme-stock": ["127.0.0.1"] }
+const app = createApp({
+  store,
+  auth,
+  devAuth: auth,
+  controller: new RecordingController(),
+  ingestToken: "ingest",
+  scopes: {
+    levels: ["organization", "tenant"],
+    organization: {},
+    tenants: { acme: { teams: [], secrets: [], apiKeys: allowedHosts } }
+  }
+})
+const asCarol = (path: string, method: string, body?: unknown) =>
+  Promise.resolve(app.request(path, {
+    method,
+    headers: { authorization: `Bearer ${auth.issue("carol")}`, "content-type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) })
+  }))
+
+let upstreamUrl = ""
+let modelUrl = ""
+let apiUrl = ""
+let api: ReturnType<typeof serve>
+
+const addStock = async () => {
+  const response = await asCarol("/api/integrations", "POST", {
+    id: "stock",
+    baseUrl: upstreamUrl,
+    document: {
+      openapi: "3.0.0",
+      info: { title: "Stock" },
+      paths: { "/items": { get: { operationId: "listItems" } } }
+    },
+    operations: [{ id: "listItems", description: "Items and their counts", classification: "internal" }],
+    subscription: { header: "x-stock-key", secret: "api-acme-stock" }
+  })
+  expect(response.status).toBe(200)
+}
+
+beforeAll(async () => {
+  upstreamUrl = await listen(upstream)
+  modelUrl = await listen(model)
+  await new Promise<void>((resolve) => {
+    api = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" }, (info) => {
+      apiUrl = `http://127.0.0.1:${info.port}`
+      resolve()
+    })
+  })
+})
+afterAll(async () => {
+  api.close()
+  upstream.close()
+  model.close()
+  await app.dispose()
+})
+
+const control = () => ({ apiUrl, ingestToken: "ingest", tenant: "acme" })
+
+describe("agent specs", () => {
+  it("loads the specs shipped with the repository", async () => {
+    const folder = new URL("../../../agents/specs", import.meta.url).pathname
+    const specs = await Effect.runPromise(loadSpecs(fileConfig({ documents: {}, folders: { agents: folder } })))
+    expect(specs.map((s) => s.id)).toContain("holidays-assistant")
+  })
+
+  it("stops on a bad file, two agents with one id, or an empty folder", async () => {
+    const failure = async (documents: Record<string, string>) =>
+      (await Effect.runPromise(Effect.flip(loadSpecs(staticConfig(documents))))).message
+    expect(await failure({ "agents/a.spec.json": "{" })).toBe("a.spec.json: not JSON")
+    expect(await failure({ "agents/a.spec.json": "{}" })).toMatch(/^a\.spec\.json: /)
+    const one = JSON.stringify(spec)
+    expect(await failure({ "agents/a.spec.json": one, "agents/b.spec.json": one })).toBe(
+      "two agents are called stock-assistant"
+    )
+    expect(await failure({})).toBe("no *.spec.json in the agents folder")
+  })
+})
+
+describe("saved integrations", () => {
+  it("serves an agent only when everything it names is there", async () => {
+    const planned = () =>
+      Effect.runPromise(Effect.gen(function*() {
+        const stock = yield* decodeSpec(spec)
+        const other = yield* decodeSpec({ ...spec, id: "other", tools: ["stock.deleteItem"] })
+        return yield* plan([stock, other], yield* savedIntegrations(control()))
+      }))
+    expect((await planned()).skipped.map((s) => s.reason)).toEqual([
+      `no API integration "stock" is saved: add it in the console under APIs`,
+      `no API integration "stock" is saved: add it in the console under APIs`
+    ])
+    await addStock()
+    const now = await planned()
+    expect(now.ready.map((s) => s.id)).toEqual(["stock-assistant"])
+    expect(now.skipped).toEqual([{ agent: "other", reason: `the integration "stock" does not offer stock.deleteItem` }])
+    expect((await asCarol("/api/integrations/stock", "DELETE")).status).toBe(200)
+  })
+
+  it("stops sending a withdrawn key, and stops altogether when the integration is gone", async () => {
+    await addStock()
+    received.length = 0
+    await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const saved = (yield* savedIntegrations(control())).get("stock")!
+      const tools = yield* serveIntegration(saved, {
+        ...control(),
+        secrets: staticSecrets({ "api-acme-stock": [KEY] }),
+        internalHosts: new Set(["127.0.0.1"])
+      })
+      const call = tools["stock.listItems"]!.impl({}, { runId: "r", tenant: "acme", idempotencyKey: "k" })
+      const failure = Effect.map(Effect.flip(call), (e) => e.cause)
+
+      expect(JSON.stringify(yield* call)).toContain("I-2")
+      delete allowedHosts["api-acme-stock"]
+      expect(yield* failure).toBe("no_key")
+      allowedHosts["api-acme-stock"] = ["127.0.0.1"]
+      yield* Effect.promise(() => asCarol("/api/integrations/stock", "DELETE"))
+      expect(yield* failure).toBe("integration_changed")
+    })))
+    expect(received).toEqual([{ url: "/items", key: KEY }])
+  })
+})
+
+describe("the worker", () => {
+  let temporal: TestWorkflowEnvironment
+  let folder = ""
+  beforeAll(async () => {
+    temporal = await TestWorkflowEnvironment.createTimeSkipping()
+    folder = await mkdtemp(join(tmpdir(), "specs-"))
+    await writeFile(join(folder, "stock.spec.json"), JSON.stringify(spec))
+    await writeFile(
+      join(folder, "absent.spec.json"),
+      JSON.stringify({ ...spec, id: "absent-assistant", tools: ["absent.list"] })
+    )
+    process.env.SECRET_API_ACME_STOCK = KEY
+  }, 120_000)
+  afterAll(async () => {
+    delete process.env.SECRET_API_ACME_STOCK
+    await rm(folder, { recursive: true, force: true })
+    await temporal?.teardown()
+  })
+
+  it("waits for the integration, then answers runs of the agents it can serve", async () => {
+    received.length = 0
+    prompts.length = 0
+    const env = {
+      TEMPORAL_ADDRESS: temporal.address,
+      TASK_QUEUE: "generic-worker-test",
+      CONTROL_API_URL: apiUrl,
+      INGEST_TOKEN: "ingest",
+      AGENTS_DIR: folder,
+      REST_INTERNAL_HOSTS: "127.0.0.1",
+      OLLAMA_URL: modelUrl
+    }
+    const worker = Effect.runFork(
+      program.pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env })))
+    )
+    try {
+      await new Promise((r) => setTimeout(r, 500))
+      expect(store.agents).toEqual([])
+      await addStock()
+      await expect.poll(() => store.agents.map((a) => a.id), { timeout: 20_000 }).toEqual(["stock-assistant"])
+
+      const result = await temporal.client.workflow.execute("agentRun", {
+        taskQueue: env.TASK_QUEUE,
+        workflowId: "generic-worker-run",
+        args: [{ agentId: "stock-assistant", tenant: "acme", requester: "dave", input: { question: "What is out?" } }]
+      })
+      expect(result).toMatchObject({ status: "succeeded", output: { answer: "I-1 is out of stock" } })
+      expect(received).toEqual([{ url: "/items", key: KEY }])
+      expect(prompts.join()).toContain("I-2")
+      expect(prompts.join()).not.toContain(KEY)
+      expect(store.audit.map((a) => `${a.step} ${a.outcome}`)).toContain("tool:stock.listItems ok")
+    } finally {
+      await Effect.runPromise(Fiber.interrupt(worker))
+    }
+  }, 60_000)
+})

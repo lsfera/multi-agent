@@ -39,6 +39,41 @@
       "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
     },
     {
+      // Like the demo API (in-memory, demo data, dev login), but on the devcontainer's Temporal, so runs execute.
+      "name": "Control API (demo, runs execute)",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/packages/control-api",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["run", "dev"],
+      "env": { "DATABASE_URL": "", "OTEL_EXPORTER_OTLP_ENDPOINT": "", "JOBS_DIR": "${workspaceFolder}/jobs" },
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
+    },
+    {
+      // One worker for every spec in agents/specs. Needs Temporal, a control API and the spec's model.
+      "name": "Worker: generic",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/apps/worker",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["run", "start"],
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
+    },
+    {
+      // Sets up the holidays demo on the running API and worker, runs its job and prints PASS or FAIL.
+      // Needs Ollama on the host and internet access (agents/examples/holidays/README.md).
+      "name": "Test: holidays demo",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/apps/worker",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["run", "demo-test"],
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
+    },
+    {
       // Starts Vite, then opens a debuggable Chrome on your machine when it is ready.
       "name": "Console",
       "type": "node",
@@ -140,6 +175,12 @@
       // The worker registers the triage agent, so its jobs can be run by hand. It needs the devcontainer's Temporal.
       "name": "Demo: API + Console + triage worker",
       "configurations": ["Control API (demo)", "Console", "Worker: triage", "Installer (MCP catalog)"],
+      "stopAll": true
+    },
+    {
+      // F5 starts everything and tests the holidays demo end to end; watch the "Test: holidays demo" terminal.
+      "name": "Demo: holidays test (API + Console + generic worker)",
+      "configurations": ["Control API (demo, runs execute)", "Console", "Worker: generic", "Test: holidays demo"],
       "stopAll": true
     },
     {

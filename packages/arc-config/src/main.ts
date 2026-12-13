@@ -13,7 +13,7 @@ const USAGE = `platform-config, for the postgres providers
   secret list                       names only
   rekey                             seal every value with SECRETS_KEY (old one in SECRETS_KEY_PREVIOUS)
   grant-reader <role>               SELECT on both tables for an existing database role
-  config put <name> <file>          name is scopes.json or jobs/<id>.job.json
+  config put <name> <file>          name is scopes.json, jobs/<id>.job.json or agents/<id>.spec.json
   config rm <name>
   config list`
 

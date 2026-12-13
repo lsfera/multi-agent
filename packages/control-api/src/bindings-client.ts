@@ -58,3 +58,38 @@ export const fetchBinding = (
     ),
     Effect.map((a) => a.secret)
   )
+
+const IntegrationsAnswer = Schema.Array(Schema.Struct({
+  id: Schema.String,
+  baseUrl: Schema.String,
+  subscription: Schema.optional(Schema.Struct({ header: Schema.String, secret: Schema.String })),
+  /** Checked again by the worker's side on every call that would send the key. */
+  keyPermitted: Schema.Boolean,
+  /** Decoded strictly by whoever serves them. */
+  tools: Schema.Array(Schema.Unknown)
+}))
+
+/** The API integrations saved for a worker's tenant. */
+export const fetchIntegrations = (
+  apiUrl: string,
+  ingestToken: string,
+  tenant: string,
+  fetchImpl: typeof fetch = fetch
+) =>
+  Effect.tryPromise({
+    try: async (signal) => {
+      const res = await fetchImpl(`${apiUrl}/internal/integrations?tenant=${encodeURIComponent(tenant)}`, {
+        signal,
+        headers: { "x-ingest-token": ingestToken }
+      })
+      if (!res.ok) throw new Error(`control api returned ${res.status}`)
+      return await res.json() as unknown
+    },
+    catch: (cause) => new Unavailable({ cause })
+  }).pipe(
+    Effect.flatMap((raw) =>
+      Schema.decodeUnknownEffect(IntegrationsAnswer)(raw).pipe(
+        Effect.mapError((cause) => new Unavailable({ cause }))
+      )
+    )
+  )

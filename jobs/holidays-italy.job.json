@@ -1,0 +1,11 @@
+{
+  "id": "holidays-italy",
+  "tenant": "acme",
+  "name": "Italian holidays",
+  "description": "Public holidays in Italy in the second half of 2027, from the public holidays API.",
+  "agentId": "holidays-assistant",
+  "input": {
+    "question": "Which public holidays does Italy have from July to December 2027? Give their dates and how many there are."
+  },
+  "manual": true
+}

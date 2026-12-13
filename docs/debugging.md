@@ -22,14 +22,26 @@ The console opens in Chrome at http://localhost:5173. Sign in by picking a user;
 | Dave | approver and operator |
 | Zed | another tenant (`globex`), useful to check isolation |
 
+## The holidays demo, tested: "Demo: holidays test"
+
+It starts the API (in memory, on the devcontainer's Temporal), the console and the generic worker, adds the integration,
+admits the job, runs it and prints **PASS** or **FAIL** in the *Test: holidays demo* terminal. It needs Ollama on the
+host with the model of [the agent](../agents/specs/holidays-assistant.spec.json) and internet access. Everything stays
+up afterwards, so the result can be looked at in the console and in Temporal's web page. More in
+[the demo's page](../agents/examples/holidays/README.md).
+
 ## All configurations
 
 | Configuration | What it runs | What it needs |
 | --- | --- | --- |
 | Demo: API + Console + triage worker | Control API (in-memory), console and triage worker | Temporal (running in the devcontainer) |
+| Demo: holidays test | API, console, generic worker and the test of the holidays demo | Temporal, Ollama, internet |
 | Stand-ins: API + Console + refund worker | The same on Postgres and Temporal, plus a worker | Stand-ins (running in the devcontainer) |
 | Control API (demo) | API on port 8787, webhooks on 8788 | Nothing |
 | Control API (stand-ins) | The same, on Postgres and Temporal | Stand-ins |
+| Control API (demo, runs execute) | The demo API on the devcontainer's Temporal | Temporal |
+| Worker: generic | Every agent in `agents/specs`, with tools from the console's API integrations | Temporal, a control API, the spec's model |
+| Test: holidays demo | Sets up, runs and checks the holidays demo | The two above |
 | Console | Vite on port 5173 and a Chrome debug session | A running control API |
 | Worker: refund | Use case 01 worker, scripted (no model calls) | Temporal and a control API |
 | Worker: triage | Use case 02 worker, calls a model when a run executes | Temporal and a control API; `.env` for real model calls |
@@ -40,7 +52,9 @@ The console opens in Chrome at http://localhost:5173. Sign in by picking a user;
 - **The stand-ins console starts without demo data.** Demo data is seeded only in the in-memory store.
 - **Starting a worker does not create a run.** It registers its agent with the control API (tenant `acme`, or `TENANT`), so admitted jobs for that agent can be run by hand. In demo mode the run is only recorded as requested; to see it execute, use the stand-ins mode with that agent's worker.
 - **Running the daily triage job by hand:** sign in as Mia and admit it, granting run to a role, then run it as a user with that role.
-- **Run one worker at a time.** Both examples listen on the same task queue.
+- **Run one worker at a time.** All of them listen on the same task queue.
+- **An in-memory API on Temporal removes job schedules** it has not admitted, including ones a stand-ins session left. That
+  API creates them again, not paused, when it next starts.
 - **Port already in use:** stop the earlier session first. The console will not move to another port.
 
 ## Triage worker settings

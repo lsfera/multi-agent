@@ -1,13 +1,15 @@
 {
-  "name": "@agent-platform/parcels-example",
+  "name": "@agent-platform/worker",
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "description": "Use case 04: an agent filters and extracts from a REST API added as an integration (DRAFT).",
+  "description": "One worker for every agent spec in a folder, with tools from the API integrations saved in the console. DRAFT.",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "ask": "tsx src/main.ts"
+    "start": "tsx src/main.ts",
+    "run-job": "tsx src/run-job.ts",
+    "demo-test": "tsx src/demo-test.ts"
   },
   "dependencies": {
     "@agent-platform/arc-config": "workspace:*",
@@ -15,11 +17,13 @@
     "@agent-platform/arc-mcp": "workspace:*",
     "@agent-platform/arc-runtime": "workspace:*",
     "@agent-platform/control-api": "workspace:*",
-    "@temporalio/testing": "^1.28.0",
-    "@temporalio/worker": "^1.28.0",
+    "@agent-platform/telemetry": "workspace:*",
+    "@temporalio/client": "^1.28.0",
     "effect": "4.2.1"
   },
   "devDependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@temporalio/testing": "^1.28.0",
     "@types/node": "^26.6.12",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",

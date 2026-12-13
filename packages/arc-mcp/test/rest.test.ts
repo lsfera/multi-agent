@@ -228,6 +228,15 @@ describe("the REST server", () => {
     expect(JSON.stringify(failed)).toMatch(/input schema/)
   })
 
+  it("with a fixed token, accepts that one and no other", async () => {
+    const url = await start({ auth: { token: "only-this-process" } })
+    const status = async (authorization?: string) =>
+      (await fetch(url, { method: "POST", headers: authorization ? { authorization } : {} })).status
+    expect(await status()).toBe(401)
+    expect(await status("Bearer only-this")).toBe(401)
+    expect(await status("Bearer only-this-process")).not.toBe(401)
+  })
+
   it("accepts only tokens from its issuer for its audience", async () => {
     const { privateKey, publicKey } = await generateKeyPair("RS256")
     const jwk = { ...await exportJWK(publicKey), kid: "1", alg: "RS256" }

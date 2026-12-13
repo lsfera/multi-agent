@@ -103,21 +103,18 @@ describe and classify each, choose the key, save. The control API reads the docu
 parameters come from it and only the description and classification from the console. The secret must be listed for the
 host (`docs/config-scopes.md`). The key is stored with the integration: one per integration and tenant.
 
-Not built yet: a test call, editing a saved integration, installing its server, and giving it to agents. Whoever sends
-the key at run time has to check the host list again. Whether jobs get their own key is undecided.
+Agents get the tools through the generic worker (`apps/worker`, `docs/agent-spec.md`). It runs each integration's
+server inside its own process, with a token made at startup, and checks before every call that the integration is
+unchanged and its key still allowed for the host. A job's admission covers the integrations its agent reads
+([jobs.md](jobs.md)).
 
-### Try it with a local model
+Not built yet: a test call, editing a saved integration, and installing its server apart from the worker. Whether jobs
+get their own key is undecided.
 
-`agents/examples/parcels` adds an invented API as an integration (the same request the wizard sends), runs its server and
-one agent run through the real workflow and policy. With [Ollama](https://ollama.com) on the host:
+### Try it
 
-```sh
-OLLAMA_MODEL=qwen3-coder:30b pnpm --filter @agent-platform/parcels-example ask "Which parcels to Naples are lost?"
-OLLAMA_MODEL=qwen3-coder:30b pnpm --filter @agent-platform/parcels-example test
-```
-
-`OLLAMA_URL` defaults to `http://host.docker.internal:11434`. The model must support tools. Without `OLLAMA_MODEL` the
-test uses a scripted model only. The example wires the integration to the agent itself: the platform's workers cannot yet.
+`agents/examples/holidays/README.md` adds a real public API as an integration and runs it as an admitted job on the
+generic worker, with a local model.
 
 ## Stdio
 
