@@ -12,3 +12,6 @@ test-results/
 .claude/state/
 # Public signing key copied from the host by export-signing-key.sh
 .devcontainer/.signing-key.pub
+
+# Local secrets for debugging
+.env
