@@ -148,6 +148,31 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15))
 
+  apps/box:
+    dependencies:
+      '@agent-platform/arc-llm':
+        specifier: workspace:*
+        version: link:../../packages/arc-llm
+      '@agent-platform/arc-runtime':
+        specifier: workspace:*
+        version: link:../../packages/arc-runtime
+      effect:
+        specifier: 4.2.1
+        version: 4.2.1
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15))
+
   apps/console:
     dependencies:
       react:

@@ -1,0 +1,11 @@
+# Only what the build reads is sent to Docker.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!packages
+!apps/box
+**/node_modules
+**/dist
+**/.env*
+**/*.log

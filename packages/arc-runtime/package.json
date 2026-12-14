@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "sideEffects": false,
   "description": "Reusable agent runtime: declaration, policy-checked tool calls, approvals, idempotent writes, audit, budgets, kill. DRAFT.",
   "exports": {
     ".": "./src/index.ts",
