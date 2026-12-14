@@ -16,7 +16,7 @@ use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
 | # | Iteration | Status |
 | --- | --- | --- |
 | 0 | Push `feat/box-contract`, run CI, merge to `main` | done 2026-12-14 |
-| 1 | Try before admitting | built on `feat/try-before-admitting`, not merged: live Ollama run and CI e2e to do |
+| 1 | Try before admitting | merged 2026-12-14 (`8a73d78`, CI green); a live run with Ollama still to do |
 | 2 | Runs become tests | not started |
 | 3 | The customer's data without code | not started |
 | 4 | APIs as they are | not started |
