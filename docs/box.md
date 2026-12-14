@@ -10,16 +10,41 @@ proposes only: tools, policy and approvals stay outside, with whoever asked.
 
 ## Contract
 
+It is for any box, in any language: [box.v1.schema.json](../contracts/schema/box.v1.schema.json) gives the shapes, and
+[the cases](../contracts/conformance/box.v1) what a box does with them. Both are a draft and may still change.
+
 | Request | Answer |
 | --- | --- |
 | `GET /ping` | `200 {"status": "Healthy"}` |
-| `POST /invocations` with `{spec, tools, input, step, history}` | `200 {proposal, call}` |
+| `POST /invocations` with an `Invocation`: `{spec, tools, input, step, history}` | `200` and an `Answer`: `{proposal, call}` |
 
 `spec` is the agent spec, `tools` the descriptor of every tool it names, `history` the steps the runtime recorded.
 `proposal` is a tool call, a result, or an answer it cannot use; `call` is what the model was asked and what it answered.
-A refusal is `{error, retryable, call?}`: `400` bad request, `413` over 4 MiB, `422` will fail again, `503` may work
-later. The schemas are in `packages/arc-llm/src/box.ts`, which the box and the worker both use. The paths follow AWS
-AgentCore Runtime's [Unverified against it].
+A `Refusal` is `{error, retryable, call?}`: `400` bad request, `413` over 4 MiB, `422` will fail again, `503` may work
+later. The paths follow AWS AgentCore Runtime's [Unverified against it]. This repository's box and worker decode the
+same shapes with the types in `packages/arc-llm/src/box.ts`.
+
+Settings, with no defaults: `MODEL_PROVIDER` (the `model.provider` of the specs it serves) and `MODEL_URL` (an
+OpenAI-compatible base URL, for example `http://host.docker.internal:11434/v1`). `PORT` defaults to 8080. The box takes
+**no model key**, so it works with a local model or behind something that adds the key. It has no authentication of its
+own. Only its runtime may be able to reach it.
+
+### What the schema cannot say
+
+The cases pin these, down to the wording of the prompt and of each `problem`. A change to any of them is a change of the
+contract: request hashes, recordings and traces depend on them.
+
+- **Tools** are offered in the spec's order, then `finish_run`, each with `note_to_self` first. A `.` in a name is `__`
+  to the model.
+- **Data in the prompt** is written as ECMAScript's `JSON.stringify` writes it (its spelling of numbers, number-like
+  member names first, only the escapes JSON needs), then `<` as `<`. Past 6000 UTF-16 units it is cut, one unit
+  short rather than through a surrogate pair, and says how much was left out.
+- **The model's answer:** only the first call counts. The note is `note_to_self`, or else the text, trimmed, at most 500
+  units. No call, an argument that is not a single value, or a result that does not fit the spec's `output` is an
+  `invalid` proposal whose `problem` the model is told next time.
+- **Turned away:** a tool without its descriptor, a reserved name and a provider it does not serve.
+- **Failures:** a refusal or a cut-off answer is `422`. A model endpoint that returns `408`, `409`, `429` or `5xx`,
+  cannot be reached or sends no JSON is `503`. The box never retries.
 
 ## From the worker
 
@@ -34,12 +59,6 @@ worker. The example workers run their steps themselves.
 
 **One box is shared by every run that reaches it.** It keeps nothing between requests, but one process serves them. A box
 of its own for each run is for whatever runs the box to give, and nothing here does that yet.
-
-Settings, with no defaults: `MODEL_PROVIDER` (the `model.provider` of the specs it serves) and `MODEL_URL` (an
-OpenAI-compatible base URL, for example `http://host.docker.internal:11434/v1`). `PORT` defaults to 8080. The box takes
-**no model key**, so it works with a local model or behind something that adds the key.
-
-It has no authentication of its own. Only its runtime may be able to reach it.
 
 ## Image
 
@@ -100,10 +119,19 @@ too.
 
 ## Tests
 
-`pnpm --filter @agent-platform/box test` checks the contract in process, and that a step run in a box gives the same
-request, proposal and span as the worker's own. The worker's test runs a whole run with `BOX_URL`. With the image built,
-`BOX_IMAGE=agent-box pnpm --filter @agent-platform/box test` also runs it with the settings above on a network with no
-way out, next to a stand-in model. CI does not build or scan the image yet.
+`pnpm --filter @agent-platform/box test` runs the cases against this box in process, checks that they fit the schemas,
+and that a step run in a box gives the same request, proposal and span as the worker's own. The worker's test runs a
+whole run with `BOX_URL`.
+
+To test **any image**, set `BOX_IMAGE`:
+
+```sh
+BOX_IMAGE=agent-box pnpm --filter @agent-platform/box test
+```
+
+It runs every case against the image with the settings above, on a network with no way out, next to a stand-in model,
+and checks that it has no shell, does not run as root, does not start without its settings, listens on `PORT` and stops
+when asked. Two more tests are only for a Node image. CI does not build or scan the image yet.
 
 ## Open
 

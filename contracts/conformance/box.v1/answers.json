@@ -1,0 +1,997 @@
+[
+  {
+    "name": "a tool call with its note",
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "content": "",
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "stock__listItems",
+                    "arguments": "{\"note_to_self\":\"North first.\",\"warehouse\":\"north\"}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "tool",
+        "tool": "stock.listItems",
+        "args": {
+          "warehouse": "north"
+        },
+        "note": "North first.",
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      },
+      "response": {
+        "call": {
+          "name": "stock__listItems",
+          "input": {
+            "note_to_self": "North first.",
+            "warehouse": "north"
+          }
+        },
+        "text": "",
+        "stop": "tool_call",
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "text beside a call stands in for a missing note",
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "content": "  Looking.  ",
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "stock__listItems",
+                    "arguments": "{}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "tool",
+        "tool": "stock.listItems",
+        "args": {},
+        "note": "Looking.",
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "a note wins over text and is trimmed",
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "content": "Other.",
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "stock__listItems",
+                    "arguments": "{\"note_to_self\":\" Mine. \"}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "tool",
+        "tool": "stock.listItems",
+        "args": {},
+        "note": "Mine.",
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "a blank note is no note",
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "content": null,
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "stock__listItems",
+                    "arguments": "{\"note_to_self\":\"   \"}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "tool",
+        "tool": "stock.listItems",
+        "args": {},
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "a note is cut at 500, never through a character",
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "content": "",
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "stock__listItems",
+                    "arguments": "{\"note_to_self\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀b\"}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "tool",
+        "tool": "stock.listItems",
+        "args": {},
+        "note": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "only the first of two calls counts",
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "stock__listItems",
+                    "arguments": "{\"warehouse\":\"north\"}"
+                  }
+                },
+                {
+                  "function": {
+                    "name": "stock__listItems",
+                    "arguments": "{\"warehouse\":\"south\"}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "tool",
+        "tool": "stock.listItems",
+        "args": {
+          "warehouse": "north"
+        },
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "a tool that was not offered is passed on as named",
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "content": "",
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "stock__delete",
+                    "arguments": "{}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "tool",
+        "tool": "stock__delete",
+        "args": {},
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "an argument that is a list",
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "content": "",
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "stock__listItems",
+                    "arguments": "{\"warehouse\":[\"north\"]}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "invalid",
+        "problem": "arguments must be strings, numbers or booleans",
+        "tool": "stock.listItems",
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "an argument that is null",
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "content": "",
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "stock__listItems",
+                    "arguments": "{\"warehouse\":null}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "invalid",
+        "problem": "arguments must be strings, numbers or booleans",
+        "tool": "stock.listItems",
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "no call at all",
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "message": {
+              "content": "Let me think."
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "invalid",
+        "problem": "you did not call a tool: call exactly one",
+        "note": "Let me think.",
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      },
+      "response": {
+        "text": "Let me think.",
+        "stop": "end",
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "a result",
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "content": "",
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "finish_run",
+                    "arguments": "{\"answer\":\"I-1\"}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "finish",
+        "output": {
+          "answer": "I-1"
+        },
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "a result without a required field",
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "content": "",
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "finish_run",
+                    "arguments": "{}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "invalid",
+        "problem": "invalid result: answer is required",
+        "tool": "finish_run",
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "a result of the wrong type",
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "content": "",
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "finish_run",
+                    "arguments": "{\"answer\":7}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "invalid",
+        "problem": "invalid result: answer must be a string",
+        "tool": "finish_run",
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "a result with one field too many",
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "content": "",
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "finish_run",
+                    "arguments": "{\"answer\":\"I-1\",\"more\":1}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "invalid",
+        "problem": "invalid result: more is not an output field",
+        "tool": "finish_run",
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "a result outside the allowed values",
+    "change": {
+      "spec": {
+        "output": {
+          "level": {
+            "type": "string",
+            "description": "How bad",
+            "enum": [
+              "low",
+              "high"
+            ]
+          }
+        }
+      }
+    },
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "content": "",
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "finish_run",
+                    "arguments": "{\"answer\":\"I-1\",\"level\":\"mid\"}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "invalid",
+        "problem": "invalid result: level must be one of the allowed values",
+        "tool": "finish_run",
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "a result without an optional field",
+    "change": {
+      "spec": {
+        "output": {
+          "why": {
+            "type": "string",
+            "description": "Why",
+            "required": false
+          }
+        }
+      }
+    },
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "content": "",
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "finish_run",
+                    "arguments": "{\"answer\":\"I-1\"}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "finish",
+        "output": {
+          "answer": "I-1"
+        },
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "no usage reported",
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "stock__listItems",
+                    "arguments": "{}"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "tool",
+        "tool": "stock.listItems",
+        "args": {},
+        "usage": {
+          "inputTokens": 0,
+          "outputTokens": 0
+        }
+      }
+    }
+  },
+  {
+    "name": "a whole call that reached the length limit counts",
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "length",
+            "message": {
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "stock__listItems",
+                    "arguments": "{}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "tool",
+        "tool": "stock.listItems",
+        "args": {},
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "cut off before any call",
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "length",
+            "message": {
+              "content": "I will"
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 422,
+      "retryable": false,
+      "response": {
+        "text": "I will",
+        "stop": "max_tokens",
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "the model refused",
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "content_filter",
+            "message": {
+              "content": "No."
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 422,
+      "retryable": false,
+      "response": {
+        "text": "No.",
+        "stop": "refusal",
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "arguments that are not JSON",
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "content": "",
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "stock__listItems",
+                    "arguments": "{"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 422,
+      "retryable": false
+    }
+  },
+  {
+    "name": "arguments that are not an object",
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "content": "",
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "stock__listItems",
+                    "arguments": "[1]"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 422,
+      "retryable": false
+    }
+  },
+  {
+    "name": "an answer of another shape",
+    "model": {
+      "body": {
+        "choices": []
+      }
+    },
+    "expect": {
+      "status": 422,
+      "retryable": false
+    }
+  },
+  {
+    "name": "the model endpoint returns 400",
+    "model": {
+      "status": 400,
+      "body": {}
+    },
+    "expect": {
+      "status": 422,
+      "retryable": false
+    }
+  },
+  {
+    "name": "the model endpoint returns 401",
+    "model": {
+      "status": 401,
+      "body": {}
+    },
+    "expect": {
+      "status": 422,
+      "retryable": false
+    }
+  },
+  {
+    "name": "the model endpoint returns 404",
+    "model": {
+      "status": 404,
+      "body": {}
+    },
+    "expect": {
+      "status": 422,
+      "retryable": false
+    }
+  },
+  {
+    "name": "the model endpoint returns 408",
+    "model": {
+      "status": 408,
+      "body": {}
+    },
+    "expect": {
+      "status": 503,
+      "retryable": true
+    }
+  },
+  {
+    "name": "the model endpoint returns 409",
+    "model": {
+      "status": 409,
+      "body": {}
+    },
+    "expect": {
+      "status": 503,
+      "retryable": true
+    }
+  },
+  {
+    "name": "the model endpoint returns 429",
+    "model": {
+      "status": 429,
+      "body": {}
+    },
+    "expect": {
+      "status": 503,
+      "retryable": true
+    }
+  },
+  {
+    "name": "the model endpoint returns 500",
+    "model": {
+      "status": 500,
+      "body": {}
+    },
+    "expect": {
+      "status": 503,
+      "retryable": true
+    }
+  },
+  {
+    "name": "the model endpoint returns 503",
+    "model": {
+      "status": 503,
+      "body": {}
+    },
+    "expect": {
+      "status": 503,
+      "retryable": true
+    }
+  },
+  {
+    "name": "the model endpoint sends something that is not JSON",
+    "model": {
+      "text": "<html>"
+    },
+    "expect": {
+      "status": 503,
+      "retryable": true
+    }
+  },
+  {
+    "name": "the connection drops",
+    "model": {
+      "drop": true
+    },
+    "expect": {
+      "status": 503,
+      "retryable": true
+    }
+  }
+]

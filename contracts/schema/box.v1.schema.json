@@ -1,0 +1,302 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/arc/v1/box.schema.json",
+  "title": "ARC box contract v1 (DRAFT)",
+  "description": "One LLM step over HTTP: GET /ping answers Health; POST /invocations takes an Invocation and answers Answer (200) or Refusal. The schemas give the shapes. What a box must do with them is in docs/box.md and pinned by the cases in contracts/conformance/box.v1. Members that are not listed are ignored in an Invocation.",
+  "$defs": {
+    "Scalar": { "type": ["string", "number", "boolean"] },
+    "Args": { "type": "object", "additionalProperties": { "$ref": "#/$defs/Scalar" } },
+    "Name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]{1,60}$",
+      "not": { "const": "note_to_self" }
+    },
+    "OutputField": {
+      "type": "object",
+      "required": ["type", "description"],
+      "properties": {
+        "type": { "enum": ["string", "number", "boolean"] },
+        "description": { "type": "string" },
+        "enum": { "type": "array", "items": { "type": "string" } },
+        "required": { "type": "boolean", "description": "Required unless false." }
+      },
+      "dependentSchemas": { "enum": { "type": "object", "properties": { "type": { "const": "string" } } } }
+    },
+    "AgentSpec": {
+      "type": "object",
+      "required": ["id", "name", "description", "riskTier", "instructions", "tools", "output", "limits", "model"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" },
+        "riskTier": { "type": "string", "minLength": 1 },
+        "instructions": { "type": "string", "minLength": 1 },
+        "tools": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,60}$", "not": { "const": "finish_run" } },
+          "description": "Offered to the model in this order. Each needs its ToolDescriptor in the Invocation."
+        },
+        "output": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/Name" },
+          "additionalProperties": { "$ref": "#/$defs/OutputField" }
+        },
+        "limits": {
+          "type": "object",
+          "required": ["maxSteps", "approvalTimeoutMs"],
+          "properties": {
+            "maxSteps": { "type": "integer", "minimum": 1 },
+            "approvalTimeoutMs": { "type": "integer", "minimum": 1 },
+            "maxTotalTokens": { "type": "integer", "minimum": 1 },
+            "maxRepairs": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "model": {
+          "type": "object",
+          "required": ["id"],
+          "properties": {
+            "provider": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A box refuses a spec that names a provider other than its own."
+            },
+            "id": { "type": "string", "minLength": 1 },
+            "maxTokens": { "type": "integer", "minimum": 1 },
+            "effort": { "$ref": "#/$defs/Effort" }
+          }
+        }
+      }
+    },
+    "Effort": { "enum": ["low", "medium", "high", "xhigh", "max"] },
+    "ParamSpec": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["string", "number", "boolean"] },
+        "required": { "type": "boolean", "description": "Required unless false." },
+        "description": { "type": "string" },
+        "enum": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "ToolDescriptor": {
+      "type": "object",
+      "required": ["name", "description", "sideEffect", "classification", "capability", "parameters"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" },
+        "sideEffect": { "enum": ["none", "read", "write"] },
+        "classification": { "enum": ["public", "internal", "confidential", "restricted"] },
+        "capability": { "type": "string", "minLength": 1 },
+        "parameters": {
+          "type": "object",
+          "propertyNames": { "not": { "const": "note_to_self" } },
+          "additionalProperties": { "$ref": "#/$defs/ParamSpec" }
+        },
+        "idempotent": { "type": "boolean" },
+        "summaryFields": { "type": "array", "items": { "type": "string" } },
+        "amountField": { "type": "string" }
+      }
+    },
+    "Step": {
+      "type": "object",
+      "required": ["args"],
+      "anyOf": [
+        { "type": "object", "properties": { "result": true }, "required": ["result"] },
+        { "type": "object", "properties": { "error": true }, "required": ["error"] }
+      ],
+      "properties": {
+        "tool": { "type": "string" },
+        "args": { "$ref": "#/$defs/Args" },
+        "note": { "type": "string" },
+        "result": { "type": "object" },
+        "error": { "type": "string" }
+      }
+    },
+    "Invocation": {
+      "type": "object",
+      "required": ["spec", "tools", "input", "step", "history"],
+      "properties": {
+        "spec": { "$ref": "#/$defs/AgentSpec" },
+        "tools": { "type": "array", "items": { "$ref": "#/$defs/ToolDescriptor" } },
+        "input": { "$ref": "#/$defs/Args" },
+        "step": { "type": "integer", "minimum": 0 },
+        "history": { "type": "array", "items": { "$ref": "#/$defs/Step" } }
+      }
+    },
+    "Usage": {
+      "type": "object",
+      "required": ["inputTokens", "outputTokens"],
+      "properties": {
+        "inputTokens": { "type": "integer", "minimum": 0 },
+        "outputTokens": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "Proposal": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["type", "tool", "args"],
+          "properties": {
+            "type": { "const": "tool" },
+            "tool": { "type": "string", "minLength": 1 },
+            "args": { "$ref": "#/$defs/Args" },
+            "note": { "type": "string" },
+            "usage": { "$ref": "#/$defs/Usage" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "output"],
+          "properties": {
+            "type": { "const": "finish" },
+            "output": { "type": "object" },
+            "note": { "type": "string" },
+            "usage": { "$ref": "#/$defs/Usage" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "problem"],
+          "properties": {
+            "type": { "const": "invalid" },
+            "problem": { "type": "string", "minLength": 1 },
+            "tool": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" },
+            "usage": { "$ref": "#/$defs/Usage" }
+          }
+        }
+      ]
+    },
+    "ModelRequest": {
+      "type": "object",
+      "required": ["model", "system", "user", "tools", "maxTokens"],
+      "additionalProperties": false,
+      "properties": {
+        "provider": { "type": "string" },
+        "model": { "type": "string" },
+        "system": { "type": "string" },
+        "user": { "type": "string" },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "description", "inputSchema"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "description": { "type": "string" },
+              "inputSchema": { "type": "object" }
+            }
+          }
+        },
+        "maxTokens": { "type": "integer", "minimum": 1 },
+        "effort": { "$ref": "#/$defs/Effort" }
+      }
+    },
+    "ModelResponse": {
+      "type": "object",
+      "required": ["text", "stop", "usage"],
+      "additionalProperties": false,
+      "properties": {
+        "call": {
+          "type": "object",
+          "required": ["name", "input"],
+          "additionalProperties": false,
+          "properties": { "name": { "type": "string" }, "input": { "type": "object" } }
+        },
+        "text": { "type": "string" },
+        "stop": { "enum": ["tool_call", "end", "max_tokens", "refusal"] },
+        "usage": { "$ref": "#/$defs/Usage" }
+      }
+    },
+    "Call": {
+      "type": "object",
+      "description": "What the box asked the model and what came back, for the caller's trace. response is absent when nothing usable did.",
+      "required": ["request"],
+      "properties": {
+        "request": { "$ref": "#/$defs/ModelRequest" },
+        "response": { "$ref": "#/$defs/ModelResponse" }
+      }
+    },
+    "Answer": {
+      "type": "object",
+      "required": ["proposal", "call"],
+      "properties": {
+        "proposal": { "$ref": "#/$defs/Proposal" },
+        "call": {
+          "$ref": "#/$defs/Call",
+          "type": "object",
+          "properties": { "request": true, "response": true },
+          "required": ["request", "response"]
+        }
+      }
+    },
+    "Refusal": {
+      "type": "object",
+      "required": ["error", "retryable"],
+      "properties": {
+        "error": { "type": "string" },
+        "retryable": { "type": "boolean" },
+        "call": { "$ref": "#/$defs/Call" }
+      }
+    },
+    "Health": {
+      "type": "object",
+      "required": ["status"],
+      "properties": { "status": { "const": "Healthy" } }
+    },
+    "ChatRequest": {
+      "type": "object",
+      "description": "The body a box posts to <MODEL_URL>/chat/completions, with no key: the OpenAI chat completions shape.",
+      "required": ["model", "max_tokens", "messages", "tools", "tool_choice"],
+      "additionalProperties": false,
+      "properties": {
+        "model": { "type": "string" },
+        "max_tokens": { "type": "integer", "minimum": 1 },
+        "messages": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "object",
+              "required": ["role", "content"],
+              "additionalProperties": false,
+              "properties": { "role": { "const": "system" }, "content": { "type": "string" } }
+            },
+            {
+              "type": "object",
+              "required": ["role", "content"],
+              "additionalProperties": false,
+              "properties": { "role": { "const": "user" }, "content": { "type": "string" } }
+            }
+          ],
+          "items": false,
+          "minItems": 2
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["type", "function"],
+            "additionalProperties": false,
+            "properties": {
+              "type": { "const": "function" },
+              "function": {
+                "type": "object",
+                "required": ["name", "description", "parameters"],
+                "additionalProperties": false,
+                "properties": {
+                  "name": { "type": "string" },
+                  "description": { "type": "string" },
+                  "parameters": { "type": "object" }
+                }
+              }
+            }
+          }
+        },
+        "tool_choice": { "const": "auto" }
+      }
+    }
+  }
+}

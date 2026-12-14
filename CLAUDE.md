@@ -73,6 +73,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 
 ## Contracts
 - Wire contract is JSON Schema (`contracts/schema/envelope.v1.schema.json`); protobuf is only a kept alternative. Version contracts; do not edit a released version in place.
+- The box has its own (`contracts/schema/box.v1.schema.json`, a draft) and golden cases (`contracts/conformance/box.v1`) that pin the prompt and how answers are read; a prompt change is a contract change. `BOX_IMAGE=... pnpm --filter @agent-platform/box test` runs them against any image.
 
 ## Commits (Luca's rules)
 - Conventional Commits: `feat:`, `fix:`, `docs:`, `ci:`, `chore:`, `refactor:`.

@@ -18,7 +18,11 @@ const StepSchema = Schema.Struct({
   note: Schema.optional(Schema.String),
   result: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   error: Schema.optional(Schema.String)
-})
+}).check(
+  Schema.makeFilter((s) =>
+    s.result === undefined && s.error === undefined ? "a step has a result or an error" : undefined
+  )
+)
 
 export const InvocationSchema = Schema.Struct({
   spec: Schema.Unknown,

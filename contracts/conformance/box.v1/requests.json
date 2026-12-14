@@ -1,0 +1,262 @@
+[
+  {
+    "name": "a health check",
+    "method": "GET",
+    "path": "/ping",
+    "expect": {
+      "status": 200,
+      "body": {
+        "status": "Healthy"
+      }
+    }
+  },
+  {
+    "name": "GET /invocations",
+    "method": "GET",
+    "path": "/invocations",
+    "expect": {
+      "status": 404,
+      "retryable": false
+    }
+  },
+  {
+    "name": "POST /ping",
+    "path": "/ping",
+    "expect": {
+      "status": 404,
+      "retryable": false
+    }
+  },
+  {
+    "name": "an unknown path",
+    "method": "GET",
+    "path": "/",
+    "expect": {
+      "status": 404,
+      "retryable": false
+    }
+  },
+  {
+    "name": "not JSON",
+    "send": "{",
+    "expect": {
+      "status": 400,
+      "retryable": false
+    }
+  },
+  {
+    "name": "nothing in it",
+    "send": "{}",
+    "expect": {
+      "status": 400,
+      "retryable": false
+    },
+    "schema": "rejects"
+  },
+  {
+    "name": "more than 4 MiB",
+    "bytes": 4194305,
+    "expect": {
+      "status": 413,
+      "retryable": false
+    }
+  },
+  {
+    "name": "no description of a tool the spec names",
+    "change": {
+      "tools": []
+    },
+    "expect": {
+      "status": 400,
+      "retryable": false
+    },
+    "schema": "cannot say"
+  },
+  {
+    "name": "a tool listed twice",
+    "change": {
+      "spec": {
+        "tools": [
+          "stock.listItems",
+          "stock.listItems"
+        ]
+      }
+    },
+    "expect": {
+      "status": 400,
+      "retryable": false
+    },
+    "schema": "rejects"
+  },
+  {
+    "name": "a tool named finish_run",
+    "change": {
+      "spec": {
+        "tools": [
+          "finish_run"
+        ]
+      }
+    },
+    "expect": {
+      "status": 400,
+      "retryable": false
+    },
+    "schema": "rejects"
+  },
+  {
+    "name": "a tool name a model cannot use",
+    "change": {
+      "spec": {
+        "tools": [
+          "stock list"
+        ]
+      }
+    },
+    "expect": {
+      "status": 400,
+      "retryable": false
+    },
+    "schema": "rejects"
+  },
+  {
+    "name": "a parameter named note_to_self",
+    "change": {
+      "tools": [
+        {
+          "name": "stock.listItems",
+          "description": "Items",
+          "sideEffect": "read",
+          "classification": "internal",
+          "capability": "stock.read",
+          "parameters": {
+            "note_to_self": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "expect": {
+      "status": 400,
+      "retryable": false
+    },
+    "schema": "rejects"
+  },
+  {
+    "name": "an output field named note_to_self",
+    "change": {
+      "spec": {
+        "output": {
+          "note_to_self": {
+            "type": "string",
+            "description": "No"
+          }
+        }
+      }
+    },
+    "expect": {
+      "status": 400,
+      "retryable": false
+    },
+    "schema": "rejects"
+  },
+  {
+    "name": "allowed values for a number",
+    "change": {
+      "spec": {
+        "output": {
+          "answer": {
+            "type": "number",
+            "enum": [
+              "1"
+            ]
+          }
+        }
+      }
+    },
+    "expect": {
+      "status": 400,
+      "retryable": false
+    },
+    "schema": "rejects"
+  },
+  {
+    "name": "a spec without a model",
+    "change": {
+      "spec": {
+        "model": null
+      }
+    },
+    "expect": {
+      "status": 400,
+      "retryable": false
+    },
+    "schema": "rejects"
+  },
+  {
+    "name": "a step below zero",
+    "change": {
+      "step": -1
+    },
+    "expect": {
+      "status": 400,
+      "retryable": false
+    },
+    "schema": "rejects"
+  },
+  {
+    "name": "a step that is not whole",
+    "change": {
+      "step": 1.5
+    },
+    "expect": {
+      "status": 400,
+      "retryable": false
+    },
+    "schema": "rejects"
+  },
+  {
+    "name": "an input that is not a single value",
+    "change": {
+      "input": {
+        "question": [
+          "What?"
+        ]
+      }
+    },
+    "expect": {
+      "status": 400,
+      "retryable": false
+    },
+    "schema": "rejects"
+  },
+  {
+    "name": "a recorded step with neither result nor error",
+    "change": {
+      "history": [
+        {
+          "args": {}
+        }
+      ]
+    },
+    "expect": {
+      "status": 400,
+      "retryable": false
+    },
+    "schema": "rejects"
+  },
+  {
+    "name": "a spec for another provider",
+    "change": {
+      "spec": {
+        "model": {
+          "provider": "anthropic"
+        }
+      }
+    },
+    "expect": {
+      "status": 422,
+      "retryable": false
+    }
+  }
+]

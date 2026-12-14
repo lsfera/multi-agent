@@ -1,0 +1,73 @@
+{
+  "invocation": {
+    "spec": {
+      "id": "stock-assistant",
+      "name": "Stock assistant",
+      "description": "Answers questions about stock",
+      "riskTier": "standard",
+      "instructions": "Answer from the tools.",
+      "tools": [
+        "stock.listItems"
+      ],
+      "output": {
+        "answer": {
+          "type": "string",
+          "description": "The answer"
+        }
+      },
+      "limits": {
+        "maxSteps": 4,
+        "approvalTimeoutMs": 1000
+      },
+      "model": {
+        "provider": "ollama",
+        "id": "stand-in"
+      }
+    },
+    "tools": [
+      {
+        "name": "stock.listItems",
+        "description": "Items and their counts",
+        "sideEffect": "read",
+        "classification": "internal",
+        "capability": "stock.read",
+        "parameters": {
+          "warehouse": {
+            "type": "string",
+            "required": false,
+            "description": "Which warehouse"
+          }
+        }
+      }
+    ],
+    "input": {
+      "question": "What is out?"
+    },
+    "step": 0,
+    "history": []
+  },
+  "model": {
+    "body": {
+      "choices": [
+        {
+          "finish_reason": "tool_calls",
+          "message": {
+            "content": "",
+            "tool_calls": [
+              {
+                "function": {
+                  "name": "stock__listItems",
+                  "arguments": "{\"note_to_self\":\"Look first.\"}"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "prompt_tokens": 100,
+        "completion_tokens": 20
+      }
+    }
+  }
+}

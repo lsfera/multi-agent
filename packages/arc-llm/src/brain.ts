@@ -8,7 +8,7 @@ import {
 } from "@agent-platform/arc-runtime"
 import { Effect, Layer } from "effect"
 import { type Credential, ModelGateway, type ModelRequest, type ModelResponse, requestKey } from "./model"
-import { buildRequest, wireName } from "./prompt"
+import { buildRequest, cutAt, wireName } from "./prompt"
 import { type AgentSpec, FINISH_TOOL, NOTE_PARAM, type ToolCatalog, validateOutput } from "./spec"
 
 const MAX_NOTE_CHARS = 500
@@ -102,7 +102,7 @@ export const LlmBrain = (
           const { [NOTE_PARAM]: written, ...input } = res.call?.input ?? {}
           // Text the model sends next to a call is its reasoning too: use it when it wrote no note.
           const text = (typeof written === "string" && written.trim() ? written : res.text).trim()
-          const note = text ? { note: text.slice(0, MAX_NOTE_CHARS) } : {}
+          const note = text ? { note: cutAt(text, MAX_NOTE_CHARS) } : {}
           const invalid = (problem: string, tool?: string) => ({
             type: "invalid",
             problem,
