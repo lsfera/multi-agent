@@ -84,6 +84,7 @@ action "runs/read" appliesTo { principal: [User], resource: [Run], context: {} }
 action "runs/kill" appliesTo { principal: [User], resource: [Run], context: {} };
 action "runs/reply" appliesTo { principal: [User], resource: [Run], context: {} };   // answer a conversation, or end it
 action "agents/read" appliesTo { principal: [User], resource: [Settings], context: {} };
+action "agents/try" appliesTo { principal: [User], resource: [Definition], context: {} };   // run an agent as a trial
 action "settings/read" appliesTo { principal: [User], resource: [Settings], context: {} };
 action "settings/write" appliesTo { principal: [User], resource: [Settings], context: {} };
 action "jobs/read" appliesTo { principal: [User], resource: [Job], context: {} };
@@ -91,3 +92,4 @@ action "jobs/run" appliesTo { principal: [User], resource: [Job], context: {} };
 action "jobs/pause" appliesTo { principal: [User], resource: [Job], context: {} };
 action "jobs/waive" appliesTo { principal: [User], resource: [Job], context: {} };   // waive human approval of write tools for scheduled runs
 action "jobs/admit" appliesTo { principal: [User], resource: [Job], context: {} };   // admit, re-admit or revoke
+action "jobs/test" appliesTo { principal: [User], resource: [Job], context: {} };    // run its release as a trial, against its test

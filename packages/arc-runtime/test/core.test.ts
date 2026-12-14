@@ -11,6 +11,7 @@ import {
   Policy,
   type PolicyDecision,
   PolicyUnavailable,
+  Recorder,
   recorderFor,
   RecordFailed,
   RecordNone,
@@ -18,6 +19,7 @@ import {
   Reporter,
   ReportFailed,
   type RunEvent,
+  type RunEventBody,
   runtimeLayer,
   type RunUpdate,
   type ToolDescriptor
@@ -157,6 +159,66 @@ describe("core programs with test layers", () => {
       )
     )
     expect(e._tag).toBe("RegistryError")
+  })
+
+  describe("a trial", () => {
+    const trialCall = (tool: string, args: Record<string, string | number>) =>
+      core.callTool({
+        agentId: "a",
+        tool,
+        args,
+        runId: "r",
+        tenant: "t",
+        idempotencyKey: "k",
+        approved: true,
+        budgetRemainingPct: 100,
+        trial: true
+      })
+
+    it("callTool refuses a write even when policy would allow it, and records the refusal", async () => {
+      const h = harness({ allowed: true })
+      const written: RunEventBody[] = []
+      const e = await Effect.runPromise(
+        Effect.flip(
+          trialCall("t.put", { id: "1", amount: 5 }).pipe(
+            Effect.provideService(Recorder, { write: (b) => Effect.sync(() => void written.push(b)) }),
+            Effect.provide(h.layer)
+          )
+        )
+      )
+      expect(e._tag).toBe("PolicyViolation")
+      expect(h.calls).toEqual([])
+      expect(written).toMatchObject([{ kind: "policy", tool: "t.put", decision: "deny" }])
+    })
+
+    it("callTool still makes a read", async () => {
+      const h = harness()
+      await Effect.runPromise(trialCall("t.get", { id: "1" }).pipe(Effect.provide(h.layer)))
+      expect(h.calls).toEqual(["t.get"])
+    })
+
+    it("holdWrite records the call it would make and makes none", async () => {
+      const h = harness()
+      const written: RunEventBody[] = []
+      await Effect.runPromise(
+        core.holdWrite({ agentId: "a", tool: "t.put", args: { id: "1", amount: 5 }, step: 2 }).pipe(
+          Effect.provideService(Recorder, { write: (b) => Effect.sync(() => void written.push(b)) }),
+          Effect.provide(h.layer)
+        )
+      )
+      expect(written).toEqual([{ kind: "would_write", step: 2, tool: "t.put", args: { id: "1", amount: 5 } }])
+      expect(h.calls).toEqual([])
+    })
+
+    it("holdWrite checks the arguments as a real call would", async () => {
+      const h = harness()
+      const e = await Effect.runPromise(
+        Effect.flip(
+          core.holdWrite({ agentId: "a", tool: "t.put", args: { id: 1 } }).pipe(Effect.provide(h.layer))
+        )
+      )
+      expect(e._tag).toBe("InvalidArgs")
+    })
   })
 
   it("policy unavailable surfaces as PolicyUnavailable (callers deny)", async () => {

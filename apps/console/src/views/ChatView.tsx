@@ -8,8 +8,8 @@ import { usePoll } from "../usePoll"
 import { Badge } from "./ApproverView"
 
 /** Talking with an agent on the left, what the run is doing on the right. */
-export function ChatView({ user, job }: { user: User; job?: string }) {
-  const [runId, setRunId] = useState<string>()
+export function ChatView({ user, job, run }: { user: User; job?: string; run?: string | undefined }) {
+  const [runId, setRunId] = useState(run)
   if (!runId) return <Start user={user} job={job} onOpen={setRunId} />
   return <Chat key={runId} id={runId} onLeave={() => setRunId(undefined)} />
 }
@@ -270,6 +270,16 @@ function Said(
         </div>
       )
     }
+    case "held":
+      return (
+        <div className="card confirm">
+          <strong>This is a trial: it stops here, before {item.tool}</strong>
+          <pre className="json">{JSON.stringify(item.args, null, 2)}</pre>
+          <span className="muted">
+            That is what it would have sent. Nothing was sent, and nobody was asked to approve.
+          </span>
+        </div>
+      )
     case "problem":
       return <p className="error">{item.text}</p>
     case "answer":

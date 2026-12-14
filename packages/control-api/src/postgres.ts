@@ -1,6 +1,14 @@
 import { Effect, Schema } from "effect"
 import { Unavailable } from "./errors"
-import type { AgentDefinition, DefinitionVersion, JobDefinition, Store, StoredVersion, VersionMeta } from "./store"
+import type {
+  AgentDefinition,
+  DefinitionVersion,
+  JobDefinition,
+  ReleaseTest,
+  Store,
+  StoredVersion,
+  VersionMeta
+} from "./store"
 import type {
   Agent,
   ApiIntegration,
@@ -51,7 +59,8 @@ const RunRow = Schema.Struct({
   outcome: Schema.NullOr(Schema.String),
   started_at: Ts,
   requester: Schema.String,
-  summary: SummarySchema
+  summary: SummarySchema,
+  trial: Schema.Boolean
 })
 const ApprovalRow = Schema.Struct({
   id: ApprovalIdSchema,
@@ -107,14 +116,26 @@ const AgentDefinitionDoc = Schema.Struct({
   id: Schema.String,
   spec: AgentSpecSchema,
   createdBy: Schema.String,
-  createdAt: Schema.String
+  createdAt: Schema.String,
+  updatedBy: Schema.optional(Schema.String),
+  updatedAt: Schema.optional(Schema.String)
 })
 const JobDefinitionDoc = Schema.Struct({
   tenant: TenantIdSchema,
   id: JobIdSchema,
   job: JobSchema,
   createdBy: Schema.String,
-  createdAt: Schema.String
+  createdAt: Schema.String,
+  updatedBy: Schema.optional(Schema.String),
+  updatedAt: Schema.optional(Schema.String)
+})
+const ReleaseTestRow = Schema.Struct({
+  run_id: RunIdSchema,
+  tenant: TenantIdSchema,
+  job_id: JobIdSchema,
+  release: Schema.String,
+  tested_by: Schema.String,
+  tested_at: Ts
 })
 
 const runFrom = (r: typeof RunRow.Type): Run => ({
@@ -125,7 +146,8 @@ const runFrom = (r: typeof RunRow.Type): Run => ({
   outcome: opt(r.outcome),
   startedAt: iso(r.started_at),
   requester: r.requester,
-  summary: r.summary
+  summary: r.summary,
+  ...(r.trial ? { trial: true } : {})
 })
 const approvalFrom = (r: typeof ApprovalRow.Type): Approval => ({
   id: r.id,
@@ -162,6 +184,7 @@ const decodeRows = <S extends Schema.Decoder<unknown>>(schema: S) => {
     decode(rows).pipe(Effect.mapError((cause) => new Unavailable({ cause })))
 }
 const runRows = decodeRows(RunRow)
+const releaseTestRows = decodeRows(ReleaseTestRow)
 const approvalRows = decodeRows(ApprovalRow)
 const auditRows = decodeRows(AuditRow)
 const admissionRows = decodeRows(AdmissionRow)
@@ -207,10 +230,21 @@ export class PostgresStore implements Store {
     )
   upsertRun = (r: Run) =>
     this.q(
-      `INSERT INTO runs (id, tenant, agent_id, status, outcome, started_at, requester, summary) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)
+      `INSERT INTO runs (id, tenant, agent_id, status, outcome, started_at, requester, summary, trial)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)
      ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, outcome = EXCLUDED.outcome, summary = EXCLUDED.summary
-     WHERE runs.tenant = EXCLUDED.tenant`, // a run id never moves between tenants
-      [r.id, r.tenant, r.agentId, r.status, r.outcome ?? null, r.startedAt, r.requester, json(r.summary)]
+     WHERE runs.tenant = EXCLUDED.tenant`, // a run id never moves between tenants, and is a trial from its start or never
+      [
+        r.id,
+        r.tenant,
+        r.agentId,
+        r.status,
+        r.outcome ?? null,
+        r.startedAt,
+        r.requester,
+        json(r.summary),
+        r.trial === true
+      ]
     ).pipe(Effect.asVoid)
 
   listAudit = (runId: RunId) =>
@@ -434,6 +468,12 @@ export class PostgresStore implements Store {
       "INSERT INTO agent_definitions (tenant, id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, id) DO NOTHING RETURNING id",
       [d.tenant, d.id, json(d)]
     ).pipe(Effect.map((rows) => rows.length === 1))
+  updateAgentDefinition = (d: AgentDefinition) =>
+    this.q("UPDATE agent_definitions SET doc = $3::jsonb WHERE tenant = $1 AND id = $2 RETURNING id", [
+      d.tenant,
+      d.id,
+      json(d)
+    ]).pipe(Effect.map((rows) => rows.length === 1))
   deleteAgentDefinition = (tenant: TenantId, id: string) =>
     this.q("DELETE FROM agent_definitions WHERE tenant = $1 AND id = $2", [tenant, id]).pipe(Effect.asVoid)
   deleteAgent = (tenant: TenantId, id: string) =>
@@ -452,8 +492,37 @@ export class PostgresStore implements Store {
       "INSERT INTO job_definitions (id, tenant, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (id) DO NOTHING RETURNING id",
       [d.id, d.tenant, json(d)]
     ).pipe(Effect.map((rows) => rows.length === 1))
+  updateJobDefinition = (d: JobDefinition) =>
+    this.q("UPDATE job_definitions SET doc = $3::jsonb WHERE id = $1 AND tenant = $2 RETURNING id", [
+      d.id,
+      d.tenant,
+      json(d)
+    ]).pipe(Effect.map((rows) => rows.length === 1))
   deleteJobDefinition = (tenant: TenantId, id: JobId) =>
     this.q("DELETE FROM job_definitions WHERE tenant = $1 AND id = $2", [tenant, id]).pipe(Effect.asVoid)
+
+  insertReleaseTest = (t: ReleaseTest) =>
+    this.q(
+      "INSERT INTO release_tests (run_id, tenant, job_id, release, tested_by, tested_at) VALUES ($1,$2,$3,$4,$5,$6)",
+      [t.runId, t.tenant, t.jobId, t.release, t.by, t.at]
+    ).pipe(Effect.asVoid)
+  listReleaseTests = (tenant: TenantId, jobId: JobId) =>
+    this.q(
+      "SELECT run_id, tenant, job_id, release, tested_by, tested_at FROM release_tests WHERE tenant = $1 AND job_id = $2 ORDER BY tested_at DESC, run_id",
+      [tenant, jobId]
+    ).pipe(
+      Effect.flatMap(releaseTestRows),
+      Effect.map((rows) =>
+        rows.map((r): ReleaseTest => ({
+          tenant: r.tenant,
+          jobId: r.job_id,
+          release: r.release,
+          runId: r.run_id,
+          by: r.tested_by,
+          at: iso(r.tested_at)
+        }))
+      )
+    )
 
   // A missing row means "never configured": the safe default is separation of duties ON.
   getSettings = (tenant: TenantId) =>

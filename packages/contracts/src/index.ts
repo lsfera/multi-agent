@@ -32,7 +32,9 @@ export const RunOutcomeSchema = Schema.Literals([
   "budget_exceeded",
   /** The person the agent asked did not answer in time. */
   "input_timeout",
-  "cancelled"
+  "cancelled",
+  /** A trial reached a write: the call it would have made is recorded, and nothing was written. */
+  "would_write"
 ])
 export const ApprovalStatusSchema = Schema.Literals(["pending", "approved", "rejected"])
 
@@ -45,7 +47,9 @@ export const RunUpdateSchema = Schema.Struct({
   status: RunStatusSchema,
   outcome: Schema.optional(RunOutcomeSchema),
   startedAt: Schema.String,
-  summary: SummarySchema
+  summary: SummarySchema,
+  /** Started to try an agent or a release: it writes nothing. */
+  trial: Schema.optional(Schema.Boolean)
 })
 export const AuditRecordSchema = Schema.Struct({ runId: Schema.String, step: Schema.String, outcome: Schema.String })
 export const ApprovalRecordSchema = Schema.Struct({
@@ -69,7 +73,9 @@ export const RunSchema = Schema.Struct({
   outcome: Schema.optional(Schema.String),
   startedAt: Schema.String,
   requester: Schema.String,
-  summary: SummarySchema
+  summary: SummarySchema,
+  /** Started to try an agent or a release: it writes nothing. */
+  trial: Schema.optional(Schema.Boolean)
 })
 export const AuditEntrySchema = Schema.Struct({
   runId: Schema.String,
@@ -242,6 +248,13 @@ export const RunEventSchema = Schema.Union([
     sideEffect: Schema.Literals(["none", "read", "write"]),
     approved: Schema.Boolean,
     idempotencyKey: Schema.String
+  }),
+  /** A trial reached a write: the call it would have made. Nothing was called. */
+  Schema.Struct({
+    ...recorded,
+    kind: Schema.Literal("would_write"),
+    tool: Schema.String,
+    args: JsonObject
   }),
   Schema.Struct({
     ...recorded,

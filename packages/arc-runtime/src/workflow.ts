@@ -114,14 +114,16 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       status,
       outcome,
       startedAt,
-      summary: { ...summary, ...(outcome ? { outcome } : {}) }
+      summary: { ...summary, ...(outcome ? { outcome } : {}) },
+      ...(input.trial ? { trial: true } : {})
     })
   const audit = (step: string, outcome: string) => act.audit({ runId, step, outcome })
   const finish = async (status: RunOutcome, output?: RunResult["output"], step = "finish"): Promise<RunResult> => {
     await audit(step, status)
-    // A conversation the person walked away from did not fail.
+    // A conversation the person walked away from did not fail, and a trial that reached its first write did what one does.
     const stopped = status === "cancelled" || status === "input_timeout"
-    await update(status === "succeeded" ? "succeeded" : stopped ? "cancelled" : "failed", status)
+    const done = status === "succeeded" || status === "would_write"
+    await update(done ? "succeeded" : stopped ? "cancelled" : "failed", status)
     return { status, output }
   }
 
@@ -132,6 +134,8 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
     // Nothing is asked or called under anything but the admitted release. Only runs given one come this way, so those
     // under way replay as before.
     if (input.release && !serves(agent, input.release)) return await finish("parked", undefined, "release")
+    // A trial tries the version the builder saw. Only trials come this way, so runs under way replay as before.
+    if (input.trial?.agent && input.trial.agent !== agent.specHash) return await finish("parked", undefined, "version")
     const history: StepRecord[] = []
     const maxSteps = agent.limits.maxSteps
     const maxTokens = agent.limits.maxTotalTokens
@@ -228,6 +232,18 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       await audit(`policy:${tool.name}`, verdict)
       if (verdict === "deny") return await finish("denied", undefined, `policy:${tool.name}`)
 
+      // A trial writes nothing: the call it would have made is recorded, and the run ends there. Policy has had its say,
+      // so the builder sees whether it would be allowed or need an approval; nobody is asked to approve a trial.
+      if (input.trial && tool.sideEffect === "write") {
+        try {
+          await act.holdWrite({ agentId: agent.id, tool: tool.name, args: proposal.args, step, pinned })
+        } catch (e) {
+          rethrowFinal(e)
+          return await finish("parked", undefined, recordFailed(e) ? "record" : `trial:${tool.name}`)
+        }
+        return await finish("would_write", undefined, `trial:${tool.name}`)
+      }
+
       let approved = false
       if (verdict === "require_approval" && input.approvalWaivers?.includes(tool.name)) {
         // Waived by the manager's admission, for this tool only. Recorded, and the last gate still enforces every other rule.
@@ -280,7 +296,8 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
           approved,
           budgetRemainingPct,
           step,
-          pinned
+          pinned,
+          ...(input.trial ? { trial: true } : {})
         })
         await audit(`tool:${tool.name}`, "ok")
         history.push({ tool: tool.name, args: proposal.args, ...note, result })

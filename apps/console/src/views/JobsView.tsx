@@ -4,6 +4,7 @@ import { useState } from "react"
 import { api } from "../api"
 import { short } from "../short"
 import { usePoll } from "../usePoll"
+import { Badge } from "./ApproverView"
 import { NewJobForm } from "./NewJobForm"
 
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString() : "none")
@@ -19,7 +20,18 @@ const trigger = (j: JobView) =>
   ].filter(Boolean).join(" + ")
 const STATUS_TEXT = { admitted: "admitted", not_admitted: "not admitted", stale: "changed since admitted" } as const
 
-export function JobsView({ user, onChat }: { user: User; onChat: (jobId: string) => void }) {
+type OpenRun = (runId: string, chat: boolean) => void
+
+const TEST_TEXT = {
+  running: "running",
+  pass: "passed",
+  fail: "failed",
+  would_write: "stopped before a change"
+} as const
+
+export function JobsView(
+  { user, onChat, onOpenRun }: { user: User; onChat: (jobId: string) => void; onOpenRun: OpenRun }
+) {
   const jobs = usePoll(api.jobs, ["jobs", "integrations", "agents"])
   const [adding, setAdding] = useState(false)
   return (
@@ -33,7 +45,14 @@ export function JobsView({ user, onChat }: { user: User; onChat: (jobId: string)
       {jobs.error && <p className="error">{jobs.error}</p>}
       {jobs.data?.length === 0 && <p className="muted">No jobs are visible to you.</p>}
       {jobs.data?.map((j) => (
-        <JobCard key={j.id} job={j} user={user} onChat={onChat} onChanged={() => void jobs.refresh()} />
+        <JobCard
+          key={j.id}
+          job={j}
+          user={user}
+          onChat={onChat}
+          onOpenRun={onOpenRun}
+          onChanged={() => void jobs.refresh()}
+        />
       ))}
       {user.roles.includes("tenant_admin") && !adding && (
         <button className="primary" onClick={() => setAdding(true)}>New job</button>
@@ -51,15 +70,17 @@ export function JobsView({ user, onChat }: { user: User; onChat: (jobId: string)
 }
 
 function JobCard(
-  { job, user, onChat, onChanged }: {
+  { job, user, onChat, onOpenRun, onChanged }: {
     job: JobView
     user: User
     onChat: (jobId: string) => void
+    onOpenRun: OpenRun
     onChanged: () => void
   }
 ) {
   const [message, setMessage] = useState<string>()
   const [editing, setEditing] = useState(false)
+  const [changing, setChanging] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const act = async (f: () => Promise<string>) => {
     try {
@@ -74,6 +95,18 @@ function JobCard(
   const admitted = status === "admitted"
   const isManager = user.roles.includes("manager")
   const has = (...r: Role[]) => r.some((x) => user.roles.includes(x))
+  const tested = job.releaseTest
+  if (changing) {
+    return (
+      <NewJobForm
+        initial={job}
+        onClose={() => {
+          setChanging(false)
+          onChanged()
+        }}
+      />
+    )
+  }
   return (
     <div className="card" aria-label={`job ${job.id}`}>
       <div>
@@ -106,6 +139,22 @@ function JobCard(
           <div>
             <dt>Test: the answer holds</dt>
             <dd className="wrap">{Object.entries(job.test.expect).map(([k, v]) => `${k}: ${v}`).join("\n")}</dd>
+          </div>
+        )}
+        {job.test && (
+          <div>
+            <dt>Test of this release</dt>
+            <dd>
+              {tested
+                ? (
+                  <>
+                    <Badge text={tested.result} /> {TEST_TEXT[tested.result]} · by {tested.by} {when(tested.at)} ·{" "}
+                    <button className="link" onClick={() => onOpenRun(tested.runId, false)}>open the run</button>
+                    {(tested.problems ?? []).map((p) => <div key={p} className="muted">{p}</div>)}
+                  </>
+                )
+                : "not tested yet"}
+            </dd>
           </div>
         )}
         {!admitted && (
@@ -190,9 +239,18 @@ function JobCard(
             {s.paused ? "Resume schedule" : "Pause schedule"}
           </button>
         )}
+        {job.canTest && (
+          <button
+            disabled={tested?.result === "running"}
+            onClick={() => void act(async () => `Testing this release in ${(await api.testRelease(job.id)).runId}`)}
+          >
+            {tested ? "Test again" : "Test this release"}
+          </button>
+        )}
         {isManager && (
           <button onClick={() => setEditing(!editing)}>{admitted ? "Change assignments" : "Admit to catalog"}</button>
         )}
+        {job.canEdit && <button onClick={() => setChanging(true)}>Edit job</button>}
         {isManager && status !== "not_admitted" && (
           <button
             className="danger"
@@ -221,6 +279,12 @@ function JobCard(
           </button>
         )}
       </div>
+      {editing && isManager && job.test && tested?.result !== "pass" && (
+        <p className="error">
+          {tested ? "The latest test of this release did not pass." : "This release has not been tested."}{" "}
+          You may still admit it.
+        </p>
+      )}
       {editing && isManager && (
         <AdmitForm
           release={job.release}

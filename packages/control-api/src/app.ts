@@ -216,6 +216,7 @@ export function createApp(rawDeps: Deps) {
     return withId(c, JobIdSchema, (u, id) => svc.admitJob(u, id, body))
   })
   api.delete("/jobs/:id/admit", (c) => withId(c, JobIdSchema, svc.revokeJob))
+  api.post("/jobs/:id/test", (c) => withId(c, JobIdSchema, svc.testRelease))
   api.get(
     "/approvals",
     (c) =>
@@ -278,10 +279,22 @@ export function createApp(rawDeps: Deps) {
     const body = await json(c)
     return withUser(c, (u) => definitions.createAgent(u, body))
   })
+  api.put("/definitions/agents/:id", formLimit, async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => definitions.updateAgent(u, c.req.param("id"), body))
+  })
   api.delete("/definitions/agents/:id", (c) => withUser(c, (u) => definitions.deleteAgent(u, c.req.param("id"))))
+  api.post("/agents/:id/try", formLimit, async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => definitions.tryAgent(u, c.req.param("id"), body))
+  })
   api.post("/definitions/jobs", formLimit, async (c) => {
     const body = await json(c)
     return withUser(c, (u) => definitions.createJob(u, body))
+  })
+  api.put("/definitions/jobs/:id", formLimit, async (c) => {
+    const body = await json(c)
+    return withId(c, JobIdSchema, (u, id) => definitions.updateJob(u, id, body))
   })
   api.delete("/definitions/jobs/:id", (c) => withId(c, JobIdSchema, definitions.deleteJob))
   api.get("/settings", (c) => withUser(c, svc.getSettings))

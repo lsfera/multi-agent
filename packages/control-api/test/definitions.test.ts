@@ -308,3 +308,225 @@ describe("jobs made in the console", () => {
       .toBe("this job id is already taken")
   })
 })
+
+describe("editing what was made in the console", () => {
+  const versions = async (t: Awaited<ReturnType<typeof setup>>, kind: string, name: string) =>
+    ((await (await t.call("GET", `/api/definitions/versions/${kind}?name=${name}`, "carol")).json()) as unknown[])
+      .length
+
+  it("saves an agent again as a new version; its job's admission goes stale once a worker serves that", async () => {
+    const t = await made()
+    await t.admit()
+    const changed = agent({ instructions: "Answer from the tools, briefly." })
+    const put = (body: unknown, user = "carol", id = "stock-helper") =>
+      t.call("PUT", `/api/definitions/agents/${id}`, user, body)
+    for (const user of ["alice", "bob", "mia"]) expect((await put(changed, user)).status).toBe(403)
+    const moved = await put(agent({ id: "other-helper" }))
+    expect([moved.status, await t.reason(moved)]).toEqual([400, "the id cannot change: make a new agent instead"])
+    const inGit = await put({ ...changed, id: "refund-agent" }, "carol", "refund-agent")
+    expect([inGit.status, await t.reason(inGit)]).toEqual([409, "this agent is defined in git"])
+    expect((await put({ ...changed, id: "absent" }, "carol", "absent")).status).toBe(404)
+    expect(await t.reason(await put(agent({ tools: ["orders.get"] })))).toBe("tool orders.get is not in the catalog")
+
+    expect((await put(changed)).status).toBe(200)
+    expect((await t.view()).agents[0]).toMatchObject({ updatedBy: "carol", ready: false })
+    expect(await versions(t, "agent", "stock-helper")).toBe(2)
+    // The admitted release is what the worker still serves, until it picks the change up.
+    expect((await t.jobs())[0]!.admission.status).toBe("admitted")
+    await t.register({ instructions: "Answer from the tools, briefly." })
+    expect([(await t.jobs())[0]!.admission.status, t.scheduled()]).toEqual(["stale", []])
+    expect((await put(changed)).status).toBe(200) // the same again: no new version
+    expect(await versions(t, "agent", "stock-helper")).toBe(2)
+  })
+
+  it("saves a job again: another release, so its admission is stale and its schedule gone at once", async () => {
+    const t = await made()
+    await t.admit()
+    expect(t.scheduled()).toEqual(["stock-daily"])
+    const put = (body: unknown, user = "carol", id = "stock-daily") =>
+      t.call("PUT", `/api/definitions/jobs/${id}`, user, body)
+    const changed = job({ input: { question: "What is low?" } })
+    expect((await put(changed, "mia")).status).toBe(403)
+    expect([(await t.jobs("carol"))[0]!.canEdit, (await t.jobs("mia"))[0]!.canEdit]).toEqual([true, false])
+    expect(await t.reason(await put(job({ id: "other-daily" })))).toBe("the id cannot change: make a new job instead")
+    expect((await put(changed)).status).toBe(200)
+    expect(await t.jobs()).toMatchObject([{ input: { question: "What is low?" }, admission: { status: "stale" } }])
+    expect(t.scheduled()).toEqual([])
+    expect(await versions(t, "job", "stock-daily")).toBe(2)
+  })
+
+  it("leaves a job in git to git", async () => {
+    const inGit = await Effect.runPromise(
+      decodeJob({ id: "from-git", tenant: "acme", name: "G", agentId: "refund-agent", input: {}, manual: true })
+    )
+    const t = await setup([inGit])
+    const refused = await t.call("PUT", "/api/definitions/jobs/from-git", "carol", job({ id: "from-git" }))
+    expect(refused.status).toBe(400) // its agent is not the tenant's to name here, so it fails before that
+    const same = await t.call(
+      "PUT",
+      "/api/definitions/jobs/from-git",
+      "carol",
+      job({ id: "from-git", agentId: "refund-agent" })
+    )
+    expect([same.status, await t.reason(same)]).toEqual([409, "this job is defined in git"])
+    expect((await t.jobs("carol"))[0]!.canEdit).toBe(false)
+  })
+})
+
+describe("trying an agent", () => {
+  const tryIt = (t: Awaited<ReturnType<typeof setup>>, body: unknown, user = "carol", id = "stock-helper") =>
+    t.call("POST", `/api/agents/${id}/try`, user, body)
+
+  it("is for the tenant admin, on an agent a worker serves, as a trial with no job", async () => {
+    const t = await setup()
+    await t.addIntegration()
+    await t.createAgent()
+    const early = await tryIt(t, { input: { question: "What is out?" } })
+    expect([early.status, await t.reason(early)]).toEqual([409, "no worker serves this agent yet"])
+    await t.register()
+    for (const user of ["alice", "bob", "mia"]) {
+      expect((await tryIt(t, { input: { question: "What is out?" } }, user)).status).toBe(403)
+    }
+    expect([(await t.view()).canTry, (await t.view("mia")).canTry]).toEqual([true, false])
+    expect((await tryIt(t, { input: "What is out?" })).status).toBe(400)
+    expect(await t.reason(await tryIt(t, { input: Object.fromEntries([...Array(21)].map((_, i) => [`f${i}`, i])) })))
+      .toBe("no more than 20 input fields")
+
+    const res = await tryIt(t, { input: { question: "What is out?" } })
+    expect(res.status).toBe(200)
+    const { runId } = await res.json() as { runId: string }
+    const spec = await Effect.runPromise(decodeSpec(agent()))
+    expect(t.controller.started.at(-1)).toEqual({
+      runId,
+      agentId: "stock-helper",
+      tenant: "acme",
+      requester: "carol",
+      input: { question: "What is out?" },
+      trial: { agent: specHash(spec) }
+    })
+    expect(t.store.audit.at(-1)).toMatchObject({ runId, step: "trial.started", outcome: "stock-helper by carol" })
+  })
+
+  it("waits until the worker serves the version just saved", async () => {
+    const t = await made()
+    await t.call("PUT", "/api/definitions/agents/stock-helper", "carol", agent({ instructions: "Newer." }))
+    const early = await tryIt(t, { input: {} })
+    expect([early.status, await t.reason(early)])
+      .toEqual([409, "the worker has not picked up this version yet: try again shortly"])
+    await t.register({ instructions: "Newer." })
+    expect((await tryIt(t, { input: {} })).status).toBe(200)
+  })
+})
+
+describe("testing a job's release", () => {
+  /** A job with a test, its agent served by a worker. */
+  const tested = async () => {
+    const t = await setup()
+    await t.addIntegration()
+    await t.createAgent()
+    await t.register()
+    expect((await t.createJob({ test: { expect: { answer: "none" } } })).status).toBe(200)
+    return t
+  }
+  const testIt = (t: Awaited<ReturnType<typeof setup>>, user = "mia") =>
+    t.call("POST", "/api/jobs/stock-daily/test", user)
+  /** What a worker reports as the trial goes: the run, and the answer it finished with. */
+  const finish = async (
+    t: Awaited<ReturnType<typeof setup>>,
+    runId: string,
+    outcome: string,
+    answer?: Record<string, unknown>
+  ) => {
+    const post = (path: string, body: unknown) =>
+      t.app.request(`/internal/${path}`, {
+        method: "POST",
+        headers: { "x-ingest-token": "ingest", "content-type": "application/json" },
+        body: JSON.stringify(body)
+      })
+    const at = "2026-12-14T10:00:00.000Z"
+    if (answer) {
+      const model = { calls: [], proposal: { type: "finish", output: answer }, durationMs: 1 }
+      expect(
+        (await post("events", { id: `${runId}:m`, runId, ts: at, attempt: 1, step: 0, kind: "model", ...model }))
+          .status
+      ).toBe(200)
+    }
+    if (outcome === "would_write") {
+      const held = { tool: "stock.order", args: { item: "x" } }
+      expect(
+        (await post("events", { id: `${runId}:w`, runId, ts: at, attempt: 1, kind: "would_write", ...held }))
+          .status
+      ).toBe(200)
+    }
+    const status = outcome === "succeeded" || outcome === "would_write" ? "succeeded" : "failed"
+    const run = { id: runId, tenant: "acme", agentId: "stock-helper", requester: "mia", startedAt: at, summary: {} }
+    expect((await post("runs", { ...run, status, outcome, trial: true })).status).toBe(200)
+  }
+  const latest = async (t: Awaited<ReturnType<typeof setup>>) => (await t.jobs())[0]!.releaseTest
+
+  it("is for managers and the tenant admin, and only for a job with a test", async () => {
+    const t = await made() // a job without a test
+    const none = await testIt(t)
+    expect([none.status, await t.reason(none)]).toEqual([409, "this job has no test: give it one"])
+    expect((await t.jobs())[0]!.canTest).toBe(false)
+    const u = await tested()
+    expect([(await u.jobs("mia"))[0]!.canTest, (await u.jobs("carol"))[0]!.canTest]).toEqual([true, true])
+    for (const user of ["alice", "bob", "zed"]) expect([403, 404]).toContain((await testIt(u, user)).status)
+    expect((await testIt(u, "carol")).status).toBe(200)
+  })
+
+  it("runs the release in force as a trial, and keeps how it went with that release", async () => {
+    const t = await tested()
+    const { release } = (await t.jobs())[0]!
+    const start = async (user = "mia") => ((await (await testIt(t, user)).json()) as { runId: string }).runId
+
+    const first = await start()
+    expect(t.controller.started.at(-1)).toMatchObject({
+      runId: first,
+      requester: "mia",
+      jobId: "stock-daily",
+      input: { question: "What is out?" },
+      release: { id: release },
+      trial: {}
+    })
+    expect(await latest(t)).toMatchObject({ runId: first, by: "mia", result: "running" })
+    await finish(t, first, "succeeded", { answer: "none" })
+    expect(await latest(t)).toMatchObject({ runId: first, result: "pass" })
+
+    const second = await start("carol")
+    await finish(t, second, "succeeded", { answer: "some" })
+    expect(await latest(t)).toEqual({
+      runId: second,
+      by: "carol",
+      at: expect.any(String),
+      result: "fail",
+      problems: ["answer: expected none, got \"some\""]
+    })
+
+    const third = await start()
+    await finish(t, third, "would_write")
+    expect(await latest(t)).toMatchObject({ result: "would_write", problems: ["it would call stock.order"] })
+
+    const fourth = await start()
+    await finish(t, fourth, "step_limit")
+    expect(await latest(t)).toMatchObject({ result: "fail", problems: ["the run ended step_limit"] })
+
+    // Another release has no test yet.
+    await t.call(
+      "PUT",
+      "/api/definitions/jobs/stock-daily",
+      "carol",
+      job({ name: "Daily stock, renamed", test: { expect: { answer: "none" } } })
+    )
+    expect((await t.jobs())[0]!.release).not.toBe(release)
+    expect(await latest(t)).toBeUndefined()
+  })
+
+  it("waits until the worker serves the release", async () => {
+    const t = await tested()
+    await t.call("PUT", "/api/definitions/agents/stock-helper", "carol", agent({ instructions: "Newer." }))
+    const early = await testIt(t)
+    expect([early.status, await t.reason(early)])
+      .toEqual([409, "the worker has not picked up the agent and its APIs as they are now: try again shortly"])
+  })
+})

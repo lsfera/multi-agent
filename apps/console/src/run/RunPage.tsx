@@ -45,6 +45,7 @@ export function RunPage({ detail, onChanged }: { detail: RunDetail; onChanged: (
       <div className="row wrapping">
         <h3 className="grow run-title">
           {run.id} <Badge text={run.status} />
+          {run.trial && <Badge text="trial" />}
         </h3>
         <button onClick={() => setPaused(paused ? undefined : detail)} aria-pressed={Boolean(paused)}>
           {paused ? "Resume updates" : "Pause updates"}
@@ -57,6 +58,11 @@ export function RunPage({ detail, onChanged }: { detail: RunDetail; onChanged: (
         )}
       </div>
       {message && <p className="muted">{message}</p>}
+      {run.trial && (
+        <p className="muted">
+          A trial: it reads for real and stops before anything that would change something, which it records instead.
+        </p>
+      )}
 
       <div className="stats">
         <Stat label="Duration" value={duration(end - start)} />

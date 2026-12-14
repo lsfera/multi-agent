@@ -116,6 +116,9 @@ export const DefinitionsViewSchema = Schema.Struct({
     version: Schema.String,
     createdBy: Schema.String,
     createdAt: Schema.String,
+    /** The last time it was saved again. */
+    updatedBy: Schema.optional(Schema.String),
+    updatedAt: Schema.optional(Schema.String),
     ready: Schema.Boolean
   })),
   /** Every agent a job may name. */
@@ -127,7 +130,9 @@ export const DefinitionsViewSchema = Schema.Struct({
     classification: Schema.String,
     writes: Schema.optional(Schema.Boolean)
   })),
-  canCreate: Schema.Boolean
+  canCreate: Schema.Boolean,
+  /** May run an agent as a trial (`agents/try`). */
+  canTry: Schema.Boolean
 })
 
 /** One version in the history of a name. */
@@ -148,6 +153,14 @@ export const JobVersionsSchema = Schema.Struct({
   agent: Schema.optional(Schema.String),
   integrations: Schema.optional(Schema.Record(Schema.String, Schema.String))
 })
+/** How the latest test of the release in force went. `problems`: what did not match, in words. */
+export const ReleaseTestViewSchema = Schema.Struct({
+  runId: Schema.String,
+  by: Schema.String,
+  at: Schema.String,
+  result: Schema.Literals(["running", "pass", "fail", "would_write"]),
+  problems: Schema.optional(list(Schema.String))
+})
 export const JobViewSchema = Schema.Struct({
   id: JobIdSchema,
   name: Schema.String,
@@ -163,6 +176,12 @@ export const JobViewSchema = Schema.Struct({
   ),
   /** What to check an answer against, when the job says. */
   test: Schema.optional(Schema.Struct({ expect: Schema.Record(Schema.String, Scalar) })),
+  /** The latest test of the release in force, when it has one. */
+  releaseTest: Schema.optional(ReleaseTestViewSchema),
+  /** May run the release as a trial against the test (`jobs/test`). */
+  canTest: Schema.Boolean,
+  /** May change it: made in the console, and the reader may write definitions. */
+  canEdit: Schema.Boolean,
   /** The release a manager would admit now: the manager sends it back, so what is admitted is what was looked at. */
   release: Schema.String,
   admission: Schema.Struct({

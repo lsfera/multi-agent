@@ -18,6 +18,12 @@ export function App() {
   const [view, setView] = useState<ViewId>()
   // The job someone asked to talk to from the jobs page.
   const [chatJob, setChatJob] = useState<string>()
+  // A run someone just started elsewhere, such as a trial: shown in Runs, or in Chat when it talks.
+  const [openRun, setOpenRun] = useState<string>()
+  const showRun = (runId: string, chat: boolean) => {
+    setOpenRun(runId)
+    setView(chat ? "chat" : "operator")
+  }
   const [checking, setChecking] = useState(hasToken())
 
   const [callbackError, setCallbackError] = useState<string>()
@@ -76,6 +82,7 @@ export function App() {
               className={t.id === view ? "tab active" : "tab"}
               onClick={() => {
                 setChatJob(undefined)
+                setOpenRun(undefined)
                 setView(t.id)
               }}
             >
@@ -96,7 +103,7 @@ export function App() {
       <main className={view === "chat" ? "wide" : undefined}>
         {tabs.length === 0 && <p>Your account has no console role.</p>}
         {view === "approver" && <ApproverView />}
-        {view === "operator" && <RunsView />}
+        {view === "operator" && <RunsView key={openRun} run={openRun} />}
         {view === "jobs" && (
           <JobsView
             user={me.user}
@@ -104,10 +111,11 @@ export function App() {
               setChatJob(id)
               setView("chat")
             }}
+            onOpenRun={showRun}
           />
         )}
-        {view === "chat" && <ChatView user={me.user} job={chatJob} />}
-        {view === "agents" && <AgentsView />}
+        {view === "chat" && <ChatView key={openRun} user={me.user} job={chatJob} run={openRun} />}
+        {view === "agents" && <AgentsView onOpenRun={showRun} />}
         {view === "catalog" && <CatalogView />}
         {view === "integrations" && <IntegrationsView />}
         {view === "keys" && <KeysView />}

@@ -44,6 +44,8 @@ export interface RunController {
       jobVersion?: string
       /** The release the run must use: a worker serving anything else does not carry it out. */
       release?: RunRelease
+      /** A trial stops at its first write; `agent` is the version tried. */
+      trial?: { agent?: string }
     }
   ): Effect.Effect<{ started: boolean }, Unavailable>
   /** Makes the schedules match the jobs (create or update; schedules of removed jobs are deleted). Never changes a paused/running state. */
@@ -223,6 +225,9 @@ export class RecordingController implements RunController {
       tenant: TenantId
       requester: string
       input: Record<string, string | number | boolean>
+      jobId?: JobId
+      release?: RunRelease
+      trial?: { agent?: string }
     }
   > = []
   synced: ScheduledJob[][] = []

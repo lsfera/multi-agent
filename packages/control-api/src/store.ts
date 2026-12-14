@@ -18,13 +18,15 @@ import type {
 } from "./types"
 import { intact, type Version } from "./versions"
 
-/** An agent written in the console. */
+/** An agent written in the console. `updatedBy` and `updatedAt`: the last time it was saved again. */
 export interface AgentDefinition {
   tenant: TenantId
   id: string
   spec: AgentSpec
   createdBy: string
   createdAt: string
+  updatedBy?: string | undefined
+  updatedAt?: string | undefined
 }
 
 /** A job written in the console. Its id is used once across tenants. */
@@ -34,6 +36,19 @@ export interface JobDefinition {
   job: Job
   createdBy: string
   createdAt: string
+  updatedBy?: string | undefined
+  updatedAt?: string | undefined
+}
+
+/** A trial of a job's release, started to check its answer against the job's test. */
+export interface ReleaseTest {
+  tenant: TenantId
+  jobId: JobId
+  /** The release's hash. */
+  release: string
+  runId: RunId
+  by: string
+  at: string
 }
 
 /** One immutable version of a definition (see versions.ts): its content has the type its kind says. */
@@ -103,6 +118,8 @@ export interface Store {
   listAgentDefinitions(tenant: TenantId): Effect.Effect<ReadonlyArray<AgentDefinition>, Unavailable>
   /** Saves a new one. False when the tenant already has one with this id: nothing is replaced. */
   insertAgentDefinition(d: AgentDefinition): Effect.Effect<boolean, Unavailable>
+  /** Saves one again. False when the tenant has none with this id: nothing is made. */
+  updateAgentDefinition(d: AgentDefinition): Effect.Effect<boolean, Unavailable>
   deleteAgentDefinition(tenant: TenantId, id: string): Effect.Effect<void, Unavailable>
   /** Forgets what a worker registered. */
   deleteAgent(tenant: TenantId, id: string): Effect.Effect<void, Unavailable>
@@ -111,6 +128,12 @@ export interface Store {
   listAllJobDefinitions(): Effect.Effect<ReadonlyArray<JobDefinition>, Unavailable>
   /** False when any tenant already has a job with this id. */
   insertJobDefinition(d: JobDefinition): Effect.Effect<boolean, Unavailable>
+  /** Saves one again, in its own tenant only. False when that tenant has no job with this id. */
+  updateJobDefinition(d: JobDefinition): Effect.Effect<boolean, Unavailable>
+  /** Keeps a test of a release. There is no way to change or remove one. */
+  insertReleaseTest(t: ReleaseTest): Effect.Effect<void, Unavailable>
+  /** The tests of a job's releases, newest first. */
+  listReleaseTests(tenant: TenantId, jobId: JobId): Effect.Effect<ReadonlyArray<ReleaseTest>, Unavailable>
   deleteJobDefinition(tenant: TenantId, id: JobId): Effect.Effect<void, Unavailable>
   getSettings(tenant: TenantId): Effect.Effect<TenantSettings, Unavailable>
   putSettings(s: TenantSettings): Effect.Effect<void, Unavailable>
@@ -193,6 +216,13 @@ export class MemoryStore implements Store {
       this.agentDefinitions.set(key, d)
       return true
     })
+  updateAgentDefinition = (d: AgentDefinition) =>
+    Effect.sync(() => {
+      const key = JSON.stringify([d.tenant, d.id])
+      if (!this.agentDefinitions.has(key)) return false
+      this.agentDefinitions.set(key, d)
+      return true
+    })
   deleteAgentDefinition = (tenant: TenantId, id: string) =>
     Effect.sync(() => {
       this.agentDefinitions.delete(JSON.stringify([tenant, id]))
@@ -211,10 +241,25 @@ export class MemoryStore implements Store {
       this.jobDefinitions.set(d.id, d)
       return true
     })
+  updateJobDefinition = (d: JobDefinition) =>
+    Effect.sync(() => {
+      if (this.jobDefinitions.get(d.id)?.tenant !== d.tenant) return false
+      this.jobDefinitions.set(d.id, d)
+      return true
+    })
   deleteJobDefinition = (tenant: TenantId, id: JobId) =>
     Effect.sync(() => {
       if (this.jobDefinitions.get(id)?.tenant === tenant) this.jobDefinitions.delete(id)
     })
+  releaseTests: ReleaseTest[] = []
+  insertReleaseTest = (t: ReleaseTest) =>
+    Effect.sync(() => {
+      this.releaseTests.push(t)
+    })
+  listReleaseTests = (tenant: TenantId, jobId: JobId) =>
+    Effect.sync(() =>
+      this.releaseTests.filter((t) => t.tenant === tenant && t.jobId === jobId).sort((a, b) => b.at.localeCompare(a.at))
+    )
 
   listIntegrations = (tenant: TenantId) =>
     Effect.sync(() =>

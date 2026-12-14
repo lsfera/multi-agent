@@ -147,6 +147,15 @@ when { principal.tenant == resource.tenant &&
 permit (principal is User, action == Action::"definitions/write", resource is Definition)
 when { principal.tenant == resource.tenant && principal.roles.contains("tenant_admin") };
 
+// A trial reads and asks like any run, and stops at its first write: nothing is written and nobody is asked to approve.
+// The tenant admin tries what they write; a manager may test a release before admitting it.
+permit (principal is User, action == Action::"agents/try", resource is Definition)
+when { principal.tenant == resource.tenant && principal.roles.contains("tenant_admin") };
+
+permit (principal is User, action == Action::"jobs/test", resource is Job)
+when { principal.tenant == resource.tenant &&
+       (principal.roles.contains("tenant_admin") || principal.roles.contains("manager")) };
+
 // Separation of duties: a configurable tenant policy, not hardcoded. When on, nobody approves their own request.
 forbid (principal is User, action == Action::"approvals/decide", resource is Approval)
 when { context.separation_of_duties && principal == resource.requester };

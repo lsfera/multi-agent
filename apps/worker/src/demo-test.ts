@@ -2,12 +2,12 @@ import { Schema } from "effect"
 import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
-import { type Call, runJob, signIn } from "./client"
+import { type Call, signIn } from "./client"
 
 // A demo as a test, against a running control API (dev sign-in) and generic worker: adds the integration as the tenant
-// admin, admits the job's release as the manager, runs it as an operator and compares the answer with what the job's
-// test expects. A step already done is left as it is. A job that holds a conversation is only set up: a person has it,
-// in the console's Chat. Needs what the demo needs: its API and its model.
+// admin, then as the manager tests the job's release on the platform (a trial run, compared there with what the job's
+// test expects) and admits it if it passed. A step already done is left as it is. A job that holds a conversation is
+// only set up and admitted: a person has it, in the console's Chat. Needs what the demo needs: its API and its model.
 //   pnpm --filter @agent-platform/worker demo-test [demo.json]
 
 const DemoSchema = Schema.Struct({
@@ -69,24 +69,15 @@ const jobOf = async (manager: Call) => {
     chat?: boolean
     test?: { expect: Record<string, string | number | boolean> }
     admission: { status: string }
+    releaseTest?: { runId: string; result: string; problems?: string[] }
   }
   const found = (await manager<Job[]>("/api/jobs")).find((j) => j.id === demo.job)
   if (!found) throw new Error(`the control API has no job ${demo.job}: start it with JOBS_DIR`)
   return found
 }
 
-// A comma separated list may come back in any order.
-const comparable = (value: unknown) => String(value).split(",").map((x) => x.trim()).sort().join(", ")
-
-const admin = await until("the control API", () => signIn("carol"))
-await addIntegration(admin)
-const manager = await signIn("mia")
-const { agentId } = await jobOf(manager)
-await until(`the worker to register ${agentId} (is it running?)`, async () => {
-  const agents = await admin<Array<{ id: string }>>("/api/agents")
-  return agents.some((a) => a.id === agentId) || undefined
-})
-if ((await jobOf(manager)).admission.status !== "admitted") {
+const admit = async (manager: Call) => {
+  if ((await jobOf(manager)).admission.status === "admitted") return
   // Refused while the worker has not yet picked up what was just added, so tried until it is.
   await until(`job ${demo.job} to be admitted`, async () => {
     const { release } = await jobOf(manager)
@@ -100,21 +91,43 @@ if ((await jobOf(manager)).admission.status !== "admitted") {
     return true
   })
 }
+
+/** Tests the job's release on the platform and waits for the result, which the manager also sees in the console. */
+const testRelease = async (manager: Call) => {
+  // Refused while the worker has not yet picked up what was just added, so tried until it is.
+  const { runId } = await until(
+    `job ${demo.job}'s release to be tested`,
+    () => manager<{ runId: string }>(`/api/jobs/${demo.job}/test`, undefined, "POST")
+  )
+  console.log(`job ${demo.job}: testing in run ${runId}`)
+  return until(`the test of job ${demo.job} (is the worker running?)`, async () => {
+    const { releaseTest } = await jobOf(manager)
+    return releaseTest?.runId === runId && releaseTest.result !== "running" ? releaseTest : undefined
+  })
+}
+
+const admin = await until("the control API", () => signIn("carol"))
+await addIntegration(admin)
+const manager = await signIn("mia")
+const { agentId } = await jobOf(manager)
+await until(`the worker to register ${agentId} (is it running?)`, async () => {
+  const agents = await admin<Array<{ id: string }>>("/api/agents")
+  return agents.some((a) => a.id === agentId) || undefined
+})
 const { chat, test } = await jobOf(manager)
 if (chat) {
+  await admit(manager)
   console.log("\nREADY: open the console, sign in as Dave and open Chat.")
 } else if (!test) {
   throw new Error(`job ${demo.job} has no test: give it one (test.expect)`)
 } else {
-  const result = await runJob(await signIn("bob"), demo.job, 300)
-  const wrong = Object.entries(test.expect).filter(([field, expected]) =>
-    comparable(result.output?.[field]) !== comparable(expected)
-  )
-  if (result.status === "succeeded" && wrong.length === 0) {
+  const { result, problems = [] } = await testRelease(manager)
+  for (const problem of problems) console.log(`  ${problem}`)
+  if (result === "pass") {
+    await admit(manager)
     console.log("\nPASS")
   } else {
-    for (const [field, expected] of wrong) console.log(`expected ${field}: ${expected}`)
-    console.log("\nFAIL")
+    console.log(`\nFAIL (${result}): the release is not admitted`)
     process.exitCode = 1
   }
 }

@@ -308,3 +308,105 @@ test("agents and jobs made in the console: a tenant admin writes them and a mana
   await made.getByRole("button", { name: "Click again to delete this agent" }).click()
   await expect(made).toHaveCount(0)
 })
+
+test("a tenant admin changes an agent and tries it: the trial stops before its first change", async ({ page, request }) => {
+  const api = "http://localhost:8787"
+  const ingest = { "x-ingest-token": "dev-ingest" }
+  await signIn(page, "Carol (tenant admin)")
+  const nav = page.getByRole("navigation")
+  await nav.getByRole("button", { name: "Agents" }).click()
+  await page.getByRole("button", { name: "New agent" }).click()
+  const form = page.getByLabel("new agent", { exact: true })
+  await form.getByLabel("Id", { exact: true }).fill("stock-trial")
+  await form.getByLabel("Name", { exact: true }).fill("Stock trial")
+  await form.getByLabel("Instructions").fill("Say which items are out of stock.")
+  await form.getByRole("checkbox", { name: /stock\.listItems/ }).check() // the API made in the test above
+  await form.getByLabel("Model provider").selectOption("ollama")
+  await form.getByLabel("Model", { exact: true }).fill("stand-in")
+  await form.getByRole("button", { name: "Save agent" }).click()
+  const card = page.getByLabel("agent stock-trial")
+  await expect(card.getByRole("button", { name: "Try" })).toBeDisabled() // no worker has it yet
+
+  // Changed in place: the id stays, and saving makes a new version.
+  const before = (await card.textContent())?.match(/version ([0-9a-f]{12})/)?.[1]
+  await card.getByRole("button", { name: "Edit" }).click()
+  const editing = page.getByLabel("edit agent stock-trial")
+  await expect(editing.getByLabel("Id", { exact: true })).toBeDisabled()
+  await editing.getByLabel("Instructions").fill("Say which items are out of stock, shelf by shelf.")
+  await editing.getByRole("button", { name: "Save changes" }).click()
+  await expect(card).toContainText("shelf by shelf")
+  await expect(card).toContainText("changed by carol")
+  await expect(card).not.toContainText(`version ${before}`)
+
+  // What the generic worker does once it has picked the new version up.
+  const { token } = await (await request.post(`${api}/auth/dev-login`, { data: { userId: "carol" } })).json()
+  const views = await (await request.get(`${api}/api/definitions`, { headers: { authorization: `Bearer ${token}` } }))
+    .json()
+  const version = views.agents.find((a: { id: string }) => a.id === "stock-trial").version
+  const registered = await request.post(`${api}/internal/agents`, {
+    headers: ingest,
+    data: {
+      tenant: "acme",
+      id: "stock-trial",
+      name: "Stock trial",
+      description: "",
+      riskTier: "standard",
+      specHash: version,
+      source: "console",
+      tools: [{
+        name: "stock.listItems",
+        description: "List items",
+        sideEffect: "read",
+        classification: "internal",
+        capability: "stock.read"
+      }],
+      limits: { maxSteps: 6, approvalTimeoutMs: 3_600_000 }
+    }
+  })
+  expect(registered.status()).toBe(200)
+  await expect(card).toContainText("served by the worker")
+
+  await card.getByRole("button", { name: "Try" }).click()
+  const trying = page.getByLabel("try stock-trial")
+  await trying.getByLabel("try input 1 value").fill("What is out?")
+  const started = page.waitForResponse((r) => r.url().endsWith("/api/agents/stock-trial/try"))
+  await trying.getByRole("button", { name: "Start trial" }).click()
+  const { runId } = await (await started).json()
+  expect(runId).toMatch(/^trial-stock-trial-/)
+
+  // The run, as the worker reports it once the trial reached a write.
+  const at = new Date().toISOString()
+  const report = async (path: string, data: unknown) =>
+    expect((await request.post(`${api}/internal/${path}`, { headers: ingest, data })).status()).toBe(200)
+  await report("events", {
+    id: `${runId}:w`,
+    runId,
+    ts: at,
+    attempt: 1,
+    step: 1,
+    kind: "would_write",
+    tool: "stock.orderItem",
+    args: { item: "I-1" }
+  })
+  await report("runs", {
+    id: runId,
+    tenant: "acme",
+    agentId: "stock-trial",
+    requester: "carol",
+    status: "succeeded",
+    outcome: "would_write",
+    startedAt: at,
+    summary: {},
+    trial: true
+  })
+  // Starting the trial opened its run.
+  await expect(page.getByRole("heading", { name: runId })).toBeVisible()
+  await expect(page.getByRole("heading", { name: runId })).toContainText("trial")
+  await expect(page.getByText("A trial: it reads for real")).toBeVisible()
+  await expect(page.getByText("Would call stock.orderItem: not called, this is a trial")).toBeVisible()
+
+  await nav.getByRole("button", { name: "Agents" }).click()
+  await card.getByRole("button", { name: "Delete" }).click()
+  await card.getByRole("button", { name: "Click again to delete this agent" }).click()
+  await expect(card).toHaveCount(0)
+})

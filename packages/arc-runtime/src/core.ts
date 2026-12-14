@@ -303,6 +303,8 @@ export const callTool = Effect.fn("arc.callTool")(
     budgetRemainingPct: number
     step?: number
     pinned?: Pinned | undefined
+    /** A trial writes nothing: the workflow never calls a write in one, and this gate refuses it as well. */
+    trial?: boolean | undefined
   }): Effect.fn.Return<
     Record<string, unknown>,
     PolicyViolation | ToolFailed | InvalidArgs | RegistryError | DefinitionChanged | PolicyUnavailable | RecordFailed,
@@ -322,7 +324,7 @@ export const callTool = Effect.fn("arc.callTool")(
     const policy = yield* Policy
     const { impl } = yield* registry.tool(r.agentId, r.tool)
     const req = yield* policyRequest(r.agentId, r.tool, r.args, r.budgetRemainingPct)
-    const allowed = yield* policy.isAllowed(req, r.approved)
+    const allowed = !(r.trial && req.tool.sideEffect === "write") && (yield* policy.isAllowed(req, r.approved))
     const at = optional("step", r.step)
     if (!allowed) {
       yield* record({ kind: "policy", ...at, tool: r.tool, args: recordedObject(r.args), decision: "deny" })
@@ -371,6 +373,22 @@ export const describeTool = Effect.fn("arc.describeTool")(
     const { descriptor } = yield* registry.tool(r.agentId, r.tool)
     yield* checkArgs(descriptor, r.args)
     return { sideEffect: descriptor.sideEffect, summary: summaryOf(r.args, descriptor.summaryFields) }
+  }
+)
+
+/**
+ * A trial reached a write: the call it would have made is recorded instead, so the builder sees what would have been
+ * written. Its arguments are checked as a real call's are.
+ */
+export const holdWrite = Effect.fn("arc.holdWrite")(
+  function*(r: { agentId: string; tool: string; args: Args; step?: number; pinned?: Pinned | undefined }) {
+    yield* Effect.annotateCurrentSpan({ agentId: r.agentId, tool: r.tool })
+    yield* holdTo(r.agentId, r.pinned)
+    const registry = yield* Registry
+    const { descriptor } = yield* registry.tool(r.agentId, r.tool)
+    yield* checkArgs(descriptor, r.args)
+    yield* captureContent({ "arc.content.tool.arguments": r.args })
+    yield* record({ kind: "would_write", ...optional("step", r.step), tool: r.tool, args: recordedObject(r.args) })
   }
 )
 

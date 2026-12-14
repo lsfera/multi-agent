@@ -4,20 +4,31 @@ import { api } from "../api"
 import { short } from "../short"
 import { usePoll } from "../usePoll"
 
-export function AgentsView() {
+type Saved = DefinitionsView["agents"][number]
+
+export function AgentsView({ onOpenRun }: { onOpenRun: (runId: string, chat: boolean) => void }) {
   const view = usePoll(api.definitions, ["agents", "integrations"])
   const [adding, setAdding] = useState(false)
   return (
     <section>
       <h2>Agents</h2>
       <p className="muted">
-        Agents made here are stored by the platform and served by the generic worker. To run one, make a job for it
-        under Jobs; a manager admits the job. Agents defined in git are changed in git, not here.
+        Agents made here are stored by the platform and served by the generic worker. Try one here: it reads for real
+        and stops before its first change. To run it for others, make a job for it under Jobs; a manager admits the job.
+        Agents defined in git are changed in git, not here.
       </p>
       {view.error && <p className="error">{view.error}</p>}
       {view.data?.agents.length === 0 && <p className="muted">No agents have been made here yet.</p>}
       {view.data?.agents.map((a) => (
-        <Saved key={a.id} agent={a} canDelete={view.data!.canCreate} onChanged={() => void view.refresh()} />
+        <SavedAgent
+          key={a.id}
+          agent={a}
+          tools={view.data!.tools}
+          canChange={view.data!.canCreate}
+          canTry={view.data!.canTry}
+          onChanged={() => void view.refresh()}
+          onOpenRun={onOpenRun}
+        />
       ))}
       {view.data?.canCreate && !adding && (
         <button className="primary" onClick={() => setAdding(true)}>New agent</button>
@@ -35,15 +46,32 @@ export function AgentsView() {
   )
 }
 
-function Saved(
-  { agent: a, canDelete, onChanged }: {
-    agent: DefinitionsView["agents"][number]
-    canDelete: boolean
+function SavedAgent(
+  { agent: a, tools, canChange, canTry, onChanged, onOpenRun }: {
+    agent: Saved
+    tools: DefinitionsView["tools"]
+    canChange: boolean
+    canTry: boolean
     onChanged: () => void
+    onOpenRun: (runId: string, chat: boolean) => void
   }
 ) {
   const [confirm, setConfirm] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [trying, setTrying] = useState(false)
   const [error, setError] = useState<string>()
+  if (editing) {
+    return (
+      <Form
+        tools={tools}
+        initial={a.spec}
+        onClose={() => {
+          setEditing(false)
+          onChanged()
+        }}
+      />
+    )
+  }
   const remove = async () => {
     if (!confirm) return setConfirm(true)
     setConfirm(false)
@@ -64,7 +92,8 @@ function Saved(
       </div>
       <div className="muted">
         {a.spec.model.provider} {a.spec.model.id} · up to {a.spec.limits.maxSteps} steps · {a.spec.riskTier}
-        {a.spec.conversation ? " · talks with a person" : ""} · created by {a.createdBy} · version {short(a.version)}
+        {a.spec.conversation ? " · talks with a person" : ""} · created by {a.createdBy}
+        {a.updatedBy ? ` · changed by ${a.updatedBy}` : ""} · version {short(a.version)}
       </div>
       <div className="wrap">{a.spec.instructions}</div>
       <div className="muted">Tools: {a.spec.tools.join(", ")}</div>
@@ -72,15 +101,103 @@ function Saved(
         <summary>JSON</summary>
         <pre>{JSON.stringify(a.spec, null, 2)}</pre>
       </details>
-      {canDelete && (
-        <div className="row">
+      <div className="row">
+        {canTry && (
+          <button
+            className="primary"
+            disabled={!a.ready}
+            title={a.ready ? undefined : "The worker has not picked up this version yet"}
+            onClick={() => setTrying(!trying)}
+          >
+            Try
+          </button>
+        )}
+        {canChange && <button onClick={() => setEditing(true)}>Edit</button>}
+        {canChange && (
           <button className="danger" onClick={() => void remove()}>
             {confirm ? "Click again to delete this agent" : "Delete"}
           </button>
-        </div>
-      )}
+        )}
+      </div>
+      {trying && a.ready && <TryForm agent={a} onStarted={(runId) => onOpenRun(runId, a.spec.conversation === true)} />}
       {error && <p className="error">{error}</p>}
     </div>
+  )
+}
+
+/** What a trial is given: a first message for an agent that talks, otherwise named fields, as a job's input. */
+function TryForm({ agent: a, onStarted }: { agent: Saved; onStarted: (runId: string) => void }) {
+  const talks = a.spec.conversation === true
+  const [message, setMessage] = useState("")
+  const [inputs, setInputs] = useState([{ name: "question", value: "" }])
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string>()
+  const change = (at: number, over: Partial<{ name: string; value: string }>) =>
+    setInputs(inputs.map((f, i) => i === at ? { ...f, ...over } : f))
+  const names = inputs.map((f) => f.name.trim())
+  const complete = talks ? message.trim() !== "" : names.every(Boolean) && new Set(names).size === names.length
+  const start = async () => {
+    setSending(true)
+    try {
+      const input = talks
+        ? { message: message.trim() }
+        : Object.fromEntries(inputs.map((f) => [f.name.trim(), f.value]))
+      onStarted((await api.tryAgent(a.id, input)).runId)
+    } catch (e) {
+      setError((e as Error).message)
+      setSending(false)
+    }
+  }
+  return (
+    <form
+      className="card"
+      aria-label={`try ${a.id}`}
+      onSubmit={(e) => {
+        e.preventDefault()
+        void start()
+      }}
+    >
+      <p className="muted">
+        A trial runs this version as you: it reads for real, with the tenant's keys, and stops before its first change,
+        showing what it would have sent. It is listed under Runs as a trial.
+      </p>
+      {talks
+        ? (
+          <input
+            aria-label="Your first message"
+            placeholder="What do you need?"
+            maxLength={4000}
+            value={message}
+            onChange={(e) => setMessage(e.target.value)}
+          />
+        )
+        : (
+          <fieldset>
+            <legend>What it is given</legend>
+            {inputs.map((f, i) => (
+              <div className="row" key={i}>
+                <input
+                  aria-label={`try input ${i + 1} name`}
+                  value={f.name}
+                  onChange={(e) => change(i, { name: e.target.value })}
+                />
+                <input
+                  aria-label={`try input ${i + 1} value`}
+                  className="grow"
+                  value={f.value}
+                  onChange={(e) => change(i, { value: e.target.value })}
+                />
+                <button type="button" onClick={() => setInputs(inputs.filter((_, x) => x !== i))}>Remove</button>
+              </div>
+            ))}
+            <button type="button" onClick={() => setInputs([...inputs, { name: "", value: "" }])}>Add input</button>
+          </fieldset>
+        )}
+      {error && <p className="error">{error}</p>}
+      <div className="row">
+        <button className="primary" disabled={sending || !complete}>Start trial</button>
+      </div>
+    </form>
   )
 }
 
@@ -92,18 +209,26 @@ interface Field {
 
 const ONE_HOUR = 3_600_000
 
-function Form({ tools, onClose }: { tools: DefinitionsView["tools"]; onClose: () => void }) {
-  const [id, setId] = useState("")
-  const [name, setName] = useState("")
-  const [description, setDescription] = useState("")
-  const [instructions, setInstructions] = useState("")
-  const [chosen, setChosen] = useState<string[]>([])
-  const [fields, setFields] = useState<Field[]>([{ name: "answer", type: "string", description: "The answer" }])
-  const [provider, setProvider] = useState("")
-  const [model, setModel] = useState("")
-  const [maxSteps, setMaxSteps] = useState("6")
-  const [riskTier, setRiskTier] = useState("standard")
-  const [conversation, setConversation] = useState(false)
+const fieldsOf = (spec: AgentSpecData): Field[] =>
+  Object.entries(spec.output).map(([name, f]) => ({ name, type: f.type, description: f.description }))
+
+/** A new agent, or `initial` changed: saving that makes a new version, and whatever admitted the old one is stale. */
+function Form(
+  { tools, initial, onClose }: { tools: DefinitionsView["tools"]; initial?: AgentSpecData; onClose: () => void }
+) {
+  const [id, setId] = useState(initial?.id ?? "")
+  const [name, setName] = useState(initial?.name ?? "")
+  const [description, setDescription] = useState(initial?.description ?? "")
+  const [instructions, setInstructions] = useState(initial?.instructions ?? "")
+  const [chosen, setChosen] = useState<string[]>(initial ? [...initial.tools] : [])
+  const [fields, setFields] = useState<Field[]>(
+    initial ? fieldsOf(initial) : [{ name: "answer", type: "string", description: "The answer" }]
+  )
+  const [provider, setProvider] = useState(initial?.model.provider ?? "")
+  const [model, setModel] = useState(initial?.model.id ?? "")
+  const [maxSteps, setMaxSteps] = useState(String(initial?.limits.maxSteps ?? 6))
+  const [riskTier, setRiskTier] = useState(initial?.riskTier ?? "standard")
+  const [conversation, setConversation] = useState(initial?.conversation === true)
   const [error, setError] = useState<string>()
 
   const change = (at: number, over: Partial<Field>) => setFields(fields.map((f, i) => i === at ? { ...f, ...over } : f))
@@ -112,7 +237,10 @@ function Form({ tools, onClose }: { tools: DefinitionsView["tools"]; onClose: ()
     named.every(Boolean) && new Set(named).size === named.length && Number(maxSteps) >= 1
 
   const save = async () => {
+    // What the form does not show is kept as it was: a token budget, an enum on an answer field.
+    const { conversation: _, ...kept } = initial ?? {}
     const spec: AgentSpecData = {
+      ...kept,
       id,
       name,
       description,
@@ -120,12 +248,16 @@ function Form({ tools, onClose }: { tools: DefinitionsView["tools"]; onClose: ()
       instructions,
       ...(conversation ? { conversation: true } : {}),
       tools: chosen,
-      output: Object.fromEntries(fields.map((f) => [f.name.trim(), { type: f.type, description: f.description }])),
-      limits: { maxSteps: Number(maxSteps), approvalTimeoutMs: ONE_HOUR },
-      model: { provider, id: model }
+      output: Object.fromEntries(
+        fields.map((
+          f
+        ) => [f.name.trim(), { ...initial?.output[f.name.trim()], type: f.type, description: f.description }])
+      ),
+      limits: { approvalTimeoutMs: ONE_HOUR, ...initial?.limits, maxSteps: Number(maxSteps) },
+      model: { ...initial?.model, provider, id: model }
     }
     try {
-      await api.createAgent(spec)
+      await (initial ? api.updateAgent(spec) : api.createAgent(spec))
       onClose()
     } catch (e) {
       setError((e as Error).message)
@@ -133,9 +265,20 @@ function Form({ tools, onClose }: { tools: DefinitionsView["tools"]; onClose: ()
   }
 
   return (
-    <div className="card" aria-label="new agent">
+    <div className="card" aria-label={initial ? `edit agent ${initial.id}` : "new agent"}>
+      {initial && (
+        <p className="muted">
+          Saving makes a new version. A job that uses this agent leaves the catalog until a manager admits it again.
+        </p>
+      )}
       <label>
-        Id <input value={id} placeholder="stock-helper" onChange={(e) => setId(e.target.value)} />
+        Id{" "}
+        <input
+          value={id}
+          placeholder="stock-helper"
+          disabled={initial !== undefined}
+          onChange={(e) => setId(e.target.value)}
+        />
       </label>
       <label>
         Name <input value={name} onChange={(e) => setName(e.target.value)} />
@@ -231,7 +374,9 @@ function Form({ tools, onClose }: { tools: DefinitionsView["tools"]; onClose: ()
       </label>
       {error && <p className="error">{error}</p>}
       <div className="row">
-        <button className="primary" disabled={!complete} onClick={() => void save()}>Save agent</button>
+        <button className="primary" disabled={!complete} onClick={() => void save()}>
+          {initial ? "Save changes" : "Save agent"}
+        </button>
         <button onClick={onClose}>Cancel</button>
       </div>
     </div>

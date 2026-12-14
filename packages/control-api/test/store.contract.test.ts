@@ -18,7 +18,7 @@ import {
   type Store,
   type TenantId
 } from "../src/index"
-import type { DefinitionVersion } from "../src/store"
+import type { DefinitionVersion, ReleaseTest } from "../src/store"
 import {
   agentVersion,
   integrationVersion,
@@ -123,6 +123,81 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     expect(await run(store.listJobDefinitions(tenant))).toEqual([])
   })
 
+  it("saves a console agent or job again only where it exists, in its own tenant", async () => {
+    const { store } = await make()
+    const tenant = tenantOf(), other = tenantOf(), name = jobId(id())
+    const agent = {
+      tenant,
+      id: "helper",
+      spec: {
+        id: "helper",
+        name: "Helper",
+        description: "",
+        riskTier: "standard",
+        instructions: "Help.",
+        tools: ["a.b"],
+        output: {},
+        limits: { maxSteps: 1, approvalTimeoutMs: 1 },
+        model: { id: "m" }
+      },
+      createdBy: "carol",
+      createdAt: "2026-12-13T10:00:00.000Z"
+    }
+    expect(await run(store.updateAgentDefinition(agent))).toBe(false) // nothing is made
+    expect(await run(store.listAgentDefinitions(tenant))).toEqual([])
+    await run(store.insertAgentDefinition(agent))
+    const changed = {
+      ...agent,
+      spec: { ...agent.spec, instructions: "Help more." },
+      updatedBy: "carol",
+      updatedAt: "2026-12-14T10:00:00.000Z"
+    }
+    expect(await run(store.updateAgentDefinition(changed))).toBe(true)
+    expect(await run(store.updateAgentDefinition({ ...changed, tenant: other }))).toBe(false)
+    expect(await run(store.listAgentDefinitions(tenant))).toEqual([changed])
+
+    const job = {
+      tenant,
+      id: name,
+      job: { id: name, tenant, name: "J", agentId: "helper", input: { q: "x" }, manual: true },
+      createdBy: "carol",
+      createdAt: "2026-12-13T10:00:00.000Z"
+    }
+    expect(await run(store.updateJobDefinition(job))).toBe(false)
+    await run(store.insertJobDefinition(job))
+    const renamed = {
+      ...job,
+      job: { ...job.job, name: "K" },
+      updatedBy: "carol",
+      updatedAt: "2026-12-14T10:00:00.000Z"
+    }
+    expect(await run(store.updateJobDefinition({ ...renamed, tenant: other }))).toBe(false) // another tenant's id
+    expect(await run(store.listJobDefinitions(tenant))).toEqual([job])
+    expect(await run(store.updateJobDefinition(renamed))).toBe(true)
+    expect(await run(store.listJobDefinitions(tenant))).toEqual([renamed])
+  })
+
+  it("keeps the tests of a job's releases, newest first, per tenant and job", async () => {
+    const { store } = await make()
+    const tenant = tenantOf(), other = tenantOf(), job = jobId(id())
+    const test = (over: Partial<ReleaseTest> = {}): ReleaseTest => ({
+      tenant,
+      jobId: job,
+      release: "sha256:one",
+      runId: runOf(),
+      by: "mia",
+      at: "2026-12-14T10:00:00.000Z",
+      ...over
+    })
+    const first = test()
+    const second = test({ release: "sha256:two", by: "carol", at: "2026-12-14T11:00:00.000Z" })
+    await run(store.insertReleaseTest(first))
+    await run(store.insertReleaseTest(second))
+    await run(store.insertReleaseTest(test({ tenant: other })))
+    await run(store.insertReleaseTest(test({ jobId: jobId(id()) })))
+    expect(await run(store.listReleaseTests(tenant, job))).toEqual([second, first])
+  })
+
   it("saves an API integration once per tenant and id", async () => {
     const { store } = await make()
     const tenant = tenantOf(), other = tenantOf()
@@ -162,6 +237,18 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       outcome: "refunded",
       startedAt: newer.startedAt
     })
+  })
+
+  it("keeps whether a run is a trial", async () => {
+    const { store } = await make()
+    const t = tenantOf()
+    const trial = mkRun(t, { trial: true })
+    await run(store.upsertRun(trial))
+    await run(store.upsertRun({ ...trial, status: "succeeded", outcome: "would_write" }))
+    expect(await run(store.getRun(trial.id))).toMatchObject({ trial: true, outcome: "would_write" })
+    const plain = mkRun(t)
+    await run(store.upsertRun(plain))
+    expect(await run(store.getRun(plain.id))).toEqual(plain) // no trial field at all
   })
 
   it("appends audit entries in order per run", async () => {
@@ -461,6 +548,23 @@ describe.each(adapters.filter(([n]) => n.startsWith("postgres")))("Version immut
     await expect(sql!("UPDATE definition_versions SET name = 'x'")).rejects.toThrow(/immutable/)
     await expect(sql!("DELETE FROM definition_versions")).rejects.toThrow(/immutable/)
     await expect(sql!("TRUNCATE definition_versions")).rejects.toThrow(/immutable/)
+  })
+})
+
+describe.each(adapters.filter(([n]) => n.startsWith("postgres")))("Release test immutability: %s", (_, make) => {
+  it("rejects UPDATE, DELETE and TRUNCATE at the database", async () => {
+    const { store, sql } = await make()
+    await run(store.insertReleaseTest({
+      tenant: tenantId(randomUUID()),
+      jobId: jobId(randomUUID()),
+      release: "sha256:one",
+      runId: toRunId(randomUUID()),
+      by: "mia",
+      at: "2026-12-14T10:00:00.000Z"
+    }))
+    await expect(sql!("UPDATE release_tests SET tested_by = 'x'")).rejects.toThrow(/append-only/)
+    await expect(sql!("DELETE FROM release_tests")).rejects.toThrow(/append-only/)
+    await expect(sql!("TRUNCATE release_tests")).rejects.toThrow(/append-only/)
   })
 })
 

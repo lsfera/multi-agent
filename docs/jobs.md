@@ -57,9 +57,18 @@ A job may say what the answer to its fixed input should hold:
 ```
 
 It is part of the job's version, so of the release, and the manager sees it before admitting. The console's job form has
-the same fields. The platform keeps the test but does **not** run it: answers never reach the control API. A client does,
-as `pnpm --filter @agent-platform/worker demo-test` does (it compares the fields named, a comma separated list in any
-order). A release is admitted whether or not it has a test, or passes it.
+the same fields.
+
+**Test this release** (on the job, or `POST /api/jobs/<id>/test`; Cedar `jobs/test`, tenant admins and managers) runs
+the release as a [trial](#trials) with the job's input, then compares the answer in the run record with `test.expect`
+(the fields named, a comma separated list in any order). The result is kept with the release, append-only (table
+`release_tests`): who, when, which run, and `pass`, `fail` with what did not match, or `would_write` when the agent
+reached a write before answering. The job's card and the admission form show the latest test of the release in force.
+A release is admitted whether or not it has a test, or passes it: the manager sees the result, nothing enforces it.
+A job whose agent talks with a person is not tested this way: try it in Chat.
+
+`pnpm --filter @agent-platform/worker demo-test` does the same from the command line, then admits the release if it
+passed.
 
 ## Made in the console
 
@@ -76,10 +85,29 @@ input. Operators and managers can read these definitions; only the administrator
   schedule from being set) and no webhooks: those stay in git.
 - An id is used once: a job id across git and all tenants, an agent id within its tenant. Where a file and the console
   clash, the file wins.
-- Nothing is edited: delete it and make it again. An agent cannot be deleted while a job uses it, and deleting a job
-  removes its admission and schedule. Its earlier versions stay. Files in git are changed in git.
+- **Edit** saves it again under the same id (`PUT /api/definitions/agents/<id>`, `PUT /api/definitions/jobs/<id>`):
+  a new version, so a new release. The admission of every job that uses it goes stale and its schedule is removed until
+  a manager admits it again. Saving the same content changes nothing. The id cannot change. An agent cannot be deleted
+  while a job uses it, and deleting a job removes its admission and schedule. Earlier versions stay. Files in git are
+  changed in git.
 - The generic worker ([agent-spec.md](agent-spec.md)) picks up a saved agent within seconds. Until then the job cannot
   be admitted.
+
+## Trials
+
+A tenant administrator can **Try** an agent made in the console (`POST /api/agents/<id>/try` with `{ input }`; Cedar
+`agents/try`) before any job or admission. A trial is a run like any other, with the administrator as requester, listed
+under Runs and marked `trial`, with one difference: it stops at its first write.
+
+- Reads go out for real, with the tenant's keys. Policy is still asked about the write, so a denial still shows as one.
+- At the first write the run records the call it would have made (`would_write` in the [run record](run-record.md)),
+  calls nothing and ends `succeeded` with outcome `would_write`. Nobody is asked to approve it. The worker's last gate
+  (`core.callTool`) also refuses a write in a trial, so this holds twice.
+- A trial tries the version the administrator saw: if the worker serves another by the time it starts, the run is
+  parked. Before then the API refuses it ("the worker has not picked up this version yet").
+- An agent that talks with a person needs a first message; the trial then goes on in Chat, as any conversation.
+- [Unverified] A sandbox target for writes (for example a payment provider's test mode) would let a trial go past the
+  first write. Not built.
 
 ## Versions
 

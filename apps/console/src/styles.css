@@ -21,6 +21,8 @@ input[type=text], input:not([type]) { padding: .4rem .6rem; border: 1px solid #c
 .badge { padding: .1rem .5rem; border-radius: 999px; font-size: .8rem; background: #eceff3; }
 .badge-waiting_approval, .badge-pending { background: #fff1d6; } .badge-succeeded, .badge-approved { background: #d9f2e0; }
 .badge-failed, .badge-rejected, .badge-cancelled { background: #fbdcd9; }
+.badge-trial { background: #e3e8ff; } .badge-pass { background: #d9f2e0; } .badge-fail { background: #fbdcd9; }
+.badge-would_write { background: #fff1d6; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; margin: 0; } dl div { display: contents; } dt { color: #64707f; } dd { margin: 0; }
 .steps { display: flex; gap: 1rem; list-style: none; padding: 0; margin: 0; counter-reset: step; }
 .steps li { counter-increment: step; color: #64707f; } .steps li::before { content: counter(step) ". "; }

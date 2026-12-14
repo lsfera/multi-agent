@@ -148,6 +148,22 @@ describe("what a run shows", () => {
     expect(running.at(-1)).toMatchObject({ type: "tool", state: "running" })
   })
 
+  it("shows a trial stopping before its write, with what it would have sent", () => {
+    const held: RunEvent = { ...base("held", 15, 1), kind: "would_write", tool: "shop.buy", args: { amount: 5 } }
+    const trial = detail({ trial: true, outcome: "would_write" }, [...events.slice(0, 6), held])
+    expect(transcriptOf(trial).slice(-2)).toEqual([
+      { id: "held", type: "held", tool: "shop.buy", args: { amount: 5 } },
+      { id: "ended", type: "ended", outcome: "would_write" }
+    ])
+    expect(spansOf(trial, at(999)).at(-1)).toMatchObject({ kind: "mark", label: "Would call shop.buy" })
+    const entry = entriesOf(trial).find((e) => e.id === "held")
+    expect([entry?.group, entry?.title, entry?.failed]).toEqual([
+      "tools",
+      "Would call shop.buy: not called, this is a trial",
+      undefined
+    ])
+  })
+
   it("links web addresses and nothing else", () => {
     expect(linked("See https://example.com/i/7. javascript:alert(1)")).toEqual([
       { text: "See " },

@@ -1,12 +1,25 @@
-import { decodeSpec, specHash, specProblem } from "@agent-platform/arc-llm"
+import { type AgentSpec, decodeSpec, specHash, specProblem } from "@agent-platform/arc-llm"
 import { Slug } from "@agent-platform/arc-mcp"
 import type { JobId, TenantId } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
+import { randomUUID } from "node:crypto"
 import type { ResourceRef } from "./authz"
 import { nowIso } from "./clock"
 import { BadRequest, Conflict, NotFound } from "./errors"
-import { everyMs, JobSchema, JobTestSchema } from "./jobs"
-import { allowed, JobsTag, keepVersion, parse, reconcileSchedules, require_, store, tenantJobs } from "./service"
+import { runId as makeRunId } from "./ids"
+import { everyMs, jobHash, JobSchema, JobTestSchema } from "./jobs"
+import {
+  allowed,
+  ControllerTag,
+  JobsTag,
+  keepVersion,
+  MAX_MESSAGE,
+  parse,
+  reconcileSchedules,
+  require_,
+  store,
+  tenantJobs
+} from "./service"
 import type { AgentDefinition, JobDefinition } from "./store"
 import type { DefinitionKind, DefinitionsView, User, VersionInfo } from "./types"
 import { agentVersion, jobVersion } from "./versions"
@@ -40,6 +53,7 @@ export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: 
       version: specHash(d.spec),
       createdBy: d.createdBy,
       createdAt: d.createdAt,
+      ...(d.updatedBy ? { updatedBy: d.updatedBy, updatedAt: d.updatedAt } : {}),
       // Has a worker picked up exactly this version?
       ready: registered.some((a) => a.id === d.id && a.specHash === specHash(d.spec))
     })),
@@ -50,7 +64,8 @@ export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: 
       classification: t.classification,
       ...(t.method === "POST" ? { writes: true } : {})
     })),
-    canCreate: yield* allowed(user, "definitions/write", ref(user, "-"))
+    canCreate: yield* allowed(user, "definitions/write", ref(user, "-")),
+    canTry: yield* allowed(user, "agents/try", ref(user, "-"))
   } satisfies DefinitionsView
 })
 
@@ -72,13 +87,21 @@ const agentLimits = (s: AgentDefinition["spec"]): string | undefined => {
   return undefined
 }
 
+/** A spec as the form sent it: decoded, within limits, and using only tools the tenant's integrations offer. */
+const checkedSpec = (tenant: TenantId, body: unknown) =>
+  Effect.gen(function*() {
+    const spec = yield* Effect.mapError(decodeSpec(body), (e) => new BadRequest({ reason: e.reason }))
+    const tools = yield* offeredTools(tenant)
+    const problem = agentLimits(spec) ??
+      specProblem(spec, (name) => tools.find((t) => t.name === name)?.parameters.map((p) => p.name))
+    return problem ? yield* bad(problem) : spec
+  })
+
+const describe = (spec: AgentSpec) => `spec ${specHash(spec)}; tools ${spec.tools.join(",")}; model ${spec.model.id}`
+
 export const createAgent = Effect.fn("api.createAgent")(function*(user: User, body: unknown) {
   yield* require_(user, "definitions/write", ref(user, "-"))
-  const spec = yield* Effect.mapError(decodeSpec(body), (e) => new BadRequest({ reason: e.reason }))
-  const tools = yield* offeredTools(user.tenant)
-  const problem = agentLimits(spec) ??
-    specProblem(spec, (name) => tools.find((t) => t.name === name)?.parameters.map((p) => p.name))
-  if (problem) return yield* bad(problem)
+  const spec = yield* checkedSpec(user.tenant, body)
   // An id a worker already registered belongs to an agent in git: the console one would never be served.
   const registered = yield* store((s) => s.listAgents(user.tenant))
   const taken = new Conflict({ reason: "an agent with this id already exists" })
@@ -91,12 +114,77 @@ export const createAgent = Effect.fn("api.createAgent")(function*(user: User, bo
   const made: AgentDefinition = { tenant: user.tenant, id: spec.id, spec, createdBy: user.id, createdAt: at }
   if (!(yield* store((s) => s.insertAgentDefinition(made)))) return yield* Effect.fail(taken)
   // The hash ties this entry to the runs of the agent, which carry it.
-  yield* audit(
-    user,
-    `agent ${spec.id} created (spec ${specHash(spec)}; tools ${spec.tools.join(",")}; model ${spec.model.id})`,
-    at
-  )
+  yield* audit(user, `agent ${spec.id} created (${describe(spec)})`, at)
   return { ok: true }
+})
+
+/**
+ * Saves an agent again under its id: a new version. Its jobs' admissions go stale once a worker serves it, as for any
+ * change, so a manager admits again before it runs for them.
+ */
+export const updateAgent = Effect.fn("api.updateAgent")(function*(user: User, id: string, body: unknown) {
+  yield* require_(user, "definitions/write", ref(user, id))
+  const spec = yield* checkedSpec(user.tenant, body)
+  if (spec.id !== id) return yield* bad("the id cannot change: make a new agent instead")
+  const saved = (yield* store((s) => s.listAgentDefinitions(user.tenant))).find((d) => d.id === id)
+  if (!saved) {
+    const inGit = (yield* store((s) => s.listAgents(user.tenant))).some((a) => a.id === id)
+    return yield* Effect.fail(inGit ? new Conflict({ reason: "this agent is defined in git" }) : new NotFound())
+  }
+  if (specHash(saved.spec) === specHash(spec)) return { ok: true }
+  yield* keepVersion(user.tenant, user.id, agentVersion(spec))
+  const at = yield* nowIso
+  if (!(yield* store((s) => s.updateAgentDefinition({ ...saved, spec, updatedBy: user.id, updatedAt: at })))) {
+    return yield* Effect.fail(new NotFound()) // deleted meanwhile
+  }
+  yield* audit(user, `agent ${id} changed (${describe(spec)})`, at)
+  return { ok: true }
+})
+
+const InputSchema = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number, Schema.Boolean]))
+
+/** Limits on the input a form sends, as for a job's. */
+const inputProblem = (input: typeof InputSchema.Type): string | undefined => {
+  const fields = Object.entries(input)
+  if (fields.length > 20) return "no more than 20 input fields"
+  if (fields.some(([k, v]) => k.length > 60 || String(v).length > MAX_MESSAGE)) return "an input field is too long"
+  return undefined
+}
+
+const TryBody = Schema.Struct({ input: InputSchema })
+
+/**
+ * Runs an agent as a trial, with the tryer as requester and no job: it reads and asks as any run does and stops at its
+ * first write, which is recorded and not made. Held to the version the worker serves now, which for a console agent
+ * must be the one saved.
+ */
+export const tryAgent = Effect.fn("api.tryAgent")(function*(user: User, id: string, body: unknown) {
+  yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id })
+  yield* require_(user, "agents/try", ref(user, id))
+  const { input } = yield* parse(TryBody, body)
+  const problem = inputProblem(input)
+  if (problem) return yield* bad(problem)
+  const agent = (yield* store((s) => s.listAgents(user.tenant))).find((a) => a.id === id)
+  if (!agent) return yield* Effect.fail(new Conflict({ reason: "no worker serves this agent yet" }))
+  const saved = (yield* store((s) => s.listAgentDefinitions(user.tenant))).find((d) => d.id === id)
+  if (saved && specHash(saved.spec) !== agent.specHash) {
+    return yield* Effect.fail(
+      new Conflict({ reason: "the worker has not picked up this version yet: try again shortly" })
+    )
+  }
+  if (agent.conversation && typeof input.message !== "string") return yield* bad("say something to start (message)")
+  const runId = makeRunId(`trial-${id}-${yield* Effect.sync(() => randomUUID())}`)
+  const controller = yield* ControllerTag
+  yield* controller.start(runId, {
+    agentId: id,
+    tenant: user.tenant,
+    requester: user.id,
+    input,
+    trial: agent.specHash ? { agent: agent.specHash } : {}
+  })
+  const at = yield* nowIso
+  yield* store((s) => s.appendAudit({ runId, ts: at, step: "trial.started", outcome: `${id} by ${user.id}` }))
+  return { runId }
 })
 
 export const deleteAgent = Effect.fn("api.deleteAgent")(function*(user: User, id: string) {
@@ -117,7 +205,7 @@ const CreateJob = Schema.Struct({
   name: Schema.String,
   description: Schema.optional(Schema.String),
   agentId: Schema.String,
-  input: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number, Schema.Boolean])),
+  input: InputSchema,
   manual: Schema.Boolean,
   // Intervals only. A cron line Temporal refuses would stop every other job's schedule from being set.
   schedule: Schema.optional(
@@ -142,21 +230,28 @@ const jobLimits = (j: typeof CreateJob.Type): string | undefined => {
   return undefined
 }
 
+/** A job as the form sent it: decoded, within limits, for an agent the tenant has. */
+const checkedJob = (user: User, body: unknown) =>
+  Effect.gen(function*() {
+    const q = yield* Effect.mapError(
+      Schema.decodeUnknownEffect(CreateJob)(body),
+      () => new BadRequest({ reason: "invalid body" })
+    )
+    const problem = jobLimits(q)
+    if (problem) return yield* bad(problem)
+    const job = yield* Effect.mapError(
+      Schema.decodeUnknownEffect(JobSchema)({ ...q, tenant: user.tenant }),
+      () => new BadRequest({ reason: "check the id, the name and the interval (for example 1h)" })
+    )
+    const made = (yield* store((s) => s.listAgentDefinitions(user.tenant))).map((d) => d.id)
+    const registered = (yield* store((s) => s.listAgents(user.tenant))).map((a) => a.id)
+    if (![...made, ...registered].includes(job.agentId)) return yield* bad(`there is no agent ${job.agentId}`)
+    return job
+  })
+
 export const createJob = Effect.fn("api.createJob")(function*(user: User, body: unknown) {
   yield* require_(user, "definitions/write", ref(user, "-"))
-  const q = yield* Effect.mapError(
-    Schema.decodeUnknownEffect(CreateJob)(body),
-    () => new BadRequest({ reason: "invalid body" })
-  )
-  const problem = jobLimits(q)
-  if (problem) return yield* bad(problem)
-  const job = yield* Effect.mapError(
-    Schema.decodeUnknownEffect(JobSchema)({ ...q, tenant: user.tenant }),
-    () => new BadRequest({ reason: "check the id, the name and the interval (for example 1h)" })
-  )
-  const made = (yield* store((s) => s.listAgentDefinitions(user.tenant))).map((d) => d.id)
-  const registered = (yield* store((s) => s.listAgents(user.tenant))).map((a) => a.id)
-  if (![...made, ...registered].includes(job.agentId)) return yield* bad(`there is no agent ${job.agentId}`)
+  const job = yield* checkedJob(user, body)
   const taken = new Conflict({ reason: "this job id is already taken" })
   // Schedules are named after the job alone, so an id is used once across git and every tenant.
   if ((yield* JobsTag).some((j) => j.id === job.id)) return yield* Effect.fail(taken)
@@ -168,6 +263,30 @@ export const createJob = Effect.fn("api.createJob")(function*(user: User, body: 
   const saved: JobDefinition = { tenant: user.tenant, id: job.id, job, createdBy: user.id, createdAt: at }
   if (!(yield* store((s) => s.insertJobDefinition(saved)))) return yield* Effect.fail(taken)
   yield* audit(user, `job ${job.id} created (agent ${job.agentId})`, at)
+  return { ok: true }
+})
+
+/**
+ * Saves a job again under its id: a new version, and another release, so its admission is stale and its schedule
+ * removed until a manager admits it again.
+ */
+export const updateJob = Effect.fn("api.updateJob")(function*(user: User, id: JobId, body: unknown) {
+  yield* require_(user, "definitions/write", ref(user, id))
+  const job = yield* checkedJob(user, body)
+  if (job.id !== id) return yield* bad("the id cannot change: make a new job instead")
+  const saved = (yield* store((s) => s.listJobDefinitions(user.tenant))).find((d) => d.id === id)
+  if (!saved) {
+    const inGit = (yield* JobsTag).some((j) => j.tenant === user.tenant && j.id === id)
+    return yield* Effect.fail(inGit ? new Conflict({ reason: "this job is defined in git" }) : new NotFound())
+  }
+  if (jobHash(saved.job) === jobHash(job)) return { ok: true }
+  yield* keepVersion(user.tenant, user.id, jobVersion(job))
+  const at = yield* nowIso
+  if (!(yield* store((s) => s.updateJobDefinition({ ...saved, job, updatedBy: user.id, updatedAt: at })))) {
+    return yield* Effect.fail(new NotFound())
+  }
+  yield* audit(user, `job ${id} changed (agent ${job.agentId})`, at)
+  yield* reconcileSchedules
   return { ok: true }
 })
 

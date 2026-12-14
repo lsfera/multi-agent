@@ -308,6 +308,14 @@ describe("a conversation", () => {
     expect((await detail(runId)).audit.map((a) => `${a.step} ${a.outcome}`)).toContain("kill ended by dave")
   }, 60_000)
 
+  it("parks a trial of a version the worker does not serve, before asking the model", async () => {
+    const run = await startDirect("stale-trial", { trial: { agent: `sha256:${"0".repeat(64)}` } })
+    expect(await run.result()).toMatchObject({ status: "parked" })
+    const after = await detail("stale-trial")
+    expect(after.run).toMatchObject({ trial: true, outcome: "parked" })
+    expect(kinds(after)).not.toContain("model")
+  }, 60_000)
+
   it("stops waiting after a while, which is not a failure", async () => {
     const run = await startDirect("walked-away", { inputTimeoutMs: 1_000 })
     expect(await run.result()).toMatchObject({ status: "input_timeout" })
@@ -364,14 +372,14 @@ describe("the run record", () => {
 describe("the travel chat demo", () => {
   const answered = new Set<string>()
   /** Answers the agent's next question, once it has asked one that has not been answered. */
-  const say = async (runId: string, text: string) => {
+  const say = async (runId: string, text: string, who = "dave") => {
     let question: number | undefined
     await expect.poll(async () => {
-      question = (await detail(runId)).reply?.question
+      question = (await detail(runId, who)).reply?.question
       return question !== undefined && !answered.has(`${runId}:${question}`)
     }, { timeout: 30_000 }).toBe(true)
     answered.add(`${runId}:${question}`)
-    await ok("dave", "POST", `/api/runs/${runId}/messages`, { text, question })
+    await ok(who, "POST", `/api/runs/${runId}/messages`, { text, question })
   }
   const start = async () => {
     const { runId } = await ok("dave", "POST", "/api/jobs/travel-chat/run", {
@@ -434,6 +442,30 @@ describe("the travel chat demo", () => {
       idempotencyKey: `${runId}:4:travel.createInvoice`
     })
     expect(JSON.stringify(done.events)).toContain(invoice!.url)
+  }, 120_000)
+
+  it("tried by its builder, reads for real and stops at the invoice without making it", async () => {
+    const before = travel.invoices.size
+    const body = { input: { message: "What is on in Melbourne in April?" } }
+    expect((await call("dave", "POST", "/api/agents/travel-assistant/try", body)).status).toBe(403)
+    const { runId } = await ok("carol", "POST", "/api/agents/travel-assistant/try", body)
+    await say(runId, "The gala. I fly from Sydney.", "carol")
+    await say(runId, "The first one, for Dave Demo.", "carol")
+    await until(runId, "succeeded")
+
+    const tried = await detail(runId, "carol")
+    expect(tried.run).toMatchObject({ trial: true, outcome: "would_write", requester: "carol" })
+    expect(tried.approvals).toEqual([])
+    const results = tried.events.flatMap((e) => e.kind === "tool_result" && e.ok ? [e.tool] : [])
+    expect(results).toEqual(["travel.listEvents", "travel.searchFlights"])
+    expect(tried.events.some((e) => e.kind === "tool_call" && e.tool === "travel.createInvoice")).toBe(false)
+    expect(tried.events.at(-1)).toMatchObject({
+      kind: "would_write",
+      step: 4,
+      tool: "travel.createInvoice",
+      args: { flightId: expect.stringMatching(/^FL-/), travellerName: "Dave Demo" }
+    })
+    expect(travel.invoices.size).toBe(before)
   }, 120_000)
 
   it("never invoices above the hard limit, whoever would approve", async () => {

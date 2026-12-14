@@ -16,7 +16,7 @@ use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
 | # | Iteration | Status |
 | --- | --- | --- |
 | 0 | Push `feat/box-contract`, run CI, merge to `main` | done 2026-12-14 |
-| 1 | Try before admitting | not started |
+| 1 | Try before admitting | built on `feat/try-before-admitting`, not merged: live Ollama run and CI e2e to do |
 | 2 | Runs become tests | not started |
 | 3 | The customer's data without code | not started |
 | 4 | APIs as they are | not started |
@@ -91,7 +91,14 @@ Where: `packages/control-api/src/definitions.ts` (update), `service/` (try, rele
 (`AgentsView`, `NewJobForm`, `JobsView`, `RunPage`).
 
 Temporal: the new branch depends on `input.trial`, which runs under way do not have, so their histories replay as before.
-[Unverified: add a replay test; use `patched()` if in doubt.]
+Checked by `agents/examples/refund/test/replay.test.ts`: a history recorded with the workflow from before trials
+replays with the new one (and fails, as it should, when a command is added). Keep its fixture; add one when a workflow
+change matters.
+
+**Built (2026-12-14):** all of the above, with option a for writes and the test result shown, not required. Also:
+`demo-test` admits a release only when its test passed; a trial of a version the worker does not serve is parked
+before the model is asked. Not built: Try for agents defined in git (the API allows it; the console lists only agents
+made there).
 
 Tests: reads go out and the write does not (real Postgres and Temporal, as `conversation.integration.test.ts`); Cedar
 allow and deny for `agents/try`; an edit makes the admission stale; a release test is kept as pass and as fail; e2e:

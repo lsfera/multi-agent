@@ -1,21 +1,29 @@
-import type { NewJob } from "@agent-platform/control-api/types"
+import type { JobView, NewJob } from "@agent-platform/control-api/types"
 import { useState } from "react"
 import { api } from "../api"
 import { usePoll } from "../usePoll"
 
 type Overlap = NonNullable<NewJob["schedule"]>["overlap"]
+const OVERLAPS: ReadonlyArray<Overlap> = ["skip", "buffer_one", "allow_all"]
+const overlapOf = (o: string | undefined): Overlap => OVERLAPS.find((x) => x === o) ?? "skip"
 
-export function NewJobForm({ onClose }: { onClose: () => void }) {
+const pairs = (o: Readonly<Record<string, string | number | boolean>>) =>
+  Object.entries(o).map(([name, value]) => ({ name, value: String(value) }))
+
+/** A new job, or `initial` changed: saving that makes a new release, which a manager admits again. */
+export function NewJobForm({ initial, onClose }: { initial?: JobView; onClose: () => void }) {
   const view = usePoll(api.definitions, ["agents"])
-  const [id, setId] = useState("")
-  const [name, setName] = useState("")
-  const [description, setDescription] = useState("")
-  const [agentId, setAgentId] = useState("")
-  const [inputs, setInputs] = useState([{ name: "question", value: "" }])
-  const [expected, setExpected] = useState<Array<{ name: string; value: string }>>([])
-  const [manual, setManual] = useState(true)
-  const [every, setEvery] = useState("")
-  const [overlap, setOverlap] = useState<Overlap>("skip")
+  const [id, setId] = useState(initial?.id ?? "")
+  const [name, setName] = useState(initial?.name ?? "")
+  const [description, setDescription] = useState(initial?.description ?? "")
+  const [agentId, setAgentId] = useState(initial?.agentId ?? "")
+  const [inputs, setInputs] = useState(initial ? pairs(initial.input) : [{ name: "question", value: "" }])
+  const [expected, setExpected] = useState<Array<{ name: string; value: string }>>(
+    initial?.test ? pairs(initial.test.expect) : []
+  )
+  const [manual, setManual] = useState(initial?.manual ?? true)
+  const [every, setEvery] = useState(initial?.schedule?.every ?? "")
+  const [overlap, setOverlap] = useState(overlapOf(initial?.schedule?.overlap))
   const [error, setError] = useState<string>()
 
   const talks = view.data?.agents.some((a) => a.id === agentId && a.spec.conversation) === true
@@ -38,7 +46,7 @@ export function NewJobForm({ onClose }: { onClose: () => void }) {
 
   const save = async () => {
     try {
-      await api.createJob({
+      await (initial ? api.updateJob : api.createJob)({
         id,
         name,
         ...(description ? { description } : {}),
@@ -57,9 +65,21 @@ export function NewJobForm({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="card" aria-label="new job">
+    <div className="card" aria-label={initial ? `edit job ${initial.id}` : "new job"}>
+      {initial && (
+        <p className="muted">
+          Saving makes a new release: the job leaves the catalog, and its schedule stops, until a manager admits it
+          again.
+        </p>
+      )}
       <label>
-        Id <input value={id} placeholder="daily-stock" onChange={(e) => setId(e.target.value)} />
+        Id{" "}
+        <input
+          value={id}
+          placeholder="daily-stock"
+          disabled={initial !== undefined}
+          onChange={(e) => setId(e.target.value)}
+        />
       </label>
       <label>
         Name <input value={name} onChange={(e) => setName(e.target.value)} />
@@ -132,7 +152,7 @@ export function NewJobForm({ onClose }: { onClose: () => void }) {
       {every && (
         <label>
           If the last run is still going{" "}
-          <select value={overlap} onChange={(e) => setOverlap(e.target.value as Overlap)}>
+          <select value={overlap} onChange={(e) => setOverlap(overlapOf(e.target.value))}>
             <option value="skip">skip this one</option>
             <option value="buffer_one">start one afterwards</option>
             <option value="allow_all">run them together</option>
@@ -141,7 +161,9 @@ export function NewJobForm({ onClose }: { onClose: () => void }) {
       )}
       {error && <p className="error">{error}</p>}
       <div className="row">
-        <button className="primary" disabled={!complete} onClick={() => void save()}>Save job</button>
+        <button className="primary" disabled={!complete} onClick={() => void save()}>
+          {initial ? "Save changes" : "Save job"}
+        </button>
         <button onClick={onClose}>Cancel</button>
       </div>
     </div>

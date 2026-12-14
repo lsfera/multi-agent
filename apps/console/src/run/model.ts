@@ -149,6 +149,9 @@ export const spansOf = (detail: RunDetail, now: number): Span[] => {
         })
         break
       }
+      case "would_write":
+        spans.push({ eventId: e.id, kind: "mark", label: `Would call ${e.tool}`, start: ts, end: ts })
+        break
       case "message": {
         if (e.from !== "agent") break
         const reply = of(detail.events, "message").find((m) => m.from === "user" && m.step === e.step)
@@ -207,6 +210,8 @@ const describe = (e: RunEvent): Pick<Entry, "title" | "failed"> & { group: Group
       return { group: "tools", title: `Calling ${e.tool}` }
     case "tool_result":
       return { group: "tools", title: `${e.tool} ${e.ok ? "answered" : "failed"}`, failed: !e.ok }
+    case "would_write":
+      return { group: "tools", title: `Would call ${e.tool}: not called, this is a trial` }
     case "message":
       return {
         group: "conversation",
@@ -240,6 +245,8 @@ export type Item =
     | { type: "chose"; tool: string }
     | { type: "tool"; tool: string; state: "running" | "done" | "failed" | "unknown"; result?: unknown }
     | { type: "approval"; tool: string; args: Record<string, unknown>; approval: Approval | undefined }
+    /** A trial stopped before a write: what it would have sent. */
+    | { type: "held"; tool: string; args: Record<string, unknown> }
     | { type: "problem"; text: string }
     | { type: "answer"; output: Record<string, unknown> }
     | { type: "ended"; outcome: string }
@@ -275,6 +282,8 @@ export const transcriptOf = (detail: RunDetail): Item[] => {
         args: e.args,
         approval: detail.approvals.find((a) => a.id === e.approvalId)
       })
+    } else if (e.kind === "would_write") {
+      items.push({ id: e.id, type: "held", tool: e.tool, args: e.args })
     } else if (e.kind === "tool_call") {
       const result = of(detail.events, "tool_result").find((r) =>
         r.step === e.step && r.tool === e.tool && r.attempt === e.attempt

@@ -9,6 +9,7 @@ import type { ScheduledJob } from "../controller"
 import { BadRequest, Conflict, NotFound } from "../errors"
 import { runId as makeRunId } from "../ids"
 import { AdmitBodySchema, canonical, type Job, jobHash } from "../jobs"
+import { testResult } from "../release-test"
 import { isDbSlot, isLlmSlot, resolve, type Scopes } from "../scopes"
 import type { AdmissionStatus, Agent, ApiIntegration, Binding, JobAdmission, JobGrants, JobView, User } from "../types"
 import {
@@ -101,6 +102,36 @@ export const jobBindingsHash = (scopes: Scopes, bindings: readonly Binding[], jo
   return `sha256:${createHash("sha256").update(canonical(inForce)).digest("hex")}`
 }
 
+/**
+ * Does a worker serve the release as it is now: a console agent as it was written, the APIs as they are saved? Also
+ * what that release is made of, for keeping its versions.
+ */
+const workerServes = (tenant: TenantId, job: Job, agent: Agent | undefined, integrations: readonly ApiIntegration[]) =>
+  Effect.map(store((s) => s.listAgentDefinitions(tenant)), (all) => {
+    const made = all.find((d) => d.id === job.agentId)
+    const read = readBy(agent, integrations).map(integrationVersion)
+    const serves = !(made && agent?.specHash !== specHash(made.spec)) &&
+      canonicalHash(agent?.integrations ?? {}) === canonicalHash(versionsBy(read))
+    return { serves, made, read }
+  })
+
+const notServed = new Conflict({
+  reason: "the worker has not picked up the agent and its APIs as they are now: try again shortly"
+})
+
+/** The latest test of a release, and how it went, read from its run. */
+const latestTest = (job: Job, release: string) =>
+  Effect.gen(function*() {
+    if (!job.test) return undefined
+    const found = (yield* store((s) => s.listReleaseTests(job.tenant, job.id))).find((t) => t.release === release)
+    if (!found) return undefined
+    const { run, events } = yield* Effect.all(
+      { run: store((s) => s.getRun(found.runId)), events: store((s) => s.listRunEvents(found.runId)) },
+      { concurrency: "unbounded" }
+    )
+    return { runId: found.runId, by: found.by, at: found.at, ...testResult(job.test.expect, run, events) }
+  })
+
 /** Everything Cedar and the console need to know about one job. */
 const jobContext = (
   job: Job,
@@ -163,49 +194,58 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
     const known = agents.find((a) => a.id === id)
     return known && { name: known.name, tools: known.tools.map((t) => t.name) }
   }
-  return visible.map(({ job: j, status, admission, release }): JobView => ({
-    id: j.id,
-    name: j.name,
-    description: j.description,
-    agentId: j.agentId,
-    manual: j.manual,
-    origin: git.some((g) => g.id === j.id) ? "git" : "console",
-    input: { ...j.input },
-    agent: agentOf(j.agentId),
-    ...(j.test ? { test: { expect: { ...j.test.expect } } } : {}),
-    release: release.hash,
-    admission: {
-      status,
-      grants: admission?.grants,
-      approvedBy: admission?.approvedBy,
-      approvedAt: admission?.approvedAt,
-      waivedTools: admission?.waivedTools,
-      ...(admission
-        ? {
-          versions: {
-            release: admission.release,
-            job: admission.definitionHash,
-            agent: admission.agentSpecHash,
-            integrations: admission.integrationVersions
+  const definitionRef = (id: string): ResourceRef => ({ type: "Definition", id, tenant: user.tenant })
+  return yield* Effect.forEach(visible, ({ job: j, status, admission, release, ref }) =>
+    Effect.gen(function*() {
+      const origin = git.some((g) => g.id === j.id) ? "git" as const : "console" as const
+      const releaseTest = yield* latestTest(j, release.hash)
+      return {
+        id: j.id,
+        name: j.name,
+        description: j.description,
+        agentId: j.agentId,
+        manual: j.manual,
+        origin,
+        input: { ...j.input },
+        agent: agentOf(j.agentId),
+        ...(j.test ? { test: { expect: { ...j.test.expect } } } : {}),
+        ...(releaseTest ? { releaseTest } : {}),
+        canTest: j.test !== undefined && (yield* allowed(user, "jobs/test", ref)),
+        canEdit: origin === "console" && (yield* allowed(user, "definitions/write", definitionRef(j.id))),
+        release: release.hash,
+        admission: {
+          status,
+          grants: admission?.grants,
+          approvedBy: admission?.approvedBy,
+          approvedAt: admission?.approvedAt,
+          waivedTools: admission?.waivedTools,
+          ...(admission
+            ? {
+              versions: {
+                release: admission.release,
+                job: admission.definitionHash,
+                agent: admission.agentSpecHash,
+                integrations: admission.integrationVersions
+              }
+            }
+            : {})
+        },
+        chat: agents.find((a) => a.id === j.agentId)?.conversation === true,
+        writeTools: (agents.find((a) => a.id === j.agentId)?.tools ?? []).filter((t) => t.sideEffect === "write").map((
+          t
+        ) => t.name),
+        push: j.push &&
+          { eventType: j.push.eventType, ratePerMinute: j.push.ratePerMinute, maxConcurrent: j.push.maxConcurrent },
+        schedule: j.schedule &&
+          {
+            cron: j.schedule.cron,
+            every: j.schedule.every,
+            timezone: j.schedule.timezone,
+            overlap: j.schedule.overlap,
+            ...states[j.id]
           }
-        }
-        : {})
-    },
-    chat: agents.find((a) => a.id === j.agentId)?.conversation === true,
-    writeTools: (agents.find((a) => a.id === j.agentId)?.tools ?? []).filter((t) => t.sideEffect === "write").map((t) =>
-      t.name
-    ),
-    push: j.push &&
-      { eventType: j.push.eventType, ratePerMinute: j.push.ratePerMinute, maxConcurrent: j.push.maxConcurrent },
-    schedule: j.schedule &&
-      {
-        cron: j.schedule.cron,
-        every: j.schedule.every,
-        timezone: j.schedule.timezone,
-        overlap: j.schedule.overlap,
-        ...states[j.id]
-      }
-  }))
+      } satisfies JobView
+    }), { concurrency: "unbounded" })
 })
 
 /** Jobs whose admission is current, across tenants: exactly the ones allowed to have a schedule. */
@@ -281,6 +321,44 @@ export const runJob = Effect.fn("api.runJob")(function*(user: User, id: JobId, b
   return { runId }
 })
 
+/**
+ * Tests the release in force: a trial with the job's input, its versions and its keys, whose answer is checked against
+ * the job's test. It writes nothing (a write ends it, recorded). Kept with the release, so admitting shows how it went.
+ */
+export const testRelease = Effect.fn("api.testRelease")(function*(user: User, id: JobId) {
+  yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id })
+  const { job, ref, release } = yield* ownJob(user, id)
+  yield* require_(user, "jobs/test", ref)
+  if (!job.test) return yield* Effect.fail(new Conflict({ reason: "this job has no test: give it one" }))
+  const agent = (yield* store((s) => s.listAgents(user.tenant))).find((a) => a.id === job.agentId)
+  if (!agent) return yield* Effect.fail(new Conflict({ reason: "agent is not registered" }))
+  if (agent.conversation) {
+    return yield* Effect.fail(new Conflict({ reason: "this agent talks with a person: try it in Chat instead" }))
+  }
+  const integrations = yield* store((s) => s.listIntegrations(job.tenant))
+  if (!(yield* workerServes(user.tenant, job, agent, integrations)).serves) return yield* Effect.fail(notServed)
+  const runId = makeRunId(`test-${job.id}-${yield* Effect.sync(() => randomUUID())}`)
+  const controller = yield* ControllerTag
+  yield* controller.start(runId, {
+    agentId: job.agentId,
+    tenant: job.tenant,
+    requester: user.id,
+    input: job.input,
+    jobId: job.id,
+    jobVersion: jobHash(job),
+    release: runRelease(release),
+    trial: {}
+  })
+  const at = yield* nowIso
+  yield* store((s) =>
+    s.insertReleaseTest({ tenant: job.tenant, jobId: job.id, release: release.hash, runId, by: user.id, at })
+  )
+  yield* store((s) =>
+    s.appendAudit({ runId, ts: at, step: "job.tested", outcome: `${job.id} release ${release.hash} by ${user.id}` })
+  )
+  return { runId }
+})
+
 const PauseBody = Schema.Struct({ paused: Schema.Boolean })
 export const setJobPaused = Effect.fn("api.setJobPaused")(function*(user: User, id: JobId, body: unknown) {
   yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id })
@@ -323,16 +401,8 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: JobI
     )
   }
   // Admitted only once a worker serves the release: a console agent as it was written, the APIs as they are saved.
-  const made = (yield* store((s) => s.listAgentDefinitions(user.tenant))).find((d) => d.id === job.agentId)
-  const read = readBy(agent, integrations).map(integrationVersion)
-  if (
-    (made && agent?.specHash !== specHash(made.spec)) ||
-    canonicalHash(agent?.integrations ?? {}) !== canonicalHash(versionsBy(read))
-  ) {
-    return yield* Effect.fail(
-      new Conflict({ reason: "the worker has not picked up the agent and its APIs as they are now: try again shortly" })
-    )
-  }
+  const { serves, made, read } = yield* workerServes(user.tenant, job, agent, integrations)
+  if (!serves) return yield* Effect.fail(notServed)
   const waived = [...new Set(waiveApproval)]
   if (waived.length > 0) {
     yield* require_(user, "jobs/waive", ref) // a narrower power than admitting

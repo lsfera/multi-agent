@@ -5,8 +5,9 @@ import { useRun } from "../run/useRun"
 import { usePoll } from "../usePoll"
 import { Badge } from "./ApproverView"
 
-export function RunsView() {
-  const [selected, setSelected] = useState<string>()
+/** `run`: one to show first, such as a trial just started. */
+export function RunsView({ run }: { run?: string | undefined }) {
+  const [selected, setSelected] = useState(run)
   const runs = usePoll(api.runs, ["runs"])
   if (selected) {
     return (
@@ -35,7 +36,7 @@ export function RunsView() {
           {newest.map((r) => (
             <tr key={r.id} onClick={() => setSelected(r.id)}>
               <td>
-                <button className="link">{r.id}</button>
+                <button className="link">{r.id}</button> {r.trial && <Badge text="trial" />}
               </td>
               <td>{r.agentId}</td>
               <td>{r.requester}</td>

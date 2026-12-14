@@ -66,6 +66,11 @@ export const RunInputSchema = Schema.Struct({
     agent: Schema.optional(Schema.NonEmptyString),
     integrations: Schema.optional(Schema.Record(Schema.String, Schema.NonEmptyString))
   })),
+  /**
+   * A trial: the run reads and asks as any other, and stops at the first write, recording the call it would have made.
+   * `agent`: the version of the agent being tried; a worker serving another one does not carry the run out.
+   */
+  trial: Schema.optional(Schema.Struct({ agent: Schema.optional(Schema.NonEmptyString) })),
   approvalTimeoutMs: Schema.optional(Positive),
   inputTimeoutMs: Schema.optional(Positive),
   /**

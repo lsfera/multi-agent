@@ -17,8 +17,13 @@ not read the telemetry ([observability.md](observability.md)), so it is there wi
 | `tool_call` | **before** the call | tool, arguments, approved, idempotency key |
 | `tool_result` | after the call | the result, or that it failed |
 | `message` | for each thing said in a chat | who said it, and the text |
+| `would_write` | when a [trial](jobs.md#trials) reaches a write, instead of the call | tool, arguments |
 
 The audit log is unchanged (ids and amounts only) and is shown on the same page.
+
+A trial's run is marked `trial` (column `runs.trial`, migration 13) and, when it stops at a write, ends `succeeded` with
+outcome `would_write`. The console shows that write in the timeline, the event history and the chat, as the call that
+was not made.
 
 Each entry is either an outcome or a problem, never both: `model` has a proposal or a problem, `policy` a decision or a
 problem, and `tool_result` is `ok: true` with a result or `ok: false` with a problem. An entry's id is the run, the

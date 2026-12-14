@@ -158,6 +158,16 @@ function EventContent({ event: e }: { event: RunEvent }) {
           {e.ok ? <Json value={e.result} /> : <p className="error">{e.problem}</p>}
         </>
       )
+    case "would_write":
+      return (
+        <>
+          {retry}
+          <p className="muted">
+            A trial changes nothing: this is the call it would have made, with what it would have sent.
+          </p>
+          <Json value={e.args} />
+        </>
+      )
     case "message":
       return <p className="wrap">{e.text}</p>
   }

@@ -150,6 +150,23 @@ export const migrations: readonly Migration[] = [
     version: 12,
     name: "approvals by run",
     statements: [`CREATE INDEX IF NOT EXISTS approvals_run ON approvals (run_id)`]
+  },
+  {
+    version: 13,
+    name: "trials and release tests",
+    statements: [
+      `ALTER TABLE runs ADD COLUMN IF NOT EXISTS trial boolean NOT NULL DEFAULT false`,
+      `CREATE TABLE IF NOT EXISTS release_tests (
+     run_id text PRIMARY KEY, tenant text NOT NULL, job_id text NOT NULL, release text NOT NULL,
+     tested_by text NOT NULL, tested_at timestamptz NOT NULL)`,
+      `CREATE INDEX IF NOT EXISTS release_tests_job ON release_tests (tenant, job_id, tested_at DESC)`,
+      `CREATE OR REPLACE FUNCTION release_tests_are_kept() RETURNS trigger LANGUAGE plpgsql AS
+     $$ BEGIN RAISE EXCEPTION 'release tests are append-only'; END $$`,
+      `DROP TRIGGER IF EXISTS release_tests_no_change ON release_tests`,
+      `CREATE TRIGGER release_tests_no_change BEFORE UPDATE OR DELETE ON release_tests FOR EACH ROW EXECUTE FUNCTION release_tests_are_kept()`,
+      `DROP TRIGGER IF EXISTS release_tests_no_truncate ON release_tests`,
+      `CREATE TRIGGER release_tests_no_truncate BEFORE TRUNCATE ON release_tests FOR EACH STATEMENT EXECUTE FUNCTION release_tests_are_kept()`
+    ]
   }
 ]
 

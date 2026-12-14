@@ -11,13 +11,15 @@ export type ConsoleAction =
   "runs/kill" |
   "runs/reply"
   | "agents/read" |
+  "agents/try" |
   "settings/read" |
   "settings/write"
   | "jobs/read" |
   "jobs/run" |
   "jobs/pause" |
   "jobs/admit" |
-  "jobs/waive"
+  "jobs/waive" |
+  "jobs/test"
   | "config/read" |
   "config/write" |
   "config/override"

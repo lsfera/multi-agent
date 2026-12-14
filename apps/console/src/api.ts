@@ -111,6 +111,7 @@ export const api = {
   admitJob: (id: string, grants: JobGrants & { release: string; waiveApproval?: string[] }) =>
     call(`/api/jobs/${seg(id)}/admit`, { method: "POST", body: JSON.stringify(grants) }, OkSchema),
   revokeJob: (id: string) => call(`/api/jobs/${seg(id)}/admit`, { method: "DELETE" }, OkSchema),
+  testRelease: (id: string) => call(`/api/jobs/${seg(id)}/test`, { method: "POST" }, StartedRunSchema),
   pauseJob: (id: string, paused: boolean) =>
     call(`/api/jobs/${seg(id)}/pause`, { method: "POST", body: JSON.stringify({ paused }) }, PausedSchema),
   plugins: () => call("/api/plugins", {}, PluginsSchema),
@@ -133,8 +134,14 @@ export const api = {
   definitions: () => call("/api/definitions", {}, DefinitionsViewSchema),
   createAgent: (spec: AgentSpecData) =>
     call("/api/definitions/agents", { method: "POST", body: JSON.stringify(spec) }, OkSchema),
+  updateAgent: (spec: AgentSpecData) =>
+    call(`/api/definitions/agents/${seg(spec.id)}`, { method: "PUT", body: JSON.stringify(spec) }, OkSchema),
+  tryAgent: (id: string, input: Record<string, string>) =>
+    call(`/api/agents/${seg(id)}/try`, { method: "POST", body: JSON.stringify({ input }) }, StartedRunSchema),
   deleteAgent: (id: string) => call(`/api/definitions/agents/${seg(id)}`, { method: "DELETE" }, OkSchema),
   createJob: (job: NewJob) => call("/api/definitions/jobs", { method: "POST", body: JSON.stringify(job) }, OkSchema),
+  updateJob: (job: NewJob) =>
+    call(`/api/definitions/jobs/${seg(job.id)}`, { method: "PUT", body: JSON.stringify(job) }, OkSchema),
   deleteJob: (id: string) => call(`/api/definitions/jobs/${seg(id)}`, { method: "DELETE" }, OkSchema),
   config: () => call("/api/config", {}, ConfigViewSchema),
   bind: (b: { level: string; scopeId: string; slot: string; secret: string; allowOverride: boolean }) =>
