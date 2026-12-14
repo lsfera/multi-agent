@@ -65,20 +65,66 @@ const escape = (s: string) =>
 const send = (response: ServerResponse, status: number, body: unknown) =>
   void response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body))
 
+const MAX_BODY_BYTES = 4096
+class TooLarge extends Error {}
+
+/** The request's body as text. One over the limit is refused, and the rest of it is read and thrown away. */
 const read = (request: IncomingMessage) =>
   new Promise<string>((resolve, reject) => {
     let body = ""
-    request.on("data", (d: Buffer) => {
-      body += d.toString("utf8")
-      if (body.length > 4096) request.destroy()
-    })
+    request.setEncoding("utf8") // a character split across two chunks stays whole
+    const onData = (d: string) => {
+      body += d
+      if (Buffer.byteLength(body) <= MAX_BODY_BYTES) return
+      request.off("data", onData)
+      request.resume()
+      reject(new TooLarge())
+    }
+    request.on("data", onData)
     request.on("end", () => resolve(body))
     request.on("error", reject)
   })
 
+interface Answer {
+  status: number
+  body: unknown
+}
+
 export const travelApi = () => {
   const invoices = new Map<string, Invoice>()
-  const byKey = new Map<string, Invoice>()
+  // Held from the moment a request with the key arrives, so a second one sent before the first is answered waits for
+  // it instead of making a second invoice.
+  const byKey = new Map<string, Promise<Answer>>()
+
+  const makeInvoice = async (request: IncomingMessage): Promise<Answer> => {
+    let body: { flightId?: unknown; amount?: unknown; travellerName?: unknown }
+    try {
+      body = JSON.parse(await read(request)) as typeof body
+    } catch (e) {
+      return e instanceof TooLarge
+        ? { status: 413, body: { error: "the request is too large" } }
+        : { status: 400, body: { error: "not JSON" } }
+    }
+    const booked = typeof body.flightId === "string" ? flightById(body.flightId) : undefined
+    const name = typeof body.travellerName === "string" ? body.travellerName.trim() : ""
+    if (!booked) return { status: 404, body: { error: "no such flight" } }
+    if (!name || name.length > 100) return { status: 400, body: { error: "give the traveller's name" } }
+    // The price is the service's: a caller that states another is refused, not charged.
+    if (body.amount !== booked.price) return { status: 422, body: { error: "that is not the price of this flight" } }
+    const invoiceId = `INV-${1001 + invoices.size}`
+    const address = server.address()
+    const port = typeof address === "object" && address ? address.port : 8899
+    const invoice: Invoice = {
+      invoiceId,
+      flightId: booked.id,
+      travellerName: name,
+      amount: booked.price,
+      currency: booked.currency,
+      url: `http://localhost:${port}/invoices/${invoiceId}`
+    }
+    invoices.set(invoiceId, invoice)
+    return { status: 201, body: invoice }
+  }
 
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost")
@@ -110,33 +156,17 @@ export const travelApi = () => {
       const key = String(request.headers["idempotency-key"] ?? "")
       if (!key) return send(response, 400, { error: "an Idempotency-Key is required" })
       const before = byKey.get(key)
-      if (before) return send(response, 200, before)
-      let body: { flightId?: unknown; amount?: unknown; travellerName?: unknown }
-      try {
-        body = JSON.parse(await read(request)) as typeof body
-      } catch {
-        return send(response, 400, { error: "not JSON" })
+      if (before) {
+        request.resume() // its body is not needed: the first request with this key decides
+        const first = await before
+        return send(response, first.status === 201 ? 200 : first.status, first.body)
       }
-      const booked = typeof body.flightId === "string" ? flightById(body.flightId) : undefined
-      const name = typeof body.travellerName === "string" ? body.travellerName.trim() : ""
-      if (!booked) return send(response, 404, { error: "no such flight" })
-      if (!name || name.length > 100) return send(response, 400, { error: "give the traveller's name" })
-      // The price is the service's: a caller that states another is refused, not charged.
-      if (body.amount !== booked.price) return send(response, 422, { error: "that is not the price of this flight" })
-      const invoiceId = `INV-${1001 + invoices.size}`
-      const address = server.address()
-      const port = typeof address === "object" && address ? address.port : 8899
-      const invoice: Invoice = {
-        invoiceId,
-        flightId: booked.id,
-        travellerName: name,
-        amount: booked.price,
-        currency: booked.currency,
-        url: `http://localhost:${port}/invoices/${invoiceId}`
-      }
-      invoices.set(invoiceId, invoice)
-      byKey.set(key, invoice)
-      return send(response, 201, invoice)
+      const making = makeInvoice(request)
+      byKey.set(key, making) // before anything is awaited
+      const made = await making
+      // Only a made invoice keeps its key: a refused request may be corrected and sent again.
+      if (made.status !== 201) byKey.delete(key)
+      return send(response, made.status, made.body)
     }
     const shown = request.method === "GET" && /^\/invoices\/(INV-\d+)$/.exec(url.pathname)
     if (shown) {

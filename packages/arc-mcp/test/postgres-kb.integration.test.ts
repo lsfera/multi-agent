@@ -1,7 +1,15 @@
 // The installed server, as a worker uses it. Needs `pnpm mcp-catalog install postgres-kb`; set MCP_KB_URL to run, with
 // MCP_OIDC_ISSUER and the client secrets of acme and globex (see docs/mcp.md).
 import { envSecrets, staticSecrets } from "@agent-platform/arc-config"
-import { AgentRegistry, CedarPolicyLive, core, type Policy, Registry } from "@agent-platform/arc-runtime"
+import {
+  AgentRegistry,
+  CedarPolicyLive,
+  core,
+  type Policy,
+  type Recorder,
+  RecordNone,
+  Registry
+} from "@agent-platform/arc-runtime"
 import { Effect, Layer } from "effect"
 import { describe, expect, it } from "vitest"
 import { catalogRoot, connectionFor, loadEntry, mcpCatalog } from "../src"
@@ -48,7 +56,7 @@ describe.skipIf(!url)("the installed Postgres knowledge base", () => {
         },
         { "kb.search": catalog["kb.search"]!.impl }
       )
-      const call: Effect.Effect<Record<string, unknown>, unknown, Registry | Policy> = core.callTool({
+      const call: Effect.Effect<Record<string, unknown>, unknown, Registry | Policy | Recorder> = core.callTool({
         agentId: "kb-agent",
         tool: "kb.search",
         args: { query: "charged twice on my invoice" },
@@ -58,7 +66,9 @@ describe.skipIf(!url)("the installed Postgres knowledge base", () => {
         approved: false,
         budgetRemainingPct: 100
       })
-      return yield* call.pipe(Effect.provide(Layer.mergeAll(Layer.succeed(Registry, registry), CedarPolicyLive)))
+      return yield* call.pipe(
+        Effect.provide(Layer.mergeAll(Layer.succeed(Registry, registry), CedarPolicyLive, RecordNone))
+      )
     })))
     expect(result).toEqual({ articles: [{ articleId: "KB-1", title: "Billing FAQ" }] })
   })

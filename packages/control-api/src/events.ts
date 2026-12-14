@@ -61,6 +61,7 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
         )
       ),
     listApprovals: (t, s) => inner.listApprovals(t, s),
+    listRunApprovals: (id) => inner.listRunApprovals(id),
     getApproval: (id) => inner.getApproval(id),
     insertApprovalIfAbsent: (a: Approval) =>
       after(inner.insertApprovalIfAbsent(a), (inserted) => {

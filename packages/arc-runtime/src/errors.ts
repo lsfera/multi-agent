@@ -9,6 +9,8 @@ export class BrainFailed
 {}
 export class ToolFailed extends Data.TaggedError("ToolFailed")<{ readonly tool: string; readonly cause: unknown }> {}
 export class ReportFailed extends Data.TaggedError("ReportFailed")<{ readonly cause: unknown }> {}
+/** An entry of the run record could not be written: what it describes is not carried out. */
+export class RecordFailed extends Data.TaggedError("RecordFailed")<{ readonly cause: unknown }> {}
 export class InvalidRun extends Data.TaggedError("InvalidRun")<{ readonly reason: string }> {
   override get message() {
     return this.reason
@@ -30,3 +32,16 @@ export class InvalidArgs extends Data.TaggedError("InvalidArgs")<{ readonly tool
     return `${this.tool}: ${this.reason}`
   }
 }
+
+/** Every failure a runtime program can end with. The activity edge maps each one, so a new one must be mapped there. */
+export type RuntimeError =
+  | PolicyUnavailable
+  | PolicyViolation
+  | BrainFailed
+  | ToolFailed
+  | ReportFailed
+  | RecordFailed
+  | InvalidRun
+  | DefinitionChanged
+  | RegistryError
+  | InvalidArgs

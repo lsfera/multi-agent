@@ -1,5 +1,5 @@
 import { Context, Effect, Layer } from "effect"
-import type { BrainFailed, PolicyUnavailable, ReportFailed } from "./errors"
+import type { BrainFailed, PolicyUnavailable, RecordFailed, ReportFailed } from "./errors"
 import type { AgentRegistry } from "./registry"
 import type {
   ApprovalRecord,
@@ -11,6 +11,7 @@ import type {
   PolicyRequest,
   Proposal,
   RunEvent,
+  RunEventBody,
   RunUpdate,
   StepRecord
 } from "./types"
@@ -56,17 +57,15 @@ export const ModelCalls = Context.Reference<{ add(call: ModelCall): Effect.Effec
 })
 
 /**
- * Where the running activity writes the run record. The activities supply it from the Reporter, so a program run on
- * its own, in a test, has no run to record against.
+ * Where the running activity writes the run record. Every program that records requires it: the activities supply one
+ * for the run they belong to, and a program run outside a run is given `RecordNone` on purpose.
  */
-export const Recorder = Context.Reference<
-  {
-    runId: string
-    activityId: string
-    attempt: number
-    write(e: RunEvent): Effect.Effect<void, ReportFailed>
-  } | undefined
->("arc/Recorder", { defaultValue: () => undefined })
+export class Recorder extends Context.Service<Recorder, {
+  write(e: RunEventBody): Effect.Effect<void, RecordFailed>
+}>()("arc/Recorder") {}
+
+/** Records nothing. Only for a program run outside any run, such as a test of one program. */
+export const RecordNone = Layer.succeed(Recorder, { write: () => Effect.void })
 
 /** Extra notification when an approval is requested (the HITL mock in tests). */
 export class Notifier extends Context.Service<Notifier, {

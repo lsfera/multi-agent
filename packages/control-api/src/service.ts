@@ -158,32 +158,39 @@ export const listRuns = (user: User) =>
  */
 const questionOf = (run: Run, events: readonly RunEvent[]) => {
   if (run.status !== "waiting_input") return undefined
-  const last = [...events].reverse().find((e) => e.kind === "message")
-  return last?.kind === "message" && last.from === "agent" ? last.step : undefined
+  const last = events.filter((e): e is Extract<RunEvent, { kind: "message" }> => e.kind === "message").at(-1)
+  return last?.from === "agent" ? last.step : undefined
 }
 
 export const getRun = (user: User, id: string, traceUi?: string) => Effect.gen(function*() {
   const run = yield* ownRun(user, id)
   yield* require_(user, "runs/read", runRef(run))
-  const events = yield* store((s) => s.listRunEvents(run.id))
-  const settings = yield* store((s) => s.getSettings(user.tenant))
-  const asked = (yield* store((s) => s.listApprovals(user.tenant))).filter((a) => a.runId === run.id)
+  // Independent reads and checks, made together.
+  const { events, settings, asked, audit, canKill, canReply } = yield* Effect.all(
+    {
+      events: store((s) => s.listRunEvents(run.id)),
+      settings: store((s) => s.getSettings(user.tenant)),
+      asked: store((s) => s.listRunApprovals(run.id)),
+      audit: store((s) => s.listAudit(run.id)),
+      canKill: allowed(user, "runs/kill", runRef(run)),
+      canReply: allowed(user, "runs/reply", runRef(run))
+    },
+    { concurrency: "unbounded" }
+  )
   const approvals = yield* Effect.forEach(asked, (a) =>
     a.status !== "pending" ? Effect.succeed(a) : Effect.map(
       allowed(user, "approvals/decide", approvalRef(a), { separation_of_duties: settings.separationOfDuties }),
       (canDecide) => ({ ...a, canDecide })
-    ))
+    ), { concurrency: "unbounded" })
   const question = questionOf(run, events)
   const traceId = runTrace(run.id).traceId
   return {
     run,
-    audit: yield* store((s) => s.listAudit(run.id)),
+    audit,
     events,
     approvals,
-    canKill: yield* allowed(user, "runs/kill", runRef(run)),
-    ...((yield* allowed(user, "runs/reply", runRef(run)))
-      ? { reply: question === undefined ? {} : { question } }
-      : {}),
+    canKill,
+    ...(canReply ? { reply: question === undefined ? {} : { question } } : {}),
     trace: { id: traceId, ...(traceUi ? { url: `${traceUi.replace(/\/+$/, "")}/trace/${traceId}` } : {}) }
   } satisfies RunDetail
 })

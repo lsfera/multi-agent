@@ -20,6 +20,15 @@ const objectOf = (o: Record<string, unknown> | undefined, key: string): Record<s
   return v !== null && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : undefined
 }
 
+/** What a step was read as; nothing when the agent could not decide. */
+const proposalOf = (e: Event<"model">) => "proposal" in e ? e.proposal : undefined
+/** Why a step, a policy check or a tool call came to nothing. */
+const problemOf = (e: Event<"model" | "policy" | "tool_result">) => "problem" in e ? e.problem : undefined
+/** What policy said, or why it could not say. */
+const policyText = (e: Event<"policy">) =>
+  "decision" in e ? (e.decision === "require_approval" ? "needs approval" : e.decision) : e.problem
+const policyFailed = (e: Event<"policy">) => !("decision" in e) || e.decision === "deny"
+
 /** When the run ended, as far as anything written says; now, while it is still going. */
 export const endOf = (detail: RunDetail, now: number) =>
   isActive(detail.run) ? now : Math.max(
@@ -30,9 +39,10 @@ export const endOf = (detail: RunDetail, now: number) =>
 
 /** What a step of the agent came to, in a few words. */
 export const stepTitle = (e: Event<"model">) => {
-  switch (textOf(e.proposal, "type")) {
+  const proposal = proposalOf(e)
+  switch (textOf(proposal, "type")) {
     case "tool":
-      return `chose ${textOf(e.proposal, "tool")}`
+      return `chose ${textOf(proposal, "tool")}`
     case "ask":
       return "asked the person"
     case "finish":
@@ -40,7 +50,7 @@ export const stepTitle = (e: Event<"model">) => {
     case "invalid":
       return "gave an unusable answer"
     default:
-      return e.problem ?? "gave no answer"
+      return problemOf(e) ?? "gave no answer"
   }
 }
 
@@ -57,8 +67,8 @@ export const totals = (detail: RunDetail) => {
 /** What the run was given and, once it finished with one, what it answered. */
 export const inputOf = (detail: RunDetail) => of(detail.events, "input")[0]?.input
 export const outputOf = (detail: RunDetail) => {
-  const finished = [...of(detail.events, "model")].reverse().find((e) => textOf(e.proposal, "type") === "finish")
-  return objectOf(finished?.proposal, "output")
+  const finished = of(detail.events, "model").map(proposalOf).filter((p) => textOf(p, "type") === "finish").at(-1)
+  return objectOf(finished, "output")
 }
 
 // ---- Timeline ----
@@ -95,17 +105,17 @@ export const spansOf = (detail: RunDetail, now: number): Span[] => {
           label: `Model ${stepTitle(e)}`,
           start: ts - e.durationMs,
           end: ts,
-          failed: e.problem !== undefined
+          failed: problemOf(e) !== undefined
         })
         break
       case "policy":
         spans.push({
           eventId: e.id,
           kind: "mark",
-          label: `Policy: ${e.decision === "require_approval" ? "needs approval" : e.decision ?? e.problem}`,
+          label: `Policy: ${policyText(e)}`,
           start: ts,
           end: ts,
-          failed: e.decision === "deny" || e.decision === undefined
+          failed: policyFailed(e)
         })
         break
       case "approval": {
@@ -184,12 +194,12 @@ const describe = (e: RunEvent): Pick<Entry, "title" | "failed"> & { group: Group
     case "input":
       return { group: "conversation", title: `Run started by ${e.requester}` }
     case "model":
-      return { group: "model", title: `Model ${stepTitle(e)}`, failed: e.problem !== undefined }
+      return { group: "model", title: `Model ${stepTitle(e)}`, failed: problemOf(e) !== undefined }
     case "policy":
       return {
         group: "governance",
-        title: `Policy on ${e.tool}: ${e.decision ?? e.problem}`,
-        failed: e.decision === "deny" || e.decision === undefined
+        title: `Policy on ${e.tool}: ${policyText(e)}`,
+        failed: policyFailed(e)
       }
     case "approval":
       return { group: "governance", title: `Approval asked for ${e.tool} (amount ${e.amount})` }
@@ -246,12 +256,15 @@ export const transcriptOf = (detail: RunDetail): Item[] => {
     } else if (e.kind === "message") {
       items.push({ id: e.id, type: e.from, text: e.text })
     } else if (e.kind === "model") {
+      if ("problem" in e) {
+        items.push({ id: e.id, type: "problem", text: `The agent could not go on: ${e.problem}.` })
+        continue
+      }
       const type = textOf(e.proposal, "type")
       const tool = textOf(e.proposal, "tool")
       if (type === "tool" && tool) items.push({ id: e.id, type: "chose", tool })
       const output = type === "finish" ? objectOf(e.proposal, "output") : undefined
       if (output) items.push({ id: e.id, type: "answer", output })
-      if (e.problem) items.push({ id: e.id, type: "problem", text: `The agent could not go on: ${e.problem}.` })
     } else if (e.kind === "approval") {
       if (asked.has(e.approvalId)) continue
       asked.add(e.approvalId)
@@ -271,7 +284,7 @@ export const transcriptOf = (detail: RunDetail): Item[] => {
         type: "tool",
         tool: e.tool,
         state: result ? (result.ok ? "done" : "failed") : active ? "running" : "unknown",
-        ...(result?.result ? { result: result.result } : {})
+        ...(result?.ok ? { result: result.result } : {})
       })
     }
   }

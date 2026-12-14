@@ -76,6 +76,8 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   setHandler(messageSignal, (m) => {
     if (m.step === turn.step && turn.reply === undefined) turn.reply = m
   })
+  // Read through a function: the signal handler sets it between awaits, which narrowing cannot see.
+  const answer = (): MessageSignal | undefined => turn.reply
   setHandler(approvalSignal, (d) => {
     decision = acceptDecision(pendingApprovalId, decision, d)
   })
@@ -180,11 +182,11 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         await act.say({ step, from: "agent", text: proposal.message })
         await update("waiting_input")
         const timeout = input.inputTimeoutMs ?? agent.limits.inputTimeoutMs ?? INPUT_TIMEOUT_MS
-        const answered = await condition(() => turn.reply !== undefined || killed, timeout)
+        await condition(() => answer() !== undefined || killed, timeout)
+        const reply = answer()
         turn.step = undefined
         if (killed) return await finish("cancelled")
-        if (!answered) return await finish("input_timeout", undefined, "input")
-        const reply = turn.reply!
+        if (reply === undefined) return await finish("input_timeout", undefined, "input")
         await act.say({ step, from: "user", text: reply.text, by: reply.by })
         await audit("message.received", reply.by)
         await update("running")

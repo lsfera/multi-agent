@@ -200,6 +200,16 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     expect((await run(store.listApprovals(t, "pending"))).map((a) => a.id)).toEqual([pending.id])
   })
 
+  it("lists the approvals of one run", async () => {
+    const { store } = await make()
+    const t = id(), runId = id()
+    const first = mkApproval(t, { runId }), second = mkApproval(t, { runId })
+    await run(store.insertApprovalIfAbsent(first))
+    await run(store.insertApprovalIfAbsent(second))
+    await run(store.insertApprovalIfAbsent(mkApproval(t)))
+    expect((await run(store.listRunApprovals(runId))).map((a) => a.id).sort()).toEqual([first.id, second.id].sort())
+  })
+
   it("stores job admissions per tenant, replaces on re-admit, and deletes", async () => {
     const { store } = await make()
     const t = id(), other = id()

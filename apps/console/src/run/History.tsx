@@ -113,20 +113,21 @@ function EventContent({ event: e }: { event: RunEvent }) {
           {retry}
           {e.calls.length === 0 && <p className="muted">No model was called for this step.</p>}
           {e.calls.map((c, i) => <Call key={i} call={c} />)}
-          {e.proposal && (
-            <>
-              <h5>Read as</h5>
-              <Json value={e.proposal} />
-            </>
-          )}
-          {e.problem && <p className="error">{e.problem}</p>}
+          {"proposal" in e
+            ? (
+              <>
+                <h5>Read as</h5>
+                <Json value={e.proposal} />
+              </>
+            )
+            : <p className="error">{e.problem}</p>}
         </>
       )
     case "policy":
       return (
         <>
           {retry}
-          <p>{e.decision ? `Decision: ${e.decision.replace("_", " ")}` : `No decision: ${e.problem}`}</p>
+          <p>{"decision" in e ? `Decision: ${e.decision.replace("_", " ")}` : `No decision: ${e.problem}`}</p>
           <Json value={e.args} />
         </>
       )
@@ -154,8 +155,7 @@ function EventContent({ event: e }: { event: RunEvent }) {
         <>
           {retry}
           <p className="muted">Took {duration(e.durationMs)}</p>
-          {e.problem && <p className="error">{e.problem}</p>}
-          {e.result && <Json value={e.result} />}
+          {e.ok ? <Json value={e.result} /> : <p className="error">{e.problem}</p>}
         </>
       )
     case "message":

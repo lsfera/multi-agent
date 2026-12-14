@@ -5,12 +5,14 @@ import {
   BrainFailed,
   canonicalHash,
   captureContent,
+  cutAt,
+  type ModelCall,
   ModelCalls,
   type ToolDescriptor
 } from "@agent-platform/arc-runtime"
 import { Clock, Effect, Layer } from "effect"
 import { type Credential, ModelGateway, type ModelRequest, type ModelResponse, requestKey } from "./model"
-import { buildRequest, cutAt, wireName } from "./prompt"
+import { buildRequest, wireName } from "./prompt"
 import { type AgentSpec, FINISH_TOOL, NOTE_PARAM, type ToolCatalog, validateOutput } from "./spec"
 
 const MAX_NOTE_CHARS = 500
@@ -24,25 +26,26 @@ export const modelCall = (
   response: ModelResponse | undefined,
   ranIn: "worker" | "box",
   durationMs: number
-) => ({
-  ...(request.provider ? { provider: request.provider } : {}),
-  model: request.model,
-  system: request.system,
-  user: request.user,
-  tools: request.tools,
-  ...(response
-    ? {
-      response: {
-        ...(response.call ? { call: response.call } : {}),
-        text: response.text,
-        stop: response.stop,
-        usage: response.usage
+) =>
+  ({
+    ...(request.provider ? { provider: request.provider } : {}),
+    model: request.model,
+    system: request.system,
+    user: request.user,
+    tools: request.tools,
+    ...(response
+      ? {
+        response: {
+          ...(response.call ? { call: response.call } : {}),
+          text: response.text,
+          stop: response.stop,
+          usage: response.usage
+        }
       }
-    }
-    : {}),
-  ranIn,
-  durationMs
-})
+      : {}),
+    ranIn,
+    durationMs
+  }) satisfies ModelCall
 
 /** What was asked of a model, on the current span: what identifies the request, and its content unless that is off. */
 export const traceRequest = (request: ModelRequest) =>

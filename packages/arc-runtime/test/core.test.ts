@@ -1,5 +1,6 @@
 import { Effect, Layer } from "effect"
 import { describe, expect, it } from "vitest"
+import { toTemporalError } from "../src/activities"
 import {
   AgentRegistry,
   type ApprovalRecord,
@@ -10,8 +11,13 @@ import {
   Policy,
   type PolicyDecision,
   PolicyUnavailable,
+  recorderFor,
+  RecordFailed,
+  RecordNone,
   Registry,
   Reporter,
+  ReportFailed,
+  type RunEvent,
   runtimeLayer,
   type RunUpdate,
   type ToolDescriptor
@@ -66,29 +72,32 @@ function harness(
       })
   })
   const down = Effect.fail(new PolicyUnavailable({ cause: "down" }))
-  const layer = runtimeLayer({
-    registry,
-    policy: Layer.succeed(Policy, {
-      decide: () => opts.policyDown ? down : Effect.succeed(opts.decision ?? "allow"),
-      isAllowed: () => opts.policyDown ? down : Effect.succeed(opts.allowed ?? true)
-    }),
-    brain: Layer.succeed(Brain, { next: () => Effect.succeed(opts.proposal ?? { type: "finish", output: {} }) }),
-    reporter: Layer.succeed(Reporter, {
-      run: (_u: RunUpdate) => Effect.void,
-      audit: (_e: AuditRecord) => Effect.void,
-      event: () => Effect.void,
-      approval: (a: ApprovalRecord) =>
-        Effect.sync(() => {
-          approvals.push(a)
-        })
-    }),
-    notifier: Layer.succeed(Notifier, {
-      requested: (a) =>
-        Effect.sync(() => {
-          notified.push(a)
-        })
+  const layer = Layer.merge(
+    RecordNone,
+    runtimeLayer({
+      registry,
+      policy: Layer.succeed(Policy, {
+        decide: () => opts.policyDown ? down : Effect.succeed(opts.decision ?? "allow"),
+        isAllowed: () => opts.policyDown ? down : Effect.succeed(opts.allowed ?? true)
+      }),
+      brain: Layer.succeed(Brain, { next: () => Effect.succeed(opts.proposal ?? { type: "finish", output: {} }) }),
+      reporter: Layer.succeed(Reporter, {
+        run: (_u: RunUpdate) => Effect.void,
+        audit: (_e: AuditRecord) => Effect.void,
+        event: () => Effect.void,
+        approval: (a: ApprovalRecord) =>
+          Effect.sync(() => {
+            approvals.push(a)
+          })
+      }),
+      notifier: Layer.succeed(Notifier, {
+        requested: (a) =>
+          Effect.sync(() => {
+            notified.push(a)
+          })
+      })
     })
-  })
+  )
   return { layer, calls, approvals, notified }
 }
 
@@ -331,5 +340,35 @@ describe("a run held to its versions", () => {
     ))
     expect(think._tag).toBe("DefinitionChanged")
     expect(h.calls).toEqual([])
+  })
+})
+
+describe("the run record", () => {
+  const at = { runId: "run-1", activityId: "7", attempt: 2 }
+
+  it("keeps two entries of the same kind written by one activity", async () => {
+    const written: RunEvent[] = []
+    await Effect.runPromise(Effect.gen(function*() {
+      const recorder = yield* recorderFor({ ...at, write: (e) => Effect.sync(() => void written.push(e)) })
+      yield* recorder.write({ kind: "message", step: 1, from: "agent", text: "one" })
+      yield* recorder.write({ kind: "message", step: 1, from: "user", text: "two", by: "dave" })
+    }))
+    expect(written.map((e) => e.id)).toEqual(["run-1:7:2:0", "run-1:7:2:1"])
+    expect(written.map((e) => e.kind === "message" && e.text)).toEqual(["one", "two"])
+  })
+
+  it("fails with RecordFailed, not ReportFailed, when an entry cannot be written", async () => {
+    const e = await Effect.runPromise(Effect.flip(Effect.gen(function*() {
+      const recorder = yield* recorderFor({ ...at, write: () => Effect.fail(new ReportFailed({ cause: "down" })) })
+      yield* recorder.write({ kind: "message", step: 1, from: "agent", text: "one" })
+    })))
+    expect(e).toBeInstanceOf(RecordFailed)
+  })
+
+  it("tells Temporal a record failure from a failure to report the run's status", () => {
+    expect(toTemporalError(new RecordFailed({ cause: "down" }))).toMatchObject({ type: "RecordFailed" })
+    const report = toTemporalError(new ReportFailed({ cause: "down" }))
+    expect(report).toBeInstanceOf(ReportFailed)
+    expect((report as { type?: string }).type).toBeUndefined()
   })
 })

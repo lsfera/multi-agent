@@ -8,7 +8,16 @@ import {
   toolCall,
   type ToolCatalog
 } from "@agent-platform/arc-llm"
-import { AgentRegistry, Brain, CedarPolicyLive, core, Policy, Registry } from "@agent-platform/arc-runtime"
+import {
+  AgentRegistry,
+  Brain,
+  CedarPolicyLive,
+  core,
+  Policy,
+  Recorder,
+  RecordNone,
+  Registry
+} from "@agent-platform/arc-runtime"
 import { Effect, Layer } from "effect"
 import { describe, expect, it } from "vitest"
 import { refundAgent } from "../src/declaration"
@@ -46,9 +55,10 @@ describe("use case 01 as a spec", () => {
     const layer = Layer.mergeAll(
       Layer.succeed(Registry, new AgentRegistry().register(declaration, compiled)),
       CedarPolicyLive,
+      RecordNone,
       LlmBrain([spec], catalog).pipe(Layer.provide(Layer.succeed(ModelGateway, model)))
     )
-    const run = <A, E>(p: Effect.Effect<A, E, Registry | Policy | Brain>) =>
+    const run = <A, E>(p: Effect.Effect<A, E, Registry | Policy | Brain | Recorder>) =>
       Effect.runPromise(p.pipe(Effect.provide(layer)))
     const read = await run(
       core.nextStep({ agentId: "refund-agent", input: { orderId: "order-123" }, step: 0, history: [] })

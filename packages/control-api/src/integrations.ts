@@ -114,9 +114,11 @@ export const createIntegration = Effect.fn("api.createIntegration")(function*(us
   const said = new Map(q.operations.map((o) => [o.id, o]))
   // Paths, methods and parameters come from the document; the description, the sensitivity and which value is money
   // are the administrator's.
-  const tools = draftTools(q.id, api, chosen).map((t) => {
-    const { amountParam, classification, description } = said.get(t.operationId)!
-    return { ...t, description, classification, ...(amountParam ? { amountParam } : {}) }
+  const tools = yield* Effect.forEach(draftTools(q.id, api, chosen), (t) => {
+    const choice = said.get(t.operationId)
+    if (!choice) return Effect.fail(new BadRequest({ reason: `${t.operationId} was not chosen` }))
+    const { amountParam, classification, description } = choice
+    return Effect.succeed({ ...t, description, classification, ...(amountParam ? { amountParam } : {}) })
   })
   const definition = yield* invalid(decodeIntegration({
     id: q.id,

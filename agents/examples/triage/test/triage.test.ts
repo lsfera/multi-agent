@@ -10,7 +10,16 @@ import {
   scriptedGateway,
   toolCall
 } from "@agent-platform/arc-llm"
-import { AgentRegistry, Brain, CedarPolicyLive, core, Policy, Registry } from "@agent-platform/arc-runtime"
+import {
+  AgentRegistry,
+  Brain,
+  CedarPolicyLive,
+  core,
+  Policy,
+  Recorder,
+  RecordNone,
+  Registry
+} from "@agent-platform/arc-runtime"
 import { Effect, Layer } from "effect"
 import { describe, expect, it } from "vitest"
 import { triageCatalog } from "../src/catalog"
@@ -25,9 +34,10 @@ const setup = async (model: (req: ModelRequest, n: number) => ModelResponse) => 
   const layer = Layer.mergeAll(
     Layer.succeed(Registry, registry),
     CedarPolicyLive,
+    RecordNone,
     LlmBrain([spec], catalog).pipe(Layer.provide(Layer.succeed(ModelGateway, scriptedGateway(model))))
   )
-  const run = <A, E>(p: Effect.Effect<A, E, Registry | Policy | Brain>) =>
+  const run = <A, E>(p: Effect.Effect<A, E, Registry | Policy | Brain | Recorder>) =>
     Effect.runPromise(p.pipe(Effect.provide(layer)))
   return { spec, run, declaration }
 }

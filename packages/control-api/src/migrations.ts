@@ -144,6 +144,11 @@ export const migrations: readonly Migration[] = [
       `CREATE TRIGGER run_events_no_truncate BEFORE TRUNCATE ON run_events
          FOR EACH STATEMENT EXECUTE FUNCTION run_events_is_append_only()`
     ]
+  },
+  {
+    version: 12,
+    name: "approvals by run",
+    statements: [`CREATE INDEX IF NOT EXISTS approvals_run ON approvals (run_id)`]
   }
 ]
 

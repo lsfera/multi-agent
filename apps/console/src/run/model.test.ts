@@ -21,7 +21,7 @@ const model = (id: string, second: number, step: number, proposal: Record<string
     system: "s",
     user: "u",
     tools: [],
-    response: { text: "", stop: "tool_use", usage: { inputTokens: 10, outputTokens: 2 } },
+    response: { text: "", stop: "tool_call", usage: { inputTokens: 10, outputTokens: 2 } },
     ranIn: "worker",
     durationMs: 900
   }]

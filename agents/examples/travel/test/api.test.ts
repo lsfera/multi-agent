@@ -1,3 +1,4 @@
+import { request } from "node:http"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { travelApi } from "../src/api"
 
@@ -10,6 +11,7 @@ beforeAll(async () => {
 })
 afterAll(() => void server.close())
 
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const get = async (path: string) => (await fetch(`${base}${path}`)).json() as Promise<any>
 const invoice = (key: string | undefined, body: unknown) =>
   fetch(`${base}/invoices`, {
@@ -39,5 +41,42 @@ describe("the demo travel API", () => {
     expect(invoices.size).toBe(1)
     const page = await (await fetch(made.url)).text()
     expect(page).toContain("&lt;b&gt;Ada&lt;/b&gt;")
+  })
+
+  it("makes one invoice when a retry arrives while the first request is still being sent", async () => {
+    const { flights: [first] } = await get("/flights?from=Sydney&to=Melbourne&date=2027-04-09")
+    const body = JSON.stringify({ flightId: first.id, amount: first.price, travellerName: "Grace" })
+    const before = invoices.size
+    // The first request sends its headers and part of its body, and the rest only after the retry has been sent.
+    const r = request(`${base}/invoices`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": "k-both" }
+    })
+    const slow = new Promise<{ status: number; invoiceId: string }>((resolve, reject) => {
+      r.on("response", (response) => {
+        let text = ""
+        response.on("data", (d) => text += d)
+        response.on("end", () => resolve({ status: response.statusCode ?? 0, invoiceId: JSON.parse(text).invoiceId }))
+      })
+      r.on("error", reject)
+    })
+    r.write(body.slice(0, 10))
+    await pause(100)
+    const retry = invoice("k-both", JSON.parse(body))
+    await pause(100)
+    r.end(body.slice(10))
+    const [one, two] = await Promise.all([slow, retry])
+    expect(two.status).toBe(200)
+    expect((await two.json() as { invoiceId: string }).invoiceId).toBe(one.invoiceId)
+    expect(one.status).toBe(201)
+    expect(invoices.size).toBe(before + 1)
+  })
+
+  it("answers a body that is too large instead of leaving it waiting", async () => {
+    const { flights: [first] } = await get("/flights?from=Sydney&to=Melbourne&date=2027-04-10")
+    const body = { flightId: first.id, amount: first.price, travellerName: "x".repeat(5000) }
+    expect((await invoice("k-large", body)).status).toBe(413)
+    // A refused request does not hold its key.
+    expect((await invoice("k-large", { ...body, travellerName: "Grace" })).status).toBe(201)
   })
 })

@@ -12,13 +12,22 @@ not read the telemetry ([observability.md](observability.md)), so it is there wi
 | --- | --- | --- |
 | `input` | when the run starts | agent, requester, task input |
 | `model` | after each step is decided | every model call (system prompt, prompt, tools offered, reply, tokens, worker or box) and what was read from it, or why nothing could be |
-| `policy` | when a tool call is checked | tool, arguments, decision |
+| `policy` | when a tool call is checked | tool, arguments, and the decision or why there is none |
 | `approval` | when one is asked for | tool, arguments, amount |
 | `tool_call` | **before** the call | tool, arguments, approved, idempotency key |
 | `tool_result` | after the call | the result, or that it failed |
 | `message` | for each thing said in a chat | who said it, and the text |
 
 The audit log is unchanged (ids and amounts only) and is shown on the same page.
+
+Each entry is either an outcome or a problem, never both: `model` has a proposal or a problem, `policy` a decision or a
+problem, and `tool_result` is `ok: true` with a result or `ok: false` with a problem. An entry's id is the run, the
+activity, the attempt and the entry's number within that attempt, so a request sent twice stores it once. Entries are
+decoded when they are read back, as when they are written.
+
+Programs record through the `Recorder` service, which they require: the activities give each attempt its own, and a
+program run outside a run (a test) must be given `RecordNone`. A write that fails is a `RecordFailed` error, which the
+workflow tells apart from a failure to report the run's status (`ReportFailed`).
 
 ## Rules
 

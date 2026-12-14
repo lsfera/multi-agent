@@ -60,6 +60,8 @@ export interface Store {
   /** Stores an entry once: the same id again changes nothing. */
   appendRunEvent(e: RunEvent): Effect.Effect<void, Unavailable>
   listApprovals(tenant: string, status?: Approval["status"]): Effect.Effect<Approval[], Unavailable>
+  /** The approvals one run asked for. */
+  listRunApprovals(runId: string): Effect.Effect<Approval[], Unavailable>
   getApproval(id: string): Effect.Effect<Approval | undefined, Unavailable>
   /** Insert unless it exists: an activity retry must not reopen a decided approval. Returns true if inserted. */
   insertApprovalIfAbsent(a: Approval): Effect.Effect<boolean, Unavailable>
@@ -251,6 +253,7 @@ export class MemoryStore implements Store {
     Effect.sync(() =>
       [...this.approvals.values()].filter((a) => a.tenant === tenant && (!status || a.status === status))
     )
+  listRunApprovals = (runId: string) => Effect.sync(() => [...this.approvals.values()].filter((a) => a.runId === runId))
   getApproval = (id: string) => Effect.sync(() => this.approvals.get(id))
   insertApprovalIfAbsent = (a: Approval) => Effect.sync(() => {
     if (this.approvals.has(a.id)) return false

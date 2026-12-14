@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import { Unavailable } from "./errors"
 import type { AgentDefinition, DefinitionVersion, JobDefinition, Store } from "./store"
 import type {
@@ -14,7 +14,7 @@ import type {
   TenantSettings
 } from "./types"
 
-import type { RunEvent } from "@agent-platform/contracts"
+import { RunEventSchema } from "@agent-platform/contracts"
 import { migrate, migrations, type Queryable } from "./migrations"
 export type { Queryable } from "./migrations"
 
@@ -60,6 +60,8 @@ const versionFrom = (r: any): DefinitionVersion => ({ // eslint-disable-line @ty
 const APPROVAL_COLS =
   "id, run_id, tenant, requester, amount::float8 AS amount, status, tool, tool_description, summary, decided_by, decided_at, reason"
 
+const StoredRunEvent = Schema.fromJsonString(RunEventSchema)
+
 export class PostgresStore implements Store {
   constructor(private readonly db: Queryable) {}
 
@@ -99,12 +101,18 @@ export class PostgresStore implements Store {
     this.q("INSERT INTO audit (run_id, ts, step, outcome) VALUES ($1,$2,$3,$4)", [e.runId, e.ts, e.step, e.outcome])
       .pipe(Effect.asVoid)
 
-  // The entry is kept as text: jsonb cannot hold a NUL character, which a tool's answer can.
+  // The entry is kept as text: jsonb cannot hold a NUL character, which a tool's answer can. It is decoded on the way
+  // out as on the way in, so a row this version cannot read is an error rather than a wrong shape.
   listRunEvents = (runId: string) =>
     this.q("SELECT doc FROM run_events WHERE run_id = $1 ORDER BY seq", [runId]).pipe(
-      Effect.map((rows) => rows.map((r): RunEvent => JSON.parse(r.doc)))
+      Effect.flatMap((rows) =>
+        Schema.decodeUnknownEffect(Schema.Array(StoredRunEvent))(rows.map((r) => r.doc)).pipe(
+          Effect.mapError((cause) => new Unavailable({ cause }))
+        )
+      ),
+      Effect.map((events) => [...events])
     )
-  appendRunEvent = (e: RunEvent) =>
+  appendRunEvent = (e: typeof RunEventSchema.Type) =>
     this.q("INSERT INTO run_events (id, run_id, ts, doc) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING", [
       e.id,
       e.runId,
@@ -116,6 +124,9 @@ export class PostgresStore implements Store {
       `SELECT ${APPROVAL_COLS} FROM approvals WHERE tenant = $1 AND ($2::text IS NULL OR status = $2) ORDER BY id`,
       [tenant, status ?? null]
     )
+      .pipe(Effect.map((rows) => rows.map(approvalFrom)))
+  listRunApprovals = (runId: string) =>
+    this.q(`SELECT ${APPROVAL_COLS} FROM approvals WHERE run_id = $1 ORDER BY id`, [runId])
       .pipe(Effect.map((rows) => rows.map(approvalFrom)))
   getApproval = (id: string) =>
     this.q(`SELECT ${APPROVAL_COLS} FROM approvals WHERE id = $1`, [id]).pipe(

@@ -1,4 +1,4 @@
-import { type Args, ASK_TOOL, type StepRecord, type ToolDescriptor } from "@agent-platform/arc-runtime"
+import { type Args, ASK_TOOL, cutAt, type StepRecord, type ToolDescriptor } from "@agent-platform/arc-runtime"
 import type { ModelRequest, ModelTool } from "./model"
 import { type AgentSpec, FINISH_TOOL, NOTE_PARAM, type OutputField } from "./spec"
 
@@ -10,10 +10,6 @@ import { type AgentSpec, FINISH_TOOL, NOTE_PARAM, type OutputField } from "./spe
 export const wireName = (tool: string): string => tool.replaceAll(".", "__")
 
 const MAX_RESULT_CHARS = 6000
-
-/** The first `max` UTF-16 code units, or one fewer rather than half of a character that takes two. */
-export const cutAt = (s: string, max: number): string =>
-  s.length <= max ? s : s.slice(0, /[\ud800-\udbff]/.test(s.charAt(max - 1)) ? max - 1 : max)
 
 /** JSON for the data block. `<` is escaped so data can never close the tag it sits in. Long values are cut. */
 export const dataJson = (v: unknown): string => {

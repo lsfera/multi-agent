@@ -137,6 +137,13 @@ export type AgentRegistration = typeof AgentRegistrationSchema.Type
 // whose record cannot be written is not carried out.
 
 const JsonObject = Schema.Record(Schema.String, Schema.Unknown)
+const Count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))
+const Millis = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))
+/** An instant as `Date.toISOString` writes it. */
+const Instant = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/))
+
+/** Why a model stopped. The same values as the model gateway's. */
+export const ModelStopSchema = Schema.Literals(["tool_call", "end", "max_tokens", "refusal"])
 
 /** One request to a model, and the answer when there was one. */
 export const ModelCallSchema = Schema.Struct({
@@ -148,23 +155,29 @@ export const ModelCallSchema = Schema.Struct({
   response: Schema.optional(Schema.Struct({
     call: Schema.optional(Schema.Struct({ name: Schema.String, input: JsonObject })),
     text: Schema.String,
-    stop: Schema.String,
-    usage: Schema.Struct({ inputTokens: Schema.Number, outputTokens: Schema.Number })
+    stop: ModelStopSchema,
+    usage: Schema.Struct({ inputTokens: Count, outputTokens: Count })
   })),
   /** Where the request was made from. */
   ranIn: Schema.Literals(["worker", "box"]),
-  durationMs: Schema.Number
+  durationMs: Millis
 })
 
 const recorded = {
   /** Unique, so a report that is sent twice is stored once. */
   id: Schema.NonEmptyString,
   runId: Schema.NonEmptyString,
-  ts: Schema.String,
-  step: Schema.optional(Schema.Number),
+  ts: Instant,
+  step: Schema.optional(Count),
   /** Which attempt at the step this was: a retry is a record of its own. */
-  attempt: Schema.Number
+  attempt: Count
 }
+
+// An entry that says how something went is either a success or a problem, never both and never neither: each is a
+// variant of its own.
+
+/** Why something has no result, in our own words: never the text of an error, which can quote a credential. */
+const problem = { problem: Schema.String }
 
 export const RunEventSchema = Schema.Union([
   Schema.Struct({
@@ -179,18 +192,31 @@ export const RunEventSchema = Schema.Union([
     ...recorded,
     kind: Schema.Literal("model"),
     calls: Schema.Array(ModelCallSchema),
-    proposal: Schema.optional(JsonObject),
-    /** Why there is no proposal. Our own words: never the text of an error, which can quote a credential. */
-    problem: Schema.optional(Schema.String),
-    durationMs: Schema.Number
+    proposal: JsonObject,
+    durationMs: Millis
+  }),
+  /** The agent could not decide on a step. */
+  Schema.Struct({
+    ...recorded,
+    kind: Schema.Literal("model"),
+    calls: Schema.Array(ModelCallSchema),
+    ...problem,
+    durationMs: Millis
   }),
   Schema.Struct({
     ...recorded,
     kind: Schema.Literal("policy"),
     tool: Schema.String,
     args: JsonObject,
-    decision: Schema.optional(Schema.Literals(["allow", "deny", "require_approval"])),
-    problem: Schema.optional(Schema.String)
+    decision: Schema.Literals(["allow", "deny", "require_approval"])
+  }),
+  /** Policy could not decide: the call was not made. */
+  Schema.Struct({
+    ...recorded,
+    kind: Schema.Literal("policy"),
+    tool: Schema.String,
+    args: JsonObject,
+    ...problem
   }),
   Schema.Struct({
     ...recorded,
@@ -214,10 +240,17 @@ export const RunEventSchema = Schema.Union([
     ...recorded,
     kind: Schema.Literal("tool_result"),
     tool: Schema.String,
-    ok: Schema.Boolean,
-    result: Schema.optional(JsonObject),
-    problem: Schema.optional(Schema.String),
-    durationMs: Schema.Number
+    ok: Schema.Literal(true),
+    result: JsonObject,
+    durationMs: Millis
+  }),
+  Schema.Struct({
+    ...recorded,
+    kind: Schema.Literal("tool_result"),
+    tool: Schema.String,
+    ok: Schema.Literal(false),
+    ...problem,
+    durationMs: Millis
   }),
   /** Something said in a conversation: by the agent to the person, or by the person to the agent. */
   Schema.Struct({

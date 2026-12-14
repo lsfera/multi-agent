@@ -61,7 +61,10 @@ export type {
   RunStatus,
   RunUpdate
 } from "@agent-platform/contracts"
-import type { RunOutcome } from "@agent-platform/contracts"
+import type { RunEvent, RunOutcome } from "@agent-platform/contracts"
+
+/** A run record entry as a program writes it: the recorder adds where and when. */
+export type RunEventBody<E = RunEvent> = E extends unknown ? Omit<E, "id" | "runId" | "ts" | "attempt"> : never
 
 /** `approvalTimeoutMs` is a test hook: it overrides the declared approval timeout. */
 export type RunInput = typeof RunInputSchema.Type

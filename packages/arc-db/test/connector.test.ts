@@ -1,5 +1,13 @@
 import { staticSecrets } from "@agent-platform/arc-config"
-import { AgentRegistry, CedarPolicyLive, core, type Policy, Registry } from "@agent-platform/arc-runtime"
+import {
+  AgentRegistry,
+  CedarPolicyLive,
+  core,
+  type Policy,
+  type Recorder,
+  RecordNone,
+  Registry
+} from "@agent-platform/arc-runtime"
 import { startPostgres } from "@agent-platform/testing"
 import { Effect, Layer, Schema } from "effect"
 import { readFile } from "node:fs/promises"
@@ -142,7 +150,7 @@ describe("the seeded shop database", () => {
       },
       { "shop.refunds": tool.impl }
     )
-    const attempt: Effect.Effect<Record<string, unknown>, unknown, Registry | Policy> = core.callTool({
+    const attempt: Effect.Effect<Record<string, unknown>, unknown, Registry | Policy | Recorder> = core.callTool({
       agentId: "staff-agent",
       tool: "shop.refunds",
       args: { customerId: "C-1" },
@@ -154,7 +162,7 @@ describe("the seeded shop database", () => {
       budgetRemainingPct: 100
     })
     const out = await Effect.runPromise(
-      attempt.pipe(Effect.provide(Layer.mergeAll(Layer.succeed(Registry, registry), CedarPolicyLive)))
+      attempt.pipe(Effect.provide(Layer.mergeAll(Layer.succeed(Registry, registry), CedarPolicyLive, RecordNone)))
     )
     expect(out.refunds).toHaveLength(1)
   })

@@ -90,11 +90,13 @@ const factory = (o: RestServerOptions, key: string | undefined, idempotencyKey: 
         const body = write ? bodyFor(tool, args as Record<string, unknown>) : undefined
         if (!url || (write && body === undefined)) return answer("bad_arguments", true)
         // Without it a retry would be a second write.
-        if (write && !idempotencyKey) return answer("no_idempotency_key", true)
-        const headers = {
-          ...(header && key ? { [header]: key } : {}),
-          ...(write ? { "idempotency-key": idempotencyKey! } : {})
-        }
+        const once: Record<string, string> | undefined = !write
+          ? {}
+          : idempotencyKey
+          ? { "idempotency-key": idempotencyKey }
+          : undefined
+        if (once === undefined) return answer("no_idempotency_key", true)
+        const headers = { ...(header && key ? { [header]: key } : {}), ...once }
         const out = await send(url, headers, o.internalHosts ?? new Set(), body)
         if ("failure" in out) return answer(out.failure, true)
         // An API may echo the key back; it must not reach the model or a trace.

@@ -2,7 +2,7 @@
 import { envSecrets } from "@agent-platform/arc-config"
 import { compileSpec, LlmBrain, ModelGateway, scriptedGateway, toolCall } from "@agent-platform/arc-llm"
 import { catalogRoot, connectionFor, loadEntry, mcpCatalog, mergeCatalogs } from "@agent-platform/arc-mcp"
-import { AgentRegistry, CedarPolicyLive, core, Registry } from "@agent-platform/arc-runtime"
+import { AgentRegistry, CedarPolicyLive, core, RecordNone, Registry } from "@agent-platform/arc-runtime"
 import { Effect, Layer } from "effect"
 import { describe, expect, it } from "vitest"
 import { triageCatalog } from "../src/catalog"
@@ -26,6 +26,7 @@ describe.skipIf(!url)("triage with the MCP knowledge base", () => {
       const { declaration, impls } = yield* compileSpec(spec, catalog)
       const model = scriptedGateway(() => toolCall("kb__search", { query: "duplicate invoice charge" }))
       const layer = Layer.mergeAll(
+        RecordNone,
         Layer.succeed(Registry, new AgentRegistry().register(declaration, impls)),
         CedarPolicyLive,
         LlmBrain([spec], catalog).pipe(Layer.provide(Layer.succeed(ModelGateway, model)))

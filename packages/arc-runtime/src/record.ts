@@ -1,6 +1,9 @@
 import type { ModelCall, RunEvent } from "@agent-platform/contracts"
-import { Clock, Effect } from "effect"
+import { Clock, Effect, Ref } from "effect"
+import { RecordFailed, type ReportFailed } from "./errors"
 import { Recorder } from "./services"
+import { cutAt } from "./text"
+import type { RunEventBody } from "./types"
 
 // Writing the run record. It is written from inside the activity that did the thing, and a failure to write it fails
 // the activity: nothing is carried out that could not be recorded.
@@ -8,16 +11,12 @@ import { Recorder } from "./services"
 /** Longer than any sensible prompt or result, short of what would make a run unreadable or a row huge. */
 const MAX_CHARS = 100_000
 
-/** Cut without splitting a character that takes two code units. */
-const text = (s: string) =>
-  s.length <= MAX_CHARS
-    ? s
-    : `${s.slice(0, /[\ud800-\udbff]/.test(s.charAt(MAX_CHARS - 1)) ? MAX_CHARS - 1 : MAX_CHARS)}…[cut]`
+const text = (s: string) => s.length <= MAX_CHARS ? s : `${cutAt(s, MAX_CHARS)}…[cut]`
 
 /** An object as it is kept: whole, or when too large its start as text. */
-export const recordedObject = (v: object): Record<string, unknown> => {
+export const recordedObject = (v: Readonly<Record<string, unknown>>): Record<string, unknown> => {
   const s = JSON.stringify(v)
-  return s.length <= MAX_CHARS ? v as Record<string, unknown> : { truncated: text(s) }
+  return s.length <= MAX_CHARS ? { ...v } : { truncated: text(s) }
 }
 
 export const recordedCall = (c: ModelCall): ModelCall => ({
@@ -27,20 +26,31 @@ export const recordedCall = (c: ModelCall): ModelCall => ({
   ...(c.response ? { response: { ...c.response, text: text(c.response.text) } } : {})
 })
 
-type Body<E = RunEvent> = E extends unknown ? Omit<E, "id" | "runId" | "ts" | "attempt"> : never
+/** Writes one entry with the recorder the running activity was given. */
+export const record = (body: RunEventBody) => Effect.flatMap(Recorder, (recorder) => recorder.write(body))
 
-/** Outside an activity (a program run on its own in a test) there is no run to record against. */
-export const record = (body: Body) =>
-  Effect.gen(function*() {
-    const recorder = yield* Recorder
-    if (!recorder) return
-    const now = yield* Clock.currentTimeMillis
-    yield* recorder.write({
-      ...body,
-      // The same report sent twice has the same id and is stored once.
-      id: `${recorder.runId}:${recorder.activityId}:${recorder.attempt}:${body.kind}`,
-      runId: recorder.runId,
-      ts: new Date(now).toISOString(),
-      attempt: recorder.attempt
-    } as RunEvent)
-  })
+/**
+ * The recorder of one activity attempt. Entries are numbered in the order it writes them, so two of the same kind are
+ * two entries, while the same entry sent twice (a retried request) keeps its id and is stored once.
+ */
+export const recorderFor = (at: {
+  runId: string
+  activityId: string
+  attempt: number
+  write: (e: RunEvent) => Effect.Effect<void, ReportFailed>
+}) =>
+  Effect.map(Ref.make(0), (written) => ({
+    write: (body: RunEventBody) =>
+      Effect.gen(function*() {
+        const n = yield* Ref.getAndUpdate(written, (k) => k + 1)
+        const now = yield* Clock.currentTimeMillis
+        const event = {
+          ...body,
+          id: `${at.runId}:${at.activityId}:${at.attempt}:${n}`,
+          runId: at.runId,
+          ts: new Date(now).toISOString(),
+          attempt: at.attempt
+        } satisfies RunEvent
+        yield* at.write(event).pipe(Effect.mapError((e) => new RecordFailed({ cause: e.cause })))
+      })
+  }))

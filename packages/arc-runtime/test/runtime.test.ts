@@ -130,12 +130,13 @@ describe("cedar policy driven by descriptors", () => {
 
 describe("amount handling", () => {
   it("fails a call whose amount is not a finite number instead of treating it as 0", async () => {
-    const { core, runtimeLayer } = await import("../src/index")
+    const { core, RecordNone, runtimeLayer } = await import("../src/index")
     const checkPolicy = core.checkPolicy
     const { Layer } = await import("effect")
     const registry = new AgentRegistry().register(ticketAgent, impls)
     const layer = Layer.mergeAll(
-      runtimeLayer({ registry, policy: CedarPolicyLive, brain: Layer.empty as never, reporter: Layer.empty as never })
+      runtimeLayer({ registry, policy: CedarPolicyLive, brain: Layer.empty as never, reporter: Layer.empty as never }),
+      RecordNone
     )
     const run = (amount: unknown) => Effect.runPromise(Effect.flip(
       checkPolicy({

@@ -1,4 +1,4 @@
-import { Clock, Effect, Schema } from "effect"
+import { Clock, Effect, Match, Ref, Schema } from "effect"
 import { captureContent } from "./content"
 import {
   BrainFailed,
@@ -7,14 +7,15 @@ import {
   InvalidRun,
   PolicyUnavailable,
   PolicyViolation,
+  RecordFailed,
   RegistryError,
-  ReportFailed,
   ToolFailed
 } from "./errors"
 import { record, recordedCall, recordedObject } from "./record"
 import { canonicalHash, descriptorHash } from "./registry"
 import { ProposalSchema, RunInputSchema } from "./schemas"
-import { Brain, type BrainContext, ModelCalls, Notifier, Policy, Registry, Reporter } from "./services"
+import { Brain, type BrainContext, ModelCalls, Notifier, Policy, Recorder, Registry, Reporter } from "./services"
+import { optional } from "./text"
 import type {
   AgentDeclaration,
   ApprovalRecord,
@@ -32,6 +33,10 @@ import type {
 } from "./types"
 
 // Pure Effect programs: no I/O of their own, no runtime. Entrypoints (activities, tests) run them.
+//
+// Each program records what it does with `record`. Where a failure is recorded with `Effect.tapError(... record ...)`,
+// a failure to write that entry replaces the original error with RecordFailed, on purpose: the run then stops on what
+// could not be recorded instead of carrying on.
 
 // A declared amount field must hold a finite, non-negative number. Anything else fails the call instead of
 // defaulting to 0, because a 0 would slip under the policy cap.
@@ -103,7 +108,7 @@ const policyRequest = (agentId: string, tool: string, args: Args, budgetRemainin
 
 /** Validates the run input and returns the agent declaration the workflow will follow. */
 export const startRun = Effect.fn("arc.startRun")(
-  function*(raw: unknown): Effect.fn.Return<AgentDeclaration, InvalidRun | ReportFailed, Registry> {
+  function*(raw: unknown): Effect.fn.Return<AgentDeclaration, InvalidRun | RecordFailed, Registry | Recorder> {
     const input = yield* Schema.decodeUnknownEffect(RunInputSchema)(raw).pipe(
       Effect.mapError((e) => new InvalidRun({ reason: `invalid run input: ${e.message}` }))
     )
@@ -130,33 +135,39 @@ export const startRun = Effect.fn("arc.startRun")(
 )
 
 /** Why a step has no proposal, in our own words: the text of an error can quote a credential. */
-const noProposal = (calls: readonly ModelCall[], e: { _tag: string }) => {
-  if (e._tag === "DefinitionChanged") return "the agent's definition changed"
-  const last = calls.at(-1)
-  if (!last) return "no model was called"
-  if (!last.response) return "the model could not be called"
-  if (last.response.stop === "refusal") return "the model refused"
-  if (last.response.stop === "max_tokens") return "the model ran out of tokens before answering"
-  return "the answer could not be used"
-}
+const noProposal = (calls: readonly ModelCall[], e: BrainFailed | DefinitionChanged) =>
+  Match.valueTags(e, {
+    DefinitionChanged: () => "the agent's definition changed",
+    BrainFailed: () => {
+      const last = calls.at(-1)
+      if (!last) return "no model was called"
+      if (!last.response) return "the model could not be called"
+      if (last.response.stop === "refusal") return "the model refused"
+      if (last.response.stop === "max_tokens") return "the model ran out of tokens before answering"
+      return "the answer could not be used"
+    }
+  })
 
 /** Asks the brain and validates what it proposed: a brain cannot hand the runtime a malformed step. */
 export const nextStep = Effect.fn("arc.nextStep")(
   function*(
     ctx: BrainContext
-  ): Effect.fn.Return<Proposal, BrainFailed | DefinitionChanged | ReportFailed, Brain | Registry> {
+  ): Effect.fn.Return<Proposal, BrainFailed | DefinitionChanged | RecordFailed, Brain | Registry | Recorder> {
     yield* Effect.annotateCurrentSpan({ agentId: ctx.agentId, step: ctx.step })
-    const calls: ModelCall[] = []
+    const calls = yield* Ref.make<ReadonlyArray<ModelCall>>([])
     const started = yield* Clock.currentTimeMillis
     const recordStep = (outcome: { proposal: Record<string, unknown> } | { problem: string }) =>
-      Effect.flatMap(Clock.currentTimeMillis, (now) =>
-        record({
+      Effect.gen(function*() {
+        const made = yield* Ref.get(calls)
+        const now = yield* Clock.currentTimeMillis
+        yield* record({
           kind: "model",
           step: ctx.step,
-          calls: calls.map(recordedCall),
+          calls: made.map(recordedCall),
           durationMs: now - started,
           ...outcome
-        }))
+        })
+      })
     const proposal = yield* Effect.gen(function*() {
       yield* holdTo(ctx.agentId, ctx.pinned)
       const brain = yield* Brain
@@ -165,8 +176,8 @@ export const nextStep = Effect.fn("arc.nextStep")(
         Effect.mapError((e) => new BrainFailed({ cause: `invalid proposal: ${e.message}` }))
       )
     }).pipe(
-      Effect.provideService(ModelCalls, { add: (call) => Effect.sync(() => void calls.push(call)) }),
-      Effect.tapError((e) => recordStep({ problem: noProposal(calls, e) }))
+      Effect.provideService(ModelCalls, { add: (call) => Ref.update(calls, (made) => [...made, call]) }),
+      Effect.tapError((e) => Effect.flatMap(Ref.get(calls), (made) => recordStep({ problem: noProposal(made, e) })))
     )
     yield* Effect.annotateCurrentSpan({
       "arc.proposal": proposal.type,
@@ -179,12 +190,13 @@ export const nextStep = Effect.fn("arc.nextStep")(
 )
 
 /** Why policy gave no answer, in our own words apart from what our own argument check says. */
-const noDecision = (e: { _tag: string; message: string }) =>
-  e._tag === "InvalidArgs"
-    ? e.message
-    : e._tag === "PolicyUnavailable"
-    ? "policy could not be evaluated"
-    : "policy could not be checked"
+const noDecision = (e: InvalidArgs | PolicyUnavailable | RegistryError | DefinitionChanged) =>
+  Match.valueTags(e, {
+    InvalidArgs: (e) => e.message,
+    PolicyUnavailable: () => "policy could not be evaluated",
+    RegistryError: () => "policy could not be checked",
+    DefinitionChanged: () => "the agent's definition changed"
+  })
 
 export const checkPolicy = Effect.fn("arc.checkPolicy")(
   function*(
@@ -200,7 +212,7 @@ export const checkPolicy = Effect.fn("arc.checkPolicy")(
     yield* Effect.annotateCurrentSpan({ agentId: r.agentId, tool: r.tool })
     const entry = {
       kind: "policy" as const,
-      ...(r.step === undefined ? {} : { step: r.step }),
+      ...optional("step", r.step),
       tool: r.tool,
       args: recordedObject(r.args)
     }
@@ -265,7 +277,7 @@ export const requestApproval = Effect.fn("arc.requestApproval")(
     // Recorded before anyone is asked, so what they approve can be read.
     yield* record({
       kind: "approval",
-      ...(r.step === undefined ? {} : { step: r.step }),
+      ...optional("step", r.step),
       approvalId: r.approvalId,
       tool: r.tool,
       args: recordedObject(r.args),
@@ -298,8 +310,8 @@ export const callTool = Effect.fn("arc.callTool")(
     pinned?: Pinned | undefined
   }): Effect.fn.Return<
     Record<string, unknown>,
-    PolicyViolation | ToolFailed | InvalidArgs | RegistryError | DefinitionChanged | PolicyUnavailable | ReportFailed,
-    Registry | Policy
+    PolicyViolation | ToolFailed | InvalidArgs | RegistryError | DefinitionChanged | PolicyUnavailable | RecordFailed,
+    Registry | Policy | Recorder
   > {
     // Audit entries carry ids only. Spans also carry the content, unless TELEMETRY_CONTENT=off.
     yield* Effect.annotateCurrentSpan({
@@ -316,7 +328,7 @@ export const callTool = Effect.fn("arc.callTool")(
     const { impl } = yield* lookup(() => registry.tool(r.agentId, r.tool))
     const req = yield* policyRequest(r.agentId, r.tool, r.args, r.budgetRemainingPct)
     const allowed = yield* policy.isAllowed(req, r.approved)
-    const at = r.step === undefined ? {} : { step: r.step }
+    const at = optional("step", r.step)
     if (!allowed) {
       yield* record({ kind: "policy", ...at, tool: r.tool, args: recordedObject(r.args), decision: "deny" })
       yield* Effect.logWarning("tool call denied at the last gate")
@@ -376,7 +388,7 @@ export const say = Effect.fn("arc.say")(
       step: r.step,
       from: r.from,
       text: r.text,
-      ...(r.by ? { by: r.by } : {})
+      ...optional("by", r.by)
     })
   }
 )
