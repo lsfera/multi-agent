@@ -143,12 +143,12 @@ test("live updates: a new approval appears without waiting for the poll", async 
 test("tenant admin reviews, connects and grants a catalog server, and can remove it", async ({ page, request }) => {
   await signIn(page, "Carol (tenant admin)")
   await page.getByRole("button", { name: "Catalog" }).click()
-  const card = page.getByLabel("server postgres-kb")
+  const card = page.getByLabel("server fake-kb")
   await expect(card).toContainText("not installed")
   await card.getByRole("button", { name: "Review and install" }).click()
   await expect(card).toContainText("@sha256:")
   await card.getByRole("button", { name: "Next" }).click()
-  await card.getByLabel("mcp.postgres-kb.password").selectOption("kb-reader")
+  await card.getByLabel("mcp.fake-kb.password").selectOption({ index: 1 }) // the first of the tenant's secret names
   await card.getByRole("button", { name: "Next" }).click()
   await expect(card).toContainText("kb.search")
   await card.getByRole("button", { name: "Next" }).click()
@@ -162,7 +162,7 @@ test("tenant admin reviews, connects and grants a catalog server, and can remove
   const headers = { "x-installer-token": "dev-installer" }
   const base = "http://localhost:8787/installer"
   const [grant] = await (await request.get(`${base}/grants`, { headers })).json() as Array<{ revision: number }>
-  const report = { tenant: "acme", serverId: "postgres-kb", revision: grant!.revision }
+  const report = { tenant: "acme", serverId: "fake-kb", revision: grant!.revision }
   await request.post(`${base}/status`, {
     headers,
     data: { ...report, phase: "ready", steps: ["server started"], url: "http://127.0.0.1:1/mcp", healthy: true }

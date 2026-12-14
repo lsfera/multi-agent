@@ -1,8 +1,7 @@
 import type { SecretStore } from "@agent-platform/arc-config"
-import { connectionFor, type LoadedEntry, loadEntry, mcpCatalog } from "@agent-platform/arc-mcp"
+import { connectionFor, entryIds, type LoadedEntry, loadEntry, mcpCatalog } from "@agent-platform/arc-mcp"
 import { core } from "@agent-platform/arc-runtime"
 import { Effect } from "effect"
-import { readdir } from "node:fs/promises"
 import { BadRequest, Unavailable } from "./errors"
 import type { PluginCatalog } from "./plugins"
 import type { PluginInfo } from "./types"
@@ -32,12 +31,9 @@ const info = ({ entry, manifest, hash }: LoadedEntry): PluginInfo => ({
 /** Reads the catalog from git once, at startup: a bad entry stops the API. */
 export const loadPluginCatalog = (root: string, secrets: SecretStore) =>
   Effect.gen(function*() {
-    const ids = yield* Effect.tryPromise({
-      try: () => readdir(root),
-      catch: (cause) => new Unavailable({ cause })
-    })
+    const ids = yield* entryIds(root).pipe(Effect.mapError((cause) => new Unavailable({ cause })))
     const loaded = new Map<string, LoadedEntry>()
-    for (const id of ids.sort()) {
+    for (const id of ids) {
       loaded.set(id, yield* loadEntry(root, id).pipe(Effect.mapError((cause) => new Unavailable({ cause }))))
     }
     const catalog: PluginCatalog = {

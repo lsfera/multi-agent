@@ -10,12 +10,8 @@ services:
       DATABASE_URL: postgres://platform:platform@postgres:5432/platform
       TEMPORAL_ADDRESS: temporal:7233
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
-      # Demo secret of the SELECT-only role behind the postgres-kb MCP server (pnpm mcp-catalog install postgres-kb).
-      SECRET_KB_READER: dev-kb-reader
-      # Tokens for MCP servers (deploy/compose/dex-mcp.yaml). Demo secrets, one client per tenant and server.
+      # Tokens for MCP servers from the catalog (deploy/compose/dex-mcp.yaml); each client's secret is SECRET_<CLIENT>.
       MCP_OIDC_ISSUER: http://dex-mcp:5557/dex
-      SECRET_MCP_POSTGRES_KB_ACME: dev-mcp-postgres-kb-acme
-      SECRET_MCP_POSTGRES_KB_GLOBEX: dev-mcp-postgres-kb-globex
       # Logins of the invented shop database (docs/database.md). No TLS on the local stand-in.
       SECRET_DB_ACME_STAFF: postgres://shop_staff:dev-shop-staff@postgres:5432/shop
       SECRET_DB_ACME_BILLING: postgres://shop_billing:dev-shop-billing@postgres:5432/shop

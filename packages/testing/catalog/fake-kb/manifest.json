@@ -1,5 +1,5 @@
 {
-  "server": { "id": "postgres-kb", "name": "Toolbox", "version": "1.20.0" },
+  "server": { "id": "fake-kb", "name": "Toolbox", "version": "1.20.0" },
   "tools": [
     {
       "name": "kb.search",

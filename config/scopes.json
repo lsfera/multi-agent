@@ -1,11 +1,10 @@
 {
   "levels": ["organization", "tenant", "team", "job"],
   "organization": {
-    "llm.anthropic.apiKey": { "secret": "llm-default", "allowOverride": true },
-    "mcp.postgres-kb.password": { "secret": "kb-reader", "allowOverride": true }
+    "llm.anthropic.apiKey": { "secret": "llm-default", "allowOverride": true }
   },
   "tenants": {
-    "acme": { "teams": ["support"], "secrets": ["llm-acme", "llm-acme-support", "kb-reader", "db-acme-staff", "db-acme-billing"], "databases": ["shop"], "apiKeys": { "api-acme-parcels": ["api.parcels.example"] } },
+    "acme": { "teams": ["support"], "secrets": ["llm-acme", "llm-acme-support", "db-acme-staff", "db-acme-billing"], "databases": ["shop"], "apiKeys": { "api-acme-parcels": ["api.parcels.example"] } },
     "globex": { "teams": [], "secrets": ["llm-globex"] }
   }
 }

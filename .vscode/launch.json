@@ -20,9 +20,7 @@
         "TEMPORAL_ADDRESS": "",
         "OTEL_EXPORTER_OTLP_ENDPOINT": "",
         "JOBS_DIR": "${workspaceFolder}/jobs",
-        "MCP_OIDC_ISSUER": "http://dex-mcp:5557/dex",
-        "SECRET_MCP_POSTGRES_KB_ACME": "dev-mcp-postgres-kb-acme",
-        "SECRET_MCP_POSTGRES_KB_GLOBEX": "dev-mcp-postgres-kb-globex"
+        "MCP_OIDC_ISSUER": "http://dex-mcp:5557/dex"
       },
       "console": "integratedTerminal",
       "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
@@ -146,9 +144,7 @@
       "runtimeArgs": ["run", "worker"],
       "envFile": "${workspaceFolder}/.env",
       "env": {
-        "MCP_OIDC_ISSUER": "http://dex-mcp:5557/dex",
-        "SECRET_MCP_POSTGRES_KB_ACME": "dev-mcp-postgres-kb-acme",
-        "SECRET_MCP_POSTGRES_KB_GLOBEX": "dev-mcp-postgres-kb-globex"
+        "MCP_OIDC_ISSUER": "http://dex-mcp:5557/dex"
       },
       "console": "integratedTerminal",
       "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
@@ -179,10 +175,7 @@
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["run", "serve"],
       "env": {
-        "MCP_OIDC_ISSUER": "http://dex-mcp:5557/dex",
-        "SECRET_KB_READER": "dev-kb-reader",
-        "SECRET_MCP_POSTGRES_KB_ACME": "dev-mcp-postgres-kb-acme",
-        "SECRET_MCP_POSTGRES_KB_GLOBEX": "dev-mcp-postgres-kb-globex"
+        "MCP_OIDC_ISSUER": "http://dex-mcp:5557/dex"
       },
       "console": "integratedTerminal",
       "skipFiles": ["<node_internals>/**", "**/node_modules/**"]

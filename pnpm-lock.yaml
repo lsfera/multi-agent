@@ -255,6 +255,9 @@ importers:
         specifier: 4.2.1
         version: 4.2.1
     devDependencies:
+      '@agent-platform/testing':
+        specifier: workspace:*
+        version: link:../../packages/testing
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
@@ -440,6 +443,9 @@ importers:
         specifier: 6.3.1
         version: 6.3.1
     devDependencies:
+      '@agent-platform/testing':
+        specifier: workspace:*
+        version: link:../testing
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12

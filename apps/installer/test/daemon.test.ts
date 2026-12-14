@@ -1,5 +1,6 @@
 import { staticSecrets } from "@agent-platform/arc-config"
-import { catalogRoot, type Command, loadEntry } from "@agent-platform/arc-mcp"
+import { type Command, loadEntry } from "@agent-platform/arc-mcp"
+import { testCatalogRoot } from "@agent-platform/testing"
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 import { type DaemonOptions, tick } from "../src/daemon"
@@ -10,6 +11,7 @@ const setup = (grant: Record<string, unknown>, binding: unknown = { secret: "kb-
   const options: DaemonOptions = {
     apiUrl: "http://api",
     token: "t",
+    root: testCatalogRoot,
     secrets: staticSecrets({ "kb-reader": ["pw"] }),
     network: "net",
     database: { container: "db", user: "platform" },
@@ -27,7 +29,7 @@ const setup = (grant: Record<string, unknown>, binding: unknown = { secret: "kb-
 
 const base = {
   tenant: "acme",
-  serverId: "postgres-kb",
+  serverId: "fake-kb",
   desired: "installed",
   revision: 3,
   phase: "pending",
@@ -43,7 +45,7 @@ describe("the installer daemon", () => {
   })
 
   it("fails the grant when no secret is bound", async () => {
-    const { hash } = await Effect.runPromise(loadEntry(catalogRoot, "postgres-kb"))
+    const { hash } = await Effect.runPromise(loadEntry(testCatalogRoot, "fake-kb"))
     const d = setup({ ...base, entryHash: hash }, {})
     await d.run()
     expect(d.commands).toEqual([])

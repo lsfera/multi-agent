@@ -1,4 +1,4 @@
--- Demo knowledge base for the postgres-kb MCP server. Idempotent. Run with psql as the database owner:
+-- Knowledge base of the fake-kb test entry. Idempotent. Run with psql as the database owner:
 --   MCP_KB_PASSWORD=... psql -f seed.sql postgres
 -- The SELECT-only role is the real read-only control: the server cannot write whatever its tools say.
 \set ON_ERROR_STOP on

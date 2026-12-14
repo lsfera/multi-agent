@@ -1,7 +1,7 @@
 import { SecretName } from "@agent-platform/arc-config"
 import { canonicalHash } from "@agent-platform/arc-runtime"
 import { Data, Effect, Schema } from "effect"
-import { readFile } from "node:fs/promises"
+import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { ManifestSchema, Slug } from "./manifest"
 
@@ -56,6 +56,19 @@ export class InvalidEntry extends Data.TaggedError("InvalidEntry")<{
     return `${this.entry}: ${this.reason}`
   }
 }
+
+export class CatalogUnreadable extends Data.TaggedError("CatalogUnreadable")<{
+  readonly path: string
+  readonly cause?: unknown
+}> {}
+
+/** The ids of a catalog's entries: its folders. A file beside them, such as a README, is not an entry. */
+export const entryIds = (root: string) =>
+  Effect.tryPromise({
+    try: async () =>
+      (await readdir(root, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name).sort(),
+    catch: (cause) => new CatalogUnreadable({ path: root, cause })
+  })
 
 const strict = { onExcessProperty: "error" } as const
 

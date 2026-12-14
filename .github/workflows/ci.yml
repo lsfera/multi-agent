@@ -41,17 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v2
-      # Tests start their own Postgres, Temporal and Dex. These two are for the MCP catalog server, which is installed
-      # as a deployment would install it.
-      - name: Start the stand-ins the catalog server needs
-        run: docker compose -f deploy/compose/docker-compose.yml up -d --wait postgres dex-mcp
-      - name: Show status
-        run: docker compose -f deploy/compose/docker-compose.yml ps
-      - name: Wait for the MCP issuer
-        run: |
-          # The MCP issuer has one name for containers and for this host.
-          echo "127.0.0.1 dex-mcp" | sudo tee -a /etc/hosts
-          timeout 90 bash -c 'until curl -sf http://dex-mcp:5557/dex/.well-known/openid-configuration >/dev/null; do sleep 1; done'
+      # Tests start their own Postgres, Temporal and Dex (packages/testing).
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Lint (architecture rules)
@@ -62,25 +52,8 @@ jobs:
         run: |
           pnpm -r typecheck
           pnpm --filter @agent-platform/console build
-      - name: Install the MCP server from the catalog
-        env:
-          SECRET_KB_READER: ci-kb-reader
-          MCP_OIDC_ISSUER: http://dex-mcp:5557/dex
-          SECRET_MCP_POSTGRES_KB_ACME: dev-mcp-postgres-kb-acme
-        run: pnpm --filter @agent-platform/installer mcp-catalog install postgres-kb --publish 5055
       - name: Tests
-        env:
-          MCP_KB_URL: http://localhost:5055/mcp
-          MCP_OIDC_ISSUER: http://dex-mcp:5557/dex
-          SECRET_MCP_POSTGRES_KB_ACME: dev-mcp-postgres-kb-acme
-          SECRET_MCP_POSTGRES_KB_GLOBEX: dev-mcp-postgres-kb-globex
         run: pnpm -r test
-      - name: Logs on failure
-        if: failure()
-        run: docker compose -f deploy/compose/docker-compose.yml logs --no-color
-      - name: Tear down
-        if: always()
-        run: docker compose -f deploy/compose/docker-compose.yml down -v
 
   e2e:
     name: Console browser e2e (Playwright)

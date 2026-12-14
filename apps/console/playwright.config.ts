@@ -2,6 +2,8 @@ import { defineConfig } from "@playwright/test"
 import { fileURLToPath } from "node:url"
 
 const jobsDir = fileURLToPath(new URL("./e2e/jobs", import.meta.url))
+// The repository's own catalog ships no server; the catalog test grants the test entry (packages/testing/catalog).
+const catalogDir = fileURLToPath(new URL("../../packages/testing/catalog", import.meta.url))
 
 // Browser e2e: real control API (in-memory store, dev auth, recording controller) + Vite dev server.
 // The demo data is mutated by the tests, so they run serially in one worker, in file order.
@@ -40,6 +42,7 @@ export default defineConfig({
           TEMPORAL_ADDRESS: "",
           DATABASE_URL: "",
           JOBS_DIR: jobsDir,
+          CATALOG_DIR: catalogDir,
           OIDC_ISSUER: "http://localhost:5556",
           OIDC_CLIENT_ID: "console",
           OIDC_USER_CLAIM: "name",
@@ -47,7 +50,7 @@ export default defineConfig({
           INGEST_TOKEN: "e2e-ingest-token",
           INSTALLER_TOKEN: "e2e-installer-token"
         }
-        : { PORT: "8787", TEMPORAL_ADDRESS: "", DATABASE_URL: "", JOBS_DIR: jobsDir }
+        : { PORT: "8787", TEMPORAL_ADDRESS: "", DATABASE_URL: "", JOBS_DIR: jobsDir, CATALOG_DIR: catalogDir }
     },
     { command: "pnpm dev --strictPort", url: "http://localhost:5173", reuseExistingServer: !process.env.CI }
   ]

@@ -10,10 +10,8 @@ oauth2:
 enablePasswordDB: true   # Dex will not start without a connector; there are no passwords here
 expiry:
   idTokens: "15m"        # also the access token lifetime
-staticClients:
-  - id: mcp-postgres-kb-acme
-    name: postgres-kb for acme
-    secret: dev-mcp-postgres-kb-acme
-  - id: mcp-postgres-kb-globex
-    name: postgres-kb for globex
-    secret: dev-mcp-postgres-kb-globex
+# No catalog server ships, so no client yet. Add one per tenant and server, for example:
+#   - id: mcp-<server>-acme
+#     name: <server> for acme
+#     secret: dev-mcp-<server>-acme
+staticClients: []

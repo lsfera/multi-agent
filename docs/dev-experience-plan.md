@@ -15,7 +15,7 @@ use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
 
 | # | Iteration | Status |
 | --- | --- | --- |
-| 0 | Push `feat/box-contract`, run CI, merge to `main` | waiting for Luca |
+| 0 | Push `feat/box-contract`, run CI, merge to `main` | done 2026-12-14 |
 | 1 | Try before admitting | not started |
 | 2 | Runs become tests | not started |
 | 3 | The customer's data without code | not started |
@@ -26,9 +26,12 @@ Update this table at the end of each iteration.
 
 ## Where it stands (2026-12-14)
 
-- Branch `feat/box-contract`, two commits on `main`: `63c3571` (box contract) and `7ef656d` (run record, chat, `POST`
-  integrations, travel demo, tests in containers). Not pushed. The CI containers job was changed and has never run:
-  `gh workflow run ci.yml --ref feat/box-contract` once the branch is pushed.
+- Everything is on `main` and pushed, with CI green (run 49329053581): the box contract, the run record and chat, the
+  travel demo, tests in containers, then a review of the whole solution (`67f703c`: Effect 4, branded ids, every
+  edge decoded, `service/` split by area) and `67aa7fa` (a dropped idle Postgres connection no longer crashes the API).
+- Behaviour that review changed: a development database holding agents, grants or integrations in an older shape
+  answers 503 for them; internal endpoints answer 400 without `?tenant=`; with OIDC on the API refuses to start without
+  real `INGEST_TOKEN` and `INSTALLER_TOKEN`.
 - `video.webm` in the repository root is the Temporal demo the chat copies. Keep it out of git.
 - Known problems, not yet fixed:
   - Whoever may read a run reads its content, rows from the staff database included ([run-record.md](run-record.md)).

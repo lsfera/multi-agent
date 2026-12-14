@@ -1,6 +1,6 @@
 # Keys by scope (DRAFT)
 
-A **slot** (`llm.anthropic.apiKey`, `mcp.postgres-kb.password`) is bound to a secret **name** at a level. Values stay in
+A **slot** (`llm.anthropic.apiKey`, `mcp.<server>.password`) is bound to a secret **name** at a level. Values stay in
 the secret store (below).
 
 | Level | Set by | Where |
@@ -67,7 +67,7 @@ The database is `SECRETS_DATABASE_URL` or `CONFIG_DATABASE_URL`, else `DATABASE_
 export SECRETS_KEY=...   # once: openssl rand -base64 32. Keep it outside the database.
 alias pc='pnpm --silent --filter @agent-platform/arc-config platform-config'
 pc init
-printf %s "$VALUE" | pc secret set kb-reader        # values come from stdin only
+printf %s "$VALUE" | pc secret set llm-acme         # values come from stdin only
 pc config put scopes.json config/scopes.json
 pc config put jobs/triage-daily.job.json jobs/triage-daily.job.json
 pc secret list; pc config list                       # names, when and by which database user

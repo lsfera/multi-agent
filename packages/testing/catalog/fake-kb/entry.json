@@ -1,6 +1,6 @@
 {
-  "id": "postgres-kb",
-  "title": "Postgres knowledge base",
+  "id": "fake-kb",
+  "title": "Knowledge base (test entry)",
   "publisher": "Google (MCP Toolbox for Databases)",
   "description": "Read-only search over knowledge base articles in Postgres, through parameterized SQL only.",
   "license": "Apache-2.0",
@@ -18,12 +18,12 @@
   "config": { "file": "tools.yaml", "path": "/etc/toolbox/tools.yaml" },
   "secrets": {
     "KB_PASSWORD": {
-      "slot": "mcp.postgres-kb.password",
+      "slot": "mcp.fake-kb.password",
       "defaultName": "kb-reader",
       "description": "Password of the SELECT-only database role mcp_reader."
     }
   },
-  "seed": { "file": "seed.sql", "variables": { "MCP_KB_PASSWORD": "mcp.postgres-kb.password" } },
+  "seed": { "file": "seed.sql", "variables": { "MCP_KB_PASSWORD": "mcp.fake-kb.password" } },
   "assessment": [
     "Reads only the articles table of the kb database, as a role that cannot write.",
     "No prebuilt or free-form SQL tools; other source and tool types are disallowed by environment.",

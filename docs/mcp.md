@@ -22,21 +22,24 @@ flowchart LR
   worker --> tools["ToolCatalog"] --> run["agentRun"]
 ```
 
-## The first entry: `postgres-kb`
+## Entries
 
-Google MCP Toolbox for Databases 1.20.0 (Apache-2.0), pinned by digest, serving one parameterized SQL statement as
-`kb.search`. There is no free-form SQL. It connects as `mcp_reader`, which can only read one table: that role, not the
-server, is what makes it read-only.
+`mcp-catalog/` ships no entry. The first one, a Postgres knowledge base, was removed (Luca, 2026-12-14: not useful).
+`pnpm --filter @agent-platform/installer mcp-catalog add <id>` drafts an entry; review it and pin the image by digest
+before installing. Only folders are entries: `mcp-catalog/README.md` is not one.
+
+Tests use their own entry, `fake-kb` in `packages/testing/catalog` (`testCatalogRoot`): the installer, the daemon and
+the console's catalog page (the browser test sets `CATALOG_DIR`) need one. Its image is never pulled: the installer's
+tests run a stand-in for Docker. No test installs a real server any more, so the Docker path is not covered in CI.
 
 ## Use it
 
 ```sh
 # from the dev container (it shares the Compose network with the server)
-export SECRET_KB_READER=dev-kb-reader   # these are already set in a rebuilt dev container
-export MCP_OIDC_ISSUER=http://dex-mcp:5557/dex
-export SECRET_MCP_POSTGRES_KB_ACME=dev-mcp-postgres-kb-acme
-pnpm --filter @agent-platform/installer mcp-catalog install postgres-kb   # by hand, tenant acme
-MCP_CATALOG=postgres-kb pnpm --filter @agent-platform/triage-example worker
+export MCP_OIDC_ISSUER=http://dex-mcp:5557/dex   # already set in a rebuilt dev container
+export SECRET_MCP_<ID>_ACME=...                  # the server's Dex client secret for tenant acme (below)
+pnpm --filter @agent-platform/installer mcp-catalog install <id>   # by hand, tenant acme
+MCP_CATALOG=<id> pnpm --filter @agent-platform/triage-example worker
 ```
 
 Or from the console: run the control API and `pnpm --filter @agent-platform/installer serve`, sign in as a tenant
@@ -44,14 +47,14 @@ administrator, open **Catalog**, and grant the server. Start the worker with `MC
 at startup: restart it after a new grant.
 
 A worker or control API that is not on the Compose network needs a published port:
-`mcp-catalog install postgres-kb --publish 5055` (bound to 127.0.0.1), then `MCP_URL=http://localhost:5055/mcp`.
+`mcp-catalog install <id> --publish 5055` (bound to 127.0.0.1), then `MCP_URL=http://localhost:5055/mcp`.
 
 ## Authentication
 
-An entry with `"auth": "oidc"` (`postgres-kb`) takes only bearer tokens from the issuer in `MCP_OIDC_ISSUER`. The
+An entry with `"auth": "oidc"` takes only bearer tokens from the issuer in `MCP_OIDC_ISSUER`. The
 platform gets them with the client credentials grant and renews them before they run out.
 
-- One client per tenant and server, named like the container (`mcp-postgres-kb-acme`). Its name is the audience, so one
+- One client per tenant and server, named like the container (`mcp-<id>-acme`). Its name is the audience, so one
   tenant's token is refused by another's server. Its secret comes from the `SecretStore` under the same name.
 - The worker, installer and control API need `MCP_OIDC_ISSUER` and the client secrets; the server container gets only
   the issuer and audience. Without them nothing is installed or connected.
