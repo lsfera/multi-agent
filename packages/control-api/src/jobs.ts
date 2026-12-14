@@ -60,6 +60,13 @@ export const PushSchema = Schema.Struct({
 })
 export type JobPush = typeof PushSchema.Type
 
+/** The job's test: what the answer to its fixed input should hold. The platform keeps it; a client runs it. */
+export const JobTestSchema = Schema.Struct({
+  expect: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number, Schema.Boolean])).check(
+    Schema.makeFilter((e) => Object.keys(e).length > 0 ? undefined : "a test expects at least one field")
+  )
+})
+
 export const JobSchema = Schema.Struct({
   id: Name,
   tenant: Schema.NonEmptyString,
@@ -75,7 +82,8 @@ export const JobSchema = Schema.Struct({
   /** May a human start it on demand? Stated explicitly. */
   manual: Schema.Boolean,
   schedule: Schema.optional(ScheduleSchema),
-  push: Schema.optional(PushSchema)
+  push: Schema.optional(PushSchema),
+  test: Schema.optional(JobTestSchema)
 }).check(
   Schema.makeFilter((j) =>
     j.push && Object.keys(j.push.input).some((k) => k in j.input)
@@ -137,6 +145,8 @@ export const canonical = (v: unknown): string =>
 export const jobHash = (job: Job): string => `sha256:${createHash("sha256").update(canonical(job)).digest("hex")}`
 
 export const AdmitBodySchema = Schema.Struct({
+  /** The release the manager looked at. Required: without it, what is admitted might not be what was read. */
+  release: Schema.NonEmptyString,
   view: Schema.Array(Schema.Literals(roleNames)),
   edit: Schema.Array(Schema.Literals(roleNames)),
   run: Schema.Array(Schema.Literals(roleNames)),

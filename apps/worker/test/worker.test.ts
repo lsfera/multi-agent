@@ -235,6 +235,7 @@ describe("the worker", () => {
       expect(store.agents).toEqual([])
       await addStock()
       await expect.poll(() => store.agents.map((a) => a.id), { timeout: 20_000 }).toEqual(["stock-assistant"])
+      const { specHash, integrations } = store.agents[0]!
 
       const result = await temporal.client.workflow.execute("agentRun", {
         taskQueue: env.TASK_QUEUE,
@@ -244,7 +245,8 @@ describe("the worker", () => {
           tenant: "acme",
           requester: "dave",
           input: { question: "What is out?" },
-          jobVersion: "sha256:the-job"
+          jobVersion: "sha256:the-job",
+          release: { id: "sha256:the-release", agent: specHash, integrations }
         }]
       })
       expect(result).toMatchObject({ status: "succeeded", output: { answer: "I-1 is out of stock" } })
@@ -253,11 +255,12 @@ describe("the worker", () => {
       const summary = store.runs.get("generic-worker-run")!.summary
       expect(summary).toMatchObject({
         spec: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
+        release: "sha256:the-release",
         job: "sha256:the-job",
         "integration.stock": expect.stringMatching(/^sha256:[0-9a-f]{64}$/)
       })
       expect(store.audit.filter((a) => a.runId === "generic-worker-run" && a.step === "versions").map((a) => a.outcome))
-        .toEqual([`job sha256:the-job integration.stock ${summary["integration.stock"]}`])
+        .toEqual([`release sha256:the-release job sha256:the-job integration.stock ${summary["integration.stock"]}`])
       expect([...store.versions.values()]).toContainEqual(
         expect.objectContaining({ kind: "agent", hash: summary.spec, name: "stock-assistant" })
       )
@@ -267,6 +270,32 @@ describe("the worker", () => {
       expect(prompts.join()).toContain("I-2")
       expect(prompts.join()).not.toContain(KEY)
       expect(store.audit.map((a) => `${a.step} ${a.outcome}`)).toContain("tool:stock.listItems ok")
+
+      // A release admitted for another agent, another API version or one more API: nothing is asked or called.
+      const asked = [prompts.length, received.length]
+      const others = [
+        { agent: "sha256:another", integrations },
+        { agent: specHash, integrations: { stock: "sha256:older" } },
+        { agent: specHash, integrations: { ...integrations, more: "sha256:more" } },
+        { agent: specHash }
+      ]
+      for (const [n, other] of others.entries()) {
+        const refused = await temporal.client.workflow.execute("agentRun", {
+          taskQueue: env.TASK_QUEUE,
+          workflowId: `other-release-${n}`,
+          args: [{
+            agentId: "stock-assistant",
+            tenant: "acme",
+            requester: "dave",
+            input: { question: "What is out?" },
+            release: { id: "sha256:other", ...other }
+          }]
+        })
+        expect(refused).toMatchObject({ status: "parked" })
+        expect(store.audit.filter((a) => a.runId === `other-release-${n}`).map((a) => `${a.step} ${a.outcome}`))
+          .toContain("release parked")
+      }
+      expect([prompts.length, received.length]).toEqual(asked)
     } finally {
       await Effect.runPromise(Fiber.interrupt(worker))
     }

@@ -60,7 +60,7 @@ export const api = {
     call<Approval>(`/api/approvals/${id}/decision`, { method: "POST", body: JSON.stringify({ approved, reason }) }),
   jobs: () => call<JobView[]>("/api/jobs"),
   runJob: (id: string) => call<{ runId: string }>(`/api/jobs/${id}/run`, { method: "POST" }),
-  admitJob: (id: string, grants: JobGrants & { waiveApproval?: string[] }) =>
+  admitJob: (id: string, grants: JobGrants & { release: string; waiveApproval?: string[] }) =>
     call<{ ok: true }>(`/api/jobs/${id}/admit`, { method: "POST", body: JSON.stringify(grants) }),
   revokeJob: (id: string) => call<{ ok: true }>(`/api/jobs/${id}/admit`, { method: "DELETE" }),
   pauseJob: (id: string, paused: boolean) =>

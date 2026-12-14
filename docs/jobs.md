@@ -7,29 +7,59 @@ with `JOBS_DIR`) or written in the console (below). It reaches people in three s
 
 1. **Definition.** The job, and the agent it names, is deployed from git or saved in the console. Nothing can run or be
    scheduled yet.
-2. **Admission.** A user with the `manager` role admits the job to the catalog and assigns roles to three grants:
-   **view** (see it), **run** (start it by hand), **edit** (pause or resume its schedule). The admission records who approved,
-   when, the grants, and the hash of the definition (and of the agent spec, when the agent reported one), of the keys in
-   force and of the API integrations the agent reads, each of those also by its own version (below).
+2. **Admission.** A user with the `manager` role admits the job's **release** (below) to the catalog and assigns roles to
+   three grants: **view** (see it), **run** (start it by hand), **edit** (pause or resume its schedule). The admission
+   records who approved, when, the grants, the release and the keys in force.
    A manager may also **waive human approval for named write tools of scheduled runs** (Cedar `jobs/waive`, manager only).
    It applies to schedule-fired runs only, never to runs started by hand; it is recorded in the admission, the audit trail
    and each run (`approval.waived`), and it lifts nothing else: hard caps, classification and budget rules still deny.
 3. **Use.** Runs are authorized by those grants through Cedar. There is no per-run approval. Writes inside a run still need a
    human approval wherever policy says so (unchanged, separation of duties included).
 
-A change to the definition or the agent spec makes the admission **stale**: the job leaves the catalog and its schedule is
-removed until a manager admits it again. Staleness is checked when the API starts and after each admit, revoke, key
+Another release (the definition, the agent spec or an API integration the agent reads changed) makes the admission
+**stale**: the job leaves the catalog and its schedule is removed until a manager admits it again. Staleness is checked when the API starts and after each admit, revoke, key
 binding, integration change, and new or changed agent registration. If the check fails when an agent registers (Temporal
 unreachable), the next registration retries it; workers repeat theirs every 15 s. Removing a schedule does not stop a run
 already under way. [Unverified for several API instances: each checks only after what it received itself.]
 
-So does a change to an **API integration** the agent reads (a tool named `<integration>.<operation>`): deleting it, or
-saving it again with another address, key or operation, description and sensitivity included. Saving the same definition
-again changes nothing. Admit after the agent is registered: until then the API does not know what it reads, so the job
-turns stale when it registers.
+For an **API integration** (a tool named `<integration>.<operation>`) a change means deleting it, or saving it again with
+another address, key or operation, description and sensitivity included. Saving the same definition again changes nothing.
+Admit after the agent is registered: until then the API does not know what it reads, so the job turns stale when it
+registers.
 
 A job may name a `team` (from `config/scopes.json`). The admission also records which keys applied to the job; binding
 another one makes it stale (see [config-scopes.md](config-scopes.md)).
+
+## Releases
+
+A **release** is the short list of exact versions a job runs as: the job's, its agent's and one per API integration the
+agent reads. It is kept under the hash of that list, like any version (below).
+
+- The job list shows the release in force. A manager sends it back to admit it, so what is admitted is what was looked
+  at: if something changed meanwhile, admission is refused (409) and nothing is recorded.
+- Admission is also refused until a worker serves exactly the release: a console agent as written, each API as saved.
+  An agent written in git that no worker has registered yet is unknown to the API: its release holds the job alone, and
+  turns stale when the agent registers.
+- Every run of the job is given the admitted release: started by hand, by a schedule or by a webhook. A worker serving
+  anything else does not carry it out: the run is `parked` with a `release` audit entry, before any model or tool call.
+  The release hash is on the run and in its `versions` entry.
+- An admission made before releases existed is stale: a manager admits once more.
+- A release does **not** hold the keys and database logins in force (a change of those still makes the admission stale),
+  the grants, the waivers, or anything listed as not versioned below. The worker's own code and image are not in it, so
+  two workers with the same release may still behave differently.
+
+### The job's test
+
+A job may say what the answer to its fixed input should hold:
+
+```json
+"test": { "expect": { "count": 6, "dates": "2027-08-15, 2027-10-04" } }
+```
+
+It is part of the job's version, so of the release, and the manager sees it before admitting. The console's job form has
+the same fields. The platform keeps the test but does **not** run it: answers never reach the control API. A client does,
+as `pnpm --filter @agent-platform/worker demo-test` does (it compares the fields named, a comma separated list in any
+order). A release is admitted whether or not it has a test, or passes it.
 
 ## Made in the console
 
@@ -58,13 +88,13 @@ saving something else under it, leaves the earlier versions readable.
 
 - A version is kept when something is saved in the console, when a worker registers an agent with its spec, and when a
   manager admits a job (which is how a job from git gets one).
-- An admission records the job, agent and integration versions. Each run records them too, on the run and in a
-  `versions` audit entry.
+- An admission records its release and the job, agent and integration versions in it. Each run records them too, on the
+  run and in a `versions` audit entry.
 - A run is held to the agent and integration versions it started with. If the worker has others at a later step, the run
   stops with `definitions_changed`: `parked`, or `escalated` when a write may already have happened. Start a new one.
   Runs that began before this existed are not held.
-- To read one: `GET /api/definitions/versions/<agent|job|integration>/<hash>`, and for every version of a name
-  `/api/definitions/versions/<kind>?name=<id>`. Content that no longer matches its hash is not returned.
+- To read one: `GET /api/definitions/versions/<agent|job|integration|release>/<hash>`, and for every version of a name
+  `/api/definitions/versions/<kind>?name=<id>` (a release is listed under its job's id). Content that no longer matches its hash is not returned.
 - Not versioned: agents written as code (the refund example has no spec), policies, keys and bindings, scopes, catalog
   servers, database queries and the worker's own code.
 - Nothing can be removed, so a secret or personal data typed into instructions or a job input stays.
@@ -99,7 +129,6 @@ unassigned ticket); **push** = a producer hands the run its input (an event, a q
 - Admission is per definition, not a staged review: there is no draft/diff view for the manager yet.
 - A person with both `tenant_admin` and `manager` can write a job in the console and admit it: no separation of duties
   is enforced between the two.
-- A run does not yet have to use the versions its job was admitted with: a worker serving other ones makes the admission
-  stale when it registers them, which can be a moment after it starts serving.
-- The console shows current and admitted versions, not a name's history.
+- The platform does not run a job's test, so a release that fails it can be admitted and run.
+- The console shows the release in force and the admitted versions, not a name's history or what changed between them.
 - "This job id is already taken" tells a tenant administrator that another tenant uses the id.

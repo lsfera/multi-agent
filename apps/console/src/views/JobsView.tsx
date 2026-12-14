@@ -93,6 +93,18 @@ function JobCard({ job, user, onChanged }: { job: JobView; user: User; onChanged
             <dd className="wrap">{job.agent.instructions}</dd>
           </div>
         )}
+        {job.test && (
+          <div>
+            <dt>Test: the answer holds</dt>
+            <dd className="wrap">{Object.entries(job.test.expect).map(([k, v]) => `${k}: ${v}`).join("\n")}</dd>
+          </div>
+        )}
+        {!admitted && (
+          <div>
+            <dt>Release</dt>
+            <dd>{short(job.release)} · not admitted</dd>
+          </div>
+        )}
         {s && admitted && (
           <div>
             <dt>Schedule</dt>
@@ -121,6 +133,7 @@ function JobCard({ job, user, onChanged }: { job: JobView; user: User; onChanged
             <dt>Admitted versions</dt>
             <dd>
               {[
+                ...(job.admission.versions.release ? [["release", job.admission.versions.release]] : []),
                 ["job", job.admission.versions.job],
                 ...(job.admission.versions.agent ? [["agent", job.admission.versions.agent]] : []),
                 ...Object.entries(job.admission.versions.integrations ?? {})
@@ -197,6 +210,7 @@ function JobCard({ job, user, onChanged }: { job: JobView; user: User; onChanged
       </div>
       {editing && isManager && (
         <AdmitForm
+          release={job.release}
           initial={grants}
           writeTools={job.writeTools}
           waived={job.admission.waivedTools ?? []}
@@ -216,13 +230,16 @@ function JobCard({ job, user, onChanged }: { job: JobView; user: User; onChanged
 const ASSIGNABLE: Role[] = roleNames.filter((r) => r !== "manager")
 
 function AdmitForm(
-  { initial, writeTools, waived: initialWaived, onSave }: {
+  { release, initial, writeTools, waived: initialWaived, onSave }: {
+    release: string
     initial?: JobGrants
     writeTools: string[]
     waived: string[]
-    onSave: (g: JobGrants & { waiveApproval: string[] }) => Promise<void>
+    onSave: (g: JobGrants & { release: string; waiveApproval: string[] }) => Promise<void>
   }
 ) {
+  // The release as it was when the form was opened: a change while it is open is refused, not admitted unread.
+  const [seen] = useState(release)
   const [g, setG] = useState<JobGrants>(initial ?? { view: [], edit: [], run: [] })
   const [waived, setWaived] = useState<string[]>(initialWaived)
   const toggle = (k: keyof JobGrants, r: Role) =>
@@ -230,8 +247,11 @@ function AdmitForm(
   return (
     <div className="card">
       <p className="muted">
-        Roles that may view, edit (pause or resume the schedule) and run this job. Nothing is granted unless ticked.
+        You are admitting release{" "}
+        {short(seen)}. Roles that may view, edit (pause or resume the schedule) and run this job. Nothing is granted
+        unless ticked.
       </p>
+      {seen !== release && <p className="error">It changed while this was open: close and open it again.</p>}
       <table>
         <thead>
           <tr>
@@ -278,7 +298,9 @@ function AdmitForm(
           ))}
         </>
       )}
-      <button className="primary" onClick={() => void onSave({ ...g, waiveApproval: waived })}>Save assignments</button>
+      <button className="primary" onClick={() => void onSave({ ...g, release: seen, waiveApproval: waived })}>
+        Save assignments
+      </button>
     </div>
   )
 }

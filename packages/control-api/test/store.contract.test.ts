@@ -211,7 +211,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       jobId: "j1",
       definitionHash: "sha256:a",
       agentSpecHash: "sha256:s",
-      integrationsHash: "sha256:i",
+      release: "sha256:r",
       integrationVersions: { stock: "sha256:v" },
       grants: { view: ["operator" as const], edit: [], run: ["operator" as const] },
       waivedTools: ["payments.refund"],
@@ -221,7 +221,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     await run(store.putAdmission(admission))
     await run(store.putAdmission({ ...admission, tenant: other, approvedBy: "zed" }))
     expect(await run(store.listAdmissions(t))).toEqual([admission])
-    const renewed = { ...admission, definitionHash: "sha256:b", agentSpecHash: undefined, integrationsHash: undefined }
+    const renewed = { ...admission, definitionHash: "sha256:b", agentSpecHash: undefined, release: "sha256:n" }
     await run(store.putAdmission(renewed))
     expect(await run(store.listAdmissions(t))).toEqual([renewed])
     await run(store.deleteAdmission(t, "j1"))

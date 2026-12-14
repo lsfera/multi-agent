@@ -146,7 +146,7 @@ export class PostgresStore implements Store {
 
   listAdmissions = (tenant: string) =>
     this.q(
-      "SELECT job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at, bindings_hash, integrations_hash, integration_versions FROM job_admissions WHERE tenant = $1 ORDER BY job_id",
+      "SELECT job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at, bindings_hash, release, integration_versions FROM job_admissions WHERE tenant = $1 ORDER BY job_id",
       [tenant]
     ).pipe(
       Effect.map((rows) => rows.map((r): JobAdmission => ({
@@ -159,15 +159,15 @@ export class PostgresStore implements Store {
         approvedBy: r.approved_by,
         approvedAt: iso(r.approved_at),
         ...(r.bindings_hash ? { bindingsHash: r.bindings_hash as string } : {}),
-        ...(r.integrations_hash ? { integrationsHash: r.integrations_hash as string } : {}),
+        ...(r.release ? { release: r.release as string } : {}),
         ...(r.integration_versions ? { integrationVersions: r.integration_versions } : {})
       })))
     )
   putAdmission = (a: JobAdmission) =>
     this.q(
-      `INSERT INTO job_admissions (tenant, job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at, bindings_hash, integrations_hash, integration_versions) VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9,$10,$11::jsonb)
+      `INSERT INTO job_admissions (tenant, job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at, bindings_hash, release, integration_versions) VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9,$10,$11::jsonb)
      ON CONFLICT (tenant, job_id) DO UPDATE SET definition_hash = EXCLUDED.definition_hash, agent_spec_hash = EXCLUDED.agent_spec_hash,
-       grants = EXCLUDED.grants, waived_tools = EXCLUDED.waived_tools, approved_by = EXCLUDED.approved_by, approved_at = EXCLUDED.approved_at, bindings_hash = EXCLUDED.bindings_hash, integrations_hash = EXCLUDED.integrations_hash,
+       grants = EXCLUDED.grants, waived_tools = EXCLUDED.waived_tools, approved_by = EXCLUDED.approved_by, approved_at = EXCLUDED.approved_at, bindings_hash = EXCLUDED.bindings_hash, release = EXCLUDED.release,
        integration_versions = EXCLUDED.integration_versions`,
       [
         a.tenant,
@@ -179,7 +179,7 @@ export class PostgresStore implements Store {
         a.approvedBy,
         a.approvedAt,
         a.bindingsHash ?? null,
-        a.integrationsHash ?? null,
+        a.release ?? null,
         json(a.integrationVersions)
       ]
     ).pipe(Effect.asVoid)

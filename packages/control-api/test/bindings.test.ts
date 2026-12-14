@@ -105,7 +105,11 @@ const setup = async (s: Scopes = scopes, jobFields: Record<string, unknown> = {}
       headers: { "x-ingest-token": token, "content-type": "application/json" },
       body: JSON.stringify(body)
     })
-  return { store, controller, call, bind, resolveFor }
+  const admit = async (grants: Record<string, unknown>) => {
+    const listed = await (await call("GET", "/api/jobs", "mia")).json() as Array<{ release: string }>
+    return call("POST", "/api/jobs/nightly/admit", "mia", { release: listed[0]!.release, ...grants })
+  }
+  return { store, controller, call, bind, admit, resolveFor }
 }
 
 describe("binding through the API (Cedar)", () => {
@@ -170,7 +174,7 @@ describe("binding through the API (Cedar)", () => {
   it("takes a job out of the catalog when the key it was admitted with changes", async () => {
     const t = await setup()
     const grants = { view: ["operator"], edit: [], run: ["operator"] }
-    expect((await t.call("POST", "/api/jobs/nightly/admit", "mia", grants)).status).toBe(200)
+    expect((await t.admit(grants)).status).toBe(200)
     expect((await t.call("POST", "/api/jobs/nightly/run", "bob")).status).toBe(200)
     expect(t.controller.started.at(-1)).toMatchObject({ jobId: "nightly" })
     await t.bind("mia", "job", "nightly", "llm-job")
@@ -233,7 +237,7 @@ describe("database logins", () => {
   it("takes a job out of the catalog when its login changes", async () => {
     const t = await run()
     const grants = { view: ["operator"], edit: [], run: ["operator"] }
-    await t.call("POST", "/api/jobs/nightly/admit", "mia", grants)
+    expect((await t.admit(grants)).status).toBe(200)
     await t.bindDb("mia", "job", "nightly", "db-job")
     expect((await t.call("POST", "/api/jobs/nightly/run", "bob")).status).toBe(403)
   })

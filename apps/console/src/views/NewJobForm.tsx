@@ -12,6 +12,7 @@ export function NewJobForm({ onClose }: { onClose: () => void }) {
   const [description, setDescription] = useState("")
   const [agentId, setAgentId] = useState("")
   const [inputs, setInputs] = useState([{ name: "question", value: "" }])
+  const [expected, setExpected] = useState<Array<{ name: string; value: string }>>([])
   const [manual, setManual] = useState(true)
   const [every, setEvery] = useState("")
   const [overlap, setOverlap] = useState<Overlap>("skip")
@@ -19,9 +20,13 @@ export function NewJobForm({ onClose }: { onClose: () => void }) {
 
   const change = (at: number, over: Partial<{ name: string; value: string }>) =>
     setInputs(inputs.map((f, i) => i === at ? { ...f, ...over } : f))
-  const named = inputs.map((f) => f.name.trim())
-  const complete = id && name && agentId && (manual || every) && named.every(Boolean) &&
-    new Set(named).size === named.length
+  const expect = (at: number, over: Partial<{ name: string; value: string }>) =>
+    setExpected(expected.map((f, i) => i === at ? { ...f, ...over } : f))
+  const unique = (fields: ReadonlyArray<{ name: string }>) => {
+    const names = fields.map((f) => f.name.trim())
+    return names.every(Boolean) && new Set(names).size === names.length
+  }
+  const complete = id && name && agentId && (manual || every) && unique(inputs) && unique(expected)
 
   const save = async () => {
     try {
@@ -32,7 +37,10 @@ export function NewJobForm({ onClose }: { onClose: () => void }) {
         agentId,
         input: Object.fromEntries(inputs.map((f) => [f.name.trim(), f.value])),
         manual,
-        ...(every ? { schedule: { every, overlap } } : {})
+        ...(every ? { schedule: { every, overlap } } : {}),
+        ...(expected.length > 0
+          ? { test: { expect: Object.fromEntries(expected.map((f) => [f.name.trim(), f.value])) } }
+          : {})
       })
       onClose()
     } catch (e) {
@@ -77,6 +85,27 @@ export function NewJobForm({ onClose }: { onClose: () => void }) {
           </div>
         ))}
         <button onClick={() => setInputs([...inputs, { name: "", value: "" }])}>Add input</button>
+      </fieldset>
+      <fieldset>
+        <legend>Test: what the answer should hold (optional)</legend>
+        {expected.map((f, i) => (
+          <div className="row" key={i}>
+            <input
+              aria-label={`expected ${i + 1} name`}
+              value={f.name}
+              placeholder="answer field"
+              onChange={(e) => expect(i, { name: e.target.value })}
+            />
+            <input
+              aria-label={`expected ${i + 1} value`}
+              className="grow"
+              value={f.value}
+              onChange={(e) => expect(i, { value: e.target.value })}
+            />
+            <button onClick={() => setExpected(expected.filter((_, x) => x !== i))}>Remove</button>
+          </div>
+        ))}
+        <button onClick={() => setExpected([...expected, { name: "", value: "" }])}>Add expected field</button>
       </fieldset>
       <label>
         <input type="checkbox" checked={manual} onChange={() => setManual(!manual)} /> Can be started by hand

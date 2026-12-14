@@ -48,6 +48,17 @@ function rethrowFinal(e: unknown): void {
   if (isCancellation(e) || definitionsChanged(e)) throw e
 }
 
+/** Does the worker serve exactly what the release names: the agent's spec and every API version? */
+function serves(
+  agent: { specHash?: string | undefined; integrations?: Readonly<Record<string, string>> | undefined },
+  release: NonNullable<RunInput["release"]>
+): boolean {
+  const wanted = Object.entries(release.integrations ?? {})
+  const found = agent.integrations ?? {}
+  return release.agent === agent.specHash && wanted.length === Object.keys(found).length &&
+    wanted.every(([id, version]) => found[id] === version)
+}
+
 /** The one workflow every agent runs. Use cases declare tools and a brain; they do not write workflows. */
 export async function agentRun(input: RunInput): Promise<RunResult> {
   const runId = workflowInfo().workflowId
@@ -72,6 +83,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   // Besides the agent's: the job it was started from and the APIs it reads.
   const others = pinning
     ? [
+      ...(input.release ? [["release", input.release.id]] : []),
       ...(input.jobVersion ? [["job", input.jobVersion]] : []),
       ...Object.entries(agent.integrations ?? {}).map(([id, version]) => [`integration.${id}`, version])
     ] as Array<[string, string]>
@@ -102,6 +114,9 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
     await update("running")
     if (agent.specHash) await audit("spec", agent.specHash)
     if (others.length > 0) await audit("versions", others.map(([name, version]) => `${name} ${version}`).join(" "))
+    // Nothing is asked or called under anything but the admitted release. Only runs given one come this way, so those
+    // under way replay as before.
+    if (input.release && !serves(agent, input.release)) return await finish("parked", undefined, "release")
     const history: StepRecord[] = []
     const maxSteps = agent.limits.maxSteps
     const maxTokens = agent.limits.maxTotalTokens

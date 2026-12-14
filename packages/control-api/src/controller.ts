@@ -1,3 +1,4 @@
+import type { RunInput } from "@agent-platform/arc-runtime"
 import {
   Client,
   Connection,
@@ -10,11 +11,15 @@ import { Effect, type Scope } from "effect"
 import { Unavailable } from "./errors"
 import { everyMs, type Job, jobHash } from "./jobs"
 
+type RunRelease = NonNullable<RunInput["release"]>
+
 // Port to the durable-step engine, so the API does not depend on Temporal directly.
 /** A job that may have a schedule, with the approvals its admission waived for scheduled runs. */
 export interface ScheduledJob {
   job: Job
   approvalWaivers: readonly string[]
+  /** The admitted release, which every run of the schedule is held to. */
+  release: RunRelease
 }
 
 export interface ScheduleState {
@@ -36,6 +41,8 @@ export interface RunController {
       jobId?: string
       /** Which version of that job. */
       jobVersion?: string
+      /** The release the run must use: a worker serving anything else does not carry it out. */
+      release?: RunRelease
     }
   ): Effect.Effect<{ started: boolean }, Unavailable>
   /** Makes the schedules match the jobs (create or update; schedules of removed jobs are deleted). Never changes a paused/running state. */
@@ -62,7 +69,7 @@ const overlap = {
 /** A scheduled run is requested by the schedule itself, never by a human, so separation of duties still applies to whoever approves it. */
 export const scheduleRequester = (jobId: string) => `schedule:${jobId}`
 
-const scheduleDefinition = ({ job, approvalWaivers }: ScheduledJob, taskQueue: string) => {
+const scheduleDefinition = ({ job, approvalWaivers, release }: ScheduledJob, taskQueue: string) => {
   const s = job.schedule!
   return {
     spec: s.cron !== undefined
@@ -80,6 +87,7 @@ const scheduleDefinition = ({ job, approvalWaivers }: ScheduledJob, taskQueue: s
         input: job.input,
         jobId: job.id,
         jobVersion: jobHash(job),
+        release,
         approvalWaivers: [...approvalWaivers]
       }]
     },

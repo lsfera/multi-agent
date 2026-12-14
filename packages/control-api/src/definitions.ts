@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import type { ResourceRef } from "./authz"
 import { nowIso } from "./clock"
 import { BadRequest, Conflict, NotFound, Unavailable } from "./errors"
-import { everyMs, JobSchema } from "./jobs"
+import { everyMs, JobSchema, JobTestSchema } from "./jobs"
 import { allowed, JobsTag, keepVersion, parse, reconcileSchedules, require_, store, tenantJobs } from "./service"
 import type { AgentDefinition, JobDefinition } from "./store"
 import type { DefinitionKind, DefinitionsView, User, VersionInfo } from "./types"
@@ -116,7 +116,8 @@ const CreateJob = Schema.Struct({
   // Intervals only. A cron line Temporal refuses would stop every other job's schedule from being set.
   schedule: Schema.optional(
     Schema.Struct({ every: Schema.String, overlap: Schema.Literals(["skip", "buffer_one", "allow_all"]) })
-  )
+  ),
+  test: Schema.optional(JobTestSchema)
 })
 
 const jobLimits = (j: typeof CreateJob.Type): string | undefined => {
@@ -124,6 +125,9 @@ const jobLimits = (j: typeof CreateJob.Type): string | undefined => {
   const fields = Object.entries(j.input)
   if (fields.length > 20) return "no more than 20 input fields"
   if (fields.some(([k, v]) => k.length > 60 || String(v).length > 2_000)) return "an input field is too long"
+  const expected = Object.entries(j.test?.expect ?? {})
+  if (expected.length > 20) return "no more than 20 expected fields"
+  if (expected.some(([k, v]) => k.length > 60 || String(v).length > 2_000)) return "an expected field is too long"
   if (!j.manual && !j.schedule) return "choose how the job starts: by hand, on a schedule, or both"
   if (j.schedule) {
     const ms = everyMs(j.schedule.every)
@@ -181,7 +185,7 @@ export const workerAgentDefinitions = (tenant: string) =>
 
 // ---- Reading versions back ----
 
-const KindSchema = Schema.Literals(["agent", "job", "integration"])
+const KindSchema = Schema.Literals(["agent", "job", "integration", "release"])
 
 /** Whoever may read the thing may read its versions. */
 const mayReadVersions = (user: User, kind: DefinitionKind) =>

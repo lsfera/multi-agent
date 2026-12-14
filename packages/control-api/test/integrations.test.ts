@@ -11,6 +11,7 @@ import {
   seedDemo
 } from "../src/index"
 import type { ApiPreview, IntegrationsView, JobView } from "../src/types"
+import { integrationVersion } from "../src/versions"
 
 const document = {
   openapi: "3.0.3",
@@ -169,11 +170,24 @@ describe("a job whose agent reads an API", () => {
       a.id === "refund-agent" ? { ...a, tools: [{ ...a.tools[0]!, name: "parcels.getParcel" }] } : a
     )
     await t.create()
-    const admit = () =>
-      t.call("POST", "/api/jobs/parcels-daily/admit", "mia", { view: ["operator"], edit: [], run: ["operator"] })
+    const listed = async () => ((await (await t.call("GET", "/api/jobs", "mia")).json()) as JobView[])[0]!
+    /** The worker picks up what is saved, and reports the versions it serves. */
+    const pickUp = async () => {
+      const saved = await Effect.runPromise(t.store.listIntegrations("acme"))
+      const integrations = Object.fromEntries(saved.map((i) => [i.id, integrationVersion(i).hash]))
+      t.store.agents = t.store.agents.map((a) => (a.id === "refund-agent" ? { ...a, integrations } : a))
+    }
+    const admit = async () => {
+      await pickUp()
+      return t.call("POST", "/api/jobs/parcels-daily/admit", "mia", {
+        release: (await listed()).release,
+        view: ["operator"],
+        edit: [],
+        run: ["operator"]
+      })
+    }
     expect((await admit()).status).toBe(200)
-    const status = async () =>
-      ((await (await t.call("GET", "/api/jobs", "mia")).json()) as JobView[])[0]!.admission.status
+    const status = async () => (await listed()).admission.status
     const scheduled = () => t.controller.synced.at(-1)!.map((s) => s.job.id)
     const run = async () => (await t.call("POST", "/api/jobs/parcels-daily/run", "bob")).status
     const remove = (id = "parcels") => t.call("DELETE", `/api/integrations/${id}`, "carol")

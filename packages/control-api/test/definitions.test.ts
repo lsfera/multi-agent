@@ -11,7 +11,7 @@ import {
   RecordingController,
   seedDemo
 } from "../src/index"
-import type { DefinitionsView, JobView } from "../src/types"
+import type { DefinitionsView, IntegrationsView, JobView } from "../src/types"
 
 const agent = (over: Record<string, unknown> = {}) => ({
   id: "stock-helper",
@@ -65,8 +65,14 @@ const setup = async (gitJobs: Job[] = [], store = new MemoryStore()) => {
     call("POST", "/api/definitions/jobs", user, job(over))
   const view = async (user = "carol") => (await (await call("GET", "/api/definitions", user)).json()) as DefinitionsView
   const jobs = async (user = "mia") => (await (await call("GET", "/api/jobs", user)).json()) as JobView[]
-  const admit = () => call("POST", "/api/jobs/stock-daily/admit", "mia", grants)
+  const admit = async () =>
+    call("POST", "/api/jobs/stock-daily/admit", "mia", { release: (await jobs())[0]!.release, ...grants })
   const scheduled = () => controller.synced.at(-1)?.map((s) => s.job.id) ?? []
+  /** The versions a worker reports: the ones saved now. */
+  const served = async () => {
+    const view = await (await call("GET", "/api/integrations", "carol")).json() as IntegrationsView
+    return Object.fromEntries(view.integrations.map((i) => [i.id, i.version]))
+  }
   /** What a worker sends once it serves a console agent. */
   const register = async (over: Record<string, unknown> = {}) => {
     const spec = await Effect.runPromise(decodeSpec(agent(over)))
@@ -81,6 +87,7 @@ const setup = async (gitJobs: Job[] = [], store = new MemoryStore()) => {
         riskTier: spec.riskTier,
         specHash: specHash(spec),
         source: "console",
+        integrations: await served(),
         tools: [{
           name: "stock.listItems",
           description: "Items",
@@ -233,7 +240,7 @@ describe("jobs made in the console", () => {
     }])
     const early = await t.admit()
     expect([early.status, await t.reason(early)])
-      .toEqual([409, "the worker has not picked up this agent yet: try again shortly"])
+      .toEqual([409, "the worker has not picked up the agent and its APIs as they are now: try again shortly"])
     await t.register({ instructions: "An older version." })
     expect((await t.admit()).status).toBe(409)
     await t.register()
@@ -241,6 +248,15 @@ describe("jobs made in the console", () => {
     expect([(await t.jobs())[0]!.admission.status, t.scheduled()]).toEqual(["admitted", ["stock-daily"]])
     expect((await t.call("POST", "/api/jobs/stock-daily/run", "bob")).status).toBe(200)
     expect(t.controller.started[0]).toMatchObject({ agentId: "stock-helper", jobId: "stock-daily" })
+  })
+
+  it("keeps the test written with it, and refuses one that expects nothing", async () => {
+    const t = await setup()
+    await t.addIntegration()
+    await t.createAgent()
+    expect((await t.createJob({ test: { expect: {} } })).status).toBe(400)
+    expect((await t.createJob({ test: { expect: { answer: "none" } } })).status).toBe(200)
+    expect((await t.jobs())[0]!.test).toEqual({ expect: { answer: "none" } })
   })
 
   it("loses its schedule and its admission when deleted, so writing it again starts over", async () => {

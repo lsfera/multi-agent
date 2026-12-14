@@ -1,5 +1,5 @@
 import { decodeSpec, specHash } from "@agent-platform/arc-llm"
-import { captureContent } from "@agent-platform/arc-runtime"
+import { canonicalHash, captureContent } from "@agent-platform/arc-runtime"
 import { Cedar } from "@agent-platform/cedar"
 import { AgentRegistrationSchema, ApprovalSchema, AuditEntrySchema, RunSchema } from "@agent-platform/contracts"
 import { Context, Effect, Layer, Ref, Schedule, Schema, Semaphore } from "effect"
@@ -32,7 +32,7 @@ import type {
   TenantSettings,
   User
 } from "./types"
-import { agentVersion, integrationVersion, jobVersion, type Version } from "./versions"
+import { agentVersion, integrationVersion, jobVersion, type Release, releaseVersion, type Version } from "./versions"
 
 // Services are tags; programs below are pure descriptions. The HTTP edge (app.ts) runs them.
 export class StoreTag extends Context.Service<StoreTag, Store>()("api/Store") {}
@@ -168,23 +168,31 @@ const readBy = (agent: Agent | undefined, integrations: readonly ApiIntegration[
   return integrations.filter((i) => read.has(i.id)).sort((a, b) => a.id.localeCompare(b.id))
 }
 
+const versionsBy = (versions: readonly Version[]) => Object.fromEntries(versions.map((v) => [v.name, v.hash]))
+
 /**
- * What a manager approves about the REST APIs the agent reads. A tool named `<integration>.<operation>` comes from the
- * saved integration of that id: where it calls, with which key, and every operation as the administrator described it.
- * Saving the same definition again gives the same hash. Absent when the agent reads none.
+ * The release in force for a job: the exact versions of the job, of its agent and of the APIs the agent reads. A tool
+ * named `<integration>.<operation>` comes from the saved integration of that id: where it calls, with which key, and
+ * every operation as the administrator described it.
  */
-export const jobIntegrationsHash = (
-  agent: Agent | undefined,
-  integrations: readonly ApiIntegration[]
-): string | undefined => {
-  const inForce = readBy(agent, integrations)
-    .map(({ id, baseUrl, subscription, tools }) => ({ id, baseUrl, subscription, tools }))
-  return inForce.length === 0 ? undefined : `sha256:${createHash("sha256").update(canonical(inForce)).digest("hex")}`
+export const releaseOf = (job: Job, agent: Agent | undefined, integrations: readonly ApiIntegration[]): Version => {
+  const read = readBy(agent, integrations).map(integrationVersion)
+  return releaseVersion(job.id, {
+    job: jobHash(job),
+    ...(agent?.specHash ? { agent: agent.specHash } : {}),
+    ...(read.length > 0 ? { integrations: versionsBy(read) } : {})
+  })
+}
+
+/** What a run is given of its release: what it compares with what the worker serves. */
+export const runRelease = (release: Version) => {
+  const { job: _, ...served } = release.content as Release
+  return { id: release.hash, ...served }
 }
 
 /**
- * Is the manager's admission still about what is deployed now? A change to the definition, the agent's spec, the keys or
- * an API the agent reads makes it stale.
+ * Is the manager's admission still about what is deployed now? Another release in force (the definition, the agent's
+ * spec or an API it reads changed) makes it stale, and so do other keys.
  */
 export const admissionStatus = (
   job: Job,
@@ -194,11 +202,8 @@ export const admissionStatus = (
   currentBindings?: string
 ): AdmissionStatus => {
   if (!admission) return "not_admitted"
-  if (admission.definitionHash !== jobHash(job)) return "stale"
-  if (admission.agentSpecHash && agent?.specHash && admission.agentSpecHash !== agent.specHash) return "stale"
+  if (admission.release !== releaseOf(job, agent, integrations).hash) return "stale"
   if (admission.bindingsHash && currentBindings && admission.bindingsHash !== currentBindings) return "stale"
-  // Strict, unlike the two above: an API that has gone, or one that appeared since, is as much a change as a new address.
-  if (admission.integrationsHash !== jobIntegrationsHash(agent, integrations)) return "stale"
   return "admitted"
 }
 
@@ -235,7 +240,7 @@ const jobContext = (
     tenant: job.tenant,
     job: { admitted: status === "admitted", ...grants }
   }
-  return { admission, status, grants, ref }
+  return { admission, status, grants, ref, release: releaseOf(job, agent, integrations) }
 }
 
 /** A tenant's jobs: those in git and those made in the console. A job in git wins its id. */
@@ -279,7 +284,7 @@ export const listJobs = (user: User) => Effect.gen(function*() {
     const known = agents.find((a) => a.id === id)
     return known && { name: known.name, tools: known.tools.map((t) => t.name) }
   }
-  return visible.map(({ job: j, status, admission }): JobView => ({
+  return visible.map(({ job: j, status, admission, release }): JobView => ({
     id: j.id,
     name: j.name,
     description: j.description,
@@ -288,6 +293,8 @@ export const listJobs = (user: User) => Effect.gen(function*() {
     origin: git.some((g) => g.id === j.id) ? "git" : "console",
     input: { ...j.input },
     agent: agentOf(j.agentId),
+    ...(j.test ? { test: { expect: { ...j.test.expect } } } : {}),
+    release: release.hash,
     admission: {
       status,
       grants: admission?.grants,
@@ -297,6 +304,7 @@ export const listJobs = (user: User) => Effect.gen(function*() {
       ...(admission
         ? {
           versions: {
+            release: admission.release,
             job: admission.definitionHash,
             agent: admission.agentSpecHash,
             integrations: admission.integrationVersions
@@ -333,7 +341,9 @@ const activeJobs = Effect.gen(function*() {
     const scopes = yield* ScopesTag
     for (const j of yield* tenantJobs(tenant)) {
       const c = jobContext(j, admissions, agents, integrations, jobBindingsHash(scopes, bindings, j))
-      if (c.status === "admitted") out.push({ job: j, approvalWaivers: c.admission!.waivedTools })
+      if (c.status === "admitted") {
+        out.push({ job: j, approvalWaivers: c.admission!.waivedTools, release: runRelease(c.release) })
+      }
     }
   }
   return out
@@ -355,7 +365,7 @@ export const reconcileSchedules = Effect.gen(function*() {
  */
 export const runJob = Effect.fn("api.runJob")(function*(user: User, id: string) {
   yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id })
-  const { job, ref } = yield* ownJob(user, id)
+  const { job, ref, release } = yield* ownJob(user, id)
   yield* require_(user, "jobs/run", ref)
   if (!job.manual) return yield* Effect.fail(new Conflict({ reason: "this job is not started by hand" }))
   const agents = yield* store((s) => s.listAgents(user.tenant))
@@ -370,7 +380,9 @@ export const runJob = Effect.fn("api.runJob")(function*(user: User, id: string) 
     requester: user.id,
     input: job.input,
     jobId: job.id,
-    jobVersion: jobHash(job)
+    jobVersion: jobHash(job),
+    // Only an admitted job gets this far, so the release in force is the admitted one.
+    release: runRelease(release)
   })
   const startedAt = yield* nowIso
   yield* store((s) => s.appendAudit({ runId, ts: startedAt, step: "job.started", outcome: `${job.id} by ${user.id}` }))
@@ -403,13 +415,24 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: stri
   yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id })
   const { job, ref } = yield* ownJob(user, id)
   yield* require_(user, "jobs/admit", ref)
-  const { waiveApproval = [], ...grants } = yield* parse(AdmitBodySchema, body)
+  const { waiveApproval = [], release: seen, ...grants } = yield* parse(AdmitBodySchema, body)
   const agent = (yield* store((s) => s.listAgents(user.tenant))).find((a) => a.id === job.agentId)
-  // A console agent is admitted only once a worker runs the version the manager is looking at.
-  const made = (yield* store((s) => s.listAgentDefinitions(user.tenant))).find((d) => d.id === job.agentId)
-  if (made && agent?.specHash !== specHash(made.spec)) {
+  const integrations = yield* store((s) => s.listIntegrations(job.tenant))
+  const release = releaseOf(job, agent, integrations)
+  if (seen !== release.hash) {
     return yield* Effect.fail(
-      new Conflict({ reason: "the worker has not picked up this agent yet: try again shortly" })
+      new Conflict({ reason: "this job, its agent or an API it reads changed since you looked: read it again" })
+    )
+  }
+  // Admitted only once a worker serves the release: a console agent as it was written, the APIs as they are saved.
+  const made = (yield* store((s) => s.listAgentDefinitions(user.tenant))).find((d) => d.id === job.agentId)
+  const read = readBy(agent, integrations).map(integrationVersion)
+  if (
+    (made && agent?.specHash !== specHash(made.spec)) ||
+    canonicalHash(agent?.integrations ?? {}) !== canonicalHash(versionsBy(read))
+  ) {
+    return yield* Effect.fail(
+      new Conflict({ reason: "the worker has not picked up the agent and its APIs as they are now: try again shortly" })
     )
   }
   const waived = [...new Set(waiveApproval)]
@@ -424,11 +447,9 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: stri
       return yield* Effect.fail(new BadRequest({ reason: `not a write tool of this agent: ${bad.join(", ")}` }))
     }
   }
-  const integrations = yield* store((s) => s.listIntegrations(job.tenant))
   // What is admitted is kept, so it can be read again whatever later happens to the names that point at it.
-  const read = readBy(agent, integrations).map(integrationVersion)
   yield* Effect.forEach(
-    [jobVersion(job), ...(made ? [agentVersion(made.spec)] : []), ...read],
+    [jobVersion(job), ...(made ? [agentVersion(made.spec)] : []), ...read, release],
     (v) => keepVersion(job.tenant, user.id, v),
     { discard: true }
   )
@@ -443,8 +464,8 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: stri
     approvedBy: user.id,
     approvedAt,
     bindingsHash: jobBindingsHash(yield* ScopesTag, yield* store((s) => s.listBindings(job.tenant)), job),
-    integrationsHash: jobIntegrationsHash(agent, integrations),
-    ...(read.length > 0 ? { integrationVersions: Object.fromEntries(read.map((v) => [v.name, v.hash])) } : {})
+    release: release.hash,
+    ...(read.length > 0 ? { integrationVersions: versionsBy(read) } : {})
   }
   yield* store((s) => s.putAdmission(admission))
   yield* store((s) =>
@@ -452,7 +473,7 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: stri
       runId: "-",
       ts: approvedAt,
       step: "job.admitted",
-      outcome: `${job.id} by ${user.id}; view ${grants.view.join(",") || "-"}; edit ${
+      outcome: `${job.id} by ${user.id}; release ${release.hash}; view ${grants.view.join(",") || "-"}; edit ${
         grants.edit.join(",") || "-"
       }; run ${grants.run.join(",") || "-"}; approval waived for scheduled runs: ${waived.join(",") || "-"}`
     })

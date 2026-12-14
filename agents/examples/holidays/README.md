@@ -19,8 +19,8 @@ and the agent and the job are two JSON files.
 4. In VS Code, open **Run and Debug**, pick **Demo: holidays test** and press **F5**.
 5. Read **PASS** or **FAIL** in the *Test: holidays demo* terminal.
 
-The test adds the integration, admits the job, runs it and compares the answer with [`demo.json`](demo.json). It needs
-internet access. With the control API and the worker already running,
+The test adds the integration ([`demo.json`](demo.json)), admits the job's release, runs it and compares the answer with
+the `test` in the [job file](../../../jobs/holidays-italy.job.json). It needs internet access. With the control API and the worker already running,
 `pnpm --filter @agent-platform/worker demo-test` runs the test alone.
 
 The rest of this page does the same by hand, to see each role do its part.
@@ -91,7 +91,7 @@ The right answer is six holidays: 15 August, 4 October, 1 November, 8, 25 and 26
 
 ## Things to try
 
-- **Another question:** edit `input.question` in the job file and restart the control API. Without `DATABASE_URL` it
+- **Another question:** edit `input.question` (and `test.expect`) in the job file and restart the control API. Without `DATABASE_URL` it
   keeps everything in memory, so add the integration again (step 2) before you admit the job. A changed job stays out of
   the catalog until a manager admits it.
 - **Another model:** change `model.id` in the agent file, restart the worker, then admit the job again, because the
@@ -120,6 +120,8 @@ five: in the others it added a June holiday or ran out of steps. Check the answe
 | Jobs: *changed since admitted* | The job, agent file or integration changed, or the job was admitted before the worker registered the agent. Admit it again |
 | `agent is not registered` | The worker is not running |
 | `no answer after 3 minutes` | No worker on this task queue, or the model is still loading |
+| Admitting says `the worker has not picked up` | The worker is not running, or has not yet seen the last change: try again in a few seconds |
+| Run is `parked` with a `release` entry | The worker serves something else than what was admitted: admit the job again |
 | Run is `parked` | Ollama is not reachable, or the model has no tool support |
 
 ## Limits

@@ -76,7 +76,9 @@ const setup = (gitJobs: Job[] = []) => {
     (await (await call("GET", `/api/definitions/versions/${kind}?name=${name}`, "carol")).json()) as VersionInfo[]
   const register = async (over: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => {
     const spec = await Effect.runPromise(decodeSpec(agent(over)))
+    const served = Object.fromEntries((await integrations()).map((i) => [i.id, i.version]))
     return worker("/internal/agents", {
+      integrations: served,
       tenant: "acme",
       id: spec.id,
       name: spec.name,
@@ -95,7 +97,23 @@ const setup = (gitJobs: Job[] = []) => {
       ...extra
     })
   }
-  return { store, call, worker, addIntegration, integrations, read, content, history, register }
+  const listed = async () => (await (await call("GET", "/api/jobs", "mia")).json()) as JobView[]
+  const admit = async (over: Record<string, unknown> = {}) =>
+    call("POST", "/api/jobs/stock-daily/admit", "mia", { release: (await listed())[0]!.release, ...grants, ...over })
+  return {
+    store,
+    controller,
+    call,
+    worker,
+    addIntegration,
+    integrations,
+    read,
+    content,
+    history,
+    register,
+    listed,
+    admit
+  }
 }
 
 describe("immutable versions", () => {
@@ -147,24 +165,40 @@ describe("immutable versions", () => {
     expect(content).not.toHaveProperty("createdBy")
   })
 
-  it("records on an admission the version of the job, the agent and each API it reads", async () => {
+  it("admits a release: the versions of the job, the agent and each API it reads", async () => {
     const git = await Effect.runPromise(decodeJob({ ...job, tenant: "acme" }))
     const t = setup([git])
     await t.addIntegration()
     expect((await t.register()).status).toBe(200)
-    expect((await t.call("POST", "/api/jobs/stock-daily/admit", "mia", grants)).status).toBe(200)
+    expect((await t.admit()).status).toBe(200)
 
-    const jobs = await (await t.call("GET", "/api/jobs", "mia")).json() as JobView[]
-    const versions = jobs.find((j) => j.id === "stock-daily")!.admission.versions!
+    const [listed] = await t.listed()
+    const versions = listed!.admission.versions!
     const [integration] = await t.integrations()
-    expect(versions).toEqual({
-      job: jobHash(git),
-      agent: await hashOf(),
-      integrations: { stock: integration!.version }
-    })
+    const parts = { job: jobHash(git), agent: await hashOf(), integrations: { stock: integration!.version } }
+    expect(versions).toEqual({ release: listed!.release, ...parts })
+    // One manifest under its own hash, listed under the job it was admitted for.
+    expect(await t.content("release", versions.release!)).toEqual(parts)
+    expect((await t.history("release", "stock-daily")).map((v) => v.hash)).toEqual([versions.release])
     // The job was never saved here: admitting it is what keeps the version that was approved.
     expect((await t.content("job", versions.job)).id).toBe("stock-daily")
     expect((await t.content("agent", versions.agent!)).instructions).toBe("Answer from the tools.")
+
+    expect((await t.call("POST", "/api/jobs/stock-daily/run", "bob")).status).toBe(200)
+    const { job: _, ...served } = parts
+    expect(t.controller.started[0]).toMatchObject({ release: { id: versions.release, ...served } })
+  })
+
+  it("admits only once the worker serves the APIs as they are saved", async () => {
+    const t = setup([await Effect.runPromise(decodeJob({ ...job, tenant: "acme" }))])
+    await t.addIntegration()
+    for (const integrations of [{ stock: "sha256:older" }, {}]) {
+      expect((await t.register({}, { integrations })).status).toBe(200)
+      expect((await t.admit()).status).toBe(409)
+    }
+    expect(await t.history("release", "stock-daily")).toEqual([])
+    await t.register()
+    expect((await t.admit()).status).toBe(200)
   })
 
   it("keeps the spec a worker sends, apart from the agent, and refuses one that does not match its hash", async () => {

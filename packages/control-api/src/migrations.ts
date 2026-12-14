@@ -120,6 +120,12 @@ export const migrations: readonly Migration[] = [
          FOR EACH STATEMENT EXECUTE FUNCTION definition_version_is_immutable()`,
       `ALTER TABLE job_admissions ADD COLUMN IF NOT EXISTS integration_versions jsonb`
     ]
+  },
+  {
+    version: 10,
+    name: "releases on job admissions",
+    // integrations_hash (version 7) is no longer read or written: the release covers it.
+    statements: [`ALTER TABLE job_admissions ADD COLUMN IF NOT EXISTS release text`]
   }
 ]
 

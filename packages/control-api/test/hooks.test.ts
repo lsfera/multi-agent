@@ -13,6 +13,7 @@ import {
   seedDemo,
   TokenBuckets
 } from "../src/index"
+import { releaseOf } from "../src/service"
 
 const NOW = 1_800_000_000
 const SECRET = "s3cret"
@@ -61,6 +62,7 @@ const setup = async (secrets: string[] = [SECRET], jobOver: Record<string, unkno
       tenant: "acme",
       jobId: job.id,
       definitionHash: jobHashForTest(job),
+      release: releaseOf(job, store.agents.find((a) => a.id === job.agentId), []).hash,
       grants: { view: [], edit: [], run: [] },
       waivedTools: [],
       approvedBy: "mia",
@@ -117,6 +119,7 @@ describe("hook ingress: accepting", () => {
       requester: "hook:ticket-hook",
       jobId: "ticket-hook",
       jobVersion: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
+      release: { id: expect.stringMatching(/^sha256:[0-9a-f]{64}$/) },
       input: { channel: "hook", ticketId: "T-100", priority: 2 }
     }])
     expect(controller.started[0]).not.toHaveProperty("approvalWaivers")
@@ -166,6 +169,7 @@ describe("hook ingress: authentication", () => {
         tenant: "acme",
         jobId: "ticket-hook",
         definitionHash: "sha256:old",
+        release: "sha256:old",
         grants: { view: [], edit: [], run: [] },
         waivedTools: [],
         approvedBy: "mia",

@@ -37,7 +37,8 @@ describe.skipIf(!address)("Temporal schedules and manual starts", () => {
   it("creates a schedule that starts agentRun with the schedule as requester, then updates it without changing paused state", async () => {
     const controller = await createTemporalController(address, queue)
     const job = await mk()
-    await run(controller.syncSchedules([{ job, approvalWaivers: [] }]))
+    const release = { id: "sha256:r" }
+    await run(controller.syncSchedules([{ job, approvalWaivers: [], release }]))
     const client = new Client({ connection: await Connection.connect({ address }) })
     const handle = client.schedule.getHandle(`job-${job.id}`)
     const first = await handle.describe()
@@ -49,6 +50,7 @@ describe.skipIf(!address)("Temporal schedules and manual starts", () => {
       input: { x: 1 },
       jobId: job.id,
       jobVersion: jobHash(job),
+      release,
       approvalWaivers: []
     })
     expect(first.state.paused).toBe(false)
@@ -57,7 +59,8 @@ describe.skipIf(!address)("Temporal schedules and manual starts", () => {
     await run(
       controller.syncSchedules([{
         job: { ...job, schedule: { every: "2h", overlap: "buffer_one" } },
-        approvalWaivers: ["payments.refund"]
+        approvalWaivers: ["payments.refund"],
+        release
       }])
     ) // a git change and a new waiver
     const second = await handle.describe()
@@ -73,9 +76,10 @@ describe.skipIf(!address)("Temporal schedules and manual starts", () => {
     const controller = await createTemporalController(address, queue)
     const keep = await mk()
     const paused = await mk({ schedule: { every: "1h", overlap: "skip", startPaused: true } })
-    await run(controller.syncSchedules([{ job: keep, approvalWaivers: [] }, { job: paused, approvalWaivers: [] }]))
+    const scheduled = (job: typeof keep) => ({ job, approvalWaivers: [], release: { id: "sha256:r" } })
+    await run(controller.syncSchedules([scheduled(keep), scheduled(paused)]))
     expect((await run(controller.scheduleStates([paused.id])))[paused.id]?.paused).toBe(true)
-    await run(controller.syncSchedules([{ job: keep, approvalWaivers: [] }]))
+    await run(controller.syncSchedules([scheduled(keep)]))
     expect(await run(controller.scheduleStates([paused.id]))).toEqual({})
     expect(Object.keys(await run(controller.scheduleStates([keep.id])))).toEqual([keep.id])
   })

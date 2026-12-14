@@ -57,7 +57,7 @@ export interface AgentSpecData {
   model: { provider?: string; id: string; maxTokens?: number; effort?: "low" | "medium" | "high" | "xhigh" | "max" }
 }
 
-export type DefinitionKind = "agent" | "job" | "integration"
+export type DefinitionKind = "agent" | "job" | "integration" | "release"
 
 /** One version in the history of a name. */
 export interface VersionInfo {
@@ -88,6 +88,7 @@ export interface NewJob {
   input: Record<string, string | number | boolean>
   manual: boolean
   schedule?: { every: string; overlap: "skip" | "buffer_one" | "allow_all" }
+  test?: { expect: Record<string, string | number | boolean> }
 }
 
 export interface TenantSettings {
@@ -121,9 +122,12 @@ export interface JobAdmission {
   approvedAt: string
   /** Which keys the job's runs used when admitted (names and levels). Another binding makes the admission stale. */
   bindingsHash?: string
-  /** The API integrations the agent read when admitted (addresses, keys, operations). Any change to them is stale. */
-  integrationsHash?: string
-  /** Which version of each of those integrations, so they can be read again. */
+  /**
+   * The release admitted: the hash of the exact versions of the job, its agent and the APIs it reads. Another one in
+   * force makes the admission stale, and so does none recorded. Every run of the job is held to it.
+   */
+  release?: string
+  /** Which version of each API integration the agent read, so they can be read again. */
   integrationVersions?: Readonly<Record<string, string>>
   /** Write tools whose human approval is waived for SCHEDULED runs of this job (never for runs started by hand). */
   waivedTools: string[]
@@ -133,6 +137,7 @@ export type AdmissionStatus = "not_admitted" | "admitted" | "stale"
 
 /** What the console shows for a job (see service.listJobs). */
 export interface JobVersions {
+  release?: string | undefined
   job: string
   agent?: string | undefined
   integrations?: Readonly<Record<string, string>> | undefined
@@ -149,6 +154,10 @@ export interface JobView {
   /** What every run is given, and what the agent may do: what a manager admits. */
   input: Record<string, string | number | boolean>
   agent?: { name: string; tools: string[]; instructions?: string }
+  /** What to check an answer against, when the job says. */
+  test?: { expect: Record<string, string | number | boolean> }
+  /** The release a manager would admit now: the manager sends it back, so what is admitted is what was looked at. */
+  release: string
   admission: {
     status: AdmissionStatus
     grants?: JobGrants

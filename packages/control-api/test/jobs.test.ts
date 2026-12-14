@@ -49,7 +49,9 @@ describe("job definitions", () => {
     ["no overlap policy", { schedule: { every: "1h" } }],
     ["a bad id", { id: "Bad Id" }],
     ["structured input", { input: { nested: { a: 1 } } }],
-    ["no explicit manual flag", { manual: undefined }]
+    ["no explicit manual flag", { manual: undefined }],
+    ["a test that expects nothing", { test: { expect: {} } }],
+    ["a test expecting a structure", { test: { expect: { a: { b: 1 } } } }]
   ])("rejects %s", async (_, over) => {
     expect(await ok(job(over))).toBe(false)
   })
@@ -87,6 +89,12 @@ function setup(jobs: Job[], store = new MemoryStore()) {
       headers: as(userId),
       body: body === undefined ? undefined : JSON.stringify(body)
     })
+  /** The manager admits what the list shows: the release goes back with the assignments. */
+  const admit = async (jobId: string, body: Record<string, unknown>) => {
+    const listed = await (await call("GET", "", "mia")).json() as Array<{ id: string; release: string }>
+    const release = listed.find((j) => j.id === jobId)?.release ?? "sha256:unseen"
+    return call("POST", `/${jobId}/admit`, "mia", { release, ...body })
+  }
   /** What a worker sends: the agent as the store knows it, with what changed. */
   const register = (over: Record<string, unknown> = {}) => {
     const { capabilities, ...agent } = store.agents.find((a) => a.id === "refund-agent")!
@@ -96,7 +104,7 @@ function setup(jobs: Job[], store = new MemoryStore()) {
       body: JSON.stringify({ ...agent, capabilities, ...over })
     })
   }
-  return { app, store, controller, as, call, register }
+  return { app, store, controller, as, call, admit, register }
 }
 const decoded = async (raw: unknown) => Effect.runPromise(decodeJob(raw))
 const grants = { view: ["operator", "approver"], edit: ["tenant_admin"], run: ["operator"] }
@@ -133,16 +141,16 @@ describe("catalog admission", () => {
       expect((await t.call("POST", "/refund-nightly/admit", who, grants)).status).toBe(403)
     }
     expect((await t.call("POST", "/refund-nightly/admit", "zed", grants)).status).toBe(404)
-    expect((await t.call("POST", "/other-tenant/admit", "mia", grants)).status).toBe(404)
-    expect((await t.call("POST", "/refund-nightly/admit", "mia", { view: ["wizard"], edit: [], run: [] })).status).toBe(
+    expect((await t.admit("other-tenant", grants)).status).toBe(404)
+    expect((await t.admit("refund-nightly", { view: ["wizard"], edit: [], run: [] })).status).toBe(
       400
     )
-    expect((await t.call("POST", "/refund-nightly/admit", "mia", { view: [] })).status).toBe(400)
+    expect((await t.admit("refund-nightly", { view: [] })).status).toBe(400)
     expect(await t.store.listAdmissions("acme").pipe(Effect.runPromise)).toEqual([])
   })
 
   it("admission applies the role assignments: view, run and edit are separate grants", async () => {
-    expect((await t.call("POST", "/refund-nightly/admit", "mia", grants)).status).toBe(200)
+    expect((await t.admit("refund-nightly", grants)).status).toBe(200)
     const [admission] = await t.store.listAdmissions("acme").pipe(Effect.runPromise)
     expect(admission).toMatchObject({ jobId: "refund-nightly", approvedBy: "mia", grants })
     expect(admission!.definitionHash).toMatch(/^sha256:/)
@@ -169,9 +177,9 @@ describe("catalog admission", () => {
   })
 
   it("schedules exist only for admitted jobs; revoking removes them", async () => {
-    await t.call("POST", "/refund-nightly/admit", "mia", grants)
+    await t.admit("refund-nightly", grants)
     expect(lastSynced(t.controller)).toEqual(["refund-nightly"])
-    await t.call("POST", "/manual-only/admit", "mia", grants)
+    await t.admit("manual-only", grants)
     expect(lastSynced(t.controller)).toEqual(["refund-nightly", "manual-only"])
     expect((await t.call("DELETE", "/refund-nightly/admit", "bob")).status).toBe(403)
     expect((await t.call("DELETE", "/refund-nightly/admit", "mia")).status).toBe(200)
@@ -181,7 +189,7 @@ describe("catalog admission", () => {
   })
 
   it("a change in git makes the admission stale until a manager renews it", async () => {
-    await t.call("POST", "/refund-nightly/admit", "mia", grants)
+    await t.admit("refund-nightly", grants)
     // The same database, a new deployment with a changed definition.
     const changed = await decoded(job({ input: { orderId: "order-2" } }))
     const next = setup([changed, ...jobs.slice(1)], t.store)
@@ -191,14 +199,14 @@ describe("catalog admission", () => {
     expect(mine[0].admission.status).toBe("stale")
     expect((await next.call("POST", "/refund-nightly/run", "bob")).status).toBe(403)
     expect(await (await next.call("GET", "", "bob")).json()).toEqual([])
-    await next.call("POST", "/refund-nightly/admit", "mia", grants)
+    await next.admit("refund-nightly", grants)
     expect(lastSynced(next.controller)).toEqual(["refund-nightly"])
     expect((await next.call("POST", "/refund-nightly/run", "bob")).status).toBe(200)
   })
 
   it("a changed agent spec makes it stale too, when both hashes are known", async () => {
     t.store.agents = t.store.agents.map((a) => (a.id === "refund-agent" ? { ...a, specHash: "sha256:one" } : a))
-    await t.call("POST", "/refund-nightly/admit", "mia", grants)
+    await t.admit("refund-nightly", grants)
     expect((await t.call("POST", "/refund-nightly/run", "bob")).status).toBe(200)
     t.store.agents = t.store.agents.map((a) => (a.id === "refund-agent" ? { ...a, specHash: "sha256:two" } : a))
     expect((await t.call("POST", "/refund-nightly/run", "bob")).status).toBe(403)
@@ -206,7 +214,7 @@ describe("catalog admission", () => {
 
   it("a worker registering a changed agent removes the schedule at once; an unchanged one touches nothing", async () => {
     t.store.agents = t.store.agents.map((a) => (a.id === "refund-agent" ? { ...a, specHash: "sha256:one" } : a))
-    await t.call("POST", "/refund-nightly/admit", "mia", grants)
+    await t.admit("refund-nightly", grants)
     expect((await t.register()).status).toBe(200)
     const syncs = t.controller.synced.length
     expect((await t.register()).status).toBe(200)
@@ -217,7 +225,7 @@ describe("catalog admission", () => {
 
   it("checks schedules again on the next announcement when the check failed", async () => {
     t.store.agents = t.store.agents.map((a) => (a.id === "refund-agent" ? { ...a, specHash: "sha256:one" } : a))
-    await t.call("POST", "/refund-nightly/admit", "mia", grants)
+    await t.admit("refund-nightly", grants)
     const working = t.controller.syncSchedules
     t.controller.syncSchedules = () => Effect.fail(new Unavailable({ cause: "temporal is down" }))
     expect((await t.register({ specHash: "sha256:two" })).status).toBe(500)
@@ -244,21 +252,22 @@ describe("catalog admission", () => {
   })
 
   it("admission at startup: ready() restores schedules for admitted jobs", async () => {
-    await t.call("POST", "/refund-nightly/admit", "mia", grants)
+    await t.admit("refund-nightly", grants)
     const restarted = setup(jobs, t.store)
     await restarted.app.ready()
     expect(lastSynced(restarted.controller)).toEqual(["refund-nightly"])
   })
 
   it("a manager can waive human approval for named write tools of scheduled runs; manual runs never get the waiver", async () => {
-    const waived = await t.call("POST", "/refund-nightly/admit", "mia", {
+    const waived = await t.admit("refund-nightly", {
       ...grants,
       waiveApproval: ["payments.refund"]
     })
     expect(waived.status).toBe(200)
     expect(t.controller.synced.at(-1)).toEqual([{
       job: expect.objectContaining({ id: "refund-nightly" }),
-      approvalWaivers: ["payments.refund"]
+      approvalWaivers: ["payments.refund"],
+      release: { id: expect.any(String) }
     }])
     const [view] = await (await t.call("GET", "", "mia")).json()
     expect(view).toMatchObject({ writeTools: ["payments.refund"], admission: { waivedTools: ["payments.refund"] } })
@@ -267,17 +276,18 @@ describe("catalog admission", () => {
     const steps = (await t.store.listAudit("-").pipe(Effect.runPromise)).map((a) => a.outcome).join("\n")
     expect(steps).toContain("approval waived for scheduled runs: payments.refund")
     // renewing without the waiver takes it away
-    await t.call("POST", "/refund-nightly/admit", "mia", grants)
+    await t.admit("refund-nightly", grants)
     expect(t.controller.synced.at(-1)).toEqual([{
       job: expect.objectContaining({ id: "refund-nightly" }),
-      approvalWaivers: []
+      approvalWaivers: [],
+      release: { id: expect.any(String) }
     }])
   })
 
   it("refuses to waive approval for reads, unknown tools, or an agent that is not registered", async () => {
-    expect((await t.call("POST", "/refund-nightly/admit", "mia", { ...grants, waiveApproval: ["orders.get"] })).status)
+    expect((await t.admit("refund-nightly", { ...grants, waiveApproval: ["orders.get"] })).status)
       .toBe(400)
-    expect((await t.call("POST", "/refund-nightly/admit", "mia", { ...grants, waiveApproval: ["nope"] })).status).toBe(
+    expect((await t.admit("refund-nightly", { ...grants, waiveApproval: ["nope"] })).status).toBe(
       400
     )
     expect(
@@ -285,13 +295,13 @@ describe("catalog admission", () => {
     ).toBe(403)
     t.store.agents = []
     expect(
-      (await t.call("POST", "/refund-nightly/admit", "mia", { ...grants, waiveApproval: ["payments.refund"] })).status
+      (await t.admit("refund-nightly", { ...grants, waiveApproval: ["payments.refund"] })).status
     ).toBe(400)
     expect(await t.store.listAdmissions("acme").pipe(Effect.runPromise)).toEqual([])
   })
 
   it("lists schedule state with the job, only for admitted ones", async () => {
-    await t.call("POST", "/refund-nightly/admit", "mia", grants)
+    await t.admit("refund-nightly", grants)
     t.controller.states["refund-nightly"] = { paused: false, nextRuns: ["2026-12-13T01:00:00.000Z"] }
     const list = await (await t.call("GET", "", "mia")).json()
     expect(list[0].schedule).toMatchObject({
@@ -305,7 +315,7 @@ describe("catalog admission", () => {
   })
 
   it("refuses to start: scheduled-only jobs, other tenants, unregistered agents", async () => {
-    for (const id of ["refund-nightly", "sched-only"]) await t.call("POST", `/${id}/admit`, "mia", grants)
+    for (const id of ["refund-nightly", "sched-only"]) await t.admit(`${id}`, grants)
     expect((await t.call("POST", "/sched-only/run", "bob")).status).toBe(409)
     expect((await t.call("POST", "/refund-nightly/run", "zed")).status).toBe(404)
     t.store.agents = []
@@ -313,8 +323,54 @@ describe("catalog admission", () => {
     expect(t.controller.started).toEqual([])
   })
 
+  const listed = async () =>
+    (await (await t.call("GET", "", "mia")).json())[0] as { release: string; admission: { status: string } }
+  const specIs = (specHash: string) => {
+    t.store.agents = t.store.agents.map((a) => (a.id === "refund-agent" ? { ...a, specHash } : a))
+  }
+
+  it("admits only the release the manager looked at", async () => {
+    const seen = (await listed()).release
+    expect(seen).toMatch(/^sha256:[0-9a-f]{64}$/)
+    expect((await t.call("POST", "/refund-nightly/admit", "mia", grants)).status).toBe(400) // none named
+    specIs("sha256:one") // the agent changes after the manager looked
+    expect((await t.call("POST", "/refund-nightly/admit", "mia", { ...grants, release: seen })).status).toBe(409)
+    expect(await t.store.listAdmissions("acme").pipe(Effect.runPromise)).toEqual([])
+    expect((await listed()).release).not.toBe(seen)
+    expect((await t.admit("refund-nightly", grants)).status).toBe(200)
+  })
+
+  it("gives every run of an admitted job its release, scheduled or started by hand", async () => {
+    specIs("sha256:one")
+    await t.admit("refund-nightly", grants)
+    const release = { id: (await listed()).release, agent: "sha256:one" }
+    expect(t.controller.synced.at(-1)![0]!.release).toEqual(release)
+    await t.call("POST", "/refund-nightly/run", "bob")
+    expect(t.controller.started[0]).toMatchObject({ release })
+  })
+
+  it("treats an admission that names no release as stale", async () => {
+    await t.admit("refund-nightly", grants)
+    const [admission] = await t.store.listAdmissions("acme").pipe(Effect.runPromise)
+    const { release: _, ...before } = admission!
+    await t.store.putAdmission(before).pipe(Effect.runPromise)
+    expect((await listed()).admission.status).toBe("stale")
+    expect((await t.call("POST", "/refund-nightly/run", "bob")).status).toBe(403)
+  })
+
+  it("admits the job's test with it: another expected answer needs a manager again", async () => {
+    const tested = async (answer: string) =>
+      setup([await decoded(job({ test: { expect: { answer } } })), ...jobs.slice(1)], t.store)
+    const first = await tested("yes")
+    await first.admit("refund-nightly", grants)
+    const list = await (await first.call("GET", "", "mia")).json()
+    expect(list[0]).toMatchObject({ test: { expect: { answer: "yes" } }, admission: { status: "admitted" } })
+    const changed = await (await (await tested("no")).call("GET", "", "mia")).json()
+    expect(changed[0].admission.status).toBe("stale")
+  })
+
   it("audits admissions and revocations", async () => {
-    await t.call("POST", "/refund-nightly/admit", "mia", grants)
+    await t.admit("refund-nightly", grants)
     await t.call("DELETE", "/refund-nightly/admit", "mia")
     const steps = (await t.store.listAudit("-").pipe(Effect.runPromise)).map((a) => a.step)
     expect(steps).toEqual(["job.admitted", "job.revoked"])

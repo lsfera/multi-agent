@@ -31,6 +31,20 @@ export const integrationVersion = (
   return { kind: "integration", hash: canonicalHash(content), name: id, content }
 }
 
+/** What a manager admits and every run of the job must use. The job's version holds its input and its test. */
+export interface Release {
+  job: string
+  agent?: string
+  integrations?: Readonly<Record<string, string>>
+}
+
+export const releaseVersion = (jobId: string, release: Release): Version => ({
+  kind: "release",
+  hash: canonicalHash(release),
+  name: jobId,
+  content: release
+})
+
 /** Is this stored content still what its hash says? A job is hashed as admissions have always hashed it. */
 export const intact = (v: Pick<Version, "kind" | "hash" | "content">): boolean =>
   v.hash === (v.kind === "job" ? jobHash(v.content as Job) : canonicalHash(v.content))

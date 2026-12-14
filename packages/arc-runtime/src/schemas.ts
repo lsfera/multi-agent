@@ -49,6 +49,15 @@ export const RunInputSchema = Schema.Struct({
   jobId: Schema.optional(Schema.NonEmptyString),
   /** Which version of that job this run was started from. Recorded on the run. */
   jobVersion: Schema.optional(Schema.NonEmptyString),
+  /**
+   * The release a manager admitted for that job: the run goes on only when the worker serves this agent and these API
+   * versions. Its hash (`id`) is recorded on the run.
+   */
+  release: Schema.optional(Schema.Struct({
+    id: Schema.NonEmptyString,
+    agent: Schema.optional(Schema.NonEmptyString),
+    integrations: Schema.optional(Schema.Record(Schema.String, Schema.NonEmptyString))
+  })),
   approvalTimeoutMs: Schema.optional(Positive),
   /**
    * Write tools whose human approval a manager waived for this run (scheduled runs of an admitted job only). Policy still

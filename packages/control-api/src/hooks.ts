@@ -5,7 +5,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto"
 import type { RunController } from "./controller"
 import { type Job, jobHash, type JobPush } from "./jobs"
 import { noScopes, type Scopes } from "./scopes"
-import { admissionStatus, jobBindingsHash } from "./service"
+import { admissionStatus, jobBindingsHash, releaseOf, runRelease } from "./service"
 import type { Store } from "./store"
 import { TokenBuckets } from "./throttle"
 
@@ -104,11 +104,13 @@ const handle = (
     // A hook is live only while the manager's admission matches the deployed definition.
     const admissions = yield* d.store.listAdmissions(job.tenant)
     const agents = yield* d.store.listAgents(job.tenant)
+    const agent = agents.find((a) => a.id === job.agentId)
+    const integrations = yield* d.store.listIntegrations(job.tenant)
     const status = admissionStatus(
       job,
       admissions.find((a) => a.jobId === job.id),
-      agents.find((a) => a.id === job.agentId),
-      yield* d.store.listIntegrations(job.tenant),
+      agent,
+      integrations,
       jobBindingsHash(d.scopes ?? noScopes, yield* d.store.listBindings(job.tenant), job)
     )
     if (status !== "admitted") return reject(404, "not found")
@@ -160,7 +162,8 @@ const handle = (
       requester,
       input: { ...job.input, ...input },
       jobId: job.id,
-      jobVersion: jobHash(job)
+      jobVersion: jobHash(job),
+      release: runRelease(releaseOf(job, agent, integrations))
     })
     if (started) {
       yield* d.store.appendAudit({
