@@ -4,6 +4,10 @@
   "version": "0.0.0",
   "type": "module",
   "description": "One stateless LLM step behind HTTP, built into an image with nothing else in it. DRAFT.",
+  "exports": {
+    "./server": "./src/server.ts",
+    "./step": "./src/step.ts"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

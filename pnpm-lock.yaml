@@ -268,6 +268,9 @@ importers:
         specifier: 4.2.1
         version: 4.2.1
     devDependencies:
+      '@agent-platform/box':
+        specifier: workspace:*
+        version: link:../box
       '@hono/node-server':
         specifier: ^2.1.11
         version: 2.1.11(hono@5.0.1)

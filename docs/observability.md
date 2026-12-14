@@ -29,7 +29,7 @@ The root span `agent.run` covers only the start of the run, so its duration is n
 | Span or log | Answers |
 | --- | --- |
 | `agent.run`, `arc.activity.*` | which agent, tenant, requester and spec; each step and Temporal attempt |
-| `gen_ai.chat` | model, provider, tokens, finish reason, hash of the request and of the response |
+| `gen_ai.chat` | model, provider, tokens, finish reason, hash of the request and of the response; `arc.runtime=box` when a box ran it (`docs/box.md`) |
 | `cedar.authorize` | principal, action, resource, decision, determining policies, hash of schema and policies |
 | `arc.checkPolicy` | allow, deny or require approval; amount, budget, tool descriptor hash |
 | `arc.callTool` | side effect, approved, idempotency key, hash of arguments and of result |

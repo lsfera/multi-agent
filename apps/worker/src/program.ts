@@ -1,6 +1,7 @@
 import { configProvider, secretsProvider } from "@agent-platform/arc-config"
 import {
   type AgentSpec,
+  BoxBrain,
   compileSpec,
   decodeSpec,
   LlmBrain,
@@ -20,7 +21,7 @@ import {
   postAgentRegistration
 } from "@agent-platform/control-api"
 import { TelemetryLive } from "@agent-platform/telemetry"
-import { Config, Effect, Layer, Option, Redacted } from "effect"
+import { Config, Data, Effect, Layer, Option, Redacted } from "effect"
 import { type ControlApi, plan, savedIntegrations, serveIntegration, versionOf } from "./integrations"
 import { loadSpecs } from "./specs"
 
@@ -30,6 +31,9 @@ import { loadSpecs } from "./specs"
 // TEMPORAL_ADDRESS, TASK_QUEUE, CONTROL_API_URL, INGEST_TOKEN, TENANT, AGENTS_DIR (default agents/specs),
 // REST_INTERNAL_HOSTS (none). A spec picks its model with model.provider: `ollama` (OLLAMA_URL), `anthropic`
 // (ANTHROPIC_API_KEY) or `openai` (OPENAI_BASE_URL, OPENAI_API_KEY); without one, MODEL_PROVIDER (default anthropic).
+// BOX_URL (none): every model step is run by the box there (docs/box.md), and the model settings above are not used.
+
+class BadSetting extends Data.TaggedError("BadSetting")<{ readonly message: string }> {}
 
 /** The agents made in the console. One that cannot be read is left out: it must not stop the others. */
 const consoleSpecs = (api: ControlApi) =>
@@ -78,6 +82,10 @@ export const program = Effect.scoped(Effect.gen(function*() {
   const ollamaUrl = yield* Config.String("OLLAMA_URL").pipe(Config.withDefault("http://host.docker.internal:11434"))
   const openaiUrl = yield* Config.option(Config.String("OPENAI_BASE_URL"))
   const openaiKey = yield* Config.option(Config.Redacted("OPENAI_API_KEY"))
+  const boxUrl = yield* Config.option(Config.URL("BOX_URL"))
+  if (Option.isSome(boxUrl) && !["http:", "https:"].includes(boxUrl.value.protocol)) {
+    return yield* Effect.fail(new BadSetting({ message: "BOX_URL must be an http or https URL" }))
+  }
   const gateway = routingGateway(defaultProvider, {
     anthropic: anthropicGateway(),
     ollama: openAICompatGateway({ baseUrl: `${ollamaUrl.replace(/\/+$/, "")}/v1` }),
@@ -150,7 +158,9 @@ export const program = Effect.scoped(Effect.gen(function*() {
       const services = runtimeLayer({
         registry,
         policy: CedarPolicyLive,
-        brain: LlmBrain(now.ready, catalog).pipe(Layer.provide(Layer.succeed(ModelGateway, gateway))),
+        brain: Option.isSome(boxUrl)
+          ? BoxBrain(now.ready, catalog, { url: boxUrl.value, defaultProvider })
+          : LlmBrain(now.ready, catalog).pipe(Layer.provide(Layer.succeed(ModelGateway, gateway))),
         reporter: reporterLayerFromPromises(httpReporter(api.apiUrl, api.ingestToken))
       })
       for (const registration of registrations) {
@@ -160,7 +170,8 @@ export const program = Effect.scoped(Effect.gen(function*() {
           )
         )
       }
-      yield* Effect.logInfo(`serving ${registrations.map((r) => r.id).join(", ")} for ${api.tenant}`)
+      const where = Option.isSome(boxUrl) ? `, model steps in the box at ${boxUrl.value.origin}` : ""
+      yield* Effect.logInfo(`serving ${registrations.map((r) => r.id).join(", ")} for ${api.tenant}${where}`)
       return yield* runWorker({
         layer: Layer.merge(services, TelemetryLive("agent-worker")),
         taskQueue,

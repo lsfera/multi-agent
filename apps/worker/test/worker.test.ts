@@ -1,7 +1,9 @@
 // The generic worker against the real control API, REST server, workflow and policy. The API behind the integration and
 // the model are local stand-ins, so nothing outside this process is called.
 import { fileConfig, staticConfig, staticSecrets } from "@agent-platform/arc-config"
-import { decodeSpec } from "@agent-platform/arc-llm"
+import { decodeSpec, ModelGateway, openAICompatGateway, routingGateway } from "@agent-platform/arc-llm"
+import { boxServer } from "@agent-platform/box/server"
+import { reply } from "@agent-platform/box/step"
 import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController } from "@agent-platform/control-api"
 import { serve } from "@hono/node-server"
 import { TestWorkflowEnvironment } from "@temporalio/testing"
@@ -366,6 +368,51 @@ describe("the worker", () => {
       expect((await asCarol("/api/definitions/agents/added-meanwhile", "DELETE")).status).toBe(200)
     } finally {
       await Effect.runPromise(Fiber.interrupt(worker))
+    }
+  }, 90_000)
+  it("has a box run each model step when BOX_URL is set, and runs none itself", async () => {
+    let steps = 0
+    const gateway = routingGateway("ollama", { ollama: openAICompatGateway({ baseUrl: `${modelUrl}/v1` }) })
+    const box = boxServer((body, signal) => {
+      steps++
+      return Effect.runPromise(reply(body).pipe(Effect.provideService(ModelGateway, gateway)), { signal })
+    })
+    const env = {
+      TEMPORAL_ADDRESS: temporal.address,
+      TASK_QUEUE: "box-test",
+      CONTROL_API_URL: apiUrl,
+      INGEST_TOKEN: "ingest",
+      AGENTS_DIR: folder,
+      REST_INTERNAL_HOSTS: "127.0.0.1",
+      BOX_URL: await listen(box),
+      // The worker's own way to the model leads nowhere.
+      OLLAMA_URL: "http://127.0.0.1:1"
+    }
+    const worker = Effect.runFork(
+      program.pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env })))
+    )
+    const ask = (workflowId: string) =>
+      temporal.client.workflow.execute("agentRun", {
+        taskQueue: env.TASK_QUEUE,
+        workflowId,
+        args: [{ agentId: "stock-assistant", tenant: "acme", requester: "dave", input: { question: "What is out?" } }]
+      })
+    try {
+      received.length = 0
+      expect(await ask("box-run")).toMatchObject({ status: "succeeded", output: { answer: "I-1 is out of stock" } })
+      expect(steps).toBe(2)
+      // The worker still makes the call to the API itself, with a key the box never saw.
+      expect(received).toEqual([{ url: "/items", key: KEY }])
+
+      // Without the box nothing is decided, so nothing is called.
+      box.close()
+      box.closeAllConnections()
+      received.length = 0
+      expect(await ask("no-box-run")).toMatchObject({ status: "parked" })
+      expect(received).toEqual([])
+    } finally {
+      await Effect.runPromise(Fiber.interrupt(worker))
+      box.close()
     }
   }, 90_000)
   it("stops a run whose API changed while it was under way, before anything is called", async () => {

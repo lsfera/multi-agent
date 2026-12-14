@@ -74,11 +74,18 @@ describe("the box", () => {
     expect(first).toEqual({
       status: 200,
       body: {
-        type: "tool",
-        tool: "stock.listItems",
-        args: {},
-        note: "Look first.",
-        usage: { inputTokens: 100, outputTokens: 20 }
+        proposal: {
+          type: "tool",
+          tool: "stock.listItems",
+          args: {},
+          note: "Look first.",
+          usage: { inputTokens: 100, outputTokens: 20 }
+        },
+        // What was asked and answered, for the caller's trace.
+        call: {
+          request: asked[0],
+          response: expect.objectContaining({ usage: { inputTokens: 100, outputTokens: 20 } })
+        }
       }
     })
     await invoke({ ...invocation, input: { question: "Another one" } })

@@ -89,7 +89,7 @@ describe.skipIf(!image)("the box image", () => {
       step: 0,
       history: []
     })
-    expect(answer).toMatchObject({ status: 200, body: { type: "tool", tool: "stock.listItems" } })
+    expect(answer).toMatchObject({ status: 200, body: { proposal: { type: "tool", tool: "stock.listItems" } } })
   }, 60_000)
 
   it("has no shell, does not run as root, and starts Node with its limits", async () => {

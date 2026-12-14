@@ -1,26 +1,18 @@
-import { decodeSpec, LlmBrain, specProblem, type ToolCatalog } from "@agent-platform/arc-llm"
-import { ArgsSchema, Brain, ToolDescriptorSchema, ToolFailed } from "@agent-platform/arc-runtime"
-import { Data, Effect, Schema } from "effect"
+import {
+  type BoxCall,
+  decodeSpec,
+  InvocationSchema,
+  LlmBrain,
+  ModelGateway,
+  type ModelGatewayService,
+  specProblem,
+  type ToolCatalog
+} from "@agent-platform/arc-llm"
+import { Brain, ToolFailed } from "@agent-platform/arc-runtime"
+import { Data, Effect, Layer, Schema } from "effect"
 
 // One step of one agent: everything it needs arrives in the request and nothing is kept. It proposes; whoever asked
 // decides and acts, so the box holds no tools, no policy and no credentials for them.
-
-const StepSchema = Schema.Struct({
-  tool: Schema.optional(Schema.String),
-  args: ArgsSchema,
-  note: Schema.optional(Schema.String),
-  result: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-  error: Schema.optional(Schema.String)
-})
-
-const InvocationSchema = Schema.Struct({
-  spec: Schema.Unknown,
-  /** How each tool of the spec is described to the model. */
-  tools: Schema.Array(ToolDescriptorSchema),
-  input: ArgsSchema,
-  step: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
-  history: Schema.Array(StepSchema)
-})
 
 class BadInvocation extends Data.TaggedError("BadInvocation")<{ readonly reason: string }> {}
 
@@ -49,6 +41,20 @@ const propose = (raw: unknown) =>
       return found && Object.keys(found.parameters)
     })
     if (problem) return yield* Effect.fail(new BadInvocation({ reason: problem }))
+    // What is asked of the model and what comes back go with the answer, for the caller's trace.
+    const gateway = yield* ModelGateway
+    let call: BoxCall | undefined
+    const recorded: ModelGatewayService = {
+      complete: (request, credential) =>
+        Effect.suspend(() => {
+          call = { request }
+          return gateway.complete(request, credential)
+        }).pipe(Effect.tap((response) =>
+          Effect.sync(() => {
+            call = { request: call!.request, response }
+          })
+        ))
+    }
     return yield* Effect.gen(function*() {
       const brain = yield* Brain
       return yield* brain.next({
@@ -57,18 +63,21 @@ const propose = (raw: unknown) =>
         step: asked.step,
         history: [...asked.history]
       })
-    }).pipe(Effect.provide(LlmBrain([spec], catalog)))
+    }).pipe(
+      Effect.provide(LlmBrain([spec], catalog).pipe(Layer.provide(Layer.succeed(ModelGateway, recorded)))),
+      Effect.map((proposal): Reply => ({ status: 200, body: { proposal, call } })),
+      Effect.catchTag("BrainFailed", (e) =>
+        Effect.succeed<Reply>({
+          status: e.retryable === false ? 422 : 503,
+          body: { error: String(e.cause), retryable: e.retryable !== false, call }
+        }))
+    )
   })
 
 export const reply = (raw: unknown) =>
   propose(raw).pipe(
-    Effect.map((body): Reply => ({ status: 200, body })),
-    Effect.catchTags({
-      BadInvocation: (e) => Effect.succeed<Reply>({ status: 400, body: { error: e.reason, retryable: false } }),
-      BrainFailed: (e) =>
-        Effect.succeed<Reply>({
-          status: e.retryable === false ? 422 : 503,
-          body: { error: String(e.cause), retryable: e.retryable !== false }
-        })
-    })
+    Effect.catchTag(
+      "BadInvocation",
+      (e) => Effect.succeed<Reply>({ status: 400, body: { error: e.reason, retryable: false } })
+    )
   )

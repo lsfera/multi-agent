@@ -6,18 +6,34 @@ The box runs one step of one agent: it builds the prompt, asks the model and che
 in the request and nothing is kept, so two runs share nothing and a request can be sent again to reproduce a problem. It
 proposes only: tools, policy and approvals stay outside, with whoever asked.
 
-**The worker does not use it yet.** It still runs the step in its own process.
+**The generic worker uses it when `BOX_URL` is set.** Without it the worker runs the step in its own process.
 
 ## Contract
 
 | Request | Answer |
 | --- | --- |
 | `GET /ping` | `200 {"status": "Healthy"}` |
-| `POST /invocations` with `{spec, tools, input, step, history}` | `200` and the proposal: a tool call, a result, or an answer it cannot use |
+| `POST /invocations` with `{spec, tools, input, step, history}` | `200 {proposal, call}` |
 
 `spec` is the agent spec, `tools` the descriptor of every tool it names, `history` the steps the runtime recorded.
-A refusal is `{error, retryable}`: `400` bad request, `413` over 4 MiB, `422` will fail again, `503` may work later.
-The shape follows AWS AgentCore Runtime's [Unverified against it].
+`proposal` is a tool call, a result, or an answer it cannot use; `call` is what the model was asked and what it answered.
+A refusal is `{error, retryable, call?}`: `400` bad request, `413` over 4 MiB, `422` will fail again, `503` may work
+later. The schemas are in `packages/arc-llm/src/box.ts`, which the box and the worker both use. The paths follow AWS
+AgentCore Runtime's [Unverified against it].
+
+## From the worker
+
+With `BOX_URL` set, every model step of `apps/worker` goes to that box. Policy, approvals, tools and keys stay in the
+worker. The example workers run their steps themselves.
+
+- A box that cannot be reached or understood fails the step, and the run parks. The worker does not run it instead.
+- A box serves one provider. A spec naming another is refused, and a spec naming none is asked for the worker's
+  `MODEL_PROVIDER` (default `anthropic`, which a box cannot serve yet): set it to the box's.
+- The worker puts the `gen_ai.chat` span on the run's trace from `call`, with the same attributes as its own call and
+  `arc.runtime=box`.
+
+**One box is shared by every run that reaches it.** It keeps nothing between requests, but one process serves them. A box
+of its own for each run is for whatever runs the box to give, and nothing here does that yet.
 
 Settings, with no defaults: `MODEL_PROVIDER` (the `model.provider` of the specs it serves) and `MODEL_URL` (an
 OpenAI-compatible base URL, for example `http://host.docker.internal:11434/v1`). `PORT` defaults to 8080. The box takes
@@ -52,6 +68,9 @@ docker run --read-only --cap-drop=ALL --security-opt=no-new-privileges \
   -e MODEL_PROVIDER=ollama -e MODEL_URL=http://host.docker.internal:11434/v1 -p 127.0.0.1:8080:8080 agent-box
 ```
 
+Then start the worker with `BOX_URL=http://localhost:8080` (from the devcontainer,
+`http://host.docker.internal:8080`).
+
 **Outbound traffic is open unless the network closes it.** On Docker's default network the box can reach the internet
 and ports published on the host. An `--internal` network closes everything, the model included, unless the model (or a
 proxy to it) is on that network.
@@ -73,13 +92,14 @@ new fixes arrive on their schedule. Docker Hardened Images were not tried: pulli
 
 ## Tests
 
-`pnpm --filter @agent-platform/box test` checks the contract in process. With the image built,
+`pnpm --filter @agent-platform/box test` checks the contract in process, and that a step run in a box gives the same
+request, proposal and span as the worker's own. The worker's test runs a whole run with `BOX_URL`. With the image built,
 `BOX_IMAGE=agent-box pnpm --filter @agent-platform/box test` also runs it with the settings above on a network with no
 way out, next to a stand-in model. CI does not build or scan the image yet.
 
 ## Open
 
-- The worker sending its steps to the box, behind a runtime port with one adapter per place it can run.
+- A box for each run, and a runtime port with one adapter per place it can run. Today the worker knows a URL.
 - Model keys (Anthropic, OpenAI) without giving them to the box, and an egress proxy that allows the model only.
 - The image digest as part of a release ([jobs.md](jobs.md#releases)).
 - Only arm64 has been built. CI should build, test and scan the image.

@@ -1,3 +1,4 @@
+export { BoxBrain, type BoxCall, InvocationSchema } from "./box"
 export { LlmBrain } from "./brain"
 export * from "./fixtures"
 export * from "./model"

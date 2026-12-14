@@ -15,7 +15,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 - `packages/arc-db`: PostgreSQL queries as catalog connectors (`db-catalog/<id>/`), login resolved per job. See `docs/database.md`.
 - `apps/worker`: generic worker for every spec in `agents/specs` and every agent made in the console, with tools from console API integrations (no code per scenario; `docs/agent-spec.md`).
 - `apps/installer`: installs granted servers with Docker, apart from the web API (own token, `INSTALLER_TOKEN`); also the `mcp-catalog` command.
-- `apps/box`: one stateless LLM step over HTTP, in a `FROM scratch` image (`docs/box.md`); the worker does not use it yet. It holds no tools, policy or keys.
+- `apps/box`: one stateless LLM step over HTTP, in a `FROM scratch` image (`docs/box.md`); the generic worker uses it when `BOX_URL` is set. It holds no tools, policy or keys; its contract and client are `arc-llm/src/box.ts`.
 - `mcp-catalog/<id>/`: reviewed server entries. `config/scopes.json`: levels, teams and permitted secret names (`docs/config-scopes.md`).
 - `agents/examples/triage`: use case 02 = LLM-driven ticket triage: a JSON spec plus catalog connectors, no workflow or brain code.
 - `agents/examples/holidays`: use case 04 = a job over a real public API on the generic worker: runbook and `demo.json` (spec in `agents/specs`); the "Demo: holidays test" launch runs and checks it.

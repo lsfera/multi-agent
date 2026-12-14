@@ -7,7 +7,7 @@ import {
   type ToolDescriptor
 } from "@agent-platform/arc-runtime"
 import { Effect, Layer } from "effect"
-import { type Credential, ModelGateway, requestKey } from "./model"
+import { type Credential, ModelGateway, type ModelRequest, type ModelResponse, requestKey } from "./model"
 import { buildRequest, wireName } from "./prompt"
 import { type AgentSpec, FINISH_TOOL, NOTE_PARAM, type ToolCatalog, validateOutput } from "./spec"
 
@@ -15,6 +15,29 @@ const MAX_NOTE_CHARS = 500
 
 const isScalar = (v: unknown): v is string | number | boolean =>
   typeof v === "string" || typeof v === "number" || typeof v === "boolean"
+
+/** What was asked of a model, on the current span: what identifies the request, and its content unless that is off. */
+export const traceRequest = (request: ModelRequest) =>
+  Effect.annotateCurrentSpan({
+    "gen_ai.request.model": request.model,
+    "gen_ai.provider.name": request.provider ?? "default",
+    "arc.model.request_hash": requestKey(request)
+  }).pipe(Effect.andThen(captureContent({
+    "gen_ai.system_instructions": request.system,
+    "gen_ai.input.messages": [{ role: "user", parts: [{ type: "text", content: request.user }] }],
+    "gen_ai.tool.definitions": request.tools
+  })))
+
+/** What the model answered, on the current span. */
+export const traceResponse = (r: ModelResponse) =>
+  captureContent({ "gen_ai.output.messages": { role: "assistant", text: r.text, call: r.call } }).pipe(
+    Effect.andThen(Effect.annotateCurrentSpan({
+      "gen_ai.usage.input_tokens": r.usage.inputTokens,
+      "gen_ai.usage.output_tokens": r.usage.outputTokens,
+      "gen_ai.response.finish_reason": r.stop,
+      "arc.model.response_hash": canonicalHash(r)
+    }))
+  )
 
 /**
  * A Brain that asks a model. It proposes; the runtime decides: the workflow rejects unknown tools, the policy gate and
@@ -61,35 +84,13 @@ export const LlmBrain = (
             })
           }
 
-          // One span per model call, with hashes of what was asked and answered, and the content itself unless that is off.
-          // The credential is not part of the request, so it cannot end up here.
-          const message = (role: string, content: string) => [{ role, parts: [{ type: "text", content }] }]
-          const res = yield* captureContent({
-            "gen_ai.system_instructions": request.system,
-            "gen_ai.input.messages": message("user", request.user),
-            "gen_ai.tool.definitions": request.tools
-          }).pipe(
+          // One span per model call. The credential is not part of the request, so it cannot end up there.
+          const res = yield* traceRequest(request).pipe(
             Effect.andThen(gateway.complete(request, credential)),
-            Effect.tap((r) =>
-              captureContent({ "gen_ai.output.messages": { role: "assistant", text: r.text, call: r.call } })
-            ),
-            Effect.tap((r) =>
-              Effect.annotateCurrentSpan({
-                "gen_ai.usage.input_tokens": r.usage.inputTokens,
-                "gen_ai.usage.output_tokens": r.usage.outputTokens,
-                "gen_ai.response.finish_reason": r.stop,
-                "arc.model.response_hash": canonicalHash(r)
-              })
-            ),
+            Effect.tap(traceResponse),
             Effect.withSpan("gen_ai.chat", {
               kind: "client",
-              attributes: {
-                "gen_ai.operation.name": "chat",
-                "gen_ai.request.model": request.model,
-                "gen_ai.provider.name": request.provider ?? "default",
-                "arc.model.request_hash": requestKey(request),
-                "arc.spec_id": spec.id
-              }
+              attributes: { "gen_ai.operation.name": "chat", "arc.spec_id": spec.id }
             }),
             Effect.mapError((e) =>
               new BrainFailed({ cause: `model call failed: ${String(e.cause)}`, retryable: e.retryable })
