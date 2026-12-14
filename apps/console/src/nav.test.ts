@@ -6,16 +6,19 @@ const user = (roles: Role[]) => ({ id: "u", tenant: "t", roles, displayName: "U"
 
 describe("visibleViews", () => {
   it("shows one view per role", () => {
-    expect(visibleViews(user(["approver"])).map((v) => v.id)).toEqual(["approver", "jobs"])
+    expect(visibleViews(user(["approver"])).map((v) => v.id)).toEqual(["approver", "operator", "jobs", "chat"])
     expect(visibleViews(user(["operator"])).map((v) => v.id)).toEqual([
       "operator",
       "jobs",
+      "chat",
       "agents",
       "catalog",
       "integrations"
     ])
     expect(visibleViews(user(["tenant_admin"])).map((v) => v.id)).toEqual([
+      "operator",
       "jobs",
+      "chat",
       "agents",
       "catalog",
       "integrations",
@@ -24,6 +27,7 @@ describe("visibleViews", () => {
     ])
     expect(visibleViews(user(["manager"])).map((v) => v.id)).toEqual([
       "jobs",
+      "chat",
       "agents",
       "catalog",
       "integrations",
@@ -35,6 +39,7 @@ describe("visibleViews", () => {
       "approver",
       "operator",
       "jobs",
+      "chat",
       "agents",
       "catalog",
       "integrations"

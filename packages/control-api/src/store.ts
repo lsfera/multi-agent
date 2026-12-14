@@ -1,4 +1,5 @@
 import type { AgentSpec } from "@agent-platform/arc-llm"
+import type { RunEvent } from "@agent-platform/contracts"
 import { Effect } from "effect"
 import type { Unavailable } from "./errors"
 import type { Job } from "./jobs"
@@ -54,6 +55,10 @@ export interface Store {
   upsertRun(run: Run): Effect.Effect<void, Unavailable>
   listAudit(runId: string): Effect.Effect<AuditEntry[], Unavailable>
   appendAudit(entry: AuditEntry): Effect.Effect<void, Unavailable>
+  /** The run record, in the order it was written. */
+  listRunEvents(runId: string): Effect.Effect<RunEvent[], Unavailable>
+  /** Stores an entry once: the same id again changes nothing. */
+  appendRunEvent(e: RunEvent): Effect.Effect<void, Unavailable>
   listApprovals(tenant: string, status?: Approval["status"]): Effect.Effect<Approval[], Unavailable>
   getApproval(id: string): Effect.Effect<Approval | undefined, Unavailable>
   /** Insert unless it exists: an activity retry must not reopen a decided approval. Returns true if inserted. */
@@ -115,6 +120,7 @@ const grantKey = (g: Pick<Grant, "tenant" | "serverId">) => JSON.stringify([g.te
 export class MemoryStore implements Store {
   runs = new Map<string, Run>()
   audit: AuditEntry[] = []
+  events = new Map<string, RunEvent>()
   approvals = new Map<string, Approval>()
   agents: Agent[] = []
   settings = new Map<string, TenantSettings>()
@@ -235,6 +241,11 @@ export class MemoryStore implements Store {
   appendAudit = (entry: AuditEntry) =>
     Effect.sync(() => {
       this.audit.push(entry)
+    })
+  listRunEvents = (runId: string) => Effect.sync(() => [...this.events.values()].filter((e) => e.runId === runId))
+  appendRunEvent = (e: RunEvent) =>
+    Effect.sync(() => {
+      if (!this.events.has(e.id)) this.events.set(e.id, e)
     })
   listApprovals = (tenant: string, status?: Approval["status"]) =>
     Effect.sync(() =>

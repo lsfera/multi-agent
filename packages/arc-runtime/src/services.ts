@@ -5,10 +5,12 @@ import type {
   ApprovalRecord,
   Args,
   AuditRecord,
+  ModelCall,
   Pinned,
   PolicyDecision,
   PolicyRequest,
   Proposal,
+  RunEvent,
   RunUpdate,
   StepRecord
 } from "./types"
@@ -39,12 +41,32 @@ export class Brain extends Context.Service<Brain, {
   next(ctx: BrainContext): Effect.Effect<unknown, BrainFailed>
 }>()("arc/Brain") {}
 
-/** Where runs, audit entries and approval requests go: the control API, or memory in tests. */
+/** Where runs, their record, audit entries and approval requests go: the control API, or memory in tests. */
 export class Reporter extends Context.Service<Reporter, {
   run(u: RunUpdate): Effect.Effect<void, ReportFailed>
   audit(e: AuditRecord): Effect.Effect<void, ReportFailed>
   approval(a: ApprovalRecord): Effect.Effect<void, ReportFailed>
+  /** One entry of the run record. */
+  event(e: RunEvent): Effect.Effect<void, ReportFailed>
 }>()("arc/Reporter") {}
+
+/** A brain that asks a model says here what it asked and what came back, for the run record. */
+export const ModelCalls = Context.Reference<{ add(call: ModelCall): Effect.Effect<void> }>("arc/ModelCalls", {
+  defaultValue: () => ({ add: () => Effect.void })
+})
+
+/**
+ * Where the running activity writes the run record. The activities supply it from the Reporter, so a program run on
+ * its own, in a test, has no run to record against.
+ */
+export const Recorder = Context.Reference<
+  {
+    runId: string
+    activityId: string
+    attempt: number
+    write(e: RunEvent): Effect.Effect<void, ReportFailed>
+  } | undefined
+>("arc/Recorder", { defaultValue: () => undefined })
 
 /** Extra notification when an approval is requested (the HITL mock in tests). */
 export class Notifier extends Context.Service<Notifier, {

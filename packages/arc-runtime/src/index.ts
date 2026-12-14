@@ -7,7 +7,7 @@ export { reporterLayerFromPromises, runtimeLayer, toolFromPromise } from "./laye
 export { agentCapabilities, AgentRegistry, canonicalHash, descriptorHash } from "./registry"
 export * from "./schemas"
 export * from "./services"
-export type { ApprovalDecisionSignal } from "./signals"
+export { type ApprovalDecisionSignal, ASK_TOOL, type MessageSignal } from "./signals"
 export { runTrace } from "./trace"
 export * from "./types"
 export { workflowsPath } from "./workflows-path"

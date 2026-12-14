@@ -1,0 +1,49 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Demo travel service (all of it made up)", "version": "1" },
+  "servers": [{ "url": "http://localhost:8899" }],
+  "paths": {
+    "/events": {
+      "get": {
+        "operationId": "listEvents",
+        "summary": "Events in a city, optionally in one month",
+        "parameters": [
+          { "name": "city", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "month", "in": "query", "description": "1 to 12", "schema": { "type": "integer" } }
+        ]
+      }
+    },
+    "/flights": {
+      "get": {
+        "operationId": "searchFlights",
+        "summary": "Return flights between two cities on a date",
+        "parameters": [
+          { "name": "from", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "to", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "date", "in": "query", "required": true, "description": "YYYY-MM-DD", "schema": { "type": "string" } }
+        ]
+      }
+    },
+    "/invoices": {
+      "post": {
+        "operationId": "createInvoice",
+        "summary": "Invoice one flight",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["flightId", "amount", "travellerName"],
+                "properties": {
+                  "flightId": { "type": "string", "description": "The id of a flight from searchFlights" },
+                  "amount": { "type": "number", "description": "That flight's price, exactly" },
+                  "travellerName": { "type": "string", "description": "Who the invoice is for" }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,14 +1,18 @@
+import { startDex } from "@agent-platform/testing"
 import { Effect } from "effect"
 import { readFileSync } from "node:fs"
-import { describe, expect, it } from "vitest"
+import { afterAll, describe, expect, it } from "vitest"
 import { directoryMapping, discover, OidcAuthenticator } from "../src/index"
 
-// Runs only against the Compose stand-in (DEX_ISSUER=http://localhost:5556/dex), so it executes in CI, not locally.
-const issuer = process.env.DEX_ISSUER
+// A real identity provider, started for this test with the accounts of the Compose stand-in (deploy/compose/dex.yaml).
+const settings = readFileSync(new URL("../../../deploy/compose/dex.yaml", import.meta.url), "utf8")
+const dex = await startDex((issuer) => settings.replace(/^issuer: .*$/m, `issuer: ${issuer}`))
+afterAll(() => dex.stop())
+const issuer = dex.issuer
 
-describe.skipIf(!issuer)("Dex (real identity provider)", () => {
+describe("Dex (real identity provider)", () => {
   const login = async (username: string) => {
-    const found = await Effect.runPromise(discover(issuer!))
+    const found = await Effect.runPromise(discover(issuer))
     const res = await fetch(found.token_endpoint, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -31,7 +35,7 @@ describe.skipIf(!issuer)("Dex (real identity provider)", () => {
       readFileSync(new URL("../../../deploy/compose/dev-directory.json", import.meta.url), "utf8")
     ) as unknown
     const mapping = await Effect.runPromise(directoryMapping(directory, "name"))
-    const auth = new OidcAuthenticator({ issuer: issuer!, clientId: "console", jwksUri: found.jwks_uri, mapping })
+    const auth = new OidcAuthenticator({ issuer, clientId: "console", jwksUri: found.jwks_uri, mapping })
     const user = await Effect.runPromise(auth.authenticate(`Bearer ${token}`))
     expect(user).toMatchObject({ id: "dave", tenant: "acme", roles: ["approver", "operator"] })
   })

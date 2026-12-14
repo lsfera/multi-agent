@@ -1,5 +1,5 @@
 // DRAFT acceptance scenarios for docs/use-case-01.md, now running on the generic runtime.
-// Needs a running Temporal (TEMPORAL_ADDRESS, default localhost:7233).
+// Against a real Temporal server, started by the harness.
 import { afterEach, describe, expect, it } from "vitest"
 import { createMocks, defaultFaults, type Faults } from "../src/mocks"
 import { result, startRuntime } from "./harness"

@@ -76,9 +76,9 @@ and **run**, then save.
 
 ## 5. Run it
 
-Sign in as **Bob** (an operator), open **Jobs** and click **Run now** on **Italian holidays**. The console does not show
-answers: open Temporal's web page at <http://localhost:8233>, pick the run and look at its result. That is a developer
-view which ignores the platform's permissions, so it is not for end users.
+Sign in as **Bob** (an operator), open **Jobs** and click **Run now** on **Italian holidays**. Then open **Runs** and
+pick the run: it shows the answer, a timeline and every model and tool call
+([run-record.md](../../../docs/run-record.md)).
 
 Or do both from a terminal, which also prints the run's audit entries:
 

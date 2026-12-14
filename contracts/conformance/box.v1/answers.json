@@ -993,5 +993,141 @@
       "status": 503,
       "retryable": true
     }
+  },
+  {
+    "name": "a question for the person",
+    "change": {
+      "spec": {
+        "conversation": true
+      },
+      "input": {
+        "question": null,
+        "message": "Is anything out of stock?"
+      }
+    },
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "content": "",
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "ask_user",
+                    "arguments": "{\"note_to_self\":\"Need the warehouse.\",\"message\":\" Which warehouse? \"}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "ask",
+        "message": "Which warehouse?",
+        "note": "Need the warehouse.",
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "plain text in a conversation is said to the person",
+    "change": {
+      "spec": {
+        "conversation": true
+      },
+      "input": {
+        "question": null,
+        "message": "Is anything out of stock?"
+      }
+    },
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "message": {
+              "content": "Which warehouse do you mean?"
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "ask",
+        "message": "Which warehouse do you mean?",
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "asking without a message",
+    "change": {
+      "spec": {
+        "conversation": true
+      },
+      "input": {
+        "question": null,
+        "message": "Is anything out of stock?"
+      }
+    },
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "content": "",
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "ask_user",
+                    "arguments": "{\"note_to_self\":\"Ask.\"}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "invalid",
+        "problem": "ask_user needs a message",
+        "tool": "ask_user",
+        "note": "Ask.",
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
   }
 ]

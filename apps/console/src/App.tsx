@@ -7,14 +7,17 @@ import { AdminView } from "./views/AdminView"
 import { AgentsView } from "./views/AgentsView"
 import { ApproverView } from "./views/ApproverView"
 import { CatalogView } from "./views/CatalogView"
+import { ChatView } from "./views/ChatView"
 import { IntegrationsView } from "./views/IntegrationsView"
 import { JobsView } from "./views/JobsView"
 import { KeysView } from "./views/KeysView"
-import { OperatorView } from "./views/OperatorView"
+import { RunsView } from "./views/RunsView"
 
 export function App() {
   const [me, setMe] = useState<Me>()
   const [view, setView] = useState<ViewId>()
+  // The job someone asked to talk to from the jobs page.
+  const [chatJob, setChatJob] = useState<string>()
   const [checking, setChecking] = useState(hasToken())
 
   const [callbackError, setCallbackError] = useState<string>()
@@ -68,7 +71,14 @@ export function App() {
         <strong>Agent platform</strong>
         <nav>
           {tabs.map((t) => (
-            <button key={t.id} className={t.id === view ? "tab active" : "tab"} onClick={() => setView(t.id)}>
+            <button
+              key={t.id}
+              className={t.id === view ? "tab active" : "tab"}
+              onClick={() => {
+                setChatJob(undefined)
+                setView(t.id)
+              }}
+            >
               {t.label}
             </button>
           ))}
@@ -83,11 +93,20 @@ export function App() {
           Sign out
         </button>
       </header>
-      <main>
+      <main className={view === "chat" ? "wide" : undefined}>
         {tabs.length === 0 && <p>Your account has no console role.</p>}
         {view === "approver" && <ApproverView />}
-        {view === "operator" && <OperatorView />}
-        {view === "jobs" && <JobsView user={me.user} />}
+        {view === "operator" && <RunsView />}
+        {view === "jobs" && (
+          <JobsView
+            user={me.user}
+            onChat={(id) => {
+              setChatJob(id)
+              setView("chat")
+            }}
+          />
+        )}
+        {view === "chat" && <ChatView user={me.user} job={chatJob} />}
         {view === "agents" && <AgentsView />}
         {view === "catalog" && <CatalogView />}
         {view === "integrations" && <IntegrationsView />}

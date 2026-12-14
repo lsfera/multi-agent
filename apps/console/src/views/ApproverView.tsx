@@ -58,7 +58,7 @@ export function ApproverView() {
   )
 }
 
-function ApprovalCard({ approval, onDone }: { approval: Approval; onDone: () => void }) {
+export function ApprovalCard({ approval, onDone }: { approval: Approval; onDone: () => void }) {
   const [reason, setReason] = useState("")
   const [message, setMessage] = useState<string>()
   const decide = async (approved: boolean) => {
@@ -99,5 +99,5 @@ function ApprovalCard({ approval, onDone }: { approval: Approval; onDone: () => 
 }
 
 export function Badge({ text }: { text: string }) {
-  return <span className={`badge badge-${text}`}>{text.replace("_", " ")}</span>
+  return <span className={`badge badge-${text}`}>{text.replaceAll("_", " ")}</span>
 }

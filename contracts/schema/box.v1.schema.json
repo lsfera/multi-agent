@@ -30,12 +30,16 @@
         "name": { "type": "string", "minLength": 1 },
         "description": { "type": "string" },
         "riskTier": { "type": "string", "minLength": 1 },
+        "conversation": {
+          "type": "boolean",
+          "description": "It talks with a person: the model is also offered ask_user, and may answer with a Proposal of type ask."
+        },
         "instructions": { "type": "string", "minLength": 1 },
         "tools": {
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "items": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,60}$", "not": { "const": "finish_run" } },
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,60}$", "not": { "enum": ["finish_run", "ask_user"] } },
           "description": "Offered to the model in this order. Each needs its ToolDescriptor in the Invocation."
         },
         "output": {
@@ -49,6 +53,7 @@
           "properties": {
             "maxSteps": { "type": "integer", "minimum": 1 },
             "approvalTimeoutMs": { "type": "integer", "minimum": 1 },
+            "inputTimeoutMs": { "type": "integer", "minimum": 1 },
             "maxTotalTokens": { "type": "integer", "minimum": 1 },
             "maxRepairs": { "type": "integer", "minimum": 0 }
           }
@@ -152,6 +157,16 @@
           "properties": {
             "type": { "const": "finish" },
             "output": { "type": "object" },
+            "note": { "type": "string" },
+            "usage": { "$ref": "#/$defs/Usage" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "message"],
+          "properties": {
+            "type": { "const": "ask" },
+            "message": { "type": "string", "minLength": 1 },
             "note": { "type": "string" },
             "usage": { "$ref": "#/$defs/Usage" }
           }

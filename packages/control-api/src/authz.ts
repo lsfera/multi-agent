@@ -8,7 +8,8 @@ export type ConsoleAction =
   | "approvals/read" |
   "approvals/decide" |
   "runs/read" |
-  "runs/kill"
+  "runs/kill" |
+  "runs/reply"
   | "agents/read" |
   "settings/read" |
   "settings/write"
@@ -54,6 +55,9 @@ export const isAllowed = (
   if (resource.type === "Approval") {
     resourceAttrs.requester = ref("User", resource.requester ?? "unknown")
     resourceAttrs.amount = resource.amount ?? 0
+  }
+  if (resource.type === "Run") {
+    resourceAttrs.requester = ref("User", resource.requester ?? "unknown")
   }
   if (resource.type === "Job") {
     const j = resource.job ?? { admitted: false, view: [], edit: [], run: [] }

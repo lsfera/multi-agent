@@ -1,7 +1,9 @@
 import { staticSecrets } from "@agent-platform/arc-config"
 import { AgentRegistry, CedarPolicyLive, core, type Policy, Registry } from "@agent-platform/arc-runtime"
+import { startPostgres } from "@agent-platform/testing"
 import { Effect, Layer, Schema } from "effect"
-import { describe, expect, it } from "vitest"
+import { readFile } from "node:fs/promises"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { dbCatalog, dbCatalogRoot, decodeRows, isSecureConnection, loadSource, SourceSchema } from "../src"
 
 const load = () => Effect.runPromise(loadSource(dbCatalogRoot, "shop"))
@@ -78,12 +80,22 @@ describe("rows", () => {
   })
 })
 
-// Against the seeded stand-in (docs/database.md). The two connection strings are the ones a worker would have.
-const staff = process.env.SECRET_DB_ACME_STAFF
-const billing = process.env.SECRET_DB_ACME_BILLING
-
-describe.skipIf(!staff || !billing)("the seeded shop database", () => {
-  const secrets = () => staticSecrets({ "db-acme-staff": [staff!], "db-acme-billing": [billing!] })
+// Against a real server seeded as in docs/database.md. The two connection strings are the ones a worker would have.
+describe("the seeded shop database", () => {
+  let server: Awaited<ReturnType<typeof startPostgres>>
+  beforeAll(async () => {
+    server = await startPostgres()
+    await server.psql(await readFile(new URL("../../../db-catalog/shop/seed.sql", import.meta.url), "utf8"), {
+      SHOP_STAFF_PASSWORD: "dev-shop-staff",
+      SHOP_BILLING_PASSWORD: "dev-shop-billing"
+    })
+  }, 120_000)
+  afterAll(() => server.stop())
+  const secrets = () =>
+    staticSecrets({
+      "db-acme-staff": [server.url("shop", "shop_staff", "dev-shop-staff")],
+      "db-acme-billing": [server.url("shop", "shop_billing", "dev-shop-billing")]
+    })
   // What the control API answers: the billing job has its own login, everything else the shared one.
   const loginFor = (q: { jobId?: string | undefined }) =>
     Effect.succeed(q.jobId === "refund-review" ? "db-acme-billing" : "db-acme-staff")

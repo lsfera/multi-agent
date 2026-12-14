@@ -19,7 +19,7 @@ The console opens in Chrome at http://localhost:5173. Sign in by picking a user;
 | Bob | operator |
 | Mia | manager (admits jobs) |
 | Carol | tenant admin |
-| Dave | approver and operator |
+| Dave | approver and operator; starts the travel chat |
 | Zed | another tenant (`globex`), useful to check isolation |
 
 ## The holidays demo, tested: "Demo: holidays test"
@@ -30,22 +30,31 @@ host with the model of [the agent](../agents/specs/holidays-assistant.spec.json)
 up afterwards, so the result can be looked at in the console and in Temporal's web page. More in
 [the demo's page](../agents/examples/holidays/README.md).
 
+## The travel chat: "Demo: travel chat"
+
+It starts the made-up travel API, the API, the console and the generic worker, and sets the chat job up. It needs Ollama
+on the host. Then sign in as Dave and open **Chat** ([the demo's page](../agents/examples/travel/README.md)).
+
 ## All configurations
 
 | Configuration | What it runs | What it needs |
 | --- | --- | --- |
 | Demo: API + Console + triage worker | Control API (in-memory), console and triage worker | Temporal (running in the devcontainer) |
 | Demo: holidays test | API, console, generic worker and the test of the holidays demo | Temporal, Ollama, internet |
+| Demo: travel chat | The travel API, API, console, generic worker and the setup of the chat job | Temporal, Ollama |
 | Stand-ins: API + Console + refund worker | The same on Postgres and Temporal, plus a worker | Stand-ins (running in the devcontainer) |
 | Control API (demo) | API on port 8787, webhooks on 8788 | Nothing |
 | Control API (stand-ins) | The same, on Postgres and Temporal | Stand-ins |
 | Control API (demo, runs execute) | The demo API on the devcontainer's Temporal | Temporal |
 | Worker: generic | Every agent in `agents/specs` or made in the console, with tools from the console's API integrations | Temporal, a control API, the spec's model |
 | Test: holidays demo | Sets up, runs and checks the holidays demo | The two above |
+| Travel API (made up) | The API of the chat demo, on port 8899 | Nothing |
+| Worker: generic (travel) | The generic worker, allowed to call an API on this machine | As Worker: generic |
+| Set up: travel chat demo | Adds the travel API and admits the chat job | A control API, a worker, the travel API |
 | Console | Vite on port 5173 and a Chrome debug session | A running control API |
 | Worker: refund | Use case 01 worker, scripted (no model calls) | Temporal and a control API |
 | Worker: triage | Use case 02 worker, calls a model when a run executes | Temporal and a control API; `.env` for real model calls |
-| Test: current file | Vitest on the open test file | Some tests need Temporal |
+| Test: current file | Vitest on the open test file | Docker for tests that start real services; some download Temporal's test server |
 
 ## Things that may surprise you
 

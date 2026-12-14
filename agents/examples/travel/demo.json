@@ -1,0 +1,26 @@
+{
+  "integration": {
+    "id": "travel",
+    "documentFile": "openapi.json",
+    "baseUrl": "http://localhost:8899",
+    "operations": [
+      {
+        "id": "listEvents",
+        "description": "Events in a city, optionally in one month (1 to 12).",
+        "classification": "public"
+      },
+      {
+        "id": "searchFlights",
+        "description": "Flights between two cities on one date (YYYY-MM-DD), with prices.",
+        "classification": "public"
+      },
+      {
+        "id": "createInvoice",
+        "description": "Invoice one flight to one traveller. Changes something: a person approves it first.",
+        "classification": "internal",
+        "amountParam": "amount"
+      }
+    ]
+  },
+  "job": "travel-chat"
+}

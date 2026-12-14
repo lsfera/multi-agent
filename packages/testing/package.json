@@ -1,0 +1,14 @@
+{
+  "name": "@agent-platform/testing",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Real services for tests, started with Testcontainers. Needs Docker.",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc --noEmit" },
+  "dependencies": { "testcontainers": "^12.2.2" },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
+  }
+}

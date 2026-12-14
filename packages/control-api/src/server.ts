@@ -27,6 +27,8 @@ const main = Effect.scoped(Effect.gen(function*() {
   )
   const ingestToken = yield* Config.Redacted("INGEST_TOKEN").pipe(Config.withDefault(Redacted.make("dev-ingest")))
   const temporal = yield* Config.option(Config.String("TEMPORAL_ADDRESS"))
+  // Where the console sends a reader for a run's trace, for example http://localhost:16686 (Jaeger).
+  const traceUi = yield* Config.option(Config.URL("TRACE_UI_URL"))
 
   // DATABASE_URL selects Postgres (schema created at startup, no demo data); otherwise the in-memory store with demo data.
   const databaseUrl = yield* Config.option(Config.Redacted("DATABASE_URL"))
@@ -124,6 +126,9 @@ const main = Effect.scoped(Effect.gen(function*() {
         plugins,
         installerToken: Redacted.value(installerToken),
         ingestToken: Redacted.value(ingestToken),
+        ...(Option.isSome(traceUi) && ["http:", "https:"].includes(traceUi.value.protocol)
+          ? { traceUiUrl: traceUi.value.href }
+          : {}),
         telemetry: TelemetryLive("agent-control-api")
       })
     ),

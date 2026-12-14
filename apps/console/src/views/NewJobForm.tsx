@@ -18,6 +18,14 @@ export function NewJobForm({ onClose }: { onClose: () => void }) {
   const [overlap, setOverlap] = useState<Overlap>("skip")
   const [error, setError] = useState<string>()
 
+  const talks = view.data?.agents.some((a) => a.id === agentId && a.spec.conversation) === true
+  const pick = (next: string) => {
+    setAgentId(next)
+    // What a person wants is said when they start a chat, so there is nothing to fill in here.
+    const chats = view.data?.agents.some((a) => a.id === next && a.spec.conversation) === true
+    if (chats && inputs.every((f) => !f.value)) setInputs([])
+    if (chats) setEvery("")
+  }
   const change = (at: number, over: Partial<{ name: string; value: string }>) =>
     setInputs(inputs.map((f, i) => i === at ? { ...f, ...over } : f))
   const expect = (at: number, over: Partial<{ name: string; value: string }>) =>
@@ -61,13 +69,18 @@ export function NewJobForm({ onClose }: { onClose: () => void }) {
       </label>
       <label>
         Agent{" "}
-        <select value={agentId} onChange={(e) => setAgentId(e.target.value)}>
+        <select value={agentId} onChange={(e) => pick(e.target.value)}>
           <option value="">choose</option>
           {view.data?.agentIds.map((a) => <option key={a} value={a}>{a}</option>)}
         </select>
       </label>
       <fieldset>
         <legend>What every run is given</legend>
+        {talks && (
+          <p className="muted">
+            This agent talks with a person: whoever starts it from Chat says what they want. Inputs here are optional.
+          </p>
+        )}
         {inputs.map((f, i) => (
           <div className="row" key={i}>
             <input
@@ -81,7 +94,7 @@ export function NewJobForm({ onClose }: { onClose: () => void }) {
               value={f.value}
               onChange={(e) => change(i, { value: e.target.value })}
             />
-            {inputs.length > 1 && <button onClick={() => setInputs(inputs.filter((_, x) => x !== i))}>Remove</button>}
+            <button onClick={() => setInputs(inputs.filter((_, x) => x !== i))}>Remove</button>
           </div>
         ))}
         <button onClick={() => setInputs([...inputs, { name: "", value: "" }])}>Add input</button>
@@ -110,10 +123,12 @@ export function NewJobForm({ onClose }: { onClose: () => void }) {
       <label>
         <input type="checkbox" checked={manual} onChange={() => setManual(!manual)} /> Can be started by hand
       </label>
-      <label>
-        Repeat every{" "}
-        <input value={every} placeholder="empty: no schedule, or 1h, 1d" onChange={(e) => setEvery(e.target.value)} />
-      </label>
+      {!talks && (
+        <label>
+          Repeat every{" "}
+          <input value={every} placeholder="empty: no schedule, or 1h, 1d" onChange={(e) => setEvery(e.target.value)} />
+        </label>
+      )}
       {every && (
         <label>
           If the last run is still going{" "}

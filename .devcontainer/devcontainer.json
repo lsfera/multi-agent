@@ -2,7 +2,10 @@
   // DRAFT, untested. Compose-based devcontainer: the "dev" service is the workspace,
   // sibling services are the local stand-ins for the ports (see deploy/compose).
   "name": "agent-platform",
-  "dockerComposeFile": ["../deploy/compose/docker-compose.yml", "docker-compose.dev.yml"],
+  "dockerComposeFile": [
+    "../deploy/compose/docker-compose.yml",
+    "docker-compose.dev.yml"
+  ],
   "service": "dev",
   "workspaceFolder": "/workspaces/agent-platform",
   "shutdownAction": "stopCompose",
@@ -24,14 +27,29 @@
   "initializeCommand": "bash .devcontainer/export-signing-key.sh",
   "postAttachCommand": "bash .devcontainer/git-setup.sh",
   "postCreateCommand": "bash .devcontainer/post-create.sh",
+  // The IDE connects only after post-create, so extensions find node and node_modules when they activate (Oxc gives up after 5 failed starts).
+  "waitFor": "postCreateCommand",
   // Stand-ins are separate containers: forward them by service name.
-  "forwardPorts": ["postgres:5432", "temporal:7233", "temporal:8233", "otel-collector:4317", "jaeger:16686", "garage:3900"],
+  "forwardPorts": [
+    "postgres:5432",
+    "temporal:7233",
+    "temporal:8233",
+    "otel-collector:4317",
+    "jaeger:16686",
+    "garage:3900"
+  ],
   "portsAttributes": {
-    "temporal:8233": { "label": "Temporal UI" },
-    "jaeger:16686": { "label": "Jaeger UI" }
+    "temporal:8233": {
+      "label": "Temporal UI"
+    },
+    "jaeger:16686": {
+      "label": "Jaeger UI"
+    }
   },
   // Tools installed by mise (node, pnpm), for terminals, git hooks and editor extensions.
-  "remoteEnv": { "PATH": "/home/vscode/.local/share/mise/shims:/home/vscode/.local/bin:${containerEnv:PATH}" },
+  "remoteEnv": {
+    "PATH": "/home/vscode/.local/share/mise/shims:/home/vscode/.local/bin:${containerEnv:PATH}"
+  },
   "customizations": {
     "vscode": {
       "settings": {
@@ -47,9 +65,8 @@
         "redhat.vscode-yaml",
         "ms-azuretools.vscode-docker",
         "ms-kubernetes-tools.vscode-kubernetes-tools",
-        "EffectTS.effect-vscode",  // [Unverified] extension id; check in the marketplace
-        "anthropic.claude-code",
-        "eamodio.gitlens"
+        "EffectTS.effect-vscode", // [Unverified] extension id; check in the marketplace
+        "anthropic.claude-code"
       ]
     }
   }

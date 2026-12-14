@@ -10,7 +10,31 @@ export interface User {
 }
 
 // The runtime <-> control API wire shapes are defined once, as Schemas, in @agent-platform/contracts.
-export type { Approval, ApprovalStatus, AuditEntry, Run, RunStatus } from "@agent-platform/contracts"
+import type { Approval, AuditEntry, Run, RunEvent } from "@agent-platform/contracts"
+export type {
+  Approval,
+  ApprovalStatus,
+  AuditEntry,
+  ModelCall,
+  Run,
+  RunEvent,
+  RunStatus
+} from "@agent-platform/contracts"
+
+/** Everything there is to show about one run, as far as the reader may see and do it. */
+export interface RunDetail {
+  run: Run
+  audit: AuditEntry[]
+  /** The run record, in the order it was written. */
+  events: RunEvent[]
+  /** The approvals it asked for. `canDecide`: still pending, and this reader may decide it. */
+  approvals: Array<Approval & { canDecide?: boolean }>
+  canKill: boolean
+  /** Present when this reader started the run: they may end it, and answer the question at `question` if there is one. */
+  reply?: { question?: number }
+  /** The run's trace, and where to open it when the deployment says. */
+  trace: { id: string; url?: string }
+}
 
 export interface ToolInfo {
   name: string
@@ -32,6 +56,8 @@ export interface Agent {
   capabilities: string[]
   tools: ToolInfo[]
   specHash?: string
+  /** It talks with a person: starting it takes a first message, and it may ask for more. */
+  conversation?: boolean
   /** The version of each API integration the worker serves the agent with. */
   integrations?: Readonly<Record<string, string>>
   /** "console": made in the console rather than in git. */
@@ -45,6 +71,7 @@ export interface AgentSpecData {
   name: string
   description: string
   riskTier: string
+  conversation?: boolean
   instructions: string
   tools: readonly string[]
   output: Readonly<
@@ -53,7 +80,13 @@ export interface AgentSpecData {
       { type: "string" | "number" | "boolean"; description: string; enum?: readonly string[]; required?: boolean }
     >
   >
-  limits: { maxSteps: number; approvalTimeoutMs: number; maxTotalTokens?: number; maxRepairs?: number }
+  limits: {
+    maxSteps: number
+    approvalTimeoutMs: number
+    inputTimeoutMs?: number
+    maxTotalTokens?: number
+    maxRepairs?: number
+  }
   model: { provider?: string; id: string; maxTokens?: number; effort?: "low" | "medium" | "high" | "xhigh" | "max" }
 }
 
@@ -74,8 +107,8 @@ export interface DefinitionsView {
   >
   /** Every agent a job may name. */
   agentIds: string[]
-  /** What an agent may be given: the operations of the saved API integrations. */
-  tools: Array<{ name: string; description: string; classification: string }>
+  /** What an agent may be given: the operations of the saved API integrations. `writes`: it changes something. */
+  tools: Array<{ name: string; description: string; classification: string; writes?: boolean }>
   canCreate: boolean
 }
 
@@ -167,6 +200,8 @@ export interface JobView {
     /** What was admitted, by hash: each can be read back. */
     versions?: JobVersions
   }
+  /** The agent talks with a person: the job is started with a first message. */
+  chat: boolean
   /** Write tools of the agent: the ones a manager may waive approval for. */
   writeTools: string[]
   push?: { eventType: string; ratePerMinute: number; maxConcurrent: number }
@@ -281,7 +316,7 @@ export type Classification = "public" | "internal" | "confidential" | "restricte
 
 export interface ApiParameter {
   name: string
-  in: "path" | "query"
+  in: "path" | "query" | "body"
   type: "string" | "integer" | "number" | "boolean"
   required: boolean
   enum?: readonly string[]
@@ -313,6 +348,10 @@ export interface ApiTool {
   classification: Classification
   capability: string
   parameters: readonly ApiParameter[]
+  /** Absent: GET. A POST changes something, and policy asks a person before each call. */
+  method?: "GET" | "POST"
+  /** The parameter holding the money at stake, which policy limits and approvers see. */
+  amountParam?: string
 }
 
 /** A saved integration. Only what was chosen is kept; the document it came from is not. */

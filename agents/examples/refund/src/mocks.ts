@@ -91,7 +91,8 @@ export function createMocks(client: Client, faults: Faults) {
     audit: async (e: AuditRecord) => {
       audit.push(e)
     },
-    approval: async () => undefined
+    approval: async () => undefined,
+    event: async () => undefined
   }
 
   // Mock HITL: "a human" answers according to the scenario and the decision arrives as a signal.

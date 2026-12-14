@@ -61,6 +61,11 @@ permit (principal is User, action == Action::"runs/kill", resource is Run)
 when { principal.tenant == resource.tenant &&
        (principal.roles.contains("operator") || principal.roles.contains("tenant_admin")) };
 
+// Whoever started a run reads it back, answers what it asks in a conversation, and ends that conversation. Only they:
+// no role lets one person speak in another's.
+permit (principal is User, action in [Action::"runs/read", Action::"runs/reply"], resource is Run)
+when { principal.tenant == resource.tenant && resource.requester == principal };
+
 permit (principal is User, action == Action::"agents/read", resource is Settings)
 when { principal.tenant == resource.tenant &&
        (principal.roles.contains("operator") || principal.roles.contains("tenant_admin")) };

@@ -53,6 +53,8 @@ export interface RunController {
     runId: string,
     decision: { approvalId: string; approved: boolean; approver: string }
   ): Effect.Effect<void, Unavailable>
+  /** A person's answer to the question a conversation is waiting on, named by its step. */
+  deliverMessage(runId: string, message: { step: number; text: string; by: string }): Effect.Effect<void, Unavailable>
   kill(runId: string): Effect.Effect<void, Unavailable>
 }
 
@@ -98,6 +100,7 @@ const scheduleDefinition = ({ job, approvalWaivers, release }: ScheduledJob, tas
 const fromClient = (client: Client, taskQueue: string): RunController => ({
   deliverApproval: (runId, d) => attempt(() => client.workflow.getHandle(runId).signal("approval", d)),
   kill: (runId) => attempt(() => client.workflow.getHandle(runId).signal("kill")),
+  deliverMessage: (runId, m) => attempt(() => client.workflow.getHandle(runId).signal("message", m)),
   // REJECT_DUPLICATE: a second start with the same id is not run again, even after the first finished (retention permitting).
   start: (runId, input) => Effect.tryPromise({
     try: async () => {
@@ -188,6 +191,7 @@ export async function createTemporalController(
 export class RecordingController implements RunController {
   approvals: Array<{ runId: string; approvalId: string; approved: boolean; approver: string }> = []
   kills: string[] = []
+  messages: Array<{ runId: string; step: number; text: string; by: string }> = []
   started: Array<
     {
       runId: string
@@ -226,5 +230,9 @@ export class RecordingController implements RunController {
   kill = (runId: string) =>
     Effect.sync(() => {
       this.kills.push(runId)
+    })
+  deliverMessage = (runId: string, m: { step: number; text: string; by: string }) =>
+    Effect.sync(() => {
+      this.messages.push({ runId, ...m })
     })
 }

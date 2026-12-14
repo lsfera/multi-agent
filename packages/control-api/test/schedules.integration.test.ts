@@ -1,3 +1,4 @@
+import { startTemporal } from "@agent-platform/testing"
 import { Client, Connection } from "@temporalio/client"
 import { Effect } from "effect"
 import { randomUUID } from "node:crypto"
@@ -5,13 +6,15 @@ import { afterAll, describe, expect, it } from "vitest"
 import { createTemporalController, decodeJob } from "../src/index"
 import { jobHash } from "../src/jobs"
 
-// Runs against a real Temporal server (TEMPORAL_ADDRESS), so it executes in CI, not in the authoring sandbox.
+// Runs against a real Temporal server started for these tests.
 // No worker is needed: we check what Temporal stored (schedule definition, state, started workflow), not what a run does.
-const address = process.env.TEMPORAL_ADDRESS
+const temporal = await startTemporal()
+const address = temporal.address
+afterAll(() => temporal.stop())
 const queue = `jobs-test-${randomUUID()}`
 const run = <A>(e: Effect.Effect<A, unknown>) => Effect.runPromise(e)
 
-describe.skipIf(!address)("Temporal schedules and manual starts", () => {
+describe("Temporal schedules and manual starts", () => {
   const ids: string[] = []
   const mk = (over: Record<string, unknown> = {}) => {
     const id = `t-${randomUUID().slice(0, 8)}`

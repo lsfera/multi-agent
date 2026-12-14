@@ -3,11 +3,12 @@ import {
   Brain,
   type BrainContext,
   BrainFailed,
+  ModelCalls,
   ToolDescriptorSchema,
   UsageSchema
 } from "@agent-platform/arc-runtime"
-import { Effect, Layer, Option, Schema } from "effect"
-import { traceRequest, traceResponse } from "./brain"
+import { Clock, Effect, Layer, Option, Schema } from "effect"
+import { modelCall, traceRequest, traceResponse } from "./brain"
 import type { AgentSpec, ToolCatalog } from "./spec"
 
 // The contract of the box (docs/box.md), used by the box and by whoever asks it, and the Brain that asks it.
@@ -84,9 +85,15 @@ const json = (text: string): unknown => {
   }
 }
 
-const trace = (call: BoxCall | undefined) =>
+/** What the box asked, on the trace and for the run record. The time is that of the whole exchange with the box. */
+const trace = (call: BoxCall | undefined, started: number) =>
   call === undefined ? Effect.void : traceRequest(call.request).pipe(
-    Effect.andThen(call.response === undefined ? Effect.void : traceResponse(call.response))
+    Effect.andThen(call.response === undefined ? Effect.void : traceResponse(call.response)),
+    Effect.andThen(Effect.gen(function*() {
+      const calls = yield* ModelCalls
+      const now = yield* Clock.currentTimeMillis
+      yield* calls.add(modelCall(call.request, call.response, "box", now - started))
+    }))
   )
 
 /**
@@ -120,6 +127,7 @@ export const BoxBrain = (
           history: ctx.history
         }
         return Effect.gen(function*() {
+          const started = yield* Clock.currentTimeMillis
           const { status, body } = yield* Effect.tryPromise({
             try: async (signal) => {
               const response = await fetch(url, {
@@ -142,7 +150,7 @@ export const BoxBrain = (
             const answer = yield* Schema.decodeUnknownEffect(AnswerSchema)(body).pipe(
               Effect.mapError(() => fatal("the box answered with something else than a proposal"))
             )
-            yield* trace(answer.call)
+            yield* trace(answer.call, started)
             return answer.proposal
           }
           const refusal = Schema.decodeUnknownOption(RefusalSchema)(body)
@@ -151,7 +159,7 @@ export const BoxBrain = (
             return yield* Effect.fail(new BrainFailed({ cause: `the box returned ${status}`, retryable }))
           }
           const { error, retryable, call } = refusal.value
-          yield* trace(call)
+          yield* trace(call, started)
           return yield* Effect.fail(new BrainFailed({ cause: `the box: ${error.slice(0, 500)}`, retryable }))
         }).pipe(Effect.withSpan("gen_ai.chat", {
           kind: "client",

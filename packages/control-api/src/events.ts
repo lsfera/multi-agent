@@ -50,6 +50,16 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
             })).pipe(Effect.ignore)
         )
       ),
+    listRunEvents: (id) => inner.listRunEvents(id),
+    appendRunEvent: (e) =>
+      inner.appendRunEvent(e).pipe(
+        Effect.tap(() =>
+          Effect.flatMap(inner.getRun(e.runId), (run) =>
+            Effect.sync(() => {
+              if (run) hub.publish(run.tenant, "runs")
+            })).pipe(Effect.ignore)
+        )
+      ),
     listApprovals: (t, s) => inner.listApprovals(t, s),
     getApproval: (id) => inner.getApproval(id),
     insertApprovalIfAbsent: (a: Approval) =>

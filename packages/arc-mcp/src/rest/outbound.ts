@@ -61,10 +61,12 @@ const publicOnly: LookupFunction = (hostname, options, callback) => {
   })
 }
 
-export const get = (
+/** One request: a POST when there is a body to send, else a GET. */
+export const send = (
   url: URL,
   headers: Record<string, string>,
-  internalHosts: ReadonlySet<string>
+  internalHosts: ReadonlySet<string>,
+  body?: string
 ): Promise<{ body: string } | { failure: OutboundFailure }> => {
   const host = url.hostname.replace(/^\[|\]$/g, "")
   const trusted = internalHosts.has(host)
@@ -77,10 +79,17 @@ export const get = (
       resolve({
         failure: error.code === "EBLOCKED" ? "blocked_address" : error.name === "AbortError" ? "timeout" : "unreachable"
       })
-    const send = url.protocol === "https:" ? httpsRequest : httpRequest
-    const request = send(url, {
+    const connect = url.protocol === "https:" ? httpsRequest : httpRequest
+    const request = connect(url, {
       agent: false,
-      headers: { ...headers, accept: "application/json" },
+      method: body === undefined ? "GET" : "POST",
+      headers: {
+        ...headers,
+        accept: "application/json",
+        ...(body === undefined
+          ? {}
+          : { "content-type": "application/json", "content-length": String(Buffer.byteLength(body)) })
+      },
       signal: AbortSignal.timeout(TIMEOUT_MS),
       ...(trusted ? {} : { lookup: publicOnly })
     }, (response) => {
@@ -101,6 +110,6 @@ export const get = (
       response.on("error", failed)
     })
     request.on("error", failed)
-    request.end()
+    request.end(body)
   })
 }

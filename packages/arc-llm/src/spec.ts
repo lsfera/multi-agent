@@ -1,5 +1,5 @@
 import type { AgentDeclaration, ToolDescriptor, ToolImpl } from "@agent-platform/arc-runtime"
-import { canonicalHash } from "@agent-platform/arc-runtime"
+import { ASK_TOOL, canonicalHash } from "@agent-platform/arc-runtime"
 import { Data, Effect, Schema } from "effect"
 
 // An agent spec is data: what the agent is for, which catalog tools it may use, what it must return, and its budgets.
@@ -25,6 +25,8 @@ export const AgentSpecSchema = Schema.Struct({
   name: Schema.NonEmptyString,
   description: Schema.String,
   riskTier: Schema.NonEmptyString,
+  /** It talks with a person: it is offered `ask_user`, and a run waits for the answer. */
+  conversation: Schema.optional(Schema.Boolean),
   /** The operator's instructions: goal, how to work, when to stop. Written by the tenant admin, not by the model. */
   instructions: Schema.NonEmptyString,
   /** Names from the tool catalog. The agent can call these and nothing else. */
@@ -34,6 +36,8 @@ export const AgentSpecSchema = Schema.Struct({
   limits: Schema.Struct({
     maxSteps: Positive,
     approvalTimeoutMs: Positive,
+    /** How long a conversation waits for the person's answer. */
+    inputTimeoutMs: Schema.optional(Positive),
     maxTotalTokens: Schema.optional(Positive),
     maxRepairs: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))
   }),
@@ -73,7 +77,7 @@ export const specProblem = (
 ): string | undefined => {
   const seen = new Set<string>()
   for (const name of spec.tools) {
-    if (name === FINISH_TOOL) return `${FINISH_TOOL} is reserved`
+    if (name === FINISH_TOOL || name === ASK_TOOL) return `${name} is reserved`
     if (!NAME.test(name)) return `tool name ${name} is not usable by a model`
     const params = paramsOf(name)
     if (!params) return `tool ${name} is not in the catalog`
@@ -107,6 +111,7 @@ export const compileSpec = (
       name: spec.name,
       description: spec.description,
       riskTier: spec.riskTier,
+      ...(spec.conversation ? { conversation: true } : {}),
       specHash: specHash(spec),
       tools,
       limits: { ...spec.limits, maxRepairs: spec.limits.maxRepairs ?? DEFAULT_MAX_REPAIRS }

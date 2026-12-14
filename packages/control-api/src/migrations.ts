@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 
 /**
  * What the adapter needs from a driver: queries, and a transaction (DDL is transactional in Postgres, so a migration is all-or-nothing).
- * `poolQueryable(pg.Pool)` adapts node-postgres; PGlite (real Postgres in-process, used in tests) already has this shape.
+ * `poolQueryable(pg.Pool)` adapts node-postgres.
  */
 export interface Queryable {
   query(text: string, params?: unknown[]): Promise<{ rows: any[] }> // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -126,6 +126,24 @@ export const migrations: readonly Migration[] = [
     name: "releases on job admissions",
     // integrations_hash (version 7) is no longer read or written: the release covers it.
     statements: [`ALTER TABLE job_admissions ADD COLUMN IF NOT EXISTS release text`]
+  },
+  {
+    version: 11,
+    name: "run record",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS run_events (
+         seq bigserial PRIMARY KEY, id text NOT NULL UNIQUE, run_id text NOT NULL, ts timestamptz NOT NULL,
+         doc text NOT NULL)`,
+      `CREATE INDEX IF NOT EXISTS run_events_run ON run_events (run_id, seq)`,
+      `CREATE OR REPLACE FUNCTION run_events_is_append_only() RETURNS trigger LANGUAGE plpgsql AS
+     $$ BEGIN RAISE EXCEPTION 'the run record is append-only'; END $$`,
+      `DROP TRIGGER IF EXISTS run_events_no_change ON run_events`,
+      `CREATE TRIGGER run_events_no_change BEFORE UPDATE OR DELETE ON run_events
+         FOR EACH ROW EXECUTE FUNCTION run_events_is_append_only()`,
+      `DROP TRIGGER IF EXISTS run_events_no_truncate ON run_events`,
+      `CREATE TRIGGER run_events_no_truncate BEFORE TRUNCATE ON run_events
+         FOR EACH STATEMENT EXECUTE FUNCTION run_events_is_append_only()`
+    ]
   }
 ]
 

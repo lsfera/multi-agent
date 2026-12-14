@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect"
+import { Clock, Effect, Schema } from "effect"
 import { captureContent } from "./content"
 import {
   BrainFailed,
@@ -8,16 +8,19 @@ import {
   PolicyUnavailable,
   PolicyViolation,
   RegistryError,
+  ReportFailed,
   ToolFailed
 } from "./errors"
+import { record, recordedCall, recordedObject } from "./record"
 import { canonicalHash, descriptorHash } from "./registry"
 import { ProposalSchema, RunInputSchema } from "./schemas"
-import { Brain, type BrainContext, Notifier, Policy, Registry, Reporter } from "./services"
+import { Brain, type BrainContext, ModelCalls, Notifier, Policy, Registry, Reporter } from "./services"
 import type {
   AgentDeclaration,
   ApprovalRecord,
   Args,
   AuditRecord,
+  ModelCall,
   Pinned,
   PolicyDecision,
   PolicyRequest,
@@ -100,7 +103,7 @@ const policyRequest = (agentId: string, tool: string, args: Args, budgetRemainin
 
 /** Validates the run input and returns the agent declaration the workflow will follow. */
 export const startRun = Effect.fn("arc.startRun")(
-  function*(raw: unknown): Effect.fn.Return<AgentDeclaration, InvalidRun, Registry> {
+  function*(raw: unknown): Effect.fn.Return<AgentDeclaration, InvalidRun | ReportFailed, Registry> {
     const input = yield* Schema.decodeUnknownEffect(RunInputSchema)(raw).pipe(
       Effect.mapError((e) => new InvalidRun({ reason: `invalid run input: ${e.message}` }))
     )
@@ -116,40 +119,101 @@ export const startRun = Effect.fn("arc.startRun")(
       "arc.spec_hash": agent.specHash ?? "none"
     })
     yield* captureContent({ "arc.content.run.input": input.input })
+    yield* record({
+      kind: "input",
+      agentId: agent.id,
+      requester: input.requester,
+      input: recordedObject(input.input)
+    })
     return agent
   }
 )
+
+/** Why a step has no proposal, in our own words: the text of an error can quote a credential. */
+const noProposal = (calls: readonly ModelCall[], e: { _tag: string }) => {
+  if (e._tag === "DefinitionChanged") return "the agent's definition changed"
+  const last = calls.at(-1)
+  if (!last) return "no model was called"
+  if (!last.response) return "the model could not be called"
+  if (last.response.stop === "refusal") return "the model refused"
+  if (last.response.stop === "max_tokens") return "the model ran out of tokens before answering"
+  return "the answer could not be used"
+}
 
 /** Asks the brain and validates what it proposed: a brain cannot hand the runtime a malformed step. */
 export const nextStep = Effect.fn("arc.nextStep")(
   function*(
     ctx: BrainContext
-  ): Effect.fn.Return<Proposal, BrainFailed | DefinitionChanged, Brain | Registry> {
+  ): Effect.fn.Return<Proposal, BrainFailed | DefinitionChanged | ReportFailed, Brain | Registry> {
     yield* Effect.annotateCurrentSpan({ agentId: ctx.agentId, step: ctx.step })
-    yield* holdTo(ctx.agentId, ctx.pinned)
-    const brain = yield* Brain
-    const raw = yield* brain.next(ctx)
-    const proposal = yield* Schema.decodeUnknownEffect(ProposalSchema)(raw).pipe(
-      Effect.mapError((e) => new BrainFailed({ cause: `invalid proposal: ${e.message}` }))
+    const calls: ModelCall[] = []
+    const started = yield* Clock.currentTimeMillis
+    const recordStep = (outcome: { proposal: Record<string, unknown> } | { problem: string }) =>
+      Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        record({
+          kind: "model",
+          step: ctx.step,
+          calls: calls.map(recordedCall),
+          durationMs: now - started,
+          ...outcome
+        }))
+    const proposal = yield* Effect.gen(function*() {
+      yield* holdTo(ctx.agentId, ctx.pinned)
+      const brain = yield* Brain
+      const raw = yield* brain.next(ctx)
+      return yield* Schema.decodeUnknownEffect(ProposalSchema)(raw).pipe(
+        Effect.mapError((e) => new BrainFailed({ cause: `invalid proposal: ${e.message}` }))
+      )
+    }).pipe(
+      Effect.provideService(ModelCalls, { add: (call) => Effect.sync(() => void calls.push(call)) }),
+      Effect.tapError((e) => recordStep({ problem: noProposal(calls, e) }))
     )
     yield* Effect.annotateCurrentSpan({
       "arc.proposal": proposal.type,
-      ...(proposal.type !== "finish" && proposal.tool ? { tool: proposal.tool } : {})
+      ...("tool" in proposal && proposal.tool ? { tool: proposal.tool } : {})
     })
     yield* captureContent({ "arc.content.proposal": proposal }) // scripted brains have no model span
+    yield* recordStep({ proposal: recordedObject(proposal) })
     return proposal
   }
 )
 
+/** Why policy gave no answer, in our own words apart from what our own argument check says. */
+const noDecision = (e: { _tag: string; message: string }) =>
+  e._tag === "InvalidArgs"
+    ? e.message
+    : e._tag === "PolicyUnavailable"
+    ? "policy could not be evaluated"
+    : "policy could not be checked"
+
 export const checkPolicy = Effect.fn("arc.checkPolicy")(
-  function*(r: { agentId: string; tool: string; args: Args; budgetRemainingPct: number; pinned?: Pinned | undefined }) {
+  function*(
+    r: {
+      agentId: string
+      tool: string
+      args: Args
+      budgetRemainingPct: number
+      step?: number
+      pinned?: Pinned | undefined
+    }
+  ) {
     yield* Effect.annotateCurrentSpan({ agentId: r.agentId, tool: r.tool })
-    yield* holdTo(r.agentId, r.pinned)
-    // Here as well as at the call: a denied call never gets that far.
-    yield* captureContent({ "arc.content.tool.arguments": r.args })
-    const policy = yield* Policy
-    const req = yield* policyRequest(r.agentId, r.tool, r.args, r.budgetRemainingPct)
-    const decision: PolicyDecision = yield* policy.decide(req)
+    const entry = {
+      kind: "policy" as const,
+      ...(r.step === undefined ? {} : { step: r.step }),
+      tool: r.tool,
+      args: recordedObject(r.args)
+    }
+    const { decision, req } = yield* Effect.gen(function*() {
+      yield* holdTo(r.agentId, r.pinned)
+      // Here as well as at the call: a denied call never gets that far.
+      yield* captureContent({ "arc.content.tool.arguments": r.args })
+      const policy = yield* Policy
+      const req = yield* policyRequest(r.agentId, r.tool, r.args, r.budgetRemainingPct)
+      const decision: PolicyDecision = yield* policy.decide(req)
+      return { decision, req }
+    }).pipe(Effect.tapError((e) => record({ ...entry, problem: noDecision(e) })))
+    yield* record({ ...entry, decision })
     yield* Effect.annotateCurrentSpan({
       "arc.policy.decision": decision,
       "arc.policy.amount": req.amount,
@@ -169,6 +233,7 @@ export const requestApproval = Effect.fn("arc.requestApproval")(
     agentId: string
     tool: string
     args: Args
+    step?: number
     pinned?: Pinned | undefined
   }) {
     yield* Effect.annotateCurrentSpan({
@@ -186,7 +251,7 @@ export const requestApproval = Effect.fn("arc.requestApproval")(
     yield* checkArgs(descriptor, r.args)
     const amount = yield* amountOf(r.tool, r.args, descriptor.amountField)
     yield* captureContent({ "arc.content.tool.arguments": r.args })
-    const record: ApprovalRecord = {
+    const request: ApprovalRecord = {
       id: r.approvalId,
       runId: r.runId,
       tenant: r.tenant,
@@ -197,10 +262,25 @@ export const requestApproval = Effect.fn("arc.requestApproval")(
       amount,
       summary: summaryOf(r.args, descriptor.summaryFields)
     }
-    yield* reporter.approval(record)
-    yield* notifier.requested(record)
+    // Recorded before anyone is asked, so what they approve can be read.
+    yield* record({
+      kind: "approval",
+      ...(r.step === undefined ? {} : { step: r.step }),
+      approvalId: r.approvalId,
+      tool: r.tool,
+      args: recordedObject(r.args),
+      amount
+    })
+    yield* reporter.approval(request)
+    yield* notifier.requested(request)
   }
 )
+
+/** A short code of ours (`timeout`, `refused`) is kept; the text of an error is not, as it can quote a credential. */
+const toolProblem = (cause: unknown) =>
+  typeof cause === "string" && /^[a-z_]{1,40}$/.test(cause)
+    ? `the tool call failed: ${cause.replaceAll("_", " ")}`
+    : "the tool call failed"
 
 /** The last gate: policy is checked again here, so no tool runs without an allow (or a granted approval). */
 export const callTool = Effect.fn("arc.callTool")(
@@ -214,10 +294,11 @@ export const callTool = Effect.fn("arc.callTool")(
     jobId?: string | undefined
     approved: boolean
     budgetRemainingPct: number
+    step?: number
     pinned?: Pinned | undefined
   }): Effect.fn.Return<
     Record<string, unknown>,
-    PolicyViolation | ToolFailed | InvalidArgs | RegistryError | DefinitionChanged | PolicyUnavailable,
+    PolicyViolation | ToolFailed | InvalidArgs | RegistryError | DefinitionChanged | PolicyUnavailable | ReportFailed,
     Registry | Policy
   > {
     // Audit entries carry ids only. Spans also carry the content, unless TELEMETRY_CONTENT=off.
@@ -235,7 +316,9 @@ export const callTool = Effect.fn("arc.callTool")(
     const { impl } = yield* lookup(() => registry.tool(r.agentId, r.tool))
     const req = yield* policyRequest(r.agentId, r.tool, r.args, r.budgetRemainingPct)
     const allowed = yield* policy.isAllowed(req, r.approved)
+    const at = r.step === undefined ? {} : { step: r.step }
     if (!allowed) {
+      yield* record({ kind: "policy", ...at, tool: r.tool, args: recordedObject(r.args), decision: "deny" })
       yield* Effect.logWarning("tool call denied at the last gate")
       return yield* Effect.fail(new PolicyViolation({ tool: r.tool }))
     }
@@ -245,14 +328,31 @@ export const callTool = Effect.fn("arc.callTool")(
       "arc.tool.args_hash": canonicalHash(r.args)
     })
     yield* captureContent({ "arc.content.tool.arguments": r.args })
+    // Recorded before the call: nothing is done that does not show.
+    yield* record({
+      kind: "tool_call",
+      ...at,
+      tool: r.tool,
+      args: recordedObject(r.args),
+      sideEffect: req.tool.sideEffect,
+      approved: r.approved,
+      idempotencyKey: r.idempotencyKey
+    })
+    const started = yield* Clock.currentTimeMillis
+    const outcome = (o: { ok: true; result: Record<string, unknown> } | { ok: false; problem: string }) =>
+      Effect.flatMap(
+        Clock.currentTimeMillis,
+        (now) => record({ kind: "tool_result", ...at, tool: r.tool, durationMs: now - started, ...o })
+      )
     const result = yield* impl(r.args, {
       runId: r.runId,
       tenant: r.tenant,
       idempotencyKey: r.idempotencyKey,
       ...(r.jobId ? { jobId: r.jobId } : {})
-    })
+    }).pipe(Effect.tapError((e) => outcome({ ok: false, problem: toolProblem(e.cause) })))
     yield* Effect.annotateCurrentSpan({ "arc.tool.result_hash": canonicalHash(result) })
     yield* captureContent({ "arc.content.tool.result": result })
+    yield* outcome({ ok: true, result: recordedObject(result) })
     return result
   }
 )
@@ -264,6 +364,20 @@ export const describeTool = Effect.fn("arc.describeTool")(
     const { descriptor } = yield* lookup(() => registry.tool(r.agentId, r.tool))
     yield* checkArgs(descriptor, r.args)
     return { sideEffect: descriptor.sideEffect, summary: summaryOf(r.args, descriptor.summaryFields) }
+  }
+)
+
+/** One thing said in a conversation, as the workflow sends or receives it. */
+export const say = Effect.fn("arc.say")(
+  function*(r: { step: number; from: "user" | "agent"; text: string; by?: string }) {
+    yield* captureContent({ "arc.content.message": r.text })
+    yield* record({
+      kind: "message",
+      step: r.step,
+      from: r.from,
+      text: r.text,
+      ...(r.by ? { by: r.by } : {})
+    })
   }
 )
 

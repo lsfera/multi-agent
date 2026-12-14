@@ -69,8 +69,9 @@ before saving: the manager's admission is the check, and the admission screen sh
 input. Operators and managers can read these definitions; only the administrator writes them (Cedar
 `definitions/read|write`).
 
-- An agent may call only tools of the tenant's saved API integrations, which are read-only. It has bounds: 20 tools, 25
-  steps, 8000 characters of instructions, an approval wait of 7 days.
+- An agent may call only tools of the tenant's saved API integrations, which read (`GET`) or change something (`POST`;
+  policy asks a person before each call, [mcp.md](mcp.md)). It has bounds: 20 tools, 25 steps, 8000 characters of
+  instructions, an approval wait of 7 days.
 - A job starts by hand, on an interval (`1m` to `365d`), or both. No `cron` (a line Temporal refuses would stop every
   schedule from being set) and no webhooks: those stay in git.
 - An id is used once: a job id across git and all tenants, an agent id within its tenant. Where a file and the console
@@ -101,7 +102,8 @@ saving something else under it, leaves the earlier versions readable.
 
 ## Triggers
 
-- `manual: true`: a human with the run grant starts it. The human is the run's requester.
+- `manual: true`: a human with the run grant starts it. The human is the run's requester. A job whose agent talks with a
+  person starts this way only ([run-record.md](run-record.md#chat)).
 - `schedule`: Temporal Schedule, only while the job is admitted. `cron` (needs `timezone`) or `every` (`15m`, `2h`, `1d`),
   `overlap` (`skip`, `buffer_one`, `allow_all`; stated explicitly, `skip` avoids a pile of pending approvals), optional `startPaused`.
   Scheduled runs are requested by `schedule:<jobId>`. Pause state belongs to operators and survives a redeploy; re-admission

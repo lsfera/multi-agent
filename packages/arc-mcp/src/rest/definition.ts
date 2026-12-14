@@ -1,6 +1,6 @@
 import { canonicalHash, ClassificationSchema } from "@agent-platform/arc-runtime"
 import { Effect, Schema } from "effect"
-import { type Manifest, Slug } from "../manifest"
+import { type ServedManifest, Slug } from "../manifest"
 import { type ApiDocument, InvalidOpenApi } from "./openapi"
 
 // What an administrator decided about one API integration. It is all the REST server reads: the OpenAPI document is not
@@ -10,11 +10,24 @@ import { type ApiDocument, InvalidOpenApi } from "./openapi"
 /** The header a caller of our server puts the API's subscription key in, on each call. */
 export const KEY_HEADER = "x-integration-key"
 
+/** The header a caller of our server puts a write's idempotency key in; the API gets it as `Idempotency-Key`. */
+export const IDEMPOTENCY_HEADER = "x-idempotency-key"
+
 /** A header name, except the ones that would change the request itself. */
 const HeaderName = Schema.String.check(
   Schema.isPattern(/^[A-Za-z0-9-]{1,60}$/),
   Schema.makeFilter((h) =>
-    ["host", "content-length", "transfer-encoding", "connection", "cookie", "upgrade"].includes(h.toLowerCase())
+    [
+        "host",
+        "content-length",
+        "content-type",
+        "transfer-encoding",
+        "connection",
+        "cookie",
+        "upgrade",
+        "idempotency-key"
+      ]
+        .includes(h.toLowerCase())
       ? "this header cannot carry a key"
       : undefined
   )
@@ -22,7 +35,7 @@ const HeaderName = Schema.String.check(
 
 const ParameterSchema = Schema.Struct({
   name: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_.-]{1,60}$/)),
-  in: Schema.Literals(["path", "query"]),
+  in: Schema.Literals(["path", "query", "body"]),
   type: Schema.Literals(["string", "integer", "number", "boolean"]),
   required: Schema.Boolean,
   enum: Schema.optional(Schema.Array(Schema.String)),
@@ -36,8 +49,24 @@ const ToolSchema = Schema.Struct({
   description: Schema.NonEmptyString,
   classification: ClassificationSchema,
   capability: Schema.NonEmptyString,
-  parameters: Schema.Array(ParameterSchema)
-})
+  parameters: Schema.Array(ParameterSchema),
+  /** Absent: GET. A POST changes something: it is a write, and policy asks a person before each call. */
+  method: Schema.optional(Schema.Literals(["GET", "POST"])),
+  /** The parameter holding the money at stake, which policy limits and approvers see. */
+  amountParam: Schema.optional(Schema.String)
+}).check(
+  Schema.makeFilter((t) =>
+    t.method !== "POST" && t.parameters.some((p) => p.in === "body") ? "only a POST has a body" : undefined
+  ),
+  Schema.makeFilter((t) => {
+    if (t.amountParam === undefined) return undefined
+    const found = t.parameters.find((p) => p.name === t.amountParam)
+    // Required, so no call can leave it out and be taken for one that costs nothing.
+    return t.method === "POST" && found?.required && (found.type === "number" || found.type === "integer")
+      ? undefined
+      : "the amount must be a required number a POST is given"
+  })
+)
 
 export const IntegrationSchema = Schema.Struct({
   id: Slug,
@@ -72,8 +101,9 @@ export const draftTools = (
     description: o.summary || `${o.method} ${o.path}`,
     // Not knowable from the document, so the careful one: an administrator lowers it on purpose.
     classification: "confidential",
-    capability: `${id}.read`,
-    parameters: o.parameters.map((p) => ({ ...p }))
+    capability: `${id}.${o.method === "POST" ? "write" : "read"}`,
+    parameters: o.parameters.map((p) => ({ ...p })),
+    ...(o.method === "POST" ? { method: "POST" as const } : {})
   }))
 
 /** What the server publishes for a tool, and therefore what the manifest's digest is taken from. */
@@ -89,14 +119,23 @@ export const inputSchemaOf = (tool: IntegrationTool) => ({
 
 export const SERVER_VERSION = "1.0.0"
 
-export const manifestOf = (integration: Integration): Manifest => ({
+/**
+ * What of a write's arguments an approver and a run's summary show: the amount and ids, never the rest, which can be
+ * about a person.
+ */
+const summaryFields = (t: IntegrationTool) =>
+  t.parameters.filter((p) => p.name === t.amountParam || /(^id|Id|_id)$/.test(p.name)).map((p) => p.name)
+
+export const manifestOf = (integration: Integration): ServedManifest => ({
   server: { id: integration.id, name: integration.id, version: SERVER_VERSION },
   tools: integration.tools.map((t) => ({
     name: t.name,
     remoteName: t.name,
     inputSchemaDigest: canonicalHash(inputSchemaOf(t)),
     description: t.description,
-    sideEffect: "read" as const,
+    sideEffect: t.method === "POST" ? "write" as const : "read" as const,
+    ...(t.method === "POST" ? { summaryFields: summaryFields(t) } : {}),
+    ...(t.amountParam ? { amountField: t.amountParam } : {}),
     classification: t.classification,
     capability: t.capability,
     parameters: Object.fromEntries(t.parameters.map((p) => [p.name, {

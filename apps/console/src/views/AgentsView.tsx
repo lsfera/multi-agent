@@ -63,8 +63,8 @@ function Saved(
         </span>
       </div>
       <div className="muted">
-        {a.spec.model.provider} {a.spec.model.id} · up to {a.spec.limits.maxSteps} steps · {a.spec.riskTier}{" "}
-        · created by {a.createdBy} · version {short(a.version)}
+        {a.spec.model.provider} {a.spec.model.id} · up to {a.spec.limits.maxSteps} steps · {a.spec.riskTier}
+        {a.spec.conversation ? " · talks with a person" : ""} · created by {a.createdBy} · version {short(a.version)}
       </div>
       <div className="wrap">{a.spec.instructions}</div>
       <div className="muted">Tools: {a.spec.tools.join(", ")}</div>
@@ -103,6 +103,7 @@ function Form({ tools, onClose }: { tools: DefinitionsView["tools"]; onClose: ()
   const [model, setModel] = useState("")
   const [maxSteps, setMaxSteps] = useState("6")
   const [riskTier, setRiskTier] = useState("standard")
+  const [conversation, setConversation] = useState(false)
   const [error, setError] = useState<string>()
 
   const change = (at: number, over: Partial<Field>) => setFields(fields.map((f, i) => i === at ? { ...f, ...over } : f))
@@ -117,6 +118,7 @@ function Form({ tools, onClose }: { tools: DefinitionsView["tools"]; onClose: ()
       description,
       riskTier,
       instructions,
+      ...(conversation ? { conversation: true } : {}),
       tools: chosen,
       output: Object.fromEntries(fields.map((f) => [f.name.trim(), { type: f.type, description: f.description }])),
       limits: { maxSteps: Number(maxSteps), approvalTimeoutMs: ONE_HOUR },
@@ -145,6 +147,18 @@ function Form({ tools, onClose }: { tools: DefinitionsView["tools"]; onClose: ()
         Instructions
         <textarea rows={6} value={instructions} onChange={(e) => setInstructions(e.target.value)} />
       </label>
+      <label>
+        <input
+          type="checkbox"
+          checked={conversation}
+          onChange={(e) => {
+            setConversation(e.target.checked)
+            // Each question to the person is a step too.
+            if (e.target.checked && maxSteps === "6") setMaxSteps("20")
+          }}
+        />{" "}
+        It talks with a person: started with a message in Chat, it may ask for more
+      </label>
       <fieldset className="choices">
         <legend>Tools</legend>
         {tools.length === 0 && <p className="muted">Add an API under APIs first: an agent needs at least one tool.</p>}
@@ -156,7 +170,11 @@ function Form({ tools, onClose }: { tools: DefinitionsView["tools"]; onClose: ()
               onChange={() =>
                 setChosen(chosen.includes(t.name) ? chosen.filter((x) => x !== t.name) : [...chosen, t.name])}
             />{" "}
-            {t.name} <span className="muted">{t.description} ({t.classification})</span>
+            {t.name}{" "}
+            <span className="muted">
+              {t.description} ({t.classification}
+              {t.writes ? ", changes something" : ""})
+            </span>
           </label>
         ))}
       </fieldset>

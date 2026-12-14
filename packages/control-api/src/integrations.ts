@@ -16,7 +16,7 @@ import type { ApiIntegration, ApiPreview, IntegrationsView, User } from "./types
 import { integrationVersion } from "./versions"
 
 // REST APIs an administrator turns into tools: read the OpenAPI document, keep only the chosen operations. Nothing here
-// calls the API, and nothing runs a saved integration yet.
+// calls the API: a worker serves a saved integration to the agents that name its tools.
 
 const ref = (user: User, id: string): ResourceRef => ({ type: "Integration", id, tenant: user.tenant })
 
@@ -77,7 +77,9 @@ const CreateBody = Schema.Struct({
   operations: Schema.Array(Schema.Struct({
     id: Schema.String,
     description: Schema.NonEmptyString.check(Schema.isMaxLength(500)),
-    classification: ClassificationSchema
+    classification: ClassificationSchema,
+    /** For a write: the parameter holding the money at stake. */
+    amountParam: Schema.optional(Schema.String)
   })),
   subscription: Schema.optional(Schema.Struct({ header: Schema.String, secret: Schema.String }))
 })
@@ -110,12 +112,12 @@ export const createIntegration = Effect.fn("api.createIntegration")(function*(us
   const api = yield* invalid(readOpenApi(q.document))
   const chosen = yield* invalid(chooseOperations(api, { only: q.operations.map((o) => o.id) }))
   const said = new Map(q.operations.map((o) => [o.id, o]))
-  // Paths and parameters come from the document; only the description and the sensitivity are the administrator's.
-  const tools = draftTools(q.id, api, chosen).map((t) => ({
-    ...t,
-    description: said.get(t.operationId)!.description,
-    classification: said.get(t.operationId)!.classification
-  }))
+  // Paths, methods and parameters come from the document; the description, the sensitivity and which value is money
+  // are the administrator's.
+  const tools = draftTools(q.id, api, chosen).map((t) => {
+    const { amountParam, classification, description } = said.get(t.operationId)!
+    return { ...t, description, classification, ...(amountParam ? { amountParam } : {}) }
+  })
   const definition = yield* invalid(decodeIntegration({
     id: q.id,
     baseUrl: address.base,

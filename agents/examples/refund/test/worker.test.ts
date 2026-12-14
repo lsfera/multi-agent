@@ -29,7 +29,7 @@ describe("worker entrypoint", () => {
     expect(JSON.stringify(exit)).toContain("WorkerStartFailed")
   })
 
-  // Needs Temporal on TEMPORAL_ADDRESS (CI only), like the scenarios.
+  // Against the harness's Temporal server, like the scenarios.
   it("runs a refund end to end, then drains and releases everything when interrupted", async () => {
     const taskQueue = `worker-${randomUUID()}`
     const store = new MemoryStore()

@@ -23,3 +23,6 @@ allowBuilds:
   esbuild: true
   protobufjs: true
   dprint: false # postinstall only swaps in the native binary; the JS launcher works without it
+  # Optional native speed-ups of the SSH client that Testcontainers brings; unused with a local Docker socket.
+  cpu-features: false
+  ssh2: false

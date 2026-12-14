@@ -21,6 +21,8 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 - `agents/examples/holidays`: use case 04 = a job over a real public API on the generic worker: runbook and `demo.json` (spec in `agents/specs`); the "Demo: holidays test" launch runs and checks it.
 - `agents/examples/staff`: use case 03 = staff questions over a private database (`arc-db`), login per job.
 - `agents/examples/refund`: use case 01 = declaration + domain tools + brain + mocks + scenario tests.
+- `agents/examples/travel`: use case 05 = a chat that plans a trip over a made-up API with one write (`demo.json`, spec in `agents/specs`); the "Demo: travel chat" launch sets it up.
+- `packages/testing`: the real services tests start in containers (`startPostgres`, `startTemporal`, `startDex`).
 - `policy/` (Cedar schema and baseline), `contracts/schema/` (JSON Schema envelope), `deploy/compose/` (local stand-ins), `docs/`.
 
 ## Commands
@@ -31,7 +33,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 - Telemetry: set `OTEL_EXPORTER_OTLP_ENDPOINT` (Compose collector: http://localhost:4318) and `OTEL_TRACES_EXPORTER=otlp` (also `OTEL_LOGS_EXPORTER`, `OTEL_METRICS_EXPORTER`) on the control API or the worker; with none set nothing is exported. A run is one trace, with an id derived from the run id; spans carry content (prompts, replies, tool arguments and results) unless `TELEMETRY_CONTENT=off`; logs never do (`docs/observability.md`). HTTP and MCP calls carry no trace context.
 - `pnpm --filter @agent-platform/installer mcp-catalog install postgres-kb` (needs `SECRET_KB_READER`), or `... serve` to install what the console grants. Workers: `MCP_CATALOG=<id>|granted`; `LLM_KEY_SCOPES=on` for keys by scope (off by default).
 - `just up|down` (Compose stand-ins; run from the host, not inside the devcontainer), `just check` (schema + Cedar validation), `just k3d-up` (manual tier 2).
-- Temporal-dependent tests (refund scenarios and console scenarios) need Temporal on :7233 and normally run only in CI (`.github/workflows/ci.yml`: static job, containers job). Without Docker, rely on typecheck plus Temporal-free tests.
+- Tests that need Postgres, Temporal or Dex start their own containers (`packages/testing`), so `pnpm -r test` needs Docker; tests that skip time use Temporal's test server, which the SDK downloads. Tests never use the devcontainer's database or Temporal. CI: `.github/workflows/ci.yml` (static job, containers job).
 - pnpm config lives in `pnpm-workspace.yaml` (minimumReleaseAge, overrides, build allowlist). Overrides must not go in package.json. A new dependency younger than the release-age gate fails CI: pin or wait.
 
 ## LLM agents (lean, see docs/agent-spec.md)
@@ -46,7 +48,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 ## Temporal rules
 - Workflow code (`packages/arc-runtime/src/workflow.ts`) is plain deterministic TypeScript: no Effect, no I/O, no Date/random; only `@temporalio/workflow` and type-only imports. All I/O is in activities.
 - A change to the sequence of workflow commands goes behind `patched()`, so runs under way still replay.
-- Run id == workflow id. Signals: `approval`, `kill`. Retries are bounded; `PolicyViolation` is non-retryable. Write tools must be idempotent, keyed `${runId}:${step}:${tool}`.
+- Run id == workflow id. Signals: `approval`, `kill`, `message`. Retries are bounded; `PolicyViolation` is non-retryable. Write tools must be idempotent, keyed `${runId}:${step}:${tool}`.
 - Fail closed: policy errors deny; timeout or rejection of an approval means no action.
 
 ## Cedar rules
@@ -57,12 +59,16 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 ## Auth
 - Dev login (`DevAuthenticator`) is used unless `OIDC_ISSUER` is set; then only OIDC exists (no dev routes). The console runs code + PKCE itself and sends the ID token as bearer; the API verifies it with jose (issuer, audience = `OIDC_CLIENT_ID`, expiry, JWKS).
 - Tenant and roles: cloud = `groups` claim `<tenant>:<role>` (one tenant per user). Local Dex has no groups for static users, so `OIDC_DIRECTORY_FILE` (`deploy/compose/dev-directory.json`, keyed by `OIDC_USER_CLAIM`, `name` for Dex) is the stand-in. Anything unmapped is rejected.
-- Console e2e: `pnpm --filter @agent-platform/console e2e` runs dev login, then `E2E_MODE=oidc` against a fake provider (`e2e/fake-idp.ts`). Real Dex is covered by `dex.integration.test.ts` in CI only.
+- Console e2e: `pnpm --filter @agent-platform/console e2e` runs dev login, then `E2E_MODE=oidc` against a fake provider (`e2e/fake-idp.ts`). Real Dex is covered by `dex.integration.test.ts` (a Dex container).
 
 ## Storage
-- `Store` port adapters: `MemoryStore` (dev, default, seeded demo data) and `PostgresStore` (`DATABASE_URL`; schema is created idempotently at startup, no migration tool yet). The same contract test (`store.contract.test.ts`) runs on memory, PGlite (in-process Postgres) and a real server when `DATABASE_URL` is set (CI). Audit is append-only in the database (trigger), amounts are `numeric`.
+- `Store` port adapters: `MemoryStore` (dev, default, seeded demo data) and `PostgresStore` (`DATABASE_URL`; numbered migrations in `migrations.ts` run at startup, and a released one is never edited). The same contract test (`store.contract.test.ts`) runs on memory and on a real Postgres in a container. Audit and the run record are append-only in the database (triggers), amounts are `numeric`.
 
 - Definitions are versioned: `definition_versions` keeps every agent spec, job and integration under the SHA-256 of its content, append-only (trigger). Write the version before anything points at it. Admissions and runs record versions, and a run is held to the ones it started with (`docs/jobs.md`).
+
+## Run record and chat (see docs/run-record.md)
+- The record (`RunEventSchema`, table `run_events`) is written by the activity that does the thing, the tool call before it is made; a write that cannot be recorded does not happen (`record` in audit, run parked or escalated). It holds content and is readable by whoever may read the run.
+- A spec with `conversation: true` gets `ask_user`; only the run's requester replies (`runs/reply`), and such a job starts by hand only.
 
 ## Live updates
 - `GET /api/events` is server-sent events, authenticated by bearer. Events carry only a topic (`runs|approvals|agents|settings`) for the caller's tenant, never data; the console re-reads through the API (Cedar still authorizes). Published by the app's store decorator (`withChangeEvents`) only when a write took effect; in-process hub, so several API instances would need a shared bus [Unverified]. Console polls every 30 s as a safety net.
@@ -83,7 +89,8 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 
 ## Working agreements
 - Prefer options with cons flagged over premature decisions; keep [Unverified] markers.
-- Ids and amounts only in audit and summaries, never payload content. Spans are the exception: content is captured by default (Luca, 2026-12-13).
+- Ids and amounts only in audit and summaries, never payload content. Two exceptions hold content: spans, captured by default (Luca, 2026-12-13), and the run record, always (Luca: whoever sees a run sees it).
+- Test against real infrastructure in containers, not mocks (Luca). A model is the exception: a scripted one, never a live key.
 
 ## Tooling
 @.claude/RTK.md

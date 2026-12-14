@@ -39,6 +39,8 @@ export interface Deps {
   installerToken?: string
   /** Shared secret for the internal ingest endpoints used by the platform's own services. */
   ingestToken?: string
+  /** Where a person opens a trace (a Jaeger address). Absent: the run view shows the trace id only. */
+  traceUiUrl?: string
   /** Cedar evaluation. Defaults to the repo policies (POLICY_DIR overrides); tests may supply another. */
   cedar?: Layer.Layer<Cedar, unknown>
   /** Telemetry export (spans, logs). Built with the app's runtime and flushed on dispose. */
@@ -106,6 +108,7 @@ export function createApp(rawDeps: Deps) {
   ingest.post("/agents", async (c) => respond(c, Effect.as(svc.ingestAgent(await json(c)), { ok: true })))
   ingest.post("/runs", async (c) => respond(c, Effect.as(svc.ingestRun(await json(c)), { ok: true })))
   ingest.post("/audit", async (c) => respond(c, Effect.as(svc.ingestAudit(await json(c)), { ok: true })))
+  ingest.post("/events", async (c) => respond(c, Effect.as(svc.ingestEvent(await json(c)), { ok: true })))
   ingest.post("/approvals", async (c) => respond(c, Effect.as(svc.ingestApproval(await json(c)), { ok: true })))
   ingest.post("/bindings/resolve", async (c) => {
     const body = await json(c)
@@ -161,10 +164,18 @@ export function createApp(rawDeps: Deps) {
   })
   api.get("/me", (c) => withUser(c, svc.me))
   api.get("/runs", (c) => withUser(c, svc.listRuns))
-  api.get("/runs/:id", (c) => withUser(c, (u) => svc.getRun(u, c.req.param("id"))))
+  api.get("/runs/:id", (c) => withUser(c, (u) => svc.getRun(u, c.req.param("id"), deps.traceUiUrl)))
+  api.post("/runs/:id/messages", async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => svc.sendMessage(u, c.req.param("id"), body))
+  })
+  api.post("/runs/:id/end", (c) => withUser(c, (u) => svc.endConversation(u, c.req.param("id"))))
   api.post("/runs/:id/kill", (c) => withUser(c, (u) => svc.killRun(u, c.req.param("id"))))
   api.get("/jobs", (c) => withUser(c, svc.listJobs))
-  api.post("/jobs/:id/run", (c) => withUser(c, (u) => svc.runJob(u, c.req.param("id"))))
+  api.post("/jobs/:id/run", async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => svc.runJob(u, c.req.param("id"), body ?? {}))
+  })
   api.post("/jobs/:id/pause", async (c) => {
     const body = await json(c)
     return withUser(c, (u) => svc.setJobPaused(u, c.req.param("id"), body))

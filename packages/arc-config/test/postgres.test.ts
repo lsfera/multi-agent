@@ -1,7 +1,8 @@
-import { PGlite } from "@electric-sql/pglite"
+import { startPostgres } from "@agent-platform/testing"
 import { Effect, Redacted } from "effect"
 import { randomBytes } from "node:crypto"
-import { beforeAll, describe, expect, it } from "vitest"
+import pg from "pg"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   configProvider,
   ensureTables,
@@ -20,7 +21,19 @@ import { contract } from "./contract"
 const run = Effect.runPromise
 const failure = <A, E>(e: Effect.Effect<A, E>) => run(Effect.flip(e))
 const key = randomBytes(32)
-const db = new PGlite()
+const postgres = await startPostgres()
+const pools: pg.Pool[] = []
+afterAll(async () => {
+  await Promise.all(pools.map((p) => p.end()))
+  await postgres.stop()
+})
+/** An empty database of its own, over one connection so that `SET ROLE` holds for what follows. */
+const fresh = async () => {
+  const pool = new pg.Pool({ connectionString: await postgres.database(), max: 1 })
+  pools.push(pool)
+  return pool
+}
+const db = await fresh()
 const store = postgresSecrets(db, key)
 const values = async (name: string) => (await run(store.get(name))).map(Redacted.value)
 
@@ -59,7 +72,7 @@ describe("postgres secrets", () => {
 
 describe("changing the key", () => {
   it("readers take both keys until every value is on the new one", async () => {
-    const own = new PGlite()
+    const own = await fresh()
     const next = randomBytes(32)
     await run(ensureTables(own))
     await run(putSecret(own, key, "a", "one"))
@@ -73,7 +86,7 @@ describe("changing the key", () => {
   })
 
   it("stops at a value neither key opens", async () => {
-    const own = new PGlite()
+    const own = await fresh()
     await run(ensureTables(own))
     await run(putSecret(own, randomBytes(32), "a", "one"))
     expect((await failure(rekeySecrets(own, randomBytes(32), key))).message).toMatch(/neither key/)
@@ -82,7 +95,7 @@ describe("changing the key", () => {
 
 describe("reader role", () => {
   it("can read and cannot write", async () => {
-    const own = new PGlite()
+    const own = await fresh()
     await run(ensureTables(own))
     await run(putSecret(own, key, "a", "one"))
     await own.query("CREATE ROLE reader")

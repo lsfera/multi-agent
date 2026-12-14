@@ -1,7 +1,13 @@
 import { decodeSpec, specHash } from "@agent-platform/arc-llm"
-import { canonicalHash, captureContent } from "@agent-platform/arc-runtime"
+import { canonicalHash, captureContent, runTrace } from "@agent-platform/arc-runtime"
 import { Cedar } from "@agent-platform/cedar"
-import { AgentRegistrationSchema, ApprovalSchema, AuditEntrySchema, RunSchema } from "@agent-platform/contracts"
+import {
+  AgentRegistrationSchema,
+  ApprovalSchema,
+  AuditEntrySchema,
+  RunEventSchema,
+  RunSchema
+} from "@agent-platform/contracts"
 import { Context, Effect, Layer, Ref, Schedule, Schema, Semaphore } from "effect"
 import { createHash, randomUUID } from "node:crypto"
 import type { Authenticator } from "./auth"
@@ -28,11 +34,16 @@ import type {
   JobView,
   PluginView,
   Run,
+  RunDetail,
+  RunEvent,
   ScopeView,
   TenantSettings,
   User
 } from "./types"
 import { agentVersion, integrationVersion, jobVersion, type Release, releaseVersion, type Version } from "./versions"
+
+/** As long as anything a person types in a chat. */
+const MAX_MESSAGE = 4000
 
 // Services are tags; programs below are pure descriptions. The HTTP edge (app.ts) runs them.
 export class StoreTag extends Context.Service<StoreTag, Store>()("api/Store") {}
@@ -112,7 +123,7 @@ export const require_ = (user: User, action: ConsoleAction, resource: ResourceRe
 export const keepVersion = (tenant: string, by: string, v: Version) =>
   Effect.flatMap(nowIso, (createdAt) => store((s) => s.insertVersion({ ...v, tenant, createdBy: by, createdAt })))
 
-const runRef = (r: Run): ResourceRef => ({ type: "Run", id: r.id, tenant: r.tenant })
+const runRef = (r: Run): ResourceRef => ({ type: "Run", id: r.id, tenant: r.tenant, requester: r.requester })
 const approvalRef = (a: Approval): ResourceRef => ({
   type: "Approval",
   id: a.id,
@@ -141,10 +152,73 @@ export const listRuns = (user: User) =>
     (runs) => filterAllowed(runs, (r) => allowed(user, "runs/read", runRef(r)))
   )
 
-export const getRun = (user: User, id: string) => Effect.gen(function*() {
+/**
+ * The step of the question a conversation is waiting on: the last thing said, when the agent said it. A question already
+ * answered is not waiting, even before the run says it has moved on.
+ */
+const questionOf = (run: Run, events: readonly RunEvent[]) => {
+  if (run.status !== "waiting_input") return undefined
+  const last = [...events].reverse().find((e) => e.kind === "message")
+  return last?.kind === "message" && last.from === "agent" ? last.step : undefined
+}
+
+export const getRun = (user: User, id: string, traceUi?: string) => Effect.gen(function*() {
   const run = yield* ownRun(user, id)
   yield* require_(user, "runs/read", runRef(run))
-  return { run, audit: yield* store((s) => s.listAudit(run.id)) }
+  const events = yield* store((s) => s.listRunEvents(run.id))
+  const settings = yield* store((s) => s.getSettings(user.tenant))
+  const asked = (yield* store((s) => s.listApprovals(user.tenant))).filter((a) => a.runId === run.id)
+  const approvals = yield* Effect.forEach(asked, (a) =>
+    a.status !== "pending" ? Effect.succeed(a) : Effect.map(
+      allowed(user, "approvals/decide", approvalRef(a), { separation_of_duties: settings.separationOfDuties }),
+      (canDecide) => ({ ...a, canDecide })
+    ))
+  const question = questionOf(run, events)
+  const traceId = runTrace(run.id).traceId
+  return {
+    run,
+    audit: yield* store((s) => s.listAudit(run.id)),
+    events,
+    approvals,
+    canKill: yield* allowed(user, "runs/kill", runRef(run)),
+    ...((yield* allowed(user, "runs/reply", runRef(run)))
+      ? { reply: question === undefined ? {} : { question } }
+      : {}),
+    trace: { id: traceId, ...(traceUi ? { url: `${traceUi.replace(/\/+$/, "")}/trace/${traceId}` } : {}) }
+  } satisfies RunDetail
+})
+
+const MessageBody = Schema.Struct({
+  text: Schema.NonEmptyString.check(Schema.isMaxLength(MAX_MESSAGE)),
+  /** Which question this answers, so a second send or a stale page answers no other. */
+  question: Schema.Number
+})
+
+/** A person's answer in a conversation they started. */
+export const sendMessage = Effect.fn("api.sendMessage")(function*(user: User, id: string, body: unknown) {
+  yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id })
+  const run = yield* ownRun(user, id)
+  yield* require_(user, "runs/reply", runRef(run))
+  const { text, question } = yield* parse(MessageBody, body)
+  const events = yield* store((s) => s.listRunEvents(run.id))
+  if (questionOf(run, events) !== question) {
+    return yield* Effect.fail(new Conflict({ reason: "the agent is not waiting for this answer" }))
+  }
+  const controller = yield* ControllerTag
+  yield* controller.deliverMessage(run.id, { step: question, text, by: user.id })
+  return { ok: true }
+})
+
+/** Ends a conversation: the run is stopped, whatever it was doing. */
+export const endConversation = Effect.fn("api.endConversation")(function*(user: User, id: string) {
+  yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id })
+  const run = yield* ownRun(user, id)
+  yield* require_(user, "runs/reply", runRef(run))
+  const controller = yield* ControllerTag
+  yield* controller.kill(run.id)
+  const entry: AuditEntry = { runId: run.id, ts: yield* nowIso, step: "kill", outcome: `ended by ${user.id}` }
+  yield* store((s) => s.appendAudit(entry))
+  return { ok: true }
 })
 
 export const killRun = Effect.fn("api.killRun")(function*(user: User, id: string) {
@@ -312,6 +386,7 @@ export const listJobs = (user: User) => Effect.gen(function*() {
         }
         : {})
     },
+    chat: agents.find((a) => a.id === j.agentId)?.conversation === true,
     writeTools: (agents.find((a) => a.id === j.agentId)?.tools ?? []).filter((t) => t.sideEffect === "write").map((t) =>
       t.name
     ),
@@ -363,14 +438,26 @@ export const reconcileSchedules = Effect.gen(function*() {
  * Manual trigger. Authorized by the manager's run grant, not by a per-run approval. The human becomes the requester,
  * so separation of duties still keeps them from approving their own writes inside the run.
  */
-export const runJob = Effect.fn("api.runJob")(function*(user: User, id: string) {
+const RunBody = Schema.Struct({
+  /** The first thing the person says, for a job whose agent holds a conversation. */
+  message: Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(MAX_MESSAGE)))
+})
+
+export const runJob = Effect.fn("api.runJob")(function*(user: User, id: string, body: unknown = {}) {
   yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id })
   const { job, ref, release } = yield* ownJob(user, id)
   yield* require_(user, "jobs/run", ref)
   if (!job.manual) return yield* Effect.fail(new Conflict({ reason: "this job is not started by hand" }))
-  const agents = yield* store((s) => s.listAgents(user.tenant))
-  if (!agents.some((a) => a.id === job.agentId)) {
-    return yield* Effect.fail(new Conflict({ reason: "agent is not registered" }))
+  const agent = (yield* store((s) => s.listAgents(user.tenant))).find((a) => a.id === job.agentId)
+  if (!agent) return yield* Effect.fail(new Conflict({ reason: "agent is not registered" }))
+  // The one part of a run's input a person writes themselves, and only where the agent is there to talk to them.
+  const { message } = yield* parse(RunBody, body)
+  if (message !== undefined && !agent.conversation) {
+    return yield* Effect.fail(new BadRequest({ reason: "this job takes no message" }))
+  }
+  const input = message === undefined ? job.input : { ...job.input, message }
+  if (agent.conversation && typeof input.message !== "string") {
+    return yield* Effect.fail(new BadRequest({ reason: "say something to start" }))
   }
   const runId = `run-${job.id}-${yield* Effect.sync(() => randomUUID())}`
   const controller = yield* ControllerTag
@@ -378,7 +465,7 @@ export const runJob = Effect.fn("api.runJob")(function*(user: User, id: string) 
     agentId: job.agentId,
     tenant: job.tenant,
     requester: user.id,
-    input: job.input,
+    input,
     jobId: job.id,
     jobVersion: jobHash(job),
     // Only an admitted job gets this far, so the release in force is the admitted one.
@@ -418,6 +505,12 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: stri
   const { waiveApproval = [], release: seen, ...grants } = yield* parse(AdmitBodySchema, body)
   const agent = (yield* store((s) => s.listAgents(user.tenant))).find((a) => a.id === job.agentId)
   const integrations = yield* store((s) => s.listIntegrations(job.tenant))
+  // Only the person who starts a run may answer in it, so one nobody starts would wait for nobody.
+  if (agent?.conversation && (job.schedule || job.push)) {
+    return yield* Effect.fail(
+      new Conflict({ reason: "this agent talks with a person, so its job cannot have a schedule or a webhook" })
+    )
+  }
   const release = releaseOf(job, agent, integrations)
   if (seen !== release.hash) {
     return yield* Effect.fail(
@@ -898,6 +991,8 @@ export const ingestRun = (body: unknown) =>
   Effect.flatMap(parse(RunSchema, body), (run) => store((s) => s.upsertRun(run)))
 export const ingestAudit = (body: unknown) =>
   Effect.flatMap(parse(AuditEntrySchema, body), (e) => store((s) => s.appendAudit(e)))
+export const ingestEvent = (body: unknown) =>
+  Effect.flatMap(parse(RunEventSchema, body), (e) => store((s) => s.appendRunEvent(e)))
 export const ingestApproval = (body: unknown) =>
   Effect.flatMap(parse(ApprovalSchema, body), (a) => Effect.asVoid(store((s) => s.insertApprovalIfAbsent(a)))) // retries must not reopen a decided approval
 

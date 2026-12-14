@@ -8,9 +8,10 @@ import type {
   JobGrants,
   JobView,
   NewJob,
-  PluginView
+  PluginView,
+  RunDetail
 } from "@agent-platform/control-api/types"
-import type { Agent, Approval, AuditEntry, Me, Run, TenantSettings, User } from "@agent-platform/control-api/types"
+import type { Agent, Approval, Me, Run, TenantSettings, User } from "@agent-platform/control-api/types"
 import type { OidcConfig } from "./oidc"
 
 let token: string | undefined = sessionStorage.getItem("token") ?? undefined
@@ -53,13 +54,20 @@ export const api = {
     call<{ token: string }>("/auth/dev-login", { method: "POST", body: JSON.stringify({ userId }) }),
   me: () => call<Me>("/api/me"),
   runs: () => call<Run[]>("/api/runs"),
-  run: (id: string) => call<{ run: Run; audit: AuditEntry[] }>(`/api/runs/${id}`),
+  run: (id: string) => call<RunDetail>(`/api/runs/${id}`),
+  say: (id: string, text: string, question: number) =>
+    call<{ ok: true }>(`/api/runs/${id}/messages`, { method: "POST", body: JSON.stringify({ text, question }) }),
+  endChat: (id: string) => call<{ ok: true }>(`/api/runs/${id}/end`, { method: "POST" }),
   kill: (id: string) => call<{ ok: true }>(`/api/runs/${id}/kill`, { method: "POST" }),
   approvals: (status?: Approval["status"]) => call<Approval[]>(`/api/approvals${status ? `?status=${status}` : ""}`),
   decide: (id: string, approved: boolean, reason?: string) =>
     call<Approval>(`/api/approvals/${id}/decision`, { method: "POST", body: JSON.stringify({ approved, reason }) }),
   jobs: () => call<JobView[]>("/api/jobs"),
-  runJob: (id: string) => call<{ runId: string }>(`/api/jobs/${id}/run`, { method: "POST" }),
+  runJob: (id: string, message?: string) =>
+    call<{ runId: string }>(`/api/jobs/${id}/run`, {
+      method: "POST",
+      body: JSON.stringify(message === undefined ? {} : { message })
+    }),
   admitJob: (id: string, grants: JobGrants & { release: string; waiveApproval?: string[] }) =>
     call<{ ok: true }>(`/api/jobs/${id}/admit`, { method: "POST", body: JSON.stringify(grants) }),
   revokeJob: (id: string) => call<{ ok: true }>(`/api/jobs/${id}/admit`, { method: "DELETE" }),
@@ -78,7 +86,7 @@ export const api = {
     id: string
     baseUrl: string
     document: unknown
-    operations: Array<{ id: string; description: string; classification: Classification }>
+    operations: Array<{ id: string; description: string; classification: Classification; amountParam?: string }>
     subscription?: { header: string; secret: string }
   }) => call<{ ok: true }>("/api/integrations", { method: "POST", body: JSON.stringify(i) }),
   deleteIntegration: (id: string) => call<{ ok: true }>(`/api/integrations/${id}`, { method: "DELETE" }),

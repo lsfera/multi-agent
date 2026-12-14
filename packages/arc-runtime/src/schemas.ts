@@ -30,6 +30,13 @@ export const ProposalSchema = Schema.Union([
     note: Note,
     usage: Schema.optional(UsageSchema)
   }),
+  // A conversational agent says something to the person and waits for the answer.
+  Schema.Struct({
+    type: Schema.Literal("ask"),
+    message: Schema.NonEmptyString,
+    note: Note,
+    usage: Schema.optional(UsageSchema)
+  }),
   // The brain got an answer it cannot act on. The workflow may tell it what was wrong and ask again.
   Schema.Struct({
     type: Schema.Literal("invalid"),
@@ -59,6 +66,7 @@ export const RunInputSchema = Schema.Struct({
     integrations: Schema.optional(Schema.Record(Schema.String, Schema.NonEmptyString))
   })),
   approvalTimeoutMs: Schema.optional(Positive),
+  inputTimeoutMs: Schema.optional(Positive),
   /**
    * Write tools whose human approval a manager waived for this run (scheduled runs of an admitted job only). Policy still
    * decides everything else: hard caps, classification and budget forbids apply, and the last gate checks again.
@@ -104,6 +112,8 @@ export const AgentDeclarationSchema = Schema.Struct({
   name: Schema.NonEmptyString,
   description: Schema.String,
   riskTier: Schema.NonEmptyString,
+  /** It talks with a person: it may ask and wait for the answer. */
+  conversation: Schema.optional(Schema.Boolean),
   /** Hash of the spec this declaration was compiled from. Reported on every run, so a run can be traced to the exact spec. */
   specHash: Schema.optional(Schema.NonEmptyString),
   /** The version of each API integration the agent reads, by id. Recorded on every run, which is held to them. */
@@ -114,6 +124,8 @@ export const AgentDeclarationSchema = Schema.Struct({
   limits: Schema.Struct({
     maxSteps: Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0)),
     approvalTimeoutMs: Positive,
+    /** How long a conversation waits for the person. Default 30 minutes. */
+    inputTimeoutMs: Schema.optional(Positive),
     /** Optional cap on model tokens (input plus output) for the whole run. */
     maxTotalTokens: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))),
     /** How many mistakes per run are fed back to the brain before the run ends as it otherwise would. Default 0. */

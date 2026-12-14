@@ -2,7 +2,7 @@ import { Effect, Layer } from "effect"
 import { ReportFailed, ToolFailed } from "./errors"
 import type { AgentRegistry } from "./registry"
 import { Brain, Notifier, NotifierNone, Policy, Registry, Reporter } from "./services"
-import type { ApprovalRecord, Args, AuditRecord, RunUpdate, ToolContext } from "./types"
+import type { ApprovalRecord, Args, AuditRecord, RunEvent, RunUpdate, ToolContext } from "./types"
 
 /** Wires the services for one use case. Anything not supplied (the notifier) gets a no-op default. */
 export function runtimeLayer<
@@ -29,13 +29,15 @@ export function reporterLayerFromPromises(r: {
   run(u: RunUpdate): Promise<unknown>
   audit(e: AuditRecord): Promise<unknown>
   approval(a: ApprovalRecord): Promise<unknown>
+  event(e: RunEvent): Promise<unknown>
 }) {
   const wrap = <A>(f: () => Promise<A>) =>
     Effect.tryPromise({ try: f, catch: (cause) => new ReportFailed({ cause }) }).pipe(Effect.asVoid)
   return Layer.succeed(Reporter, {
     run: (u) => wrap(() => r.run(u)),
     audit: (e) => wrap(() => r.audit(e)),
-    approval: (a) => wrap(() => r.approval(a))
+    approval: (a) => wrap(() => r.approval(a)),
+    event: (e) => wrap(() => r.event(e))
   })
 }
 

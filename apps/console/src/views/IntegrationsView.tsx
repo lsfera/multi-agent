@@ -12,7 +12,7 @@ export function IntegrationsView() {
       <h2>APIs</h2>
       <p className="muted">
         REST APIs turned into agent tools from their OpenAPI document. Agents get them through the generic worker, which
-        calls only the operations listed here.
+        calls only the operations listed here. One that changes something (a POST) is asked for approval on every call.
       </p>
       {view.error && <p className="error">{view.error}</p>}
       {view.data?.integrations.length === 0 && <p className="muted">No API integrations yet.</p>}
@@ -67,7 +67,12 @@ function Saved(
       <ul>
         {i.tools.map((t) => (
           <li key={t.name}>
-            <strong>{t.name}</strong>: {t.description} <span className="muted">({t.classification})</span>
+            <strong>{t.name}</strong>: {t.description}{" "}
+            <span className="muted">
+              ({t.classification}
+              {t.method === "POST" ? ", changes something" : ""}
+              {t.amountParam ? `, amount in ${t.amountParam}` : ""})
+            </span>
           </li>
         ))}
       </ul>
@@ -90,6 +95,7 @@ const DEFAULT_HEADER = "Ocp-Apim-Subscription-Key"
 interface Said {
   description: string
   classification: Classification
+  amountParam?: string
 }
 
 const hostOf = (url: string) => URL.canParse(url) ? new URL(url).hostname : ""
@@ -260,6 +266,34 @@ function Wizard({ keys, onClose }: { keys: View["keys"]; onClose: () => void }) 
                     {LEVELS.map((l) => <option key={l} value={l}>{l}</option>)}
                   </select>
                 </label>
+                {o.method === "POST" && (
+                  <div>
+                    <p className="muted">
+                      This one changes something: a person approves every call, and no amount above 1000 is ever let
+                      through.
+                    </p>
+                    <label>
+                      Money at stake{" "}
+                      <select
+                        value={words.amountParam ?? ""}
+                        onChange={(e) =>
+                          setSaid({
+                            ...said,
+                            [o.id]: {
+                              description: words.description,
+                              classification: words.classification,
+                              ...(e.target.value ? { amountParam: e.target.value } : {})
+                            }
+                          })}
+                      >
+                        <option value="">none</option>
+                        {o.parameters.filter((p) => p.required && (p.type === "number" || p.type === "integer")).map((
+                          p
+                        ) => <option key={p.name} value={p.name}>{p.name}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                )}
                 {o.parameters.map((p) => (
                   <div key={p.name} className="muted">
                     {p.name} ({p.type}
@@ -319,7 +353,9 @@ function Wizard({ keys, onClose }: { keys: View["keys"]; onClose: () => void }) 
             <dd>
               {picked.map((o) => (
                 <div key={o.id}>
-                  {o.method} {o.path}: {wordsFor(o).description} ({wordsFor(o).classification})
+                  {o.method} {o.path}: {wordsFor(o).description} ({wordsFor(o).classification}
+                  {o.method === "POST" ? ", approval on every call" : ""}
+                  {wordsFor(o).amountParam ? `, amount in ${wordsFor(o).amountParam}` : ""})
                 </div>
               ))}
             </dd>

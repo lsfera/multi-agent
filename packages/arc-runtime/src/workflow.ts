@@ -11,11 +11,12 @@ import {
   workflowInfo
 } from "@temporalio/workflow"
 import type { RuntimeActivities } from "./activities"
-import { acceptDecision, type ApprovalDecisionSignal } from "./signals"
+import { acceptDecision, type ApprovalDecisionSignal, ASK_TOOL, type MessageSignal } from "./signals"
 import type { Pinned, RunInput, RunOutcome, RunResult, RunUpdate, StepRecord } from "./types"
 
 export const approvalSignal = defineSignal<[ApprovalDecisionSignal]>("approval")
 export const killSignal = defineSignal("kill")
+export const messageSignal = defineSignal<[MessageSignal]>("message")
 
 // Short bounded retries; exhausting them is handled below, never retried forever.
 const act = proxyActivities<RuntimeActivities>({
@@ -42,6 +43,10 @@ const think = proxyActivities<Pick<RuntimeActivities, "nextStep">>({
 const failureOf = (e: unknown) =>
   e instanceof ActivityFailure && e.cause instanceof ApplicationFailure ? e.cause : undefined
 const definitionsChanged = (e: unknown) => failureOf(e)?.type === "DefinitionChanged"
+const recordFailed = (e: unknown) => failureOf(e)?.type === "RecordFailed"
+
+/** How long a conversation waits for the person when its agent does not say. */
+const INPUT_TIMEOUT_MS = 30 * 60_000
 
 /** Cancellation and changed definitions must reach the outer handler; other failures are handled where they happen. */
 function rethrowFinal(e: unknown): void {
@@ -66,6 +71,11 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   let decision: ApprovalDecisionSignal | undefined
   let pendingApprovalId: string | undefined // the request a decision may answer; anything else is ignored
   let killed = false
+  // The question now waiting for the person, and their answer to it.
+  const turn: { step?: number | undefined; reply?: MessageSignal | undefined } = {}
+  setHandler(messageSignal, (m) => {
+    if (m.step === turn.step && turn.reply === undefined) turn.reply = m
+  })
   setHandler(approvalSignal, (d) => {
     decision = acceptDecision(pendingApprovalId, decision, d)
   })
@@ -106,7 +116,9 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   const audit = (step: string, outcome: string) => act.audit({ runId, step, outcome })
   const finish = async (status: RunOutcome, output?: RunResult["output"], step = "finish"): Promise<RunResult> => {
     await audit(step, status)
-    await update(status === "succeeded" ? "succeeded" : status === "cancelled" ? "cancelled" : "failed", status)
+    // A conversation the person walked away from did not fail.
+    const stopped = status === "cancelled" || status === "input_timeout"
+    await update(status === "succeeded" ? "succeeded" : stopped ? "cancelled" : "failed", status)
     return { status, output }
   }
 
@@ -155,11 +167,30 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         })
       } catch (e) {
         rethrowFinal(e)
-        return await finish("parked", undefined, "brain")
+        return await finish("parked", undefined, recordFailed(e) ? "record" : "brain")
       }
       if (proposal.usage) tokensUsed += proposal.usage.inputTokens + proposal.usage.outputTokens
       if (proposal.type === "finish") return await finish("succeeded", proposal.output)
       const note = proposal.note ? { note: proposal.note } : {}
+      if (proposal.type === "ask") {
+        // Only an agent declared as a conversation may wait for a person.
+        if (!agent.conversation) return await finish("parked", undefined, "brain")
+        turn.reply = undefined
+        turn.step = step // before it is shown, so an answer can never arrive too early to count
+        await act.say({ step, from: "agent", text: proposal.message })
+        await update("waiting_input")
+        const timeout = input.inputTimeoutMs ?? agent.limits.inputTimeoutMs ?? INPUT_TIMEOUT_MS
+        const answered = await condition(() => turn.reply !== undefined || killed, timeout)
+        turn.step = undefined
+        if (killed) return await finish("cancelled")
+        if (!answered) return await finish("input_timeout", undefined, "input")
+        const reply = turn.reply!
+        await act.say({ step, from: "user", text: reply.text, by: reply.by })
+        await audit("message.received", reply.by)
+        await update("running")
+        history.push({ tool: ASK_TOOL, args: { message: proposal.message }, ...note, result: { reply: reply.text } })
+        continue
+      }
       if (proposal.type === "invalid") {
         const record = { tool: proposal.tool, args: {}, ...note, error: proposal.problem }
         if (await repair("invalid_answer", record)) continue
@@ -177,10 +208,12 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
           tool: tool.name,
           args: proposal.args,
           budgetRemainingPct,
+          step,
           pinned
         })
       } catch (e) {
         rethrowFinal(e)
+        if (recordFailed(e)) return await finish("parked", undefined, "record")
         // Arguments that do not fit the tool never reached policy, so the brain may correct them. A policy deny is final.
         const failure = failureOf(e)
         if (failure?.type === "InvalidArgs") {
@@ -211,6 +244,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
           agentId: agent.id,
           tool: tool.name,
           args: proposal.args,
+          step,
           pinned
         })
         await audit("approval.requested", tool.name)
@@ -239,6 +273,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
           ...(input.jobId ? { jobId: input.jobId } : {}),
           approved,
           budgetRemainingPct,
+          step,
           pinned
         })
         await audit(`tool:${tool.name}`, "ok")
@@ -248,6 +283,10 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         // A write may have happened on an earlier attempt, so a person looks at it.
         if (definitionsChanged(e)) {
           return await finish(tool.sideEffect === "write" ? "escalated" : "parked", undefined, "definitions_changed")
+        }
+        // What could not be recorded is not carried on with. A write may have happened, so a person looks at it.
+        if (recordFailed(e)) {
+          return await finish(tool.sideEffect === "write" ? "escalated" : "parked", undefined, "record")
         }
         // The last gate said no.
         if (failureOf(e)?.type === "PolicyViolation") return await finish("denied", undefined, `tool:${tool.name}`)
@@ -266,6 +305,9 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
     }
     // Nothing was done under the new definitions; the run stops where it was.
     if (definitionsChanged(e)) return await finish("parked", undefined, "definitions_changed")
+    // Something said, or an approval asked for, could not be recorded: the run stops and says so, rather than failing
+    // with its status left as it was.
+    if (recordFailed(e)) return await finish("parked", undefined, "record")
     throw e
   }
 }

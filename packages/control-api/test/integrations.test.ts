@@ -22,6 +22,32 @@ const document = {
       get: {
         operationId: "getParcel",
         parameters: [{ name: "parcelId", in: "path", required: true, schema: { type: "string" } }]
+      },
+      delete: { operationId: "removeParcel" }
+    }
+  }
+}
+
+/** The same, and a payment: a write whose body says how much. */
+const paying = {
+  ...document,
+  paths: {
+    ...document.paths,
+    "/payments": {
+      post: {
+        operationId: "payParcel",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["parcelId", "price"],
+                properties: { parcelId: { type: "string" }, price: { type: "number" }, note: { type: "string" } }
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -85,8 +111,9 @@ describe("API integrations", () => {
       (await (await t.call("POST", "/api/integrations/preview", "carol", { document })).json()) as ApiPreview
     expect(found.operations.map((o) => [o.id, o.unsupported ?? "ok"])).toEqual([
       ["listParcels", "ok"],
-      ["createParcel", "only GET is supported"],
-      ["getParcel", "ok"]
+      ["createParcel", "ok"],
+      ["getParcel", "ok"],
+      ["removeParcel", "only GET and POST are supported"]
     ])
     const bad = await t.call("POST", "/api/integrations/preview", "carol", { document: { swagger: "2.0" } })
     expect(bad.status).toBe(400)
@@ -120,6 +147,22 @@ describe("API integrations", () => {
     )
   })
 
+  it("offer a POST as a write, and take the money from the value the administrator names", async () => {
+    const t = setup()
+    const pay = (amountParam: string) =>
+      t.create({
+        document: paying,
+        operations: [{ id: "payParcel", description: "Pay for a parcel", classification: "internal", amountParam }]
+      })
+    // Money is a number that must be there: anything else would let a call pass the limits unmeasured.
+    expect((await pay("note")).status).toBe(400)
+    expect((await pay("parcelId")).status).toBe(400)
+    expect((await pay("nothing")).status).toBe(400)
+    expect((await pay("price")).status).toBe(200)
+    const [saved] = (await t.view()).integrations
+    expect(saved!.tools[0]).toMatchObject({ method: "POST", amountParam: "price", capability: "parcels.write" })
+  })
+
   it("send a key only where the operator allowed it", async () => {
     const t = setup()
     for (
@@ -143,7 +186,7 @@ describe("API integrations", () => {
     const t = setup()
     const choose = (id: string) => [{ id, description: "d", classification: "public" }]
     expect((await t.create({ operations: [] })).status).toBe(400)
-    expect((await t.create({ operations: choose("createParcel") })).status).toBe(400)
+    expect((await t.create({ operations: choose("removeParcel") })).status).toBe(400)
     expect((await t.create({ operations: choose("nothing") })).status).toBe(400)
     expect((await t.create({ id: "Not A Slug" })).status).toBe(400)
     expect((await t.create({ baseUrl: "ftp://api.parcels.example" })).status).toBe(400)

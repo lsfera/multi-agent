@@ -1,0 +1,129 @@
+import type { RunDetail } from "@agent-platform/control-api/types"
+import { useState } from "react"
+import { api } from "../api"
+import { short } from "../short"
+import { ApprovalCard, Badge } from "../views/ApproverView"
+import { History, Json } from "./History"
+import { duration, endOf, inputOf, isActive, outputOf, spansOf, totals } from "./model"
+import { Timeline } from "./Timeline"
+
+/** Saves what is on the page as a file, for whoever has to keep or check it. */
+const download = (detail: RunDetail) => {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(detail, null, 2)], { type: "application/json" }))
+  const a = document.createElement("a")
+  a.href = url
+  a.download = `${detail.run.id}.json`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+/** One run: what it was given and answered, what happened when, and everything that was recorded. */
+export function RunPage({ detail, onChanged }: { detail: RunDetail; onChanged: () => void }) {
+  const [open, setOpen] = useState<string[]>([])
+  const [paused, setPaused] = useState<RunDetail>()
+  const [armed, setArmed] = useState(false)
+  const [message, setMessage] = useState<string>()
+  const shown = paused ?? detail
+  const { run } = shown
+  const start = Date.parse(run.startedAt)
+  const end = endOf(shown, Date.now())
+  const sum = totals(shown)
+  const output = outputOf(shown)
+  const kill = async () => {
+    if (!armed) return setArmed(true) // two clicks, so a kill is never accidental
+    try {
+      await api.kill(run.id)
+      setMessage("Kill requested.")
+      setArmed(false)
+      onChanged()
+    } catch (e) {
+      setMessage((e as Error).message)
+    }
+  }
+  return (
+    <div>
+      <div className="row wrapping">
+        <h3 className="grow run-title">
+          {run.id} <Badge text={run.status} />
+        </h3>
+        <button onClick={() => setPaused(paused ? undefined : detail)} aria-pressed={Boolean(paused)}>
+          {paused ? "Resume updates" : "Pause updates"}
+        </button>
+        <button onClick={() => download(shown)}>Download JSON</button>
+        {shown.canKill && isActive(run) && (
+          <button className={armed ? "danger" : ""} onClick={() => void kill()}>
+            {armed ? "Click again to kill this run" : "Kill run"}
+          </button>
+        )}
+      </div>
+      {message && <p className="muted">{message}</p>}
+
+      <div className="stats">
+        <Stat label="Duration" value={duration(end - start)} />
+        <Stat label="Model calls" value={String(sum.modelCalls)} />
+        <Stat label="Tokens in / out" value={`${sum.inputTokens} / ${sum.outputTokens}`} />
+        <Stat label="Tool calls" value={String(sum.toolCalls)} />
+      </div>
+
+      <div className="card">
+        <dl>
+          <Field name="Agent">{run.agentId}</Field>
+          <Field name="Requested by">{run.requester}</Field>
+          <Field name="Outcome">{run.outcome?.replaceAll("_", " ") ?? "not yet"}</Field>
+          <Field name="Started">{new Date(start).toLocaleString()}</Field>
+          <Field name="Ended">{isActive(run) ? "still going" : new Date(end).toLocaleString()}</Field>
+          <Field name="Trace">
+            {shown.trace.url
+              ? <a href={shown.trace.url} target="_blank" rel="noreferrer noopener">{shown.trace.id}</a>
+              : <code>{shown.trace.id}</code>}
+          </Field>
+          {Object.entries(run.summary).filter(([k]) => k !== "outcome").map(([k, v]) => (
+            <Field key={k} name={k}>{short(String(v))}</Field>
+          ))}
+        </dl>
+      </div>
+
+      {shown.approvals.filter((a) => a.status === "pending" && a.canDecide).map((a) => (
+        <ApprovalCard key={a.id} approval={a} onDone={onChanged} />
+      ))}
+
+      <div className="boxes">
+        <div>
+          <h4>Input</h4>
+          <Json value={inputOf(shown) ?? null} />
+        </div>
+        <div>
+          <h4>Result</h4>
+          {output
+            ? <Json value={output} />
+            : <p className="muted">{isActive(run) ? "Not finished yet." : "It finished without an answer."}</p>}
+        </div>
+      </div>
+
+      <h4>Timeline</h4>
+      <Timeline
+        spans={spansOf(shown, Date.now())}
+        start={start}
+        end={end}
+        onOpen={(id) => setOpen((o) => [...o.filter((x) => x !== id), id])}
+      />
+
+      <h4>Event history</h4>
+      <History detail={shown} open={open} onOpen={setOpen} />
+    </div>
+  )
+}
+
+const Stat = ({ label, value }: { label: string; value: string }) => (
+  <div className="stat">
+    <span className="muted">{label}</span>
+    <strong>{value}</strong>
+  </div>
+)
+
+const Field = ({ name, children }: { name: string; children: React.ReactNode }) => (
+  <div>
+    <dt>{name}</dt>
+    <dd>{children}</dd>
+  </div>
+)

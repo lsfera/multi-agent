@@ -62,7 +62,8 @@ error, because they can quote credentials.
 ## Limits
 
 - **Not the audit record.** Export is best effort: buffered, dropped if the collector is down or the process is killed.
-  The append-only audit table is the record; telemetry is for following and correlating.
+  The append-only audit table is the record; telemetry is for following and correlating. What was said and done is also
+  kept in the database, whatever `TELEMETRY_CONTENT` says: the run record ([run-record.md](run-record.md)).
 - Content also exists elsewhere, unencrypted: Temporal history (arguments, results, notes, error causes) and the worker's
   console output (error causes).
 - Older error logs in the control API (backing system failures) still include the cause.

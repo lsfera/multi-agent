@@ -1,12 +1,14 @@
 import {
+  ASK_TOOL,
   Brain,
   type BrainContext,
   BrainFailed,
   canonicalHash,
   captureContent,
+  ModelCalls,
   type ToolDescriptor
 } from "@agent-platform/arc-runtime"
-import { Effect, Layer } from "effect"
+import { Clock, Effect, Layer } from "effect"
 import { type Credential, ModelGateway, type ModelRequest, type ModelResponse, requestKey } from "./model"
 import { buildRequest, cutAt, wireName } from "./prompt"
 import { type AgentSpec, FINISH_TOOL, NOTE_PARAM, type ToolCatalog, validateOutput } from "./spec"
@@ -15,6 +17,32 @@ const MAX_NOTE_CHARS = 500
 
 const isScalar = (v: unknown): v is string | number | boolean =>
   typeof v === "string" || typeof v === "number" || typeof v === "boolean"
+
+/** A request and its answer as the run record keeps them. */
+export const modelCall = (
+  request: ModelRequest,
+  response: ModelResponse | undefined,
+  ranIn: "worker" | "box",
+  durationMs: number
+) => ({
+  ...(request.provider ? { provider: request.provider } : {}),
+  model: request.model,
+  system: request.system,
+  user: request.user,
+  tools: request.tools,
+  ...(response
+    ? {
+      response: {
+        ...(response.call ? { call: response.call } : {}),
+        text: response.text,
+        stop: response.stop,
+        usage: response.usage
+      }
+    }
+    : {}),
+  ranIn,
+  durationMs
+})
 
 /** What was asked of a model, on the current span: what identifies the request, and its content unless that is off. */
 export const traceRequest = (request: ModelRequest) =>
@@ -84,6 +112,15 @@ export const LlmBrain = (
             })
           }
 
+          // For the run record: what was asked, and what came back if anything did.
+          const calls = yield* ModelCalls
+          const started = yield* Clock.currentTimeMillis
+          const report = (response?: ModelResponse) =>
+            Effect.flatMap(
+              Clock.currentTimeMillis,
+              (now) => calls.add(modelCall(request, response, "worker", now - started))
+            )
+
           // One span per model call. The credential is not part of the request, so it cannot end up there.
           const res = yield* traceRequest(request).pipe(
             Effect.andThen(gateway.complete(request, credential)),
@@ -92,10 +129,12 @@ export const LlmBrain = (
               kind: "client",
               attributes: { "gen_ai.operation.name": "chat", "arc.spec_id": spec.id }
             }),
+            Effect.tapError(() => report()),
             Effect.mapError((e) =>
               new BrainFailed({ cause: `model call failed: ${String(e.cause)}`, retryable: e.retryable })
             )
           )
+          yield* report(res)
           const usage = res.usage
           if (res.stop === "refusal") return yield* Effect.fail(fatal("model refused"))
           if (res.stop === "max_tokens") return yield* Effect.fail(fatal("model hit max_tokens before choosing a tool"))
@@ -110,7 +149,18 @@ export const LlmBrain = (
             ...note,
             usage
           })
-          if (!res.call) return invalid("you did not call a tool: call exactly one")
+          const ask = (message: unknown) =>
+            typeof message === "string" && message.trim()
+              ? { type: "ask", message: message.trim(), ...note, usage }
+              : invalid(`${ASK_TOOL} needs a message`, ASK_TOOL)
+          if (!res.call) {
+            // In a conversation, plain text is something said to the person. Nothing runs because of it.
+            if (spec.conversation && res.stop === "end" && res.text.trim()) {
+              return { type: "ask", message: res.text.trim(), usage }
+            }
+            return invalid("you did not call a tool: call exactly one")
+          }
+          if (spec.conversation && res.call.name === ASK_TOOL) return ask(input.message)
 
           if (res.call.name === FINISH_TOOL) {
             const problem = validateOutput(spec, input)

@@ -12,7 +12,7 @@ export class InvalidOpenApi extends Data.TaggedError("InvalidOpenApi")<{ readonl
 
 export interface Parameter {
   name: string
-  in: "path" | "query"
+  in: "path" | "query" | "body"
   type: "string" | "integer" | "number" | "boolean"
   required: boolean
   enum?: readonly string[]
@@ -97,18 +97,57 @@ const operationId = (method: string, path: string, raw: Record<string, unknown>)
     ? raw.operationId
     : `${method}_${path.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "")}`
 
+/**
+ * The fields of a POST's JSON body, one parameter each: a flat object of single values is all that is offered. A field
+ * that is not one is left out if the API can do without it.
+ */
+const bodyOf = (root: unknown, raw: unknown): Array<Parameter | { skip: string; required: boolean }> => {
+  if (raw === undefined) return []
+  const unusable = [{ skip: "a body that is not a flat JSON object", required: true }]
+  const body = resolve(root, raw)
+  const content = isRecord(body?.content) ? body.content : {}
+  const json = isRecord(content["application/json"]) ? content["application/json"] : undefined
+  const schema = resolve(root, json?.schema)
+  if (!schema || schema.type !== "object" || !isRecord(schema.properties)) return unusable
+  const needed = new Set(Array.isArray(schema.required) ? schema.required : [])
+  return Object.entries(schema.properties).map(([name, property]) => {
+    const p = resolve(root, property)
+    const required = needed.has(name)
+    const skip = (why: string) => ({ skip: `${why}: ${name}`, required })
+    if (!/^[A-Za-z0-9_.-]{1,60}$/.test(name)) return skip("an unusable field name")
+    const type = p?.type
+    if (type !== "string" && type !== "integer" && type !== "number" && type !== "boolean") {
+      return skip("a field that is not a single value")
+    }
+    const values = p!.enum
+    return {
+      name,
+      in: "body" as const,
+      type,
+      required,
+      ...(type === "string" && Array.isArray(values) && values.every((v) => typeof v === "string")
+        ? { enum: values as string[] }
+        : {}),
+      ...(text(p!.description) ? { description: text(p!.description) } : {})
+    }
+  })
+}
+
 const operationOf = (root: unknown, path: string, method: string, item: Record<string, unknown>): Operation => {
   const raw = isRecord(item[method]) ? item[method] : {}
   const listed = [item.parameters, raw.parameters].flatMap((x) => Array.isArray(x) ? x : [])
-  const found = listed.map((p) => parameterOf(root, p))
+  const found = [
+    ...listed.map((p) => parameterOf(root, p)),
+    ...(method === "post" ? bodyOf(root, raw.requestBody) : [])
+  ]
   // An operation's own parameter replaces the path's one of the same name and place.
   const byName = new Map<string, Parameter>()
   for (const p of found) if ("name" in p) byName.set(`${p.in} ${p.name}`, p)
   const parameters = [...byName.values()]
   const blocking = found.find((p): p is { skip: string; required: boolean } => "skip" in p && p.required)
   const inPath = [...path.matchAll(/\{([^}]*)\}/g)].map((m) => m[1]!)
-  const unsupported = method !== "get"
-    ? "only GET is supported"
+  const unsupported = method !== "get" && method !== "post"
+    ? "only GET and POST are supported"
     : blocking
     ? `needs ${blocking.skip}`
     : inPath.some((n) => !parameters.some((p) => p.in === "path" && p.name === n))

@@ -76,6 +76,7 @@ function harness(
     reporter: Layer.succeed(Reporter, {
       run: (_u: RunUpdate) => Effect.void,
       audit: (_e: AuditRecord) => Effect.void,
+      event: () => Effect.void,
       approval: (a: ApprovalRecord) =>
         Effect.sync(() => {
           approvals.push(a)

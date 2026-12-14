@@ -3,11 +3,19 @@ import { createMcpHandler, fromJsonSchema, McpServer } from "@modelcontextprotoc
 import { createRemoteJWKSet, jwtVerify } from "jose"
 import { createHash, timingSafeEqual } from "node:crypto"
 import { createServer, type IncomingMessage } from "node:http"
-import { inputSchemaOf, type Integration, type IntegrationTool, KEY_HEADER, SERVER_VERSION } from "./definition"
-import { get } from "./outbound"
+import {
+  IDEMPOTENCY_HEADER,
+  inputSchemaOf,
+  type Integration,
+  type IntegrationTool,
+  KEY_HEADER,
+  SERVER_VERSION
+} from "./definition"
+import { send } from "./outbound"
 
-// An MCP server over one API integration: it offers the chosen GET operations and nothing else. It holds no
-// subscription key; each call brings its own, which is sent to the API and never returned or logged.
+// An MCP server over one API integration: it offers the chosen operations and nothing else. It holds no subscription
+// key; each call brings its own, which is sent to the API and never returned or logged. A write is only made with the
+// call's idempotency key.
 
 export interface RestServerOptions {
   integration: Integration
@@ -27,6 +35,7 @@ export const urlFor = (baseUrl: string, tool: IntegrationTool, args: Record<stri
   let path = tool.path
   const query = new URLSearchParams()
   for (const p of tool.parameters) {
+    if (p.in === "body") continue
     const value = args[p.name]
     if (value === undefined) {
       if (p.required) return undefined
@@ -45,12 +54,29 @@ export const urlFor = (baseUrl: string, tool: IntegrationTool, args: Record<stri
   return url
 }
 
+/** The JSON body for one call of a POST, or nothing when a value it needs is missing or not of its kind. */
+export const bodyFor = (tool: IntegrationTool, args: Record<string, unknown>): string | undefined => {
+  const body: Record<string, unknown> = {}
+  for (const p of tool.parameters) {
+    if (p.in !== "body") continue
+    const value = args[p.name]
+    if (value === undefined) {
+      if (p.required) return undefined
+      continue
+    }
+    if (typeof value !== (p.type === "integer" ? "number" : p.type)) return undefined
+    if (p.type === "integer" && !Number.isInteger(value)) return undefined
+    body[p.name] = value
+  }
+  return JSON.stringify(body)
+}
+
 const answer = (text: string, isError = false) => ({
   content: [{ type: "text" as const, text }],
   ...(isError ? { isError } : {})
 })
 
-const factory = (o: RestServerOptions, key: string | undefined) => () => {
+const factory = (o: RestServerOptions, key: string | undefined, idempotencyKey: string | undefined) => () => {
   const server = new McpServer({ name: o.integration.id, version: SERVER_VERSION })
   const header = o.integration.subscription?.header
   for (const tool of o.integration.tools) {
@@ -60,8 +86,16 @@ const factory = (o: RestServerOptions, key: string | undefined) => () => {
       async (args) => {
         if (header && !key) return answer("no_key", true)
         const url = urlFor(o.integration.baseUrl, tool, args as Record<string, unknown>)
-        if (!url) return answer("bad_arguments", true)
-        const out = await get(url, header && key ? { [header]: key } : {}, o.internalHosts ?? new Set())
+        const write = tool.method === "POST"
+        const body = write ? bodyFor(tool, args as Record<string, unknown>) : undefined
+        if (!url || (write && body === undefined)) return answer("bad_arguments", true)
+        // Without it a retry would be a second write.
+        if (write && !idempotencyKey) return answer("no_idempotency_key", true)
+        const headers = {
+          ...(header && key ? { [header]: key } : {}),
+          ...(write ? { "idempotency-key": idempotencyKey! } : {})
+        }
+        const out = await send(url, headers, o.internalHosts ?? new Set(), body)
         if ("failure" in out) return answer(out.failure, true)
         // An API may echo the key back; it must not reach the model or a trace.
         return answer(header && key ? out.body.replaceAll(key, "[key]") : out.body)
@@ -109,9 +143,13 @@ export const serveRest = async (o: RestServerOptions) => {
   const server = createServer(async (request, response) => {
     if (request.url !== "/mcp") return void response.writeHead(404).end()
     if (allowed && !await allowed(request)) return void response.writeHead(401).end()
-    const key = request.headers[KEY_HEADER]
+    const one = (name: string) => {
+      const value = request.headers[name]
+      return typeof value === "string" ? value : undefined
+    }
     // A handler per request, so one caller's key is never in scope for another's call.
-    await toNodeHandler(createMcpHandler(factory(o, typeof key === "string" ? key : undefined)))(request, response)
+    const handler = createMcpHandler(factory(o, one(KEY_HEADER), one(IDEMPOTENCY_HEADER)))
+    await toNodeHandler(handler)(request, response)
   })
   await new Promise<void>((resolve) => server.listen(o.port ?? 0, o.host ?? "127.0.0.1", resolve))
   const address = server.address()

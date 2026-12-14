@@ -139,7 +139,8 @@ async function withRun(
       audit: async (e: AuditRecord) => {
         audit.push(e)
       },
-      approval: async () => undefined
+      approval: async () => undefined,
+      event: async () => undefined
     })
   })
   const config = opts.content

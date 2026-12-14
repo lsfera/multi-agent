@@ -2,11 +2,12 @@ import { ApplicationFailure, Context } from "@temporalio/activity"
 import { Cause, Effect, Exit, Layer, ManagedRuntime } from "effect"
 import { CaptureContentFromEnv } from "./content"
 import * as core from "./core"
-import type { BrainContext, RuntimeServices } from "./services"
+import { type BrainContext, Recorder, Reporter, type RuntimeServices } from "./services"
 import { runTrace } from "./trace"
 import type { Args, AuditRecord, RunUpdate, StepRecord } from "./types"
 
 export const POLICY_VIOLATION = "PolicyViolation"
+const RECORD_FAILED = "RecordFailed"
 
 /** Maps a typed runtime error to the failure Temporal should record. Policy violations are never retried. */
 function toTemporalError(e: unknown): Error {
@@ -22,6 +23,15 @@ function toTemporalError(e: unknown): Error {
       `brain failed: ${String((e as { cause?: unknown }).cause)}`,
       "BrainFailedFatal"
     )
+  }
+  if (tagged?._tag === "ReportFailed") {
+    // Named so the workflow can tell it from a call that failed. Retried like any failure.
+    const cause = (e as { cause?: unknown }).cause
+    return ApplicationFailure.create({
+      message: "the run could not be recorded",
+      type: RECORD_FAILED,
+      ...(cause instanceof Error ? { cause } : {})
+    })
   }
   if (tagged?._tag === "InvalidRun") {
     return ApplicationFailure.nonRetryable(tagged.message ?? "invalid run", "InvalidRun")
@@ -49,8 +59,17 @@ export function createRuntimeActivities<E>(layer: Layer.Layer<RuntimeServices, E
     })()
     const signal = context?.cancellationSignal
     const runId = context?.info.workflowExecution?.workflowId
+    const recorded = runId === undefined ?
+      program :
+      Effect.flatMap(Reporter, (reporter) =>
+        program.pipe(Effect.provideService(Recorder, {
+          runId,
+          activityId: context!.info.activityId,
+          attempt: context!.info.attempt,
+          write: reporter.event
+        })))
     // Every activity joins the run's trace. The first one (startRun) is its root span.
-    const traced = runId === undefined ? program : program.pipe(
+    const traced = runId === undefined ? program : recorded.pipe(
       Effect.withSpan(name === "startRun" ? "agent.run" : `arc.activity.${name}`, {
         parent: runTrace(runId),
         attributes: { "arc.run_id": runId, "temporal.attempt": context!.info.attempt }
@@ -75,6 +94,7 @@ export function createRuntimeActivities<E>(layer: Layer.Layer<RuntimeServices, E
         run("requestApproval", core.requestApproval(r)),
       callTool: (r: Parameters<typeof core.callTool>[0]) => run("callTool", core.callTool(r)),
       describeTool: (r: Parameters<typeof core.describeTool>[0]) => run("describeTool", core.describeTool(r)),
+      say: (r: Parameters<typeof core.say>[0]) => run("say", core.say(r)),
       report: (u: RunUpdate) => run("report", core.report(u)),
       audit: (e: AuditRecord) => run("audit", core.audit(e))
     },

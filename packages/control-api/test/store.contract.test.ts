@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite"
+import { startPostgres } from "@agent-platform/testing"
 import { Effect } from "effect"
 import { randomUUID } from "node:crypto"
 import pg from "pg"
@@ -14,28 +14,25 @@ import {
   type Store
 } from "../src/index"
 
-// The same contract runs against every adapter: memory, Postgres in-process (PGlite), and a real server when DATABASE_URL is set (CI).
+// The same contract runs against every adapter: memory, and Postgres on a real server started for these tests.
 const run = <A>(e: Effect.Effect<A, unknown>) => Effect.runPromise(e)
-const pool = process.env.DATABASE_URL ? new pg.Pool({ connectionString: process.env.DATABASE_URL }) : undefined
+const postgres = await startPostgres()
+const pools: pg.Pool[] = []
 afterAll(async () => {
-  await pool?.end()
+  await Promise.all(pools.map((p) => p.end()))
+  await postgres.stop()
 })
 
 const adapters: Array<[string, () => Promise<{ store: Store; sql?: (q: string) => Promise<unknown> }>]> = [
   ["memory", async () => ({ store: new MemoryStore() })],
-  ["postgres (PGlite)", async () => {
-    const db = new PGlite()
-    const store = new PostgresStore(db)
+  ["postgres", async () => {
+    // A database of its own, so no test sees another's rows.
+    const pool = new pg.Pool({ connectionString: await postgres.database() })
+    pools.push(pool)
+    const store = new PostgresStore(poolQueryable(pool))
     await run(store.ensureSchema())
-    return { store, sql: (q) => db.query(q) }
-  }],
-  ...(pool ?
-    [["postgres (server)", async () => {
-      const store = new PostgresStore(poolQueryable(pool))
-      await run(store.ensureSchema())
-      return { store, sql: (q: string) => pool.query(q) }
-    }] as [string, () => Promise<{ store: Store; sql: (q: string) => Promise<unknown> }>]] :
-    [])
+    return { store, sql: (q) => pool.query(q) }
+  }]
 ]
 
 describe.each(adapters)("Store contract: %s", (_, make) => {

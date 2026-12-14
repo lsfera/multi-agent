@@ -19,7 +19,7 @@ const trigger = (j: JobView) =>
   ].filter(Boolean).join(" + ")
 const STATUS_TEXT = { admitted: "admitted", not_admitted: "not admitted", stale: "changed since admitted" } as const
 
-export function JobsView({ user }: { user: User }) {
+export function JobsView({ user, onChat }: { user: User; onChat: (jobId: string) => void }) {
   const jobs = usePoll(api.jobs, ["jobs", "integrations", "agents"])
   const [adding, setAdding] = useState(false)
   return (
@@ -32,7 +32,9 @@ export function JobsView({ user }: { user: User }) {
       </p>
       {jobs.error && <p className="error">{jobs.error}</p>}
       {jobs.data?.length === 0 && <p className="muted">No jobs are visible to you.</p>}
-      {jobs.data?.map((j) => <JobCard key={j.id} job={j} user={user} onChanged={() => void jobs.refresh()} />)}
+      {jobs.data?.map((j) => (
+        <JobCard key={j.id} job={j} user={user} onChat={onChat} onChanged={() => void jobs.refresh()} />
+      ))}
       {user.roles.includes("tenant_admin") && !adding && (
         <button className="primary" onClick={() => setAdding(true)}>New job</button>
       )}
@@ -48,7 +50,14 @@ export function JobsView({ user }: { user: User }) {
   )
 }
 
-function JobCard({ job, user, onChanged }: { job: JobView; user: User; onChanged: () => void }) {
+function JobCard(
+  { job, user, onChat, onChanged }: {
+    job: JobView
+    user: User
+    onChat: (jobId: string) => void
+    onChanged: () => void
+  }
+) {
   const [message, setMessage] = useState<string>()
   const [editing, setEditing] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -159,12 +168,16 @@ function JobCard({ job, user, onChanged }: { job: JobView; user: User; onChanged
       )}
       <div className="row">
         {admitted && job.manual && has(...(grants?.run ?? [])) && (
-          <button
-            className="primary"
-            onClick={() => void act(async () => `Started ${(await api.runJob(job.id)).runId}`)}
-          >
-            Run now
-          </button>
+          job.chat
+            ? <button className="primary" onClick={() => onChat(job.id)}>Open in chat</button>
+            : (
+              <button
+                className="primary"
+                onClick={() => void act(async () => `Started ${(await api.runJob(job.id)).runId}`)}
+              >
+                Run now
+              </button>
+            )
         )}
         {admitted && s && has(...(grants?.edit ?? [])) && (
           <button

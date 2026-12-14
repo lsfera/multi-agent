@@ -21,7 +21,6 @@ input[type=text], input:not([type]) { padding: .4rem .6rem; border: 1px solid #c
 .badge { padding: .1rem .5rem; border-radius: 999px; font-size: .8rem; background: #eceff3; }
 .badge-waiting_approval, .badge-pending { background: #fff1d6; } .badge-succeeded, .badge-approved { background: #d9f2e0; }
 .badge-failed, .badge-rejected, .badge-cancelled { background: #fbdcd9; }
-.timeline { padding-left: 1.2rem; display: grid; gap: .25rem; font-size: .9rem; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; margin: 0; } dl div { display: contents; } dt { color: #64707f; } dd { margin: 0; }
 .steps { display: flex; gap: 1rem; list-style: none; padding: 0; margin: 0; counter-reset: step; }
 .steps li { counter-increment: step; color: #64707f; } .steps li::before { content: counter(step) ". "; }
@@ -37,3 +36,67 @@ label textarea { display: block; width: 100%; box-sizing: border-box; }
 .choices label { display: block; }
 button:disabled { opacity: .45; cursor: default; }
 .badge-ready { background: #d9f2e0; } .badge-installing { background: #fff1d6; }
+
+/* Run page */
+main.wide { max-width: 1600px; }
+.wrapping { flex-wrap: wrap; align-items: center; }
+.run-title { margin: .6rem 0; overflow-wrap: anywhere; }
+button.link { border: 0; background: none; padding: 0; color: #1f5eff; text-align: left; overflow-wrap: anywhere; }
+table.clickable tbody tr { cursor: pointer; } table.clickable tbody tr:hover { background: #f6f9ff; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .6rem; margin-top: .6rem; }
+.stat { background: #fff; border: 1px solid #dde1e7; border-radius: 8px; padding: .6rem .8rem; display: grid; }
+.stat strong { font-size: 1.25rem; font-weight: 600; }
+.boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); gap: .8rem; }
+.boxes h4 { margin-bottom: .3rem; }
+pre.json { font-size: .82rem; max-height: 18rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+pre.prompt { font-size: .82rem; max-height: 24rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+h5 { margin: .4rem 0 0; font-size: .85rem; }
+
+/* Timeline: one time axis, one row a thing. Identity is the row's words; colour repeats it. */
+.timeline-chart { background: #fff; border: 1px solid #dde1e7; border-radius: 8px; padding: .6rem .8rem; }
+.legend { display: flex; gap: 1rem; font-size: .82rem; color: #666; margin-bottom: .4rem; }
+.legend span { display: flex; gap: .35rem; align-items: center; }
+.swatch { width: .7rem; height: .7rem; border-radius: 2px; display: inline-block; }
+.span-model { background: #257de0; } .span-tool { background: #f47230; } .span-waiting { background: #00b894; }
+.tl-row { display: grid; grid-template-columns: minmax(8rem, 14rem) 1fr; gap: .8rem; align-items: center; width: 100%; border: 0; border-radius: 4px; background: none; padding: .1rem 0; text-align: left; font: inherit; color: inherit; }
+button.tl-row:hover, button.tl-row:focus-visible { background: #f4f7fd; }
+.tl-label { font-size: .82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-failed { color: #b3261e; margin-right: .3rem; }
+.tl-track { position: relative; display: block; height: 1.25rem; margin-right: .5rem; }
+.tl-axis .tl-track { height: 1rem; border-bottom: 1px solid #c2c2c2; }
+.tl-tick { position: absolute; top: 0; font-size: .72rem; color: #666; transform: translateX(-50%); white-space: nowrap; }
+.tl-tick:first-child { transform: none; }
+.tl-grid { position: absolute; top: 0; bottom: 0; width: 1px; background: #e7e7e7; }
+.tl-bar { position: absolute; top: .3rem; height: .65rem; min-width: 3px; border-radius: 3px; }
+.tl-open { opacity: .65; }
+.tl-dot { position: absolute; top: .37rem; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: #666; box-shadow: 0 0 0 2px #fff; }
+.tl-dot-failed { background: #b3261e; }
+.tl-time { position: absolute; top: 0; margin: 0 .35rem; font-size: .75rem; line-height: 1.25rem; color: #666; white-space: nowrap; }
+.tl-tip { position: absolute; bottom: 1.5rem; z-index: 2; display: grid; background: #fff; border: 1px solid #c3cad4; border-radius: 6px; box-shadow: 0 4px 14px rgba(11, 11, 11, .12); padding: .4rem .6rem; font-size: .8rem; color: #666; white-space: nowrap; pointer-events: none; }
+.tl-tip strong { color: #191919; font-size: .95rem; }
+
+/* Event history */
+.history { list-style: none; padding: 0; margin: .5rem 0; background: #fff; border: 1px solid #dde1e7; border-radius: 8px; }
+.history li + li { border-top: 1px solid #eef0f3; }
+.history-line { display: flex; gap: .6rem; align-items: baseline; width: 100%; border: 0; border-radius: 0; background: none; text-align: left; font: inherit; font-size: .88rem; padding: .45rem .6rem; color: inherit; }
+.history-line:hover { background: #f6f9ff; }
+.history-body { padding: 0 .8rem .8rem; display: grid; gap: .5rem; min-width: 0; }
+.history-body p { margin: .2rem 0; }
+.call { display: grid; gap: .4rem; border: 1px solid #dde1e7; border-radius: 6px; padding: .6rem; min-width: 0; }
+.chip { font-size: .72rem; border: 1px solid #dde1e7; border-radius: 999px; padding: 0 .45rem; color: #64707f; white-space: nowrap; }
+
+/* Chat beside its run */
+.chat-split { display: grid; grid-template-columns: minmax(20rem, 2fr) 3fr; gap: 1.2rem; align-items: start; }
+.chat-split > div { min-width: 0; }
+.chat { display: flex; flex-direction: column; gap: .6rem; position: sticky; top: 1rem; max-height: calc(100vh - 6rem); }
+.chat > button { align-self: flex-start; }
+.transcript { list-style: none; padding: .8rem; margin: 0; overflow: auto; display: flex; flex-direction: column; gap: .5rem; background: #fff; border: 1px solid #dde1e7; border-radius: 8px; flex: 1; min-height: 12rem; }
+.said { display: flex; flex-direction: column; align-items: flex-start; }
+.said-user { align-items: flex-end; }
+.said-ended { align-items: center; }
+.bubble { margin: 0; padding: .5rem .8rem; border-radius: 12px; background: #eceff3; max-width: 85%; overflow-wrap: anywhere; }
+.bubble p { margin: .1rem 0; }
+.said-user .bubble { background: #1f5eff; color: #fff; }
+.said-user .bubble a { color: #fff; }
+.confirm { margin: 0; align-self: stretch; }
+@media (max-width: 900px) { .chat-split { grid-template-columns: 1fr; } .chat { position: static; max-height: none; } }

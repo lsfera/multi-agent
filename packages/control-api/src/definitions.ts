@@ -43,7 +43,12 @@ export const listDefinitions = (user: User) => Effect.gen(function*() {
       ready: registered.some((a) => a.id === d.id && a.specHash === specHash(d.spec))
     })),
     agentIds: [...new Set([...made.map((d) => d.id), ...registered.map((a) => a.id)])].sort(),
-    tools: tools.map((t) => ({ name: t.name, description: t.description, classification: t.classification })),
+    tools: tools.map((t) => ({
+      name: t.name,
+      description: t.description,
+      classification: t.classification,
+      ...(t.method === "POST" ? { writes: true } : {})
+    })),
     canCreate: yield* allowed(user, "definitions/write", ref(user, "-"))
   } satisfies DefinitionsView
 })

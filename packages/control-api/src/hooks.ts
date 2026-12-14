@@ -149,10 +149,10 @@ const handle = (
 
     // Parallelisation cap: runs of this hook that are still going (including waiting for a human).
     const requester = `hook:${job.id}`
-    const running =
-      (yield* d.store.listRuns(job.tenant)).filter((r) =>
-        r.requester === requester && (r.status === "running" || r.status === "waiting_approval")
-      ).length
+    const running = (yield* d.store.listRuns(job.tenant)).filter((r) =>
+      r.requester === requester &&
+      (r.status === "running" || r.status === "waiting_approval" || r.status === "waiting_input")
+    ).length
     if (running >= push.maxConcurrent) return reject(429, "too many runs of this hook are in progress", 30)
 
     const runId = hookRunId(job.id, event.id)

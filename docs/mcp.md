@@ -80,10 +80,11 @@ digest, so pin the image yourself. Install, then `mcp-catalog inspect <id>` prin
 
 ## REST APIs as MCP servers (DRAFT)
 
-`packages/arc-mcp/src/rest` offers chosen `GET` operations of an API as MCP tools.
+`packages/arc-mcp/src/rest` offers chosen `GET` and `POST` operations of an API as MCP tools.
 
-- `readOpenApi` reads an OpenAPI 3.x JSON document. Operations that cannot be offered say why: not `GET`, a required
-  header or cookie parameter, a non-scalar required parameter, a reference outside the document.
+- `readOpenApi` reads an OpenAPI 3.x JSON document. Operations that cannot be offered say why: not `GET` or `POST`, a
+  required header or cookie parameter, a non-scalar required parameter, a body that is not a flat JSON object, a
+  reference outside the document.
 - `chooseOperations` takes an allow list or a block list and returns the chosen ids.
 - An integration file holds what was chosen: base URL, subscription header if any, and the tools with their description,
   classification, capability and parameters. The server does not read the OpenAPI document. `manifestOf` gives the
@@ -102,6 +103,12 @@ A tenant administrator makes an integration in the console (**APIs**): import th
 describe and classify each, choose the key, save. The control API reads the document again on save, so paths and
 parameters come from it and only the description and classification from the console. The secret must be listed for the
 host (`docs/config-scopes.md`). The key is stored with the integration: one per integration and tenant.
+
+**A `POST` is a write.** Policy asks a person before each call, and the approver sees the amount and ids, not the rest.
+The platform sends the run's idempotency key as `Idempotency-Key`, and our server refuses a write without one: **the
+API must honour it**, or a retried call can act twice. A required number of the request can be named the amount
+(`amountParam`, *Money at stake* in the console), so the amount limits apply to it. That number is what the model sent:
+it protects only when the API itself refuses a wrong one.
 
 Agents get the tools through the generic worker (`apps/worker`, `docs/agent-spec.md`). It runs each integration's
 server inside its own process, with a token made at startup, and checks before every call that the integration is
@@ -128,7 +135,8 @@ files and network, so use it for reviewed servers only.
 - An entry without `auth` has an open endpoint. Traffic, tokens and client secrets included, is plain HTTP locally.
 - Secrets are visible to whoever can run `docker inspect`.
 - Local Docker only; no cloud deployment.
-- No write tools: MCP has no standard way to pass an idempotency key.
+- Catalog servers have no write tools: MCP has no standard way to pass an idempotency key. Our own REST server takes it
+  in a header.
 - `INSTALLER_TOKEN` has a development default, like `INGEST_TOKEN`.
 - A manifest change does not make job admissions stale (`specHash` covers the spec only).
 - A server can change behaviour without changing its schema or version.

@@ -16,7 +16,7 @@ import {
   serveRest,
   urlFor
 } from "../src"
-import { get } from "../src/rest/outbound"
+import { send } from "../src/rest/outbound"
 
 // An invented API, so nothing here depends on a real service.
 const document = {
@@ -44,6 +44,41 @@ const document = {
       get: { operationId: "getParcel", summary: "One parcel" },
       delete: { operationId: "deleteParcel" }
     },
+    "/bookings": {
+      post: {
+        operationId: "book",
+        summary: "Book a collection",
+        requestBody: {
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["parcelId", "price", "name"],
+                properties: {
+                  parcelId: { type: "string" },
+                  price: { type: "number" },
+                  name: { type: "string" },
+                  seats: { type: "integer" },
+                  extras: { type: "array", items: { type: "string" } }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/labels": {
+      post: {
+        operationId: "printLabels",
+        requestBody: {
+          content: {
+            "application/json": {
+              schema: { type: "object", required: ["ids"], properties: { ids: { type: "array" } } }
+            }
+          }
+        }
+      }
+    },
     "/search": {
       get: {
         operationId: "search",
@@ -64,8 +99,22 @@ const listen = (server: Server) =>
   )
 
 const seen: Array<{ url: string; key: string }> = []
+const posted: Array<{ url: string; idempotency: string; body: unknown }> = []
 const upstream = createServer((request, response) => {
   const key = String(request.headers["ocp-apim-subscription-key"] ?? "")
+  if (request.method === "POST") {
+    let body = ""
+    request.on("data", (d) => (body += d))
+    request.on("end", () => {
+      posted.push({
+        url: request.url ?? "",
+        idempotency: String(request.headers["idempotency-key"] ?? ""),
+        body: JSON.parse(body)
+      })
+      response.writeHead(201).end(JSON.stringify({ booking: "B-1" }))
+    })
+    return
+  }
   seen.push({ url: request.url ?? "", key })
   if (!key.startsWith("key-")) return void response.writeHead(401).end()
   if (request.url === "/v1/parcels/big") return void response.end("x".repeat(40_000))
@@ -113,7 +162,11 @@ const call = async (
     })
     const found = catalog[tool]
     if (!found) return yield* Effect.die(new Error(`no tool ${tool}`))
-    return yield* found.impl(args, { tenant: "acme", ...(o.jobId ? { jobId: o.jobId } : {}) } as never)
+    return yield* found.impl(args, {
+      tenant: "acme",
+      idempotencyKey: "run-1:2:parcels.book",
+      ...(o.jobId ? { jobId: o.jobId } : {})
+    } as never)
   })
   return Effect.runPromise(
     Effect.scoped(program).pipe(
@@ -126,16 +179,25 @@ const call = async (
 }
 
 describe("reading an OpenAPI document", () => {
-  it("lists GET operations and says why the others cannot be offered", async () => {
+  it("lists GET and POST operations and says why the others cannot be offered", async () => {
     const api = await read()
     expect(api.suggestedBaseUrl).toBe("https://api.parcels.example/v1")
     expect(Object.fromEntries(api.operations.map((o) => [o.id, o.unsupported ?? "ok"]))).toEqual({
       listParcels: "ok",
-      createParcel: "only GET is supported",
+      createParcel: "ok",
       getParcel: "ok",
-      deleteParcel: "only GET is supported",
+      deleteParcel: "only GET and POST are supported",
+      book: "ok",
+      printLabels: "needs a field that is not a single value: ids",
       search: "needs a header parameter: x-trace"
     })
+    // A field that can be left out and is not a single value is left out.
+    expect(api.operations.find((o) => o.id === "book")?.parameters.map((p) => `${p.in} ${p.name}`)).toEqual([
+      "body parcelId",
+      "body price",
+      "body name",
+      "body seats"
+    ])
     expect(api.operations.find((o) => o.id === "listParcels")?.parameters.map((p) => p.name)).toEqual([
       "status",
       "limit"
@@ -147,9 +209,9 @@ describe("reading an OpenAPI document", () => {
     const choose = (choice: Parameters<typeof chooseOperations>[1]) =>
       Effect.runPromise(chooseOperations(api, choice).pipe(Effect.catch((e) => Effect.succeed(e.reason))))
     expect(await choose({ only: ["getParcel"] })).toEqual(["getParcel"])
-    expect(await choose({ allExcept: ["getParcel"] })).toEqual(["listParcels"])
+    expect(await choose({ allExcept: ["getParcel", "book"] })).toEqual(["listParcels", "createParcel"])
     expect(await choose({ only: ["nothing"] })).toBe("no operation nothing")
-    expect(await choose({ only: ["createParcel"] })).toBe("createParcel cannot be offered as a tool")
+    expect(await choose({ only: ["deleteParcel"] })).toBe("deleteParcel cannot be offered as a tool")
   })
 
   it("rejects what is not OpenAPI 3", async () => {
@@ -170,7 +232,7 @@ describe("addresses", () => {
 
 describe("the REST server", () => {
   it("judges the address a name resolves to", async () => {
-    expect(await get(new URL("https://localhost:1/"), {}, new Set())).toEqual({ failure: "blocked_address" })
+    expect(await send(new URL("https://localhost:1/"), {}, new Set())).toEqual({ failure: "blocked_address" })
   })
 
   it("refuses two tools with one name", async () => {
@@ -261,5 +323,43 @@ describe("the REST server", () => {
     expect(await status()).toBe(401)
     expect(await status(`Bearer ${await token("someone-else")}`)).toBe(401)
     expect(await status(`Bearer ${await token("mcp-parcels-acme")}`)).not.toBe(401)
+  })
+})
+
+describe("a write", () => {
+  const booking = async () => {
+    const [book] = draftTools("parcels", await read(), ["book"])
+    return { ...integration, tools: [{ ...book!, amountParam: "price" }] }
+  }
+
+  it("is offered as one, with its amount and ids for an approver and nothing else", async () => {
+    const [tool] = manifestOf(await Effect.runPromise(decodeIntegration(await booking()))).tools
+    expect(tool).toMatchObject({
+      sideEffect: "write",
+      capability: "parcels.write",
+      amountField: "price",
+      summaryFields: ["parcelId", "price"]
+    })
+  })
+
+  it("is posted with the call's idempotency key and only the values it was given", async () => {
+    const offered = await Effect.runPromise(decodeIntegration(await booking()))
+    const server = await serveRest({ integration: offered, internalHosts: new Set(["127.0.0.1"]) })
+    closers.push(server.close)
+    posted.length = 0
+    const args = { parcelId: "P-1", price: 12.5, name: "Ada", seats: 2 }
+    const out = await call(server.url, "parcels.book", args, { key: "key-shared", manifest: offered })
+    expect(JSON.stringify(out)).toContain("B-1")
+    expect(posted).toEqual([{ url: "/v1/bookings", idempotency: "run-1:2:parcels.book", body: args }])
+  })
+
+  it("needs an amount that is always there", async () => {
+    const offered = await booking()
+    for (const amountParam of ["name", "seats", "nothing"]) {
+      const bad = { ...offered, tools: [{ ...offered.tools[0]!, amountParam }] }
+      await expect(Effect.runPromise(decodeIntegration(bad)), amountParam).rejects.toThrow(/required number/)
+    }
+    const read = { ...integration, tools: [{ ...integration.tools[0]!, amountParam: "limit" }] }
+    await expect(Effect.runPromise(decodeIntegration(read))).rejects.toThrow(/required number/)
   })
 })

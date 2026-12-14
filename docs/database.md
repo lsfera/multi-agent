@@ -66,7 +66,8 @@ pnpm --filter @agent-platform/arc-db test
 
 ## Gaps
 
-- The console shows a run's status, not its answer: read it in the Temporal UI (port 8233), in the traces, or use `ask`.
+- **The run record holds the rows a tool returned** ([run-record.md](run-record.md)), and approvers, operators and
+  administrators of the tenant can read it in the console, whatever login the job used and whoever holds its grants.
 - The staff worker shares the task queue with the other examples: run one at a time.
 - The staff worker takes its model key from the environment only (no `LLM_KEY_SCOPES`).
 - No browsing or free-form SQL.

@@ -74,6 +74,40 @@
       "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
     },
     {
+      // The made-up travel API of the chat demo (agents/examples/travel).
+      "name": "Travel API (made up)",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/agents/examples/travel",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["run", "api"],
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
+    },
+    {
+      // The generic worker, allowed to call an API on this machine.
+      "name": "Worker: generic (travel)",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/apps/worker",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["run", "start"],
+      "env": { "REST_INTERNAL_HOSTS": "localhost" },
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
+    },
+    {
+      // Adds the travel API as an integration and admits the chat job, then says where to go.
+      "name": "Set up: travel chat demo",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/apps/worker",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["run", "demo-test", "../../agents/examples/travel/demo.json"],
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
+    },
+    {
       // Starts Vite, then opens a debuggable Chrome on your machine when it is ready.
       "name": "Console",
       "type": "node",
@@ -181,6 +215,18 @@
       // F5 starts everything and tests the holidays demo end to end; watch the "Test: holidays demo" terminal.
       "name": "Demo: holidays test (API + Console + generic worker)",
       "configurations": ["Control API (demo, runs execute)", "Console", "Worker: generic", "Test: holidays demo"],
+      "stopAll": true
+    },
+    {
+      // F5 starts everything and sets the chat demo up; then sign in as Dave and open Chat.
+      "name": "Demo: travel chat (API + Console + generic worker + travel API)",
+      "configurations": [
+        "Travel API (made up)",
+        "Control API (demo, runs execute)",
+        "Console",
+        "Worker: generic (travel)",
+        "Set up: travel chat demo"
+      ],
       "stopAll": true
     },
     {

@@ -10,7 +10,8 @@ test("sign-in lists the demo accounts and shows only the tabs the roles allow", 
   await signIn(page, "Alice (approver)")
   const nav = page.getByRole("navigation")
   await expect(nav.getByRole("button", { name: "Approvals" })).toBeVisible()
-  await expect(nav.getByRole("button", { name: "Runs" })).toHaveCount(0)
+  await expect(nav.getByRole("button", { name: "Runs" })).toBeVisible()
+  await expect(nav.getByRole("button", { name: "Tenant settings" })).toHaveCount(0)
   await page.getByRole("button", { name: "Sign out" }).click()
   await expect(page.getByRole("heading", { name: /Sign in/ })).toBeVisible()
 })
@@ -36,7 +37,7 @@ test("approver approves a pending request and it moves to history", async ({ pag
 test("operator inspects a run and kills it with two clicks", async ({ page }) => {
   await signIn(page, "Bob (operator)")
   await page.getByRole("row", { name: /run-1/ }).click()
-  await expect(page.getByText("approval.requested")).toBeVisible()
+  await expect(page.getByRole("button", { name: /approval\.requested/ })).toBeVisible()
   const kill = page.getByRole("button", { name: "Kill run" })
   await kill.click()
   await expect(page.getByRole("button", { name: "Click again to kill this run" })).toBeVisible()
@@ -193,7 +194,8 @@ test("apis: a tenant admin makes an integration from an OpenAPI document, choosi
     paths: {
       "/parcels": {
         get: { operationId: "listParcels", summary: "List parcels" },
-        post: { operationId: "createParcel" }
+        post: { operationId: "createParcel" },
+        delete: { operationId: "removeParcel" }
       }
     }
   }
@@ -207,10 +209,13 @@ test("apis: a tenant admin makes an integration from an OpenAPI document, choosi
   await wizard.getByLabel("Name").fill("parcels")
   await next.click()
   await expect(next).toBeDisabled() // nothing is offered until it is ticked
-  await expect(wizard.getByRole("checkbox", { name: /createParcel/ })).toBeDisabled()
+  await expect(wizard.getByRole("checkbox", { name: /removeParcel/ })).toBeDisabled()
   await wizard.getByRole("checkbox", { name: /listParcels/ }).check()
+  await wizard.getByRole("checkbox", { name: /createParcel/ }).check()
   await next.click()
-  await wizard.getByLabel("Description").fill("Parcels on their way")
+  await wizard.getByRole("group", { name: "listParcels" }).getByLabel("Description").fill("Parcels on their way")
+  const create = wizard.getByRole("group", { name: "createParcel" })
+  await expect(create).toContainText("a person approves every call")
   await next.click()
   await wizard.getByLabel("This API needs a subscription key").check()
   await expect(next).toBeDisabled()
@@ -220,6 +225,7 @@ test("apis: a tenant admin makes an integration from an OpenAPI document, choosi
 
   const card = page.getByLabel("integration parcels")
   await expect(card).toContainText("Parcels on their way")
+  await expect(card).toContainText("changes something")
   await expect(card).toContainText("Key api-acme-parcels in Ocp-Apim-Subscription-Key")
   await card.getByRole("button", { name: "Delete" }).click()
   await card.getByRole("button", { name: "Click again to delete this integration" }).click()

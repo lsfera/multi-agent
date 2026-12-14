@@ -52,7 +52,15 @@ export interface PolicyRequest {
 }
 
 // Wire shapes live in @agent-platform/contracts (shared with the control API); type-only, so the workflow stays Effect-free.
-export type { ApprovalRecord, AuditRecord, RunOutcome, RunStatus, RunUpdate } from "@agent-platform/contracts"
+export type {
+  ApprovalRecord,
+  AuditRecord,
+  ModelCall,
+  RunEvent,
+  RunOutcome,
+  RunStatus,
+  RunUpdate
+} from "@agent-platform/contracts"
 import type { RunOutcome } from "@agent-platform/contracts"
 
 /** `approvalTimeoutMs` is a test hook: it overrides the declared approval timeout. */

@@ -1,5 +1,5 @@
 // Use case 01 end to end through the control API: a person decides, the real workflow signal arrives.
-// Needs a running Temporal (TEMPORAL_ADDRESS, default localhost:7233).
+// Against a real Temporal server, started by the harness.
 import {
   createApp,
   createTemporalController,

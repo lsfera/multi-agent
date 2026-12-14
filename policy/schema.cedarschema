@@ -35,7 +35,8 @@ entity Approval in [Tenant] {
   requester: User,
   amount: Long,
 };
-entity Run in [Tenant] { tenant: Tenant };
+// `requester` is who started it; a schedule or a hook is no user, so nobody is it.
+entity Run in [Tenant] { tenant: Tenant, requester: User };
 entity Settings in [Tenant] { tenant: Tenant };
 // A job (catalog entry). `admitted` is true only while a manager's admission matches the current definition;
 // the role sets are that manager's assignments (who may see, edit, and run it). Empty when not admitted.
@@ -81,6 +82,7 @@ action "approvals/decide" appliesTo {
 };
 action "runs/read" appliesTo { principal: [User], resource: [Run], context: {} };
 action "runs/kill" appliesTo { principal: [User], resource: [Run], context: {} };
+action "runs/reply" appliesTo { principal: [User], resource: [Run], context: {} };   // answer a conversation, or end it
 action "agents/read" appliesTo { principal: [User], resource: [Settings], context: {} };
 action "settings/read" appliesTo { principal: [User], resource: [Settings], context: {} };
 action "settings/write" appliesTo { principal: [User], resource: [Settings], context: {} };

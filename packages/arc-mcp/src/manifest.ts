@@ -32,7 +32,7 @@ export const McpToolSchema = Schema.Struct({
   /** canonicalHash of the server's input schema. A change on the server side fails startup. */
   inputSchemaDigest: Schema.String.check(Schema.isPattern(/^sha256:[a-f0-9]{64}$/)),
   description: Schema.NonEmptyString,
-  /** Writes are not supported: MCP has no standard way to hand a server the idempotency key. */
+  /** Writes are not supported here: MCP has no standard way to hand a server the idempotency key. */
   sideEffect: Schema.Literals(["none", "read"]),
   classification: ClassificationSchema,
   capability: Schema.NonEmptyString,
@@ -49,6 +49,17 @@ export const ManifestSchema = Schema.Struct({
 
 export type Manifest = typeof ManifestSchema.Type
 export type McpTool = typeof McpToolSchema.Type
+
+/**
+ * What a connector is built from. Our own server over an API may also offer a tool that changes something: it is handed
+ * the idempotency key with each call, which MCP gives no standard way to do with a server we did not write. A manifest
+ * reviewed in git cannot ask for it.
+ */
+export type ServedTool = Omit<McpTool, "sideEffect"> & {
+  sideEffect: McpTool["sideEffect"] | "write"
+  amountField?: string
+}
+export type ServedManifest = Omit<Manifest, "tools"> & { tools: ReadonlyArray<ServedTool> }
 export type ResultShape = typeof ResultSchema.Type
 
 /** Where a tenant's installation of a server is. Comes from the deployment, not from the manifest. */

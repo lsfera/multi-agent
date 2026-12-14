@@ -1,5 +1,15 @@
 // Effect-free: the workflow imports this file, so it must stay plain TypeScript.
 
+/** The tool a conversational agent asks the person with. Asking is not an action: it needs no policy and runs nothing. */
+export const ASK_TOOL = "ask_user"
+
+/** What a person answered. The step names the question it answers, so a late or repeated send answers no other. */
+export interface MessageSignal {
+  step: number
+  text: string
+  by: string
+}
+
 /** A human decision for one specific approval request. The id ties it to the request it answers. */
 export interface ApprovalDecisionSignal {
   approvalId: string

@@ -10,9 +10,9 @@ import {
 } from "@modelcontextprotocol/client"
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 import { Data, Effect, Redacted, Semaphore } from "effect"
-import type { Connection, Manifest, McpTool, ResultShape } from "./manifest"
+import type { Connection, ResultShape, ServedManifest, ServedTool } from "./manifest"
 import { clientCredentials } from "./oauth"
-import { KEY_HEADER } from "./rest/definition"
+import { IDEMPOTENCY_HEADER, KEY_HEADER } from "./rest/definition"
 
 // An MCP server as catalog connectors. Startup verifies the server against the reviewed manifest and fails closed.
 // A call returns only declared fields, and its failures carry a short code: never text from the server, because a
@@ -90,7 +90,7 @@ interface InputSchema {
 }
 
 /** The manifest's parameters must be something the server accepts, and cover everything it requires. */
-const parameterProblem = (tool: McpTool, schema: InputSchema): string | undefined => {
+const parameterProblem = (tool: ServedTool, schema: InputSchema): string | undefined => {
   const properties = schema.properties ?? {}
   for (const [name, p] of Object.entries(tool.parameters)) {
     const type = properties[name]?.type
@@ -104,7 +104,7 @@ const parameterProblem = (tool: McpTool, schema: InputSchema): string | undefine
   return undefined
 }
 
-const verify = (manifest: Manifest, client: Client) =>
+const verify = (manifest: ServedManifest, client: Client) =>
   Effect.gen(function*() {
     const server = manifest.server.id
     const bad = (reason: string) => Effect.fail(new McpSetupError({ server, reason }))
@@ -181,7 +181,7 @@ export const decodeResult = (
 }
 
 /** One tenant's connection. A dropped one is opened and verified again on the next call. */
-const session = (manifest: Manifest, connection: Connection, secrets: SecretStore) =>
+const session = (manifest: ServedManifest, connection: Connection, secrets: SecretStore) =>
   Effect.gen(function*() {
     const lock = yield* Semaphore.make(1)
     let current: Client | undefined
@@ -207,14 +207,17 @@ const session = (manifest: Manifest, connection: Connection, secrets: SecretStor
 
 type Session = Effect.Success<ReturnType<typeof session>>
 
-const descriptorOf = (t: McpTool): ToolDescriptor => ({
+const descriptorOf = (t: ServedTool): ToolDescriptor => ({
   name: t.name,
   description: t.description,
   sideEffect: t.sideEffect,
   classification: t.classification,
   capability: t.capability,
   parameters: t.parameters,
-  ...(t.summaryFields ? { summaryFields: t.summaryFields } : {})
+  ...(t.summaryFields ? { summaryFields: t.summaryFields } : {}),
+  ...(t.amountField ? { amountField: t.amountField } : {}),
+  // A write is only offered by our own server, which passes the call's key on to the API.
+  ...(t.sideEffect === "write" ? { idempotent: true } : {})
 })
 
 /**
@@ -222,7 +225,7 @@ const descriptorOf = (t: McpTool): ToolDescriptor => ({
  * Connections live as long as the scope.
  */
 export const mcpCatalog = (options: {
-  manifest: Manifest
+  manifest: ServedManifest
   connections: Readonly<Record<string, Connection>>
   secrets: SecretStore
   timeoutMs?: number
@@ -240,7 +243,11 @@ export const mcpCatalog = (options: {
       sessions.set(tenant, yield* session(manifest, connection, secrets))
     }
 
-    const call = (tool: McpTool, tenant: string, jobId: string | undefined, args: Args) =>
+    const call = (
+      tool: ServedTool,
+      { tenant, jobId, idempotencyKey }: { tenant: string; jobId?: string | undefined; idempotencyKey: string },
+      args: Args
+    ) =>
       Effect.gen(function*() {
         const s = sessions.get(tenant)
         if (!s) return yield* Effect.fail<CallFailure>("unbound_tenant")
@@ -249,12 +256,14 @@ export const mcpCatalog = (options: {
           : undefined
         if (options.callKey && !key) return yield* Effect.fail<CallFailure>("no_key")
         const client = yield* s.get.pipe(Effect.mapError((): CallFailure => "disconnected"))
+        const headers = {
+          ...(key ? { [KEY_HEADER]: key } : {}),
+          // The same on every retry of one call, so the API can tell a repeat from a second write.
+          ...(tool.sideEffect === "write" ? { [IDEMPOTENCY_HEADER]: idempotencyKey } : {})
+        }
         const result = yield* Effect.tryPromise({
           try: (signal) =>
-            client.callTool(
-              { name: tool.remoteName, arguments: { ...args } },
-              { signal, timeout, ...(key ? { headers: { [KEY_HEADER]: key } } : {}) }
-            ),
+            client.callTool({ name: tool.remoteName, arguments: { ...args } }, { signal, timeout, headers }),
           catch: (e): CallFailure =>
             e instanceof ProtocolError
               ? "server_error"
@@ -270,7 +279,7 @@ export const mcpCatalog = (options: {
       catalog[tool.name] = {
         descriptor: descriptorOf(tool),
         impl: (args, ctx) =>
-          call(tool, ctx.tenant, ctx.jobId, args).pipe(
+          call(tool, ctx, args).pipe(
             Effect.mapError((cause) => new ToolFailed({ tool: tool.name, cause }))
           )
       }

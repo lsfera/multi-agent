@@ -14,7 +14,8 @@ LLM agent a spec. No per-use-case code beyond connectors. Items marked [Unverifi
 ```
 
 - **Spec** (`packages/arc-llm/src/spec.ts`, decoded with Effect Schema): id, instructions, tool names, output fields,
-  limits (`maxSteps`, `approvalTimeoutMs`, optional `maxTotalTokens` and `maxRepairs`), model (`id`, `maxTokens`, `effort`).
+  limits (`maxSteps`, `approvalTimeoutMs`, optional `maxTotalTokens`, `maxRepairs` and `inputTimeoutMs`), model (`id`,
+  `maxTokens`, `effort`), optional `conversation`.
   Example: `agents/examples/triage/src/triage.spec.json`.
 - **Catalog**: the connectors. A catalog entry is a tool descriptor plus an implementation. The descriptor holds every
   policy-relevant attribute (side effect, classification, capability, idempotency, amount field). A spec only names
@@ -50,6 +51,13 @@ console ([jobs.md](jobs.md)): no TypeScript.
   until then. A run whose agent or integration changed then stops ([jobs.md](jobs.md#versions)).
 - Database queries, catalog MCP servers, keys per job and recorded model runs are not served by this worker; the example
   workers still cover those.
+
+## Talking with a person
+
+An agent with `"conversation": true` is offered one more tool, `ask_user`: it says something to the person who started
+the run and waits for the answer. Each exchange is a step like a tool call, so the next prompt is built from them as
+from any other result, with what the person said in `<user_message>` tags. Who may answer, what is recorded and the
+limits are in [run-record.md](run-record.md#chat). `agents/specs/travel-assistant.spec.json` is one.
 
 ## Decisions in this slice (reading, easy to change)
 
@@ -98,7 +106,7 @@ Anthropic-flavoured knob: other adapters may ignore it. Tool-use support and qua
 | Vertex AI (Gemini, Claude) | GCP-native auth, Gemini | Tool schema dialect differences (Gemini rejects some JSON Schema keywords) |
 | OpenAI-compatible (built, `openai`) | OpenAI, Azure OpenAI, vLLM, Ollama, many gateways via `base_url` | Compatibility is partial: tool calling and parallel-call flags vary; small local models follow tool schemas poorly, so the spec needs a stronger model or tighter prompts |
 
-Lean [Unverified]: cloud-native adapters (Bedrock, Foundry, Vertex) only for the clouds a customer actually deploys on. Neither adapter has been tried against a live endpoint; the OpenAI-compatible one is tested against a local mock of the wire format (no key). A real Ollama or vLLM check is still open.
+Lean [Unverified]: cloud-native adapters (Bedrock, Foundry, Vertex) only for the clouds a customer actually deploys on. The Anthropic adapter has not been tried against a live endpoint. The OpenAI-compatible one is tested against a local mock of the wire format (no key) and has run against Ollama in the holidays and travel demos; vLLM is untried.
 
 ## Prompt injection from tool results
 

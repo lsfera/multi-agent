@@ -5,8 +5,9 @@ import { decodeSpec, ModelGateway, openAICompatGateway, routingGateway } from "@
 import { boxServer } from "@agent-platform/box/server"
 import { reply } from "@agent-platform/box/step"
 import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController } from "@agent-platform/control-api"
+import { startTemporal, type Temporal } from "@agent-platform/testing"
 import { serve } from "@hono/node-server"
-import { TestWorkflowEnvironment } from "@temporalio/testing"
+import { Client, Connection } from "@temporalio/client"
 import { ConfigProvider, Effect, Fiber } from "effect"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
@@ -198,11 +199,14 @@ describe("saved integrations", () => {
 })
 
 describe("the worker", () => {
-  let temporal: TestWorkflowEnvironment
+  let server: Temporal
+  let connection: Connection
+  let temporal: { address: string; client: Client }
   let folder = ""
   beforeAll(async () => {
-    // A real dev server: the time-skipping one does not hand on the tasks of a worker that stopped.
-    temporal = await TestWorkflowEnvironment.createLocal()
+    server = await startTemporal()
+    connection = await Connection.connect({ address: server.address })
+    temporal = { address: server.address, client: new Client({ connection }) }
     folder = await mkdtemp(join(tmpdir(), "specs-"))
     await writeFile(join(folder, "stock.spec.json"), JSON.stringify(spec))
     await writeFile(
@@ -214,7 +218,8 @@ describe("the worker", () => {
   afterAll(async () => {
     delete process.env.SECRET_API_ACME_STOCK
     await rm(folder, { recursive: true, force: true })
-    await temporal?.teardown()
+    await connection?.close()
+    await server?.stop()
   })
 
   it("waits for the integration, then answers runs of the agents it can serve", async () => {

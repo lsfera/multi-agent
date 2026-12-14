@@ -35,21 +35,20 @@ jobs:
         run: just check
 
   containers:
-    name: Tests against the Compose stand-ins (tier 1)
+    name: Tests against real services (Testcontainers)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v2
-      - name: Start stand-ins
-        # --wait uses healthchecks where defined (postgres); add healthchecks for the others as they are wired.
-        run: docker compose -f deploy/compose/docker-compose.yml up -d --wait
+      # Tests start their own Postgres, Temporal and Dex. These two are for the MCP catalog server, which is installed
+      # as a deployment would install it.
+      - name: Start the stand-ins the catalog server needs
+        run: docker compose -f deploy/compose/docker-compose.yml up -d --wait postgres dex-mcp
       - name: Show status
         run: docker compose -f deploy/compose/docker-compose.yml ps
-      - name: Wait for Temporal and Dex
+      - name: Wait for the MCP issuer
         run: |
-          timeout 90 bash -c 'until (echo > /dev/tcp/localhost/7233) 2>/dev/null; do sleep 1; done'
-          timeout 90 bash -c 'until curl -sf http://localhost:5556/dex/.well-known/openid-configuration >/dev/null; do sleep 1; done'
           # The MCP issuer has one name for containers and for this host.
           echo "127.0.0.1 dex-mcp" | sudo tee -a /etc/hosts
           timeout 90 bash -c 'until curl -sf http://dex-mcp:5557/dex/.well-known/openid-configuration >/dev/null; do sleep 1; done'
@@ -69,19 +68,9 @@ jobs:
           MCP_OIDC_ISSUER: http://dex-mcp:5557/dex
           SECRET_MCP_POSTGRES_KB_ACME: dev-mcp-postgres-kb-acme
         run: pnpm --filter @agent-platform/installer mcp-catalog install postgres-kb --publish 5055
-      - name: Seed the shop database
-        run: >
-          docker compose -f deploy/compose/docker-compose.yml exec -T
-          -e SHOP_STAFF_PASSWORD=dev-shop-staff -e SHOP_BILLING_PASSWORD=dev-shop-billing
-          postgres psql -q -U platform -f - postgres < db-catalog/shop/seed.sql
-      - name: Tests (control API, console, use case 01 scenarios)
+      - name: Tests
         env:
-          TEMPORAL_ADDRESS: localhost:7233
-          DEX_ISSUER: http://localhost:5556/dex
-          DATABASE_URL: postgresql://platform:platform@localhost:5432/platform
           MCP_KB_URL: http://localhost:5055/mcp
-          SECRET_DB_ACME_STAFF: postgres://shop_staff:dev-shop-staff@localhost:5432/shop
-          SECRET_DB_ACME_BILLING: postgres://shop_billing:dev-shop-billing@localhost:5432/shop
           MCP_OIDC_ISSUER: http://dex-mcp:5557/dex
           SECRET_MCP_POSTGRES_KB_ACME: dev-mcp-postgres-kb-acme
           SECRET_MCP_POSTGRES_KB_GLOBEX: dev-mcp-postgres-kb-globex

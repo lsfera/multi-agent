@@ -8,13 +8,18 @@ import {
   runtimeLayer,
   workflowsPath
 } from "@agent-platform/arc-runtime"
+import { startTemporal } from "@agent-platform/testing"
 import { Client, Connection } from "@temporalio/client"
 import { NativeConnection, Worker } from "@temporalio/worker"
 import type { Layer } from "effect"
 import { randomUUID } from "node:crypto"
+import { afterAll } from "vitest"
 import { buildRegistry, type RefundServices } from "../src/domain"
 
-export const address = process.env.TEMPORAL_ADDRESS ?? "localhost:7233"
+// A Temporal server of its own for each test file that imports this.
+const temporal = await startTemporal()
+afterAll(() => temporal.stop())
+export const address = temporal.address
 
 export interface Wiring {
   services: RefundServices
