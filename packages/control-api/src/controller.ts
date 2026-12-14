@@ -1,5 +1,5 @@
 import type { RunInput } from "@agent-platform/arc-runtime"
-import type { ApprovalId, JobId, RunId, TenantId } from "@agent-platform/contracts"
+import type { ApprovalId, JobId, Recording, RunId, TenantId } from "@agent-platform/contracts"
 import {
   Client,
   Connection,
@@ -46,6 +46,8 @@ export interface RunController {
       release?: RunRelease
       /** A trial stops at its first write; `agent` is the version tried. */
       trial?: { agent?: string }
+      /** A test: its calls, replies and approvals are answered from the recording. `test`: the test's version. */
+      replay?: { test: string; recording: Recording }
     }
   ): Effect.Effect<{ started: boolean }, Unavailable>
   /** Makes the schedules match the jobs (create or update; schedules of removed jobs are deleted). Never changes a paused/running state. */
@@ -228,6 +230,7 @@ export class RecordingController implements RunController {
       jobId?: JobId
       release?: RunRelease
       trial?: { agent?: string }
+      replay?: { test: string; recording: Recording }
     }
   > = []
   synced: ScheduledJob[][] = []

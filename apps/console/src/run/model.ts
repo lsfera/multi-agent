@@ -1,4 +1,5 @@
 // What the run page and the chat show, worked out from a run's record. Pure, so it is tested without a browser.
+import type { Expectations, Match } from "@agent-platform/contracts"
 import type { AuditEntry, Run, RunDetail, RunEvent } from "@agent-platform/control-api/types"
 
 export const isActive = (run: Run) =>
@@ -28,6 +29,14 @@ const problemOf = (e: Event<"model" | "policy" | "tool_result">) => "problem" in
 const policyText = (e: Event<"policy">) =>
   "decision" in e ? (e.decision === "require_approval" ? "needs approval" : e.decision) : e.problem
 const policyFailed = (e: Event<"policy">) => !("decision" in e) || e.decision === "deny"
+
+/** What a test needed that its recording does not have. */
+const notRecordedText = (e: Event<"not_recorded">) =>
+  e.what === "reply"
+    ? "Not in the recording: another reply"
+    : e.what === "approval"
+    ? `Not in the recording: the approval of ${e.tool}`
+    : `Not in the recording: ${e.tool}`
 
 /** When the run ended, as far as anything written says; now, while it is still going. */
 export const endOf = (detail: RunDetail, now: number) =>
@@ -69,6 +78,60 @@ export const inputOf = (detail: RunDetail) => of(detail.events, "input")[0]?.inp
 export const outputOf = (detail: RunDetail) => {
   const finished = of(detail.events, "model").map(proposalOf).filter((p) => textOf(p, "type") === "finish").at(-1)
   return objectOf(finished, "output")
+}
+
+// ---- Keeping a run as a test ----
+
+/** One field a kept test checks, as the builder edits it. */
+export interface ExpectRow {
+  field: string
+  include: boolean
+  match: Match
+  value: string
+}
+
+const isScalar = (v: unknown): v is string | number | boolean =>
+  typeof v === "string" || typeof v === "number" || typeof v === "boolean"
+
+/** What a test kept from this run checks: the fields of its answer, or the arguments of the write it stopped at. */
+export const keptEndOf = (detail: RunDetail): { what: string; fields: Record<string, unknown> } | undefined => {
+  if (detail.run.outcome === "would_write") {
+    const held = of(detail.events, "would_write").at(-1)
+    return held && { what: `what it would send to ${held.tool}`, fields: held.args }
+  }
+  const answer = outputOf(detail)
+  return answer && { what: "its answer", fields: answer }
+}
+
+/** A long text is not said the same way twice by a live model, so it starts unchecked, as "contains". */
+const LONG = 80
+
+/**
+ * What the test proposes to check, from the run's end: short values as they are, a list in any order. The builder
+ * edits it; nothing else (an object, a list of objects) can be checked, so it is left out.
+ */
+export const proposeExpectations = (fields: Record<string, unknown>): ExpectRow[] =>
+  Object.entries(fields).flatMap(([field, v]): ExpectRow[] =>
+    typeof v === "string"
+      ? [{ field, include: v.length <= LONG, match: v.length <= LONG ? "equals" : "contains", value: v }]
+      : isScalar(v)
+      ? [{ field, include: true, match: "equals", value: String(v) }]
+      : Array.isArray(v) && v.every(isScalar)
+      ? [{ field, include: true, match: "same_items", value: v.join(", ") }]
+      : []
+  )
+
+/** What is sent: the rows ticked, with something to check. */
+export const expectationsOf = (rows: readonly ExpectRow[]): Expectations =>
+  Object.fromEntries(
+    rows.filter((r) => r.include && r.value.trim() !== "").map((r) => [r.field, { match: r.match, value: r.value }])
+  )
+
+/** An id a test may have, from the run's input: lower case words joined by "-". */
+export const suggestedTestId = (detail: RunDetail) => {
+  const first = Object.values(inputOf(detail) ?? {}).find((v) => typeof v === "string" && v.trim() !== "")
+  const words = String(first ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 40)
+  return words.replace(/-+$/, "") || "kept-run"
 }
 
 // ---- Timeline ----
@@ -152,6 +215,9 @@ export const spansOf = (detail: RunDetail, now: number): Span[] => {
       case "would_write":
         spans.push({ eventId: e.id, kind: "mark", label: `Would call ${e.tool}`, start: ts, end: ts })
         break
+      case "not_recorded":
+        spans.push({ eventId: e.id, kind: "mark", label: notRecordedText(e), start: ts, end: ts, failed: true })
+        break
       case "message": {
         if (e.from !== "agent") break
         const reply = of(detail.events, "message").find((m) => m.from === "user" && m.step === e.step)
@@ -207,11 +273,13 @@ const describe = (e: RunEvent): Pick<Entry, "title" | "failed"> & { group: Group
     case "approval":
       return { group: "governance", title: `Approval asked for ${e.tool} (amount ${e.amount})` }
     case "tool_call":
-      return { group: "tools", title: `Calling ${e.tool}` }
+      return { group: "tools", title: e.replayed ? `${e.tool}, answered from the recording` : `Calling ${e.tool}` }
     case "tool_result":
       return { group: "tools", title: `${e.tool} ${e.ok ? "answered" : "failed"}`, failed: !e.ok }
     case "would_write":
       return { group: "tools", title: `Would call ${e.tool}: not called, this is a trial` }
+    case "not_recorded":
+      return { group: "tools", title: notRecordedText(e), failed: true }
     case "message":
       return {
         group: "conversation",
@@ -284,6 +352,8 @@ export const transcriptOf = (detail: RunDetail): Item[] => {
       })
     } else if (e.kind === "would_write") {
       items.push({ id: e.id, type: "held", tool: e.tool, args: e.args })
+    } else if (e.kind === "not_recorded") {
+      items.push({ id: e.id, type: "problem", text: `The test stopped here. ${notRecordedText(e)}.` })
     } else if (e.kind === "tool_call") {
       const result = of(detail.events, "tool_result").find((r) =>
         r.step === e.step && r.tool === e.tool && r.attempt === e.attempt

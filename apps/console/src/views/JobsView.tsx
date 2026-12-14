@@ -157,6 +157,24 @@ function JobCard(
             </dd>
           </div>
         )}
+        {job.keptTests && (
+          <div>
+            <dt>Tests of {job.agentId}</dt>
+            <dd>
+              {job.keptTests.tests.map((t) => (
+                <div key={t.id}>
+                  {t.passed + t.failed > 0 && <Badge text={t.failed === 0 ? "pass" : "fail"} />} {t.name}{" "}
+                  <span className="muted">
+                    {t.passed + t.failed === 0 && t.running === 0
+                      ? "not run against this release"
+                      : `passed ${t.passed} of ${t.passed + t.failed}`}
+                    {t.running > 0 ? ` · ${t.running} running` : ""}
+                  </span>
+                </div>
+              ))}
+            </dd>
+          </div>
+        )}
         {!admitted && (
           <div>
             <dt>Release</dt>
@@ -247,6 +265,17 @@ function JobCard(
             {tested ? "Test again" : "Test this release"}
           </button>
         )}
+        {job.keptTests?.canRun && (
+          <button
+            disabled={job.keptTests.tests.some((t) => t.running > 0)}
+            onClick={() =>
+              void act(async () =>
+                `Started ${(await api.runTests(job.agentId, { times: 3 })).runIds.length} test runs.`
+              )}
+          >
+            Run the agent's tests
+          </button>
+        )}
         {isManager && (
           <button onClick={() => setEditing(!editing)}>{admitted ? "Change assignments" : "Admit to catalog"}</button>
         )}
@@ -283,6 +312,11 @@ function JobCard(
         <p className="error">
           {tested ? "The latest test of this release did not pass." : "This release has not been tested."}{" "}
           You may still admit it.
+        </p>
+      )}
+      {editing && isManager && job.keptTests?.tests.some((t) => t.failed > 0 || t.passed === 0) && (
+        <p className="error">
+          Not every test of {job.agentId} has passed against this release. You may still admit it.
         </p>
       )}
       {editing && isManager && (

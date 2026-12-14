@@ -18,7 +18,7 @@ import {
   type Store,
   type TenantId
 } from "../src/index"
-import type { DefinitionVersion, ReleaseTest } from "../src/store"
+import type { AgentTestRef, DefinitionVersion, ReleaseTest, TestRun } from "../src/store"
 import {
   agentVersion,
   integrationVersion,
@@ -196,6 +196,54 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     await run(store.insertReleaseTest(test({ tenant: other })))
     await run(store.insertReleaseTest(test({ jobId: jobId(id()) })))
     expect(await run(store.listReleaseTests(tenant, job))).toEqual([second, first])
+  })
+
+  it("points an agent's test ids at versions, keeps one again under its id, and removes one", async () => {
+    const { store } = await make()
+    const tenant = tenantOf(), other = tenantOf()
+    const ref = (over: Partial<AgentTestRef> = {}): AgentTestRef => ({
+      tenant,
+      agentId: "stock-helper",
+      id: "out-of-stock",
+      version: "sha256:one",
+      createdBy: "carol",
+      createdAt: "2026-12-14T10:00:00.000Z",
+      ...over
+    })
+    await run(store.saveAgentTest(ref()))
+    await run(store.saveAgentTest(ref({ id: "a-first" })))
+    await run(store.saveAgentTest(ref({ tenant: other })))
+    await run(store.saveAgentTest(ref({ agentId: "other-agent" })))
+    const again = ref({ version: "sha256:two", createdAt: "2026-12-14T11:00:00.000Z" })
+    await run(store.saveAgentTest(again))
+    expect(await run(store.listAgentTests(tenant, "stock-helper"))).toEqual([ref({ id: "a-first" }), again])
+    expect(await run(store.deleteAgentTest(tenant, "stock-helper", "a-first"))).toBe(true)
+    expect(await run(store.deleteAgentTest(tenant, "stock-helper", "a-first"))).toBe(false)
+    expect(await run(store.listAgentTests(tenant, "stock-helper"))).toEqual([again])
+    expect(await run(store.listAgentTests(other, "stock-helper"))).toEqual([ref({ tenant: other })])
+  })
+
+  it("keeps the runs of an agent's tests, newest first, per tenant and agent", async () => {
+    const { store } = await make()
+    const tenant = tenantOf(), other = tenantOf()
+    const ran = (over: Partial<TestRun> = {}): TestRun => ({
+      tenant,
+      agentId: "stock-helper",
+      testId: "out-of-stock",
+      testVersion: "sha256:one",
+      agentVersion: "sha256:agent",
+      runId: runOf(),
+      by: "mia",
+      at: "2026-12-14T10:00:00.000Z",
+      ...over
+    })
+    const first = ran()
+    const second = ran({ agentVersion: "sha256:newer", by: "carol", at: "2026-12-14T11:00:00.000Z" })
+    await run(store.insertTestRun(first))
+    await run(store.insertTestRun(second))
+    await run(store.insertTestRun(ran({ tenant: other })))
+    await run(store.insertTestRun(ran({ agentId: "other-agent" })))
+    expect(await run(store.listTestRuns(tenant, "stock-helper"))).toEqual([second, first])
   })
 
   it("saves an API integration once per tenant and id", async () => {
@@ -548,6 +596,25 @@ describe.each(adapters.filter(([n]) => n.startsWith("postgres")))("Version immut
     await expect(sql!("UPDATE definition_versions SET name = 'x'")).rejects.toThrow(/immutable/)
     await expect(sql!("DELETE FROM definition_versions")).rejects.toThrow(/immutable/)
     await expect(sql!("TRUNCATE definition_versions")).rejects.toThrow(/immutable/)
+  })
+})
+
+describe.each(adapters.filter(([n]) => n.startsWith("postgres")))("Test run immutability: %s", (_, make) => {
+  it("rejects UPDATE, DELETE and TRUNCATE at the database", async () => {
+    const { store, sql } = await make()
+    await run(store.insertTestRun({
+      tenant: tenantId(randomUUID()),
+      agentId: "stock-helper",
+      testId: "out-of-stock",
+      testVersion: "sha256:one",
+      agentVersion: "sha256:agent",
+      runId: toRunId(randomUUID()),
+      by: "mia",
+      at: "2026-12-14T10:00:00.000Z"
+    }))
+    await expect(sql!("UPDATE test_runs SET tested_by = 'x'")).rejects.toThrow(/append-only/)
+    await expect(sql!("DELETE FROM test_runs")).rejects.toThrow(/append-only/)
+    await expect(sql!("TRUNCATE test_runs")).rejects.toThrow(/append-only/)
   })
 })
 

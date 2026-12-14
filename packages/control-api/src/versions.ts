@@ -1,6 +1,6 @@
 import { type AgentSpec, AgentSpecSchema, specHash } from "@agent-platform/arc-llm"
 import { canonicalHash, ClassificationSchema } from "@agent-platform/arc-runtime"
-import { TenantIdSchema } from "@agent-platform/contracts"
+import { type AgentTest, AgentTestSchema, TenantIdSchema } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
 import { Unavailable } from "./errors"
 import { type Job, jobHash, JobSchema } from "./jobs"
@@ -27,6 +27,7 @@ export type Version =
   | { kind: "job"; hash: string; name: string; content: Job }
   | { kind: "integration"; hash: string; name: string; content: IntegrationContent }
   | { kind: "release"; hash: string; name: string; content: Release }
+  | { kind: "test"; hash: string; name: string; content: AgentTest }
 export type ReleaseVersion = Extract<Version, { kind: "release" }>
 
 const ParameterSchema = Schema.Struct({
@@ -71,7 +72,8 @@ export const StoredVersionSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("agent"), content: AgentSpecSchema, ...stored }),
   Schema.Struct({ kind: Schema.Literal("job"), content: JobSchema, ...stored }),
   Schema.Struct({ kind: Schema.Literal("integration"), content: IntegrationContentSchema, ...stored }),
-  Schema.Struct({ kind: Schema.Literal("release"), content: ReleaseSchema, ...stored })
+  Schema.Struct({ kind: Schema.Literal("release"), content: ReleaseSchema, ...stored }),
+  Schema.Struct({ kind: Schema.Literal("test"), content: AgentTestSchema, ...stored })
 ])
 
 export const agentVersion = (spec: AgentSpec): Version => ({
@@ -94,6 +96,14 @@ export const releaseVersion = (jobId: string, release: Release): ReleaseVersion 
   hash: canonicalHash(release),
   name: jobId,
   content: release
+})
+
+/** A test of an agent, named `<agent>/<test>` among versions. */
+export const testVersion = (test: AgentTest): Extract<Version, { kind: "test" }> => ({
+  kind: "test",
+  hash: canonicalHash(test),
+  name: `${test.agentId}/${test.id}`,
+  content: test
 })
 
 /**

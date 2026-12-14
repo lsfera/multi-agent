@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { ClassificationSchema, JobIdSchema, TenantIdSchema } from "./ids"
+import { ExpectationsSchema, TestEndSchema } from "./tests"
 
 // What the control API answers to the console, as Schemas: the API's types are derived from them (control-api
 // `types.ts`) and the console decodes every answer against them, so shape and check cannot drift.
@@ -161,6 +162,49 @@ export const ReleaseTestViewSchema = Schema.Struct({
   result: Schema.Literals(["running", "pass", "fail", "would_write"]),
   problems: Schema.optional(list(Schema.String))
 })
+// ---- Tests kept from runs ----
+
+const Count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))
+/** How the runs of one test went against one version of its agent. */
+export const TestResultsSchema = Schema.Struct({
+  passed: Count,
+  failed: Count,
+  running: Count,
+  /** The latest runs, newest first. */
+  latest: list(Schema.Struct({
+    runId: Schema.String,
+    at: Schema.String,
+    by: Schema.String,
+    result: Schema.Literals(["running", "pass", "fail"]),
+    problems: Schema.optional(list(Schema.String))
+  }))
+})
+export const AgentTestViewSchema = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  version: Schema.String,
+  fromRun: Schema.String,
+  createdBy: Schema.String,
+  createdAt: Schema.String,
+  input: Schema.Record(Schema.String, Scalar),
+  ends: TestEndSchema,
+  expect: ExpectationsSchema,
+  /** How much it answers from: calls, replies. */
+  calls: Count,
+  replies: Count,
+  results: TestResultsSchema
+})
+export const AgentTestsViewSchema = Schema.Struct({
+  agentId: Schema.String,
+  /** The version the worker serves, which the results are for. None when no worker serves the agent. */
+  version: Schema.optional(Schema.String),
+  tests: list(AgentTestViewSchema),
+  canWrite: Schema.Boolean,
+  canRun: Schema.Boolean
+})
+export const KeptTestSchema = Schema.Struct({ id: Schema.String, version: Schema.String })
+export const StartedRunsSchema = Schema.Struct({ runIds: list(Schema.String) })
+
 export const JobViewSchema = Schema.Struct({
   id: JobIdSchema,
   name: Schema.String,
@@ -182,6 +226,11 @@ export const JobViewSchema = Schema.Struct({
   canTest: Schema.Boolean,
   /** May change it: made in the console, and the reader may write definitions. */
   canEdit: Schema.Boolean,
+  /** The agent's tests, and how they went against the agent in this release: what a manager sees before admitting. */
+  keptTests: Schema.optional(Schema.Struct({
+    canRun: Schema.Boolean,
+    tests: list(Schema.Struct({ id: Schema.String, name: Schema.String, passed: Count, failed: Count, running: Count }))
+  })),
   /** The release a manager would admit now: the manager sends it back, so what is admitted is what was looked at. */
   release: Schema.String,
   admission: Schema.Struct({

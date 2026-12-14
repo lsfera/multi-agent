@@ -46,7 +46,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 - Promise-based infrastructure is wrapped once at the edge (`toolFromPromise`, `reporterLayerFromPromises`, `io` in control-api).
 
 ## Temporal rules
-- Workflow code (`packages/arc-runtime/src/workflow.ts`) is plain deterministic TypeScript: no Effect, no I/O, no Date/random; only `@temporalio/workflow` and type-only imports. All I/O is in activities.
+- Workflow code (`packages/arc-runtime/src/workflow.ts`) is plain deterministic TypeScript: no Effect, no I/O, no Date/random; only `@temporalio/workflow`, `./signals`, `./replay` (pure) and type-only imports. All I/O is in activities.
 - A change to the sequence of workflow commands goes behind `patched()`, so runs under way still replay.
 - Run id == workflow id. Signals: `approval`, `kill`, `message`. Retries are bounded; `PolicyViolation` is non-retryable. Write tools must be idempotent, keyed `${runId}:${step}:${tool}`.
 - Fail closed: policy errors deny; timeout or rejection of an approval means no action.
@@ -78,6 +78,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 - Push jobs (`push` in a job file) are served by a separate hook port (`HOOK_PORT`), HMAC-signed CloudEvents, secrets via the `SecretStore` port (`SECRET_<NAME>` env by default); hook runs never get approval waivers.
 - Jobs are `jobs/*.job.json` (`JOBS_DIR`), or written by a tenant admin in the console and stored by the platform, as agents are (`definitions.ts`; no cron or webhooks there; a file wins an id). A manager admits a job's release (the versions of the job, its agent and its integrations; the job's `test` is part of it) with view/edit/run role grants (`jobs/admit`); runs are authorized by those grants via Cedar, no per-run approval, writes inside runs still follow policy. A change to the job, its agent or its integrations is another release: the admission is stale and the schedule removed. Console agents and jobs are edited in place (`PUT`), which makes that new release. Every job run carries the admitted release, and a worker serving anything else parks it before any call. Schedules are Temporal Schedules (cron+timezone or interval, explicit overlap), reconciled at startup and after admit/revoke.
 - Trials: a tenant admin tries an agent (`agents/try`) and a manager or admin tests a release (`jobs/test`, compared with `test.expect`, kept in `release_tests`, shown at admission, not required). A trial reads for real and stops at its first write (`would_write`), enforced in the workflow and in `core.callTool`.
+- Tests kept from runs (`tests/write`, tenant admin): a run's input, tool answers and replies plus what its end must hold. Running one (`tests/run`) is a trial with `replay`: the model is live, tools answer from the recording, an unrecorded read ends `unrecorded`, and `core.callTool` refuses every call. Tests are versions (kind `test`), runs in `test_runs`; not required to admit (`docs/jobs.md`).
 
 ## Contracts
 - Wire contract is JSON Schema (`contracts/schema/envelope.v1.schema.json`); protobuf is only a kept alternative. Version contracts; do not edit a released version in place.

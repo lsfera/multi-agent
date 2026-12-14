@@ -109,6 +109,34 @@ under Runs and marked `trial`, with one difference: it stops at its first write.
 - [Unverified] A sandbox target for writes (for example a payment provider's test mode) would let a trial go past the
   first write. Not built.
 
+## Tests kept from runs
+
+A tenant administrator can keep a finished run as a test of its agent (**Keep as a test** on the run page;
+`POST /api/runs/<id>/tests` with `{ id, name, expect }`; Cedar `tests/write`). A run can be kept when it ended with an
+answer, or when it was a trial that stopped at a write.
+
+- The test holds the run's input, each tool's answer (the last attempt of each step), what the person said in a chat,
+  and the approvals given or refused. It also holds what the end must hold: fields of the answer, or the arguments of
+  the write the trial stopped at, each `equals`, `same_items` (a comma separated list in any order) or `contains`. The
+  console proposes them from the run; the administrator edits them. Fields that are objects cannot be checked.
+- Running a test (`POST /api/agents/<id>/tests/run` with `{ tests?, times }`, `times` from 1 to 5, the console uses 3;
+  Cedar `tests/run`, tenant admin or manager) starts a trial per test and time, against the version the worker serves.
+  The model is live. Tools are answered from the recording, matched by tool and arguments (the nth identical call gets
+  the nth answer). A read the recording does not have ends the run with outcome `unrecorded` and fails the test, naming
+  the call; a write it does not have is held as `would_write`, as in any trial. Policy is still checked; an approval
+  is answered as it was, and what the person said is said again. Nothing reaches an API: the worker's last gate
+  (`core.callTool`) refuses every call in a test run.
+- Results (`GET /api/agents/<id>/tests`, Cedar `tests/read`) are for the version served: the latest five runs of the
+  test's current version against it. A new agent version starts with none. A job's card shows the agent's tests against
+  the release, and the admission screen says when they have not all passed; they are not required to admit.
+- A test is a version (kind `test`, under the hash of its content) and its runs are kept in `test_runs` (append-only,
+  migration 14). Keeping it again under the same id makes a new version; a changed test is not another release.
+  Removing a test (or its agent) removes the pointer; its versions stay.
+- A test holds whatever the run read, customer data included, and nothing can be erased. Whoever may read runs
+  (approver, operator, tenant admin) may read it.
+- [Unverified] A replay only works while the agent makes the same calls with the same arguments: a changed prompt that
+  words a query differently fails the test, which is the point, but may also be noise.
+
 ## Versions
 
 Every agent spec, job and API integration the platform is given is also kept under the SHA-256 of its content. A version
@@ -122,7 +150,7 @@ saving something else under it, leaves the earlier versions readable.
 - A run is held to the agent and integration versions it started with. If the worker has others at a later step, the run
   stops with `definitions_changed`: `parked`, or `escalated` when a write may already have happened. Start a new one.
   Runs that began before this existed are not held.
-- To read one: `GET /api/definitions/versions/<agent|job|integration|release>/<hash>`, and for every version of a name
+- To read one: `GET /api/definitions/versions/<agent|job|integration|release|test>/<hash>`, and for every version of a name
   `/api/definitions/versions/<kind>?name=<id>` (a release is listed under its job's id). Content that no longer matches its hash is not returned.
 - Not versioned: agents written as code (the refund example has no spec), policies, keys and bindings, scopes, catalog
   servers, database queries and the worker's own code.

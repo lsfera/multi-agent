@@ -85,6 +85,9 @@ action "runs/kill" appliesTo { principal: [User], resource: [Run], context: {} }
 action "runs/reply" appliesTo { principal: [User], resource: [Run], context: {} };   // answer a conversation, or end it
 action "agents/read" appliesTo { principal: [User], resource: [Settings], context: {} };
 action "agents/try" appliesTo { principal: [User], resource: [Definition], context: {} };   // run an agent as a trial
+action "tests/read" appliesTo { principal: [User], resource: [Definition], context: {} };   // an agent's tests, content included
+action "tests/write" appliesTo { principal: [User], resource: [Definition], context: {} };  // keep a run as a test, or remove one
+action "tests/run" appliesTo { principal: [User], resource: [Definition], context: {} };    // run an agent's tests
 action "settings/read" appliesTo { principal: [User], resource: [Settings], context: {} };
 action "settings/write" appliesTo { principal: [User], resource: [Settings], context: {} };
 action "jobs/read" appliesTo { principal: [User], resource: [Job], context: {} };

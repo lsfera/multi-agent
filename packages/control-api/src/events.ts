@@ -110,6 +110,12 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
       }),
     deleteAgentDefinition: (t, id) => after(inner.deleteAgentDefinition(t, id), () => hub.publish(t, "agents")),
     deleteAgent: (t, id) => after(inner.deleteAgent(t, id), () => hub.publish(t, "agents")),
+    // a test belongs to its agent; a test run is a run, and the run publishes itself
+    saveAgentTest: (r) => after(inner.saveAgentTest(r), () => hub.publish(r.tenant, "agents")),
+    deleteAgentTest: (t, a, id) =>
+      after(inner.deleteAgentTest(t, a, id), (removed) => {
+        if (removed) hub.publish(t, "agents")
+      }),
     listJobDefinitions: (t) => inner.listJobDefinitions(t),
     listAllJobDefinitions: () => inner.listAllJobDefinitions(),
     insertJobDefinition: (d) =>

@@ -210,6 +210,80 @@ describe("core programs with test layers", () => {
       expect(h.calls).toEqual([])
     })
 
+    it("callTool refuses any call in a test, which answers from its recording", async () => {
+      const h = harness()
+      const e = await Effect.runPromise(
+        Effect.flip(
+          core.callTool({
+            agentId: "a",
+            tool: "t.get",
+            args: { id: "1" },
+            runId: "r",
+            tenant: "t",
+            idempotencyKey: "k",
+            approved: false,
+            budgetRemainingPct: 100,
+            trial: true,
+            replaying: true
+          }).pipe(Effect.provide(h.layer))
+        )
+      )
+      expect(e._tag).toBe("PolicyViolation")
+      expect(h.calls).toEqual([])
+    })
+
+    it("replayTool records the call and the recorded answer, and calls nothing", async () => {
+      const h = harness()
+      const written: RunEventBody[] = []
+      const replay = (answer: Parameters<typeof core.replayTool>[0]["answer"]) =>
+        Effect.runPromise(
+          core.replayTool({
+            agentId: "a",
+            tool: "t.put",
+            args: { id: "1", amount: 5 },
+            idempotencyKey: "r:2:t.put",
+            approved: true,
+            step: 2,
+            answer
+          })
+            .pipe(
+              Effect.provideService(Recorder, { write: (b) => Effect.sync(() => void written.push(b)) }),
+              Effect.provide(h.layer)
+            )
+        )
+      const args = { id: "1", amount: 5 }
+      expect(await replay({ tool: "t.put", args, ok: true, result: { ok: 7 } })).toEqual({
+        ok: true,
+        result: { ok: 7 }
+      })
+      expect(await replay({ tool: "t.put", args, ok: false, problem: "the tool call failed" })).toEqual({ ok: false })
+      expect(h.calls).toEqual([])
+      expect(written).toEqual([
+        {
+          kind: "tool_call",
+          step: 2,
+          tool: "t.put",
+          args,
+          sideEffect: "write",
+          approved: true,
+          idempotencyKey: "r:2:t.put",
+          replayed: true
+        },
+        { kind: "tool_result", step: 2, tool: "t.put", durationMs: 0, ok: true, result: { ok: 7 } },
+        {
+          kind: "tool_call",
+          step: 2,
+          tool: "t.put",
+          args,
+          sideEffect: "write",
+          approved: true,
+          idempotencyKey: "r:2:t.put",
+          replayed: true
+        },
+        { kind: "tool_result", step: 2, tool: "t.put", durationMs: 0, ok: false, problem: "the tool call failed" }
+      ])
+    })
+
     it("holdWrite checks the arguments as a real call would", async () => {
       const h = harness()
       const e = await Effect.runPromise(

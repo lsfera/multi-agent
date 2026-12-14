@@ -193,6 +193,7 @@ export function createApp(rawDeps: Deps) {
       off()
     })
   })
+  const formLimit = bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: "too large" }, 413) })
   api.get("/me", (c) => withUser(c, svc.me))
   api.get("/runs", (c) => withUser(c, svc.listRuns))
   api.get("/runs/:id", (c) => withId(c, RunIdSchema, (u, id) => svc.getRun(u, id, deps.traceUiUrl)))
@@ -202,6 +203,20 @@ export function createApp(rawDeps: Deps) {
   })
   api.post("/runs/:id/end", (c) => withId(c, RunIdSchema, svc.endConversation))
   api.post("/runs/:id/kill", (c) => withId(c, RunIdSchema, svc.killRun))
+  // A test holds a whole run's content, so its body is the keeper's words only: the content comes from the record.
+  api.post("/runs/:id/tests", formLimit, async (c) => {
+    const body = await json(c)
+    return withId(c, RunIdSchema, (u, id) => svc.keepTest(u, id, body))
+  })
+  api.get("/agents/:id/tests", (c) => withUser(c, (u) => svc.listTests(u, c.req.param("id"))))
+  api.post("/agents/:id/tests/run", async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => svc.runTests(u, c.req.param("id"), body ?? {}))
+  })
+  api.delete(
+    "/agents/:id/tests/:test",
+    (c) => withUser(c, (u) => svc.deleteTest(u, c.req.param("id"), c.req.param("test")))
+  )
   api.get("/jobs", (c) => withUser(c, svc.listJobs))
   api.post("/jobs/:id/run", async (c) => {
     const body = await json(c)
@@ -265,7 +280,6 @@ export function createApp(rawDeps: Deps) {
     return withUser(c, (u) => integrations.createIntegration(u, body))
   })
   api.delete("/integrations/:id", (c) => withUser(c, (u) => integrations.deleteIntegration(u, c.req.param("id"))))
-  const formLimit = bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: "too large" }, 413) })
   api.get("/definitions", (c) => withUser(c, definitions.listDefinitions))
   api.get(
     "/definitions/versions/:kind",

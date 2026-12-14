@@ -3,6 +3,7 @@ import { useState } from "react"
 import { api } from "../api"
 import { short } from "../short"
 import { usePoll } from "../usePoll"
+import { AgentTests } from "./AgentTests"
 
 type Saved = DefinitionsView["agents"][number]
 
@@ -59,6 +60,7 @@ function SavedAgent(
   const [confirm, setConfirm] = useState(false)
   const [editing, setEditing] = useState(false)
   const [trying, setTrying] = useState(false)
+  const [testing, setTesting] = useState(false)
   const [error, setError] = useState<string>()
   if (editing) {
     return (
@@ -112,6 +114,7 @@ function SavedAgent(
             Try
           </button>
         )}
+        <button aria-pressed={testing} onClick={() => setTesting(!testing)}>Tests</button>
         {canChange && <button onClick={() => setEditing(true)}>Edit</button>}
         {canChange && (
           <button className="danger" onClick={() => void remove()}>
@@ -120,6 +123,7 @@ function SavedAgent(
         )}
       </div>
       {trying && a.ready && <TryForm agent={a} onStarted={(runId) => onOpenRun(runId, a.spec.conversation === true)} />}
+      {testing && <AgentTests agentId={a.id} onOpenRun={onOpenRun} />}
       {error && <p className="error">{error}</p>}
     </div>
   )

@@ -6,6 +6,8 @@ import type {
   AdmissionStatusSchema,
   AgentSchema,
   AgentSpecDataSchema,
+  AgentTestsViewSchema,
+  AgentTestViewSchema,
   ApiIntegrationSchema,
   ApiOperationSchema,
   ApiParameterSchema,
@@ -60,7 +62,7 @@ export type Agent = typeof AgentSchema.Type
 
 export type AgentSpecData = typeof AgentSpecDataSchema.Type
 
-export type DefinitionKind = "agent" | "job" | "integration" | "release"
+export type DefinitionKind = "agent" | "job" | "integration" | "release" | "test"
 
 export type VersionInfo = typeof VersionInfoSchema.Type
 export type DefinitionsView = typeof DefinitionsViewSchema.Type
@@ -112,6 +114,8 @@ export type AdmissionStatus = typeof AdmissionStatusSchema.Type
 /** What the console shows for a job (see service.listJobs). */
 export type JobVersions = typeof JobVersionsSchema.Type
 export type JobView = typeof JobViewSchema.Type
+export type AgentTestsView = typeof AgentTestsViewSchema.Type
+export type AgentTestView = typeof AgentTestViewSchema.Type
 
 export type ScopeLevel = typeof ScopeLevelSchema.Type
 

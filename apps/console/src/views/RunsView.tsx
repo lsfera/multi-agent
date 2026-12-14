@@ -36,7 +36,8 @@ export function RunsView({ run }: { run?: string | undefined }) {
           {newest.map((r) => (
             <tr key={r.id} onClick={() => setSelected(r.id)}>
               <td>
-                <button className="link">{r.id}</button> {r.trial && <Badge text="trial" />}
+                <button className="link">{r.id}</button>{" "}
+                {r.trial && <Badge text={r.summary.test === undefined ? "trial" : "test"} />}
               </td>
               <td>{r.agentId}</td>
               <td>{r.requester}</td>

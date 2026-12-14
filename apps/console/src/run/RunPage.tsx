@@ -4,6 +4,7 @@ import { api } from "../api"
 import { short } from "../short"
 import { ApprovalCard, Badge } from "../views/ApproverView"
 import { History, Json } from "./History"
+import { KeepTest } from "./KeepTest"
 import { duration, endOf, inputOf, isActive, outputOf, spansOf, totals } from "./model"
 import { Timeline } from "./Timeline"
 
@@ -45,7 +46,7 @@ export function RunPage({ detail, onChanged }: { detail: RunDetail; onChanged: (
       <div className="row wrapping">
         <h3 className="grow run-title">
           {run.id} <Badge text={run.status} />
-          {run.trial && <Badge text="trial" />}
+          {run.trial && <Badge text={run.summary.test === undefined ? "trial" : "test"} />}
         </h3>
         <button onClick={() => setPaused(paused ? undefined : detail)} aria-pressed={Boolean(paused)}>
           {paused ? "Resume updates" : "Pause updates"}
@@ -60,7 +61,9 @@ export function RunPage({ detail, onChanged }: { detail: RunDetail; onChanged: (
       {message && <p className="muted">{message}</p>}
       {run.trial && (
         <p className="muted">
-          A trial: it reads for real and stops before anything that would change something, which it records instead.
+          {run.summary.test !== undefined
+            ? "A test: the model is live, and tools are answered from what was recorded when the test was kept."
+            : "A trial: it reads for real and stops before anything that would change something, which it records instead."}
         </p>
       )}
 
@@ -105,6 +108,8 @@ export function RunPage({ detail, onChanged }: { detail: RunDetail; onChanged: (
             : <p className="muted">{isActive(run) ? "Not finished yet." : "It finished without an answer."}</p>}
         </div>
       </div>
+
+      {shown.canKeepTest && !isActive(run) && <KeepTest key={run.id} detail={shown} />}
 
       <h4>Timeline</h4>
       <Timeline

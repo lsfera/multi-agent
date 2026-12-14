@@ -11,6 +11,7 @@ import {
   workflowInfo
 } from "@temporalio/workflow"
 import type { RuntimeActivities } from "./activities"
+import { recordedAnswer, recordedDecision } from "./replay"
 import { acceptDecision, type ApprovalDecisionSignal, ASK_TOOL, type MessageSignal } from "./signals"
 import type { Pinned, RunInput, RunOutcome, RunResult, RunUpdate, StepRecord } from "./types"
 
@@ -86,6 +87,13 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
     killed = true
   })
 
+  // A test answers from its recording and is a trial too. Both come only with new input, so runs under way replay as before.
+  const replay = input.replay
+  const trial = input.trial !== undefined || replay !== undefined
+  /** How often each call has been answered from the recording. */
+  const seen = new Map<string, number>()
+  let replies = 0
+
   const agent = await act.startRun(input) // validates the input with Effect Schema, in an activity
   const tools = new Map(agent.tools.map((t) => [t.name, t]))
   // Runs begun before pinning replay as they did: no pin and no extra audit entry.
@@ -97,6 +105,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   const others = pinning
     ? [
       ...(input.release ? [["release", input.release.id]] : []),
+      ...(replay ? [["test", replay.test]] : []),
       ...(input.jobVersion ? [["job", input.jobVersion]] : []),
       ...Object.entries(agent.integrations ?? {}).map(([id, version]) => [`integration.${id}`, version])
     ] as Array<[string, string]>
@@ -115,7 +124,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       outcome,
       startedAt,
       summary: { ...summary, ...(outcome ? { outcome } : {}) },
-      ...(input.trial ? { trial: true } : {})
+      ...(trial ? { trial: true } : {})
     })
   const audit = (step: string, outcome: string) => act.audit({ runId, step, outcome })
   const finish = async (status: RunOutcome, output?: RunResult["output"], step = "finish"): Promise<RunResult> => {
@@ -182,6 +191,19 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       if (proposal.type === "ask") {
         // Only an agent declared as a conversation may wait for a person.
         if (!agent.conversation) return await finish("parked", undefined, "brain")
+        if (replay) {
+          // The person's replies come from the recording, in order.
+          const text = replay.recording.replies[replies]
+          await act.say({ step, from: "agent", text: proposal.message })
+          if (text === undefined) {
+            await act.notRecorded({ what: "reply", tool: ASK_TOOL, args: { message: proposal.message }, step })
+            return await finish("unrecorded", undefined, "replay:reply")
+          }
+          replies++
+          await act.say({ step, from: "user", text, by: "recording" })
+          history.push({ tool: ASK_TOOL, args: { message: proposal.message }, ...note, result: { reply: text } })
+          continue
+        }
         turn.reply = undefined
         turn.step = step // before it is shown, so an answer can never arrive too early to count
         await act.say({ step, from: "agent", text: proposal.message })
@@ -232,9 +254,56 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       await audit(`policy:${tool.name}`, verdict)
       if (verdict === "deny") return await finish("denied", undefined, `policy:${tool.name}`)
 
+      // A test calls nothing: a call is answered as recorded. A read the recording does not have ends the test; a write
+      // it does not have is held, as in any trial.
+      const recorded = replay ? recordedAnswer(replay.recording, seen, tool.name, proposal.args) : undefined
+      if (replay && !recorded && tool.sideEffect !== "write") {
+        await act.notRecorded({ what: "call", tool: tool.name, args: proposal.args, step })
+        return await finish("unrecorded", undefined, `replay:${tool.name}`)
+      }
+      if (replay && recorded) {
+        let approved = false
+        if (verdict === "require_approval") {
+          // Decided as it was: nobody is asked.
+          const decided = recordedDecision(replay.recording, tool.name, proposal.args)
+          if (decided === undefined) {
+            await act.notRecorded({ what: "approval", tool: tool.name, args: proposal.args, step })
+            return await finish("unrecorded", undefined, "replay:approval")
+          }
+          await audit("approval.replayed", decided ? "approved" : "rejected")
+          if (!decided) return await finish("rejected", undefined, "approval")
+          approved = true
+        }
+        let answered
+        try {
+          answered = await act.replayTool({
+            agentId: agent.id,
+            tool: tool.name,
+            args: proposal.args,
+            idempotencyKey: `${runId}:${step}:${tool.name}`,
+            approved,
+            step,
+            pinned,
+            answer: recorded
+          })
+        } catch (e) {
+          rethrowFinal(e)
+          return await finish("parked", undefined, recordFailed(e) ? "record" : `replay:${tool.name}`)
+        }
+        if (answered.ok) {
+          await audit(`tool:${tool.name}`, "replayed")
+          history.push({ tool: tool.name, args: proposal.args, ...note, result: answered.result })
+          continue
+        }
+        // It failed when the run was recorded, so it fails again, and the run goes on as it would have.
+        const record = { tool: tool.name, args: proposal.args, ...note, error: "the tool call failed" }
+        if (tool.sideEffect !== "write" && await repair("tool_failed", record)) continue
+        return await finish(tool.sideEffect === "write" ? "escalated" : "parked", undefined, `tool:${tool.name}`)
+      }
+
       // A trial writes nothing: the call it would have made is recorded, and the run ends there. Policy has had its say,
       // so the builder sees whether it would be allowed or need an approval; nobody is asked to approve a trial.
-      if (input.trial && tool.sideEffect === "write") {
+      if (trial && tool.sideEffect === "write") {
         try {
           await act.holdWrite({ agentId: agent.id, tool: tool.name, args: proposal.args, step, pinned })
         } catch (e) {
@@ -297,7 +366,8 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
           budgetRemainingPct,
           step,
           pinned,
-          ...(input.trial ? { trial: true } : {})
+          ...(trial ? { trial: true } : {}),
+          ...(replay ? { replaying: true } : {})
         })
         await audit(`tool:${tool.name}`, "ok")
         history.push({ tool: tool.name, args: proposal.args, ...note, result })

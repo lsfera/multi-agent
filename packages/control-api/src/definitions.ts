@@ -196,6 +196,9 @@ export const deleteAgent = Effect.fn("api.deleteAgent")(function*(user: User, id
   if (job) return yield* Effect.fail(new Conflict({ reason: `job ${job.id} uses this agent: delete that job first` }))
   yield* store((s) => s.deleteAgentDefinition(user.tenant, id))
   yield* store((s) => s.deleteAgent(user.tenant, id))
+  // Its tests go with it, so an agent made again under this id does not inherit them. Their versions are kept.
+  const tests = yield* store((s) => s.listAgentTests(user.tenant, id))
+  yield* Effect.forEach(tests, (t) => store((s) => s.deleteAgentTest(user.tenant, id, t.id)), { discard: true })
   yield* audit(user, `agent ${id} deleted`, yield* nowIso)
   return { ok: true }
 })
@@ -311,12 +314,15 @@ export const workerAgentDefinitions = Effect.fn("api.workerAgentDefinitions")((t
 
 // ---- Reading versions back ----
 
-const KindSchema = Schema.Literals(["agent", "job", "integration", "release"])
+const KindSchema = Schema.Literals(["agent", "job", "integration", "release", "test"])
 
 /** Whoever may read the thing may read its versions. */
 const mayReadVersions = (user: User, kind: DefinitionKind) =>
   kind === "integration"
     ? require_(user, "integrations/read", { type: "Integration", id: "-", tenant: user.tenant })
+    // A test holds what a run held, so it is read as runs are.
+    : kind === "test"
+    ? require_(user, "tests/read", ref(user, "-"))
     : require_(user, "definitions/read", ref(user, "-"))
 
 export const listVersions = Effect.fn("api.listVersions")(function*(user: User, kind: string, name: string) {

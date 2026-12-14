@@ -12,6 +12,9 @@ export type ConsoleAction =
   "runs/reply"
   | "agents/read" |
   "agents/try" |
+  "tests/read" |
+  "tests/write" |
+  "tests/run" |
   "settings/read" |
   "settings/write"
   | "jobs/read" |

@@ -33,6 +33,7 @@ import {
   ScopesTag,
   store
 } from "./core"
+import { keptTestsFor } from "./tests"
 
 // ---- Jobs (catalog): definitions in git, admitted by a manager with role assignments, then started by a human or a schedule ----
 
@@ -199,6 +200,7 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
     Effect.gen(function*() {
       const origin = git.some((g) => g.id === j.id) ? "git" as const : "console" as const
       const releaseTest = yield* latestTest(j, release.hash)
+      const keptTests = yield* keptTestsFor(user, j.agentId, release.content.agent)
       return {
         id: j.id,
         name: j.name,
@@ -212,6 +214,7 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
         ...(releaseTest ? { releaseTest } : {}),
         canTest: j.test !== undefined && (yield* allowed(user, "jobs/test", ref)),
         canEdit: origin === "console" && (yield* allowed(user, "definitions/write", definitionRef(j.id))),
+        ...(keptTests ? { keptTests } : {}),
         release: release.hash,
         admission: {
           status,

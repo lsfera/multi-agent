@@ -1,5 +1,7 @@
+import type { Expectations } from "@agent-platform/contracts"
 import {
   AgentsSchema,
+  AgentTestsViewSchema,
   ApiPreviewSchema,
   ApprovalSchema,
   AuthConfigSchema,
@@ -9,6 +11,7 @@ import {
   DevUsersSchema,
   IntegrationsViewSchema,
   JobsSchema,
+  KeptTestSchema,
   MeSchema,
   OkSchema,
   PausedSchema,
@@ -16,6 +19,7 @@ import {
   RunDetailSchema,
   RunSchema,
   StartedRunSchema,
+  StartedRunsSchema,
   TenantSettingsSchema,
   TriedToolSchema
 } from "@agent-platform/contracts"
@@ -93,6 +97,13 @@ export const api = {
     call(`/api/runs/${seg(id)}/messages`, { method: "POST", body: JSON.stringify({ text, question }) }, OkSchema),
   endChat: (id: string) => call(`/api/runs/${seg(id)}/end`, { method: "POST" }, OkSchema),
   kill: (id: string) => call(`/api/runs/${seg(id)}/kill`, { method: "POST" }, OkSchema),
+  keepTest: (runId: string, test: { id: string; name: string; expect: Expectations }) =>
+    call(`/api/runs/${seg(runId)}/tests`, { method: "POST", body: JSON.stringify(test) }, KeptTestSchema),
+  agentTests: (agentId: string) => call(`/api/agents/${seg(agentId)}/tests`, {}, AgentTestsViewSchema),
+  runTests: (agentId: string, body: { tests?: string[]; times?: number }) =>
+    call(`/api/agents/${seg(agentId)}/tests/run`, { method: "POST", body: JSON.stringify(body) }, StartedRunsSchema),
+  deleteTest: (agentId: string, testId: string) =>
+    call(`/api/agents/${seg(agentId)}/tests/${seg(testId)}`, { method: "DELETE" }, OkSchema),
   approvals: (status?: Approval["status"]) =>
     call(`/api/approvals${status ? `?status=${encodeURIComponent(status)}` : ""}`, {}, ApprovalsSchema),
   decide: (id: string, approved: boolean, reason?: string) =>

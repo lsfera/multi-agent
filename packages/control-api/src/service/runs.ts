@@ -7,10 +7,10 @@ import { Conflict, NotFound } from "../errors"
 import type { AuditEntry, Run, RunDetail, RunEvent, User } from "../types"
 import { allowed, approvalRef, ControllerTag, filterAllowed, MAX_MESSAGE, parse, require_, store } from "./core"
 
-const runRef = (r: Run): ResourceRef => ({ type: "Run", id: r.id, tenant: r.tenant, requester: r.requester })
+export const runRef = (r: Run): ResourceRef => ({ type: "Run", id: r.id, tenant: r.tenant, requester: r.requester })
 
 /** A run in another tenant looks like a run that does not exist. */
-const ownRun = (user: User, id: RunId) =>
+export const ownRun = (user: User, id: RunId) =>
   Effect.flatMap(
     store((s) => s.getRun(id)),
     (run) => run && run.tenant === user.tenant ? Effect.succeed(run) : Effect.fail(new NotFound())
@@ -37,14 +37,18 @@ export const getRun = Effect.fn("api.getRun")(function*(user: User, id: RunId, t
   const run = yield* ownRun(user, id)
   yield* require_(user, "runs/read", runRef(run))
   // Independent reads and checks, made together.
-  const { events, settings, asked, audit, canKill, canReply } = yield* Effect.all(
+  const { events, settings, asked, audit, canKill, canReply, canKeepTest } = yield* Effect.all(
     {
       events: store((s) => s.listRunEvents(run.id)),
       settings: store((s) => s.getSettings(user.tenant)),
       asked: store((s) => s.listRunApprovals(run.id)),
       audit: store((s) => s.listAudit(run.id)),
       canKill: allowed(user, "runs/kill", runRef(run)),
-      canReply: allowed(user, "runs/reply", runRef(run))
+      canReply: allowed(user, "runs/reply", runRef(run)),
+      // Only a run that ended in a way a test can check (an answer, or a trial at a write) can be kept as one.
+      canKeepTest: run.outcome === "succeeded" || run.outcome === "would_write"
+        ? allowed(user, "tests/write", { type: "Definition", id: run.agentId, tenant: run.tenant })
+        : Effect.succeed(false)
     },
     { concurrency: "unbounded" }
   )
@@ -61,6 +65,7 @@ export const getRun = Effect.fn("api.getRun")(function*(user: User, id: RunId, t
     events,
     approvals,
     canKill,
+    ...(canKeepTest ? { canKeepTest } : {}),
     ...(canReply ? { reply: question === undefined ? {} : { question } } : {}),
     trace: { id: traceId, ...(traceUi ? { url: `${traceUi.replace(/\/+$/, "")}/trace/${traceId}` } : {}) }
   } satisfies RunDetail

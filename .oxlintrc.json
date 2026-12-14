@@ -44,13 +44,13 @@
     },
     {
       // Workflow code and what it imports at runtime must stay deterministic: no Effect, no I/O.
-      "files": ["packages/arc-runtime/src/{workflow,signals}.ts"],
+      "files": ["packages/arc-runtime/src/{workflow,signals,replay}.ts"],
       "rules": {
         "eslint/no-restricted-imports": ["error", {
           "patterns": [{
-            "group": ["*", "**", "!@temporalio/workflow", "!./signals"],
+            "group": ["*", "**", "!@temporalio/workflow", "!./signals", "!./replay"],
             "allowTypeImports": true,
-            "message": "Workflow code may import only @temporalio/workflow, ./signals and types."
+            "message": "Workflow code may import only @temporalio/workflow, ./signals, ./replay and types."
           }]
         }]
       }

@@ -156,6 +156,20 @@ permit (principal is User, action == Action::"jobs/test", resource is Job)
 when { principal.tenant == resource.tenant &&
        (principal.roles.contains("tenant_admin") || principal.roles.contains("manager")) };
 
+// An agent's tests are copied from runs and hold their content, so they are read as runs are. The tenant admin keeps and
+// removes them; a manager may run them before admitting, and sees how they went, not what they hold.
+permit (principal is User, action == Action::"tests/read", resource is Definition)
+when { principal.tenant == resource.tenant &&
+       (principal.roles.contains("approver") || principal.roles.contains("operator") ||
+        principal.roles.contains("tenant_admin")) };
+
+permit (principal is User, action == Action::"tests/write", resource is Definition)
+when { principal.tenant == resource.tenant && principal.roles.contains("tenant_admin") };
+
+permit (principal is User, action == Action::"tests/run", resource is Definition)
+when { principal.tenant == resource.tenant &&
+       (principal.roles.contains("tenant_admin") || principal.roles.contains("manager")) };
+
 // Separation of duties: a configurable tenant policy, not hardcoded. When on, nobody approves their own request.
 forbid (principal is User, action == Action::"approvals/decide", resource is Approval)
 when { context.separation_of_duties && principal == resource.requester };

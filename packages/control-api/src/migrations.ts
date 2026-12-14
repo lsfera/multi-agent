@@ -167,6 +167,25 @@ export const migrations: readonly Migration[] = [
       `DROP TRIGGER IF EXISTS release_tests_no_truncate ON release_tests`,
       `CREATE TRIGGER release_tests_no_truncate BEFORE TRUNCATE ON release_tests FOR EACH STATEMENT EXECUTE FUNCTION release_tests_are_kept()`
     ]
+  },
+  {
+    version: 14,
+    name: "agent tests and their runs",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS agent_tests (
+     tenant text NOT NULL, agent_id text NOT NULL, id text NOT NULL, version text NOT NULL,
+     created_by text NOT NULL, created_at timestamptz NOT NULL, PRIMARY KEY (tenant, agent_id, id))`,
+      `CREATE TABLE IF NOT EXISTS test_runs (
+     run_id text PRIMARY KEY, tenant text NOT NULL, agent_id text NOT NULL, test_id text NOT NULL,
+     test_version text NOT NULL, agent_version text NOT NULL, tested_by text NOT NULL, tested_at timestamptz NOT NULL)`,
+      `CREATE INDEX IF NOT EXISTS test_runs_agent ON test_runs (tenant, agent_id, tested_at DESC)`,
+      `CREATE OR REPLACE FUNCTION test_runs_are_kept() RETURNS trigger LANGUAGE plpgsql AS
+     $$ BEGIN RAISE EXCEPTION 'test runs are append-only'; END $$`,
+      `DROP TRIGGER IF EXISTS test_runs_no_change ON test_runs`,
+      `CREATE TRIGGER test_runs_no_change BEFORE UPDATE OR DELETE ON test_runs FOR EACH ROW EXECUTE FUNCTION test_runs_are_kept()`,
+      `DROP TRIGGER IF EXISTS test_runs_no_truncate ON test_runs`,
+      `CREATE TRIGGER test_runs_no_truncate BEFORE TRUNCATE ON test_runs FOR EACH STATEMENT EXECUTE FUNCTION test_runs_are_kept()`
+    ]
   }
 ]
 

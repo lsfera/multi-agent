@@ -2,11 +2,13 @@ import { Effect, Schema } from "effect"
 import { Unavailable } from "./errors"
 import type {
   AgentDefinition,
+  AgentTestRef,
   DefinitionVersion,
   JobDefinition,
   ReleaseTest,
   Store,
   StoredVersion,
+  TestRun,
   VersionMeta
 } from "./store"
 import type {
@@ -76,7 +78,7 @@ const ApprovalRow = Schema.Struct({
   decided_at: Schema.NullOr(Ts),
   reason: Schema.NullOr(Schema.String)
 })
-const VersionKind = Schema.Literals(["agent", "job", "integration", "release"])
+const VersionKind = Schema.Literals(["agent", "job", "integration", "release", "test"])
 const VersionMetaRow = Schema.Struct({
   tenant: TenantIdSchema,
   kind: VersionKind,
@@ -138,6 +140,25 @@ const ReleaseTestRow = Schema.Struct({
   tested_at: Ts
 })
 
+const AgentTestRow = Schema.Struct({
+  tenant: TenantIdSchema,
+  agent_id: Schema.String,
+  id: Schema.String,
+  version: Schema.String,
+  created_by: Schema.String,
+  created_at: Ts
+})
+const TestRunRow = Schema.Struct({
+  run_id: RunIdSchema,
+  tenant: TenantIdSchema,
+  agent_id: Schema.String,
+  test_id: Schema.String,
+  test_version: Schema.String,
+  agent_version: Schema.String,
+  tested_by: Schema.String,
+  tested_at: Ts
+})
+
 const runFrom = (r: typeof RunRow.Type): Run => ({
   id: r.id,
   tenant: r.tenant,
@@ -185,6 +206,8 @@ const decodeRows = <S extends Schema.Decoder<unknown>>(schema: S) => {
 }
 const runRows = decodeRows(RunRow)
 const releaseTestRows = decodeRows(ReleaseTestRow)
+const agentTestRows = decodeRows(AgentTestRow)
+const testRunRows = decodeRows(TestRunRow)
 const approvalRows = decodeRows(ApprovalRow)
 const auditRows = decodeRows(AuditRow)
 const admissionRows = decodeRows(AdmissionRow)
@@ -517,6 +540,64 @@ export class PostgresStore implements Store {
           tenant: r.tenant,
           jobId: r.job_id,
           release: r.release,
+          runId: r.run_id,
+          by: r.tested_by,
+          at: iso(r.tested_at)
+        }))
+      )
+    )
+
+  saveAgentTest = (t: AgentTestRef) =>
+    this.q(
+      `INSERT INTO agent_tests (tenant, agent_id, id, version, created_by, created_at) VALUES ($1,$2,$3,$4,$5,$6)
+       ON CONFLICT (tenant, agent_id, id) DO UPDATE SET version = EXCLUDED.version, created_by = EXCLUDED.created_by,
+       created_at = EXCLUDED.created_at`,
+      [t.tenant, t.agentId, t.id, t.version, t.createdBy, t.createdAt]
+    ).pipe(Effect.asVoid)
+  listAgentTests = (tenant: TenantId, agentId: string) =>
+    this.q(
+      "SELECT tenant, agent_id, id, version, created_by, created_at FROM agent_tests WHERE tenant = $1 AND agent_id = $2 ORDER BY id",
+      [tenant, agentId]
+    ).pipe(
+      Effect.flatMap(agentTestRows),
+      Effect.map((rows) =>
+        rows.map((r): AgentTestRef => ({
+          tenant: r.tenant,
+          agentId: r.agent_id,
+          id: r.id,
+          version: r.version,
+          createdBy: r.created_by,
+          createdAt: iso(r.created_at)
+        }))
+      )
+    )
+  deleteAgentTest = (tenant: TenantId, agentId: string, id: string) =>
+    this.q("DELETE FROM agent_tests WHERE tenant = $1 AND agent_id = $2 AND id = $3 RETURNING id", [
+      tenant,
+      agentId,
+      id
+    ])
+      .pipe(Effect.map((rows) => rows.length === 1))
+  insertTestRun = (t: TestRun) =>
+    this.q(
+      `INSERT INTO test_runs (run_id, tenant, agent_id, test_id, test_version, agent_version, tested_by, tested_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [t.runId, t.tenant, t.agentId, t.testId, t.testVersion, t.agentVersion, t.by, t.at]
+    ).pipe(Effect.asVoid)
+  listTestRuns = (tenant: TenantId, agentId: string) =>
+    this.q(
+      `SELECT run_id, tenant, agent_id, test_id, test_version, agent_version, tested_by, tested_at FROM test_runs
+       WHERE tenant = $1 AND agent_id = $2 ORDER BY tested_at DESC, run_id`,
+      [tenant, agentId]
+    ).pipe(
+      Effect.flatMap(testRunRows),
+      Effect.map((rows) =>
+        rows.map((r): TestRun => ({
+          tenant: r.tenant,
+          agentId: r.agent_id,
+          testId: r.test_id,
+          testVersion: r.test_version,
+          agentVersion: r.agent_version,
           runId: r.run_id,
           by: r.tested_by,
           at: iso(r.tested_at)

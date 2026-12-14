@@ -1,3 +1,4 @@
+import type { RecordedCall } from "@agent-platform/contracts"
 import { Clock, Effect, Match, Ref, Schema } from "effect"
 import { captureContent } from "./content"
 import {
@@ -305,6 +306,8 @@ export const callTool = Effect.fn("arc.callTool")(
     pinned?: Pinned | undefined
     /** A trial writes nothing: the workflow never calls a write in one, and this gate refuses it as well. */
     trial?: boolean | undefined
+    /** A test calls nothing: the workflow answers its calls from the recording, and this gate refuses any call too. */
+    replaying?: boolean | undefined
   }): Effect.fn.Return<
     Record<string, unknown>,
     PolicyViolation | ToolFailed | InvalidArgs | RegistryError | DefinitionChanged | PolicyUnavailable | RecordFailed,
@@ -324,7 +327,8 @@ export const callTool = Effect.fn("arc.callTool")(
     const policy = yield* Policy
     const { impl } = yield* registry.tool(r.agentId, r.tool)
     const req = yield* policyRequest(r.agentId, r.tool, r.args, r.budgetRemainingPct)
-    const allowed = !(r.trial && req.tool.sideEffect === "write") && (yield* policy.isAllowed(req, r.approved))
+    const allowed = !r.replaying && !(r.trial && req.tool.sideEffect === "write") &&
+      (yield* policy.isAllowed(req, r.approved))
     const at = optional("step", r.step)
     if (!allowed) {
       yield* record({ kind: "policy", ...at, tool: r.tool, args: recordedObject(r.args), decision: "deny" })
@@ -389,6 +393,61 @@ export const holdWrite = Effect.fn("arc.holdWrite")(
     yield* checkArgs(descriptor, r.args)
     yield* captureContent({ "arc.content.tool.arguments": r.args })
     yield* record({ kind: "would_write", ...optional("step", r.step), tool: r.tool, args: recordedObject(r.args) })
+  }
+)
+
+/**
+ * A test's call, answered from its recording: recorded as a call that was made (marked `replayed`) with the recorded
+ * answer, and nothing is called. The arguments are checked as a real call's are. The answer comes back as data, a
+ * recorded failure included, so it is not retried.
+ */
+export const replayTool = Effect.fn("arc.replayTool")(
+  function*(r: {
+    agentId: string
+    tool: string
+    args: Args
+    idempotencyKey: string
+    approved: boolean
+    step?: number
+    pinned?: Pinned | undefined
+    answer: RecordedCall
+  }) {
+    yield* Effect.annotateCurrentSpan({ agentId: r.agentId, tool: r.tool, replayed: true })
+    yield* holdTo(r.agentId, r.pinned)
+    const registry = yield* Registry
+    const { descriptor } = yield* registry.tool(r.agentId, r.tool)
+    yield* checkArgs(descriptor, r.args)
+    const at = optional("step", r.step)
+    yield* record({
+      kind: "tool_call",
+      ...at,
+      tool: r.tool,
+      args: recordedObject(r.args),
+      sideEffect: descriptor.sideEffect,
+      approved: r.approved,
+      idempotencyKey: r.idempotencyKey,
+      replayed: true
+    })
+    const answer = r.answer
+    yield* record(
+      answer.ok
+        ? { kind: "tool_result", ...at, tool: r.tool, durationMs: 0, ok: true, result: answer.result }
+        : { kind: "tool_result", ...at, tool: r.tool, durationMs: 0, ok: false, problem: answer.problem }
+    )
+    return answer.ok ? { ok: true as const, result: answer.result } : { ok: false as const }
+  }
+)
+
+/** A test needed what its recording does not have: what it was, so the test can say why it failed. */
+export const notRecorded = Effect.fn("arc.notRecorded")(
+  function*(r: { what: "call" | "reply" | "approval"; tool: string; args: Args; step?: number }) {
+    yield* record({
+      kind: "not_recorded",
+      ...optional("step", r.step),
+      what: r.what,
+      tool: r.tool,
+      args: recordedObject(r.args)
+    })
   }
 )
 

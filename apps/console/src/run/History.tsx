@@ -144,6 +144,7 @@ function EventContent({ event: e }: { event: RunEvent }) {
         <>
           {retry}
           <p className="muted">
+            {e.replayed ? "A test: answered from the recording, nothing was called · " : ""}
             {e.sideEffect === "write" ? "Changes something" : "Reads only"}
             {e.approved ? ", approved" : ""} · idempotency key <code>{e.idempotencyKey}</code>
           </p>
@@ -156,6 +157,18 @@ function EventContent({ event: e }: { event: RunEvent }) {
           {retry}
           <p className="muted">Took {duration(e.durationMs)}</p>
           {e.ok ? <Json value={e.result} /> : <p className="error">{e.problem}</p>}
+        </>
+      )
+    case "not_recorded":
+      return (
+        <>
+          {retry}
+          <p className="error">
+            A test answers from what was recorded when it was kept, and this was not: {e.what === "reply"
+              ? "the person said nothing more"
+              : `${e.what === "approval" ? "the approval of " : ""}${e.tool}`}.
+          </p>
+          <Json value={e.args} />
         </>
       )
     case "would_write":

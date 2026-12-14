@@ -2,6 +2,7 @@ import { Schema } from "effect"
 import { ApprovalIdSchema, RunIdSchema, TenantIdSchema } from "./ids"
 
 export * from "./ids"
+export * from "./tests"
 
 // One definition of what crosses the runtime <-> control API boundary. The runtime reports `RunUpdate`,
 // `AuditRecord` and `ApprovalRecord`; the control API stores `Run`, `AuditEntry` and `Approval` and decodes the
@@ -34,7 +35,9 @@ export const RunOutcomeSchema = Schema.Literals([
   "input_timeout",
   "cancelled",
   /** A trial reached a write: the call it would have made is recorded, and nothing was written. */
-  "would_write"
+  "would_write",
+  /** A test needed what its recording does not have: a call, a reply or an approval. Nothing was called. */
+  "unrecorded"
 ])
 export const ApprovalStatusSchema = Schema.Literals(["pending", "approved", "rejected"])
 
@@ -247,7 +250,17 @@ export const RunEventSchema = Schema.Union([
     args: JsonObject,
     sideEffect: Schema.Literals(["none", "read", "write"]),
     approved: Schema.Boolean,
-    idempotencyKey: Schema.String
+    idempotencyKey: Schema.String,
+    /** A test: answered from its recording, so nothing was called. */
+    replayed: Schema.optional(Schema.Literal(true))
+  }),
+  /** A test needed what its recording does not have. Nothing was called, and the run ended there. */
+  Schema.Struct({
+    ...recorded,
+    kind: Schema.Literal("not_recorded"),
+    what: Schema.Literals(["call", "reply", "approval"]),
+    tool: Schema.String,
+    args: JsonObject
   }),
   /** A trial reached a write: the call it would have made. Nothing was called. */
   Schema.Struct({
@@ -294,6 +307,8 @@ export const RunDetailSchema = Schema.Struct({
   /** The approvals it asked for. `canDecide`: still pending, and this reader may decide it. */
   approvals: Schema.Array(Schema.Struct({ ...ApprovalSchema.fields, canDecide: Schema.optional(Schema.Boolean) })),
   canKill: Schema.Boolean,
+  /** This reader may keep the run as a test of its agent: it ended with an answer, or (a trial) at a write. */
+  canKeepTest: Schema.optional(Schema.Boolean),
   /** Present when this reader started the run: they may end it, and answer the question at `question` if there is one. */
   reply: Schema.optional(Schema.Struct({ question: Schema.optional(Schema.Number) })),
   /** The run's trace, and where to open it when the deployment says. */

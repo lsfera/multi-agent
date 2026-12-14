@@ -17,7 +17,7 @@ use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
 | --- | --- | --- |
 | 0 | Push `feat/box-contract`, run CI, merge to `main` | done 2026-12-14 |
 | 1 | Try before admitting | merged 2026-12-14 (`8a73d78`, CI green); a live run with Ollama still to do |
-| 2 | Runs become tests | not started |
+| 2 | Runs become tests | built on `feat/runs-become-tests`, not merged; a live run with Ollama still to do |
 | 3 | The customer's data without code | not started |
 | 4 | APIs as they are | not started |
 | 5 | Start runs where users are | not started |
@@ -123,16 +123,19 @@ reports becomes a test that shows it.
 - Tests are versioned under the hash of their content, like other definitions. They hold content, so they are read by
   whoever may read runs.
 
-Open:
-- Should a test also check which tools were called, not only the answer?
-- Does a changed test make another release? Lean: no.
-- A live model gives different answers: run each test several times and show how often it passed [lean: 3 for
-  admission].
+Decided while building it (Claude, following the leans; Luca may revisit):
+- No separate check of which tools were called: a call the recording does not have already fails the test.
+- A changed test is not another release.
+- Each test runs `times` from 1 to 5; the console runs 3 and shows how many passed. Not required to admit.
+- A test ends at an answer, or (kept from a trial) at the write it stopped at, and checks that write's arguments.
+- In a replay, a read the recording lacks ends the run `unrecorded`; a write it lacks is held as `would_write`.
+- Deleting an agent removes its tests (their versions stay).
 
 Cons: model calls cost money with a paid model; content copied from runs cannot be erased (append-only).
 
-Where: migration 12 and the store, `service/` and routes, `arc-runtime` (answer from the recording in `callTool`,
-`requestApproval` and the conversation), the worker (fetch the recording), console.
+Where (as built): migration 14 (`agent_tests`, `test_runs`) and the store, `service/tests.ts` and `agent-tests.ts`,
+`arc-runtime` (the recording travels in the run input; the workflow answers from it through `replay.ts` and the
+`replayTool` activity, and `core.callTool` refuses every call in a test), console (run page, agents, jobs).
 
 Tests: matching (unit); a replay passes after the instructions change and fails on an unrecorded call, with no request
 upstream (integration); e2e: keep a run as a test and run it.

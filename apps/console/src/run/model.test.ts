@@ -1,7 +1,20 @@
 import { ApprovalIdSchema, RunIdSchema, TenantIdSchema } from "@agent-platform/contracts"
 import type { RunDetail, RunEvent } from "@agent-platform/control-api/types"
 import { describe, expect, it } from "vitest"
-import { duration, entriesOf, linked, outputOf, spansOf, ticks, totals, transcriptOf } from "./model"
+import {
+  duration,
+  entriesOf,
+  expectationsOf,
+  keptEndOf,
+  linked,
+  outputOf,
+  proposeExpectations,
+  spansOf,
+  suggestedTestId,
+  ticks,
+  totals,
+  transcriptOf
+} from "./model"
 
 const t = (second: number) => new Date(Date.UTC(2027, 0, 1, 0, 0, second)).toISOString()
 const at = (second: number) => Date.parse(t(second))
@@ -164,6 +177,36 @@ describe("what a run shows", () => {
     ])
   })
 
+  it("shows a test answering from its recording, and where the recording ran out", () => {
+    const replayed: RunEvent = { ...(events[7] as Extract<RunEvent, { kind: "tool_call" }>), replayed: true }
+    const missing: RunEvent = {
+      ...base("missing", 22, 2),
+      kind: "not_recorded",
+      what: "call",
+      tool: "shop.list",
+      args: { q: "x" }
+    }
+    const test = detail({ trial: true, outcome: "unrecorded", summary: { test: "sha256:1" } }, [
+      ...events.slice(0, 7),
+      replayed,
+      events[8]!,
+      missing
+    ])
+    const entries = entriesOf(test)
+    expect(entries.find((e) => e.id === "call")?.title).toBe("shop.buy, answered from the recording")
+    expect(entries.find((e) => e.id === "missing")).toMatchObject({
+      group: "tools",
+      title: "Not in the recording: shop.list",
+      failed: true
+    })
+    expect(transcriptOf(test).at(-2)).toEqual({
+      id: "missing",
+      type: "problem",
+      text: "The test stopped here. Not in the recording: shop.list."
+    })
+    expect(spansOf(test, at(999)).at(-1)).toMatchObject({ kind: "mark", failed: true })
+  })
+
   it("links web addresses and nothing else", () => {
     expect(linked("See https://example.com/i/7. javascript:alert(1)")).toEqual([
       { text: "See " },
@@ -179,5 +222,41 @@ describe("what a run shows", () => {
       { text: "https://example.com/i/7", href: "https://example.com/i/7", strong: true },
       { text: " 2 ** 3" }
     ])
+  })
+})
+
+describe("keeping a run as a test", () => {
+  it("checks the answer of a run that answered, and the write a trial stopped at", () => {
+    expect(keptEndOf(detail())).toEqual({ what: "its answer", fields: { answer: "Bought" } })
+    const held: RunEvent = { ...base("held", 15, 1), kind: "would_write", tool: "shop.buy", args: { amount: 5 } }
+    expect(keptEndOf(detail({ trial: true, outcome: "would_write" }, [...events.slice(0, 6), held]))).toEqual({
+      what: "what it would send to shop.buy",
+      fields: { amount: 5 }
+    })
+    expect(keptEndOf(detail({}, events.slice(0, 3)))).toBeUndefined()
+  })
+
+  it("proposes short values as they are, lists in any order, and leaves long text unchecked", () => {
+    const long = "x".repeat(81)
+    const rows = proposeExpectations({ id: "I-1", n: 2, ok: false, items: ["b", "a"], text: long, nested: { a: 1 } })
+    expect(rows).toEqual([
+      { field: "id", include: true, match: "equals", value: "I-1" },
+      { field: "n", include: true, match: "equals", value: "2" },
+      { field: "ok", include: true, match: "equals", value: "false" },
+      { field: "items", include: true, match: "same_items", value: "b, a" },
+      { field: "text", include: false, match: "contains", value: long }
+    ])
+    expect(expectationsOf([...rows, { field: "empty", include: true, match: "contains", value: " " }])).toEqual({
+      id: { match: "equals", value: "I-1" },
+      n: { match: "equals", value: "2" },
+      ok: { match: "equals", value: "false" },
+      items: { match: "same_items", value: "b, a" }
+    })
+  })
+
+  it("suggests an id from what the run was given", () => {
+    expect(suggestedTestId(detail())).toBe("find-one")
+    const none: RunEvent = { ...base("input", 0), kind: "input", agentId: "a", requester: "dave", input: { n: 1 } }
+    expect(suggestedTestId(detail({}, [none]))).toBe("kept-run")
   })
 })

@@ -51,6 +51,30 @@ export interface ReleaseTest {
   at: string
 }
 
+/** A test an agent has: its id points at a version of kind `test`, which holds it. */
+export interface AgentTestRef {
+  tenant: TenantId
+  agentId: string
+  id: string
+  /** The test's hash. */
+  version: string
+  createdBy: string
+  createdAt: string
+}
+
+/** One run of a test, against one version of its agent. How it went is read from the run. */
+export interface TestRun {
+  tenant: TenantId
+  agentId: string
+  testId: string
+  testVersion: string
+  /** The agent's spec hash the test ran against. */
+  agentVersion: string
+  runId: RunId
+  by: string
+  at: string
+}
+
 /** One immutable version of a definition (see versions.ts): its content has the type its kind says. */
 export type DefinitionVersion = Version & { tenant: TenantId; createdBy: string; createdAt: string }
 
@@ -134,6 +158,14 @@ export interface Store {
   insertReleaseTest(t: ReleaseTest): Effect.Effect<void, Unavailable>
   /** The tests of a job's releases, newest first. */
   listReleaseTests(tenant: TenantId, jobId: JobId): Effect.Effect<ReadonlyArray<ReleaseTest>, Unavailable>
+  /** Points a test id at a version, keeping a test again under its id. */
+  saveAgentTest(t: AgentTestRef): Effect.Effect<void, Unavailable>
+  listAgentTests(tenant: TenantId, agentId: string): Effect.Effect<ReadonlyArray<AgentTestRef>, Unavailable>
+  /** False when there was none. Its versions stay. */
+  deleteAgentTest(tenant: TenantId, agentId: string, id: string): Effect.Effect<boolean, Unavailable>
+  insertTestRun(t: TestRun): Effect.Effect<void, Unavailable>
+  /** The runs of an agent's tests, newest first. */
+  listTestRuns(tenant: TenantId, agentId: string): Effect.Effect<ReadonlyArray<TestRun>, Unavailable>
   deleteJobDefinition(tenant: TenantId, id: JobId): Effect.Effect<void, Unavailable>
   getSettings(tenant: TenantId): Effect.Effect<TenantSettings, Unavailable>
   putSettings(s: TenantSettings): Effect.Effect<void, Unavailable>
@@ -259,6 +291,28 @@ export class MemoryStore implements Store {
   listReleaseTests = (tenant: TenantId, jobId: JobId) =>
     Effect.sync(() =>
       this.releaseTests.filter((t) => t.tenant === tenant && t.jobId === jobId).sort((a, b) => b.at.localeCompare(a.at))
+    )
+  agentTests = new Map<string, AgentTestRef>()
+  saveAgentTest = (t: AgentTestRef) =>
+    Effect.sync(() => {
+      this.agentTests.set(JSON.stringify([t.tenant, t.agentId, t.id]), t)
+    })
+  listAgentTests = (tenant: TenantId, agentId: string) =>
+    Effect.sync(() =>
+      [...this.agentTests.values()].filter((t) => t.tenant === tenant && t.agentId === agentId).sort((a, b) =>
+        a.id.localeCompare(b.id)
+      )
+    )
+  deleteAgentTest = (tenant: TenantId, agentId: string, id: string) =>
+    Effect.sync(() => this.agentTests.delete(JSON.stringify([tenant, agentId, id])))
+  testRuns: TestRun[] = []
+  insertTestRun = (t: TestRun) =>
+    Effect.sync(() => {
+      this.testRuns.push(t)
+    })
+  listTestRuns = (tenant: TenantId, agentId: string) =>
+    Effect.sync(() =>
+      this.testRuns.filter((t) => t.tenant === tenant && t.agentId === agentId).sort((a, b) => b.at.localeCompare(a.at))
     )
 
   listIntegrations = (tenant: TenantId) =>

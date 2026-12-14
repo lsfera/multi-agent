@@ -405,7 +405,24 @@ test("a tenant admin changes an agent and tries it: the trial stops before its f
   await expect(page.getByText("A trial: it reads for real")).toBeVisible()
   await expect(page.getByText("Would call stock.orderItem: not called, this is a trial")).toBeVisible()
 
+  // Kept as a test: it checks what the trial would have sent, and answers from the trial's recording.
+  await page.getByRole("button", { name: "Keep as a test" }).click()
+  const keeping = page.getByLabel("keep as a test")
+  await expect(keeping.getByLabel("expected item")).toHaveValue("I-1")
+  await keeping.getByLabel("test id").fill("orders-what-is-out")
+  await keeping.getByRole("button", { name: "Keep test" }).click()
+  await expect(page.getByText("Kept as test orders-what-is-out of stock-trial")).toBeVisible()
+
   await nav.getByRole("button", { name: "Agents" }).click()
+  await card.getByRole("button", { name: "Tests" }).click()
+  const tests = page.getByLabel("tests of stock-trial")
+  const kept = tests.getByLabel("test orders-what-is-out")
+  await expect(kept).toContainText("not run yet")
+  await expect(kept).toContainText("what it would send to stock.orderItem: item is I-1")
+  await tests.getByRole("button", { name: "Run all (3 times each)" }).click()
+  await expect(tests.getByText("Started 3 test runs.")).toBeVisible()
+  await expect(kept).toContainText("3 running")
+
   await card.getByRole("button", { name: "Delete" }).click()
   await card.getByRole("button", { name: "Click again to delete this agent" }).click()
   await expect(card).toHaveCount(0)

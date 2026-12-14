@@ -1,4 +1,4 @@
-import { ClassificationSchema } from "@agent-platform/contracts"
+import { ClassificationSchema, RecordingSchema } from "@agent-platform/contracts"
 import { Schema } from "effect"
 
 // Effect Schema is the single source of truth for the runtime's data shapes: the types in types.ts are derived
@@ -71,6 +71,11 @@ export const RunInputSchema = Schema.Struct({
    * `agent`: the version of the agent being tried; a worker serving another one does not carry the run out.
    */
   trial: Schema.optional(Schema.Struct({ agent: Schema.optional(Schema.NonEmptyString) })),
+  /**
+   * A test (always a trial too): its tools are answered from the recording and never called, the person's replies and
+   * the approvals come from it as well. `test`: the test's version, recorded on the run.
+   */
+  replay: Schema.optional(Schema.Struct({ test: Schema.NonEmptyString, recording: RecordingSchema })),
   approvalTimeoutMs: Schema.optional(Positive),
   inputTimeoutMs: Schema.optional(Positive),
   /**

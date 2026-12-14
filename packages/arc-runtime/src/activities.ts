@@ -112,6 +112,8 @@ export function createRuntimeActivities<E>(layer: Layer.Layer<RuntimeServices, E
       callTool: (r: Parameters<typeof core.callTool>[0]) => run("callTool", core.callTool(r)),
       describeTool: (r: Parameters<typeof core.describeTool>[0]) => run("describeTool", core.describeTool(r)),
       holdWrite: (r: Parameters<typeof core.holdWrite>[0]) => run("holdWrite", core.holdWrite(r)),
+      replayTool: (r: Parameters<typeof core.replayTool>[0]) => run("replayTool", core.replayTool(r)),
+      notRecorded: (r: Parameters<typeof core.notRecorded>[0]) => run("notRecorded", core.notRecorded(r)),
       say: (r: Parameters<typeof core.say>[0]) => run("say", core.say(r)),
       report: (u: RunUpdate) => run("report", core.report(u)),
       audit: (e: AuditRecord) => run("audit", core.audit(e))

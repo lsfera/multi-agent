@@ -84,6 +84,9 @@ const model = createServer((request, response) => {
     ) as [string, string]
     const [name, args] = system.includes("plan a trip")
       ? planTrip(user)
+      // Told to, it looks at the shelves first: a call no run of the earlier version made.
+      : system.includes("Check the shelves") && user.includes("<user_message step=") && !user.includes("tool_result")
+      ? ["shelves__listShelves", {}]
       : user.includes(`kind="tool_result"`)
       ? ["finish_run", { answer: "I-1 is out of stock" }]
       : user.includes("<user_message step=")
@@ -481,4 +484,83 @@ describe("the travel chat demo", () => {
     })
     expect(travel.invoices.size).toBe(before)
   }, 90_000)
+})
+
+describe("a chat kept as a test", () => {
+  const agentReady = async () => {
+    for (let n = 0;; n++) {
+      const found = (await ok("carol", "GET", "/api/definitions")).agents.find((a: any) => a.id === spec.id)
+      if (found?.ready) return
+      if (n === 600) throw new Error("the worker did not pick up the agent")
+      await new Promise((r) => setTimeout(r, 100))
+    }
+  }
+  const change = async (over: Record<string, unknown>) => {
+    await ok("carol", "PUT", `/api/definitions/agents/${spec.id}`, { ...spec, ...over })
+    await agentReady()
+  }
+  const runTests = async () => {
+    const { runIds } = await ok("carol", "POST", `/api/agents/${spec.id}/tests/run`, {})
+    expect(runIds).toHaveLength(1)
+    await expect.poll(async () => (await call("carol", "GET", `/api/runs/${runIds[0]}`)).body.run?.status, {
+      timeout: 30_000
+    }).toMatch(/succeeded|failed/)
+    const { tests } = await ok("carol", "GET", `/api/agents/${spec.id}/tests`)
+    return { runId: runIds[0] as string, latest: tests[0].results.latest[0] }
+  }
+
+  it("replays after the instructions change, calling nothing, and fails on a call it did not record", async () => {
+    const { runId } = await ok("dave", "POST", "/api/jobs/stock-chat/run", { message: "What is out?" })
+    await until(runId, "waiting_input")
+    await ok("dave", "POST", `/api/runs/${runId}/messages`, {
+      text: "Shelf B",
+      question: (await detail(runId)).reply!.question
+    })
+    await until(runId, "succeeded")
+    await ok("carol", "POST", `/api/runs/${runId}/tests`, {
+      id: "what-is-out",
+      name: "What is out on shelf B",
+      expect: { answer: { match: "contains", value: "I-1" } }
+    })
+
+    // Only the words change: the test still passes, and the shelf is never asked.
+    await change({ instructions: "Help the person find what is out of stock. Be brief." })
+    const before = received.length
+    const passed = await runTests()
+    expect(passed.latest).toMatchObject({ result: "pass" })
+    const replayed = await detail(passed.runId, "carol")
+    expect(replayed.run).toMatchObject({ trial: true, outcome: "succeeded" })
+    expect(replayed.events.find((e) => e.kind === "tool_call")).toMatchObject({
+      tool: "stock.listItems",
+      replayed: true
+    })
+    expect(replayed.events.find((e) => e.kind === "message" && e.from === "user")).toMatchObject({
+      text: "Shelf B",
+      by: "recording"
+    })
+    expect(received.length).toBe(before)
+
+    // Now it looks at something no recorded run looked at: the test fails, and says what.
+    await ok("carol", "POST", "/api/integrations", {
+      id: "shelves",
+      baseUrl: `http://127.0.0.1:${(upstream.address() as { port: number }).port}`,
+      document: {
+        openapi: "3.0.0",
+        info: { title: "Shelves" },
+        paths: { "/shelves": { get: { operationId: "listShelves" } } }
+      },
+      operations: [{ id: "listShelves", description: "The shelves", classification: "internal" }]
+    })
+    await change({
+      instructions: "Help the person find what is out of stock. Check the shelves first.",
+      tools: ["stock.listItems", "shelves.listShelves"]
+    })
+    const failed = await runTests()
+    expect(failed.latest).toMatchObject({
+      result: "fail",
+      problems: ["it called shelves.listShelves with {}, which the recording does not have"]
+    })
+    expect((await detail(failed.runId, "carol")).run.outcome).toBe("unrecorded")
+    expect(received.length).toBe(before)
+  }, 120_000)
 })
