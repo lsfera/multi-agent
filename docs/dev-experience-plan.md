@@ -19,7 +19,7 @@ use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
 | 1 | Try before admitting | merged 2026-12-14 (`8a73d78`, CI green); a live run with Ollama still to do |
 | 2 | Runs become tests | merged 2026-12-14 (`8d7e3b1`, CI green); a live run with Ollama still to do |
 | 3 | The customer's data without code | not started |
-| 4 | APIs as they are | built on `feat/apis-as-they-are`, not merged; a live run with a Stripe test key still to do |
+| 4 | APIs as they are | merged 2026-12-14 (`a4d7009`, cap `e01d997`, CI green); a live run with a Stripe test key still to do |
 | 5 | Start runs where users are | not started |
 
 Update this table at the end of each iteration.
@@ -35,7 +35,8 @@ Update this table at the end of each iteration.
 - `video.webm` in the repository root is the Temporal demo the chat copies. Keep it out of git.
 - Known problems, not yet fixed:
   - Whoever may read a run reads its content, rows from the staff database included ([run-record.md](run-record.md)).
-  - Policy checks the amount the model sends; only an API that refuses a wrong price makes that safe.
+  - Policy checks the amount the model sends; only an API that refuses a wrong price makes that safe. Stripe does not:
+    there the approver is the only check on the price, under the tenant's cap (or none, if the tenant turned it off).
   - The run record cannot be changed through PostgreSQL but is not signed, and the ingest token can add to any run.
   - The seeded `payments.refund` approval has no run behind it: deciding it fails.
 
