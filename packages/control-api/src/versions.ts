@@ -1,6 +1,12 @@
 import { type AgentSpec, AgentSpecSchema, specHash } from "@agent-platform/arc-llm"
 import { canonicalHash, ClassificationSchema } from "@agent-platform/arc-runtime"
-import { type AgentTest, AgentTestSchema, TenantIdSchema } from "@agent-platform/contracts"
+import {
+  type AgentTest,
+  AgentTestSchema,
+  ApiIntegrationSchema,
+  ApiToolSchema,
+  TenantIdSchema
+} from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
 import { Unavailable } from "./errors"
 import { type Job, jobHash, JobSchema } from "./jobs"
@@ -30,29 +36,12 @@ export type Version =
   | { kind: "test"; hash: string; name: string; content: AgentTest }
 export type ReleaseVersion = Extract<Version, { kind: "release" }>
 
-const ParameterSchema = Schema.Struct({
-  name: Schema.String,
-  in: Schema.Literals(["path", "query", "body"]),
-  type: Schema.Literals(["string", "integer", "number", "boolean"]),
-  required: Schema.Boolean,
-  enum: Schema.optional(Schema.Array(Schema.String)),
-  description: Schema.optional(Schema.String)
-})
+// The saved integration's own schemas, so a stored version reads back with every field it was saved with.
 const IntegrationContentSchema = Schema.Struct({
   id: Schema.String,
   baseUrl: Schema.String,
-  subscription: Schema.optional(Schema.Struct({ header: Schema.String, secret: Schema.String })),
-  tools: Schema.Array(Schema.Struct({
-    name: Schema.String,
-    operationId: Schema.String,
-    path: Schema.String,
-    description: Schema.String,
-    classification: ClassificationSchema,
-    capability: Schema.String,
-    parameters: Schema.Array(ParameterSchema),
-    method: Schema.optional(Schema.Literals(["GET", "POST"])),
-    amountParam: Schema.optional(Schema.String)
-  }))
+  subscription: ApiIntegrationSchema.fields.subscription,
+  tools: Schema.Array(ApiToolSchema)
 })
 const ReleaseSchema = Schema.Struct({
   job: Schema.String,

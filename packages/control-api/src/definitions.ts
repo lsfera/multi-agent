@@ -62,7 +62,7 @@ export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: 
       name: t.name,
       description: t.description,
       classification: t.classification,
-      ...(t.method === "POST" ? { writes: true } : {})
+      ...(t.method !== undefined && t.method !== "GET" ? { writes: true } : {})
     })),
     canCreate: yield* allowed(user, "definitions/write", ref(user, "-")),
     canTry: yield* allowed(user, "agents/try", ref(user, "-"))

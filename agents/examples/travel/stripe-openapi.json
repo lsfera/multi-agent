@@ -1,0 +1,99 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "Stripe API (one operation)",
+    "version": "2026-11-17",
+    "description": "Cut down by hand from Stripe's published OpenAPI description (github.com/stripe/openapi) to the one operation the travel demo uses and the fields it can set. Stripe's own is over the 1 MiB an administrator may upload."
+  },
+  "servers": [{ "url": "https://api.stripe.com/" }],
+  "paths": {
+    "/v1/checkout/sessions": {
+      "post": {
+        "operationId": "PostCheckoutSessions",
+        "summary": "Creates a Checkout Session object.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "encoding": {
+                "line_items": { "explode": true, "style": "deepObject" },
+                "metadata": { "explode": true, "style": "deepObject" }
+              },
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "cancel_url": {
+                    "type": "string",
+                    "maxLength": 5000,
+                    "description": "If set, Checkout displays a back button and customers will be directed to this URL if they decide to cancel payment and return to your website."
+                  },
+                  "client_reference_id": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "A unique string to reference the Checkout Session."
+                  },
+                  "customer_email": {
+                    "type": "string",
+                    "description": "If provided, this value will be used when the Customer object is created."
+                  },
+                  "line_items": {
+                    "type": "array",
+                    "description": "A list of items the customer is purchasing.",
+                    "items": {
+                      "type": "object",
+                      "title": "line_item_params",
+                      "properties": {
+                        "price": { "type": "string", "maxLength": 5000, "description": "The ID of the Price object." },
+                        "price_data": {
+                          "type": "object",
+                          "title": "price_data_with_product_data",
+                          "required": ["currency"],
+                          "properties": {
+                            "currency": { "type": "string", "format": "currency" },
+                            "product": { "type": "string", "maxLength": 5000 },
+                            "product_data": {
+                              "type": "object",
+                              "title": "product_data",
+                              "required": ["name"],
+                              "properties": {
+                                "description": { "type": "string", "maxLength": 40000 },
+                                "name": { "type": "string", "maxLength": 5000 }
+                              }
+                            },
+                            "unit_amount": {
+                              "type": "integer",
+                              "description": "A non-negative integer in cents representing how much to charge."
+                            }
+                          }
+                        },
+                        "quantity": { "type": "integer", "description": "The quantity of the line item being purchased." }
+                      }
+                    }
+                  },
+                  "metadata": {
+                    "anyOf": [
+                      { "type": "object", "additionalProperties": { "type": "string" } },
+                      { "type": "string", "enum": [""] }
+                    ]
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": ["payment", "setup", "subscription"],
+                    "description": "The mode of the Checkout Session."
+                  },
+                  "success_url": {
+                    "type": "string",
+                    "maxLength": 5000,
+                    "description": "The URL to which Stripe should send customers when payment or setup is complete."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Successful response." } }
+      }
+    }
+  }
+}

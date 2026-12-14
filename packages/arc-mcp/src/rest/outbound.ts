@@ -8,7 +8,6 @@ import { BlockList, isIP, type LookupFunction } from "node:net"
 // actually connected to, not on an earlier lookup, and redirects are not followed.
 
 const TIMEOUT_MS = 3000
-const MAX_BYTES = 32 * 1024
 
 export type OutboundFailure = "blocked_address" | "unreachable" | "timeout" | "refused" | "too_large"
 
@@ -61,13 +60,23 @@ const publicOnly: LookupFunction = (hostname, options, callback) => {
   })
 }
 
-/** One request: a POST when there is a body to send, else a GET. */
+/** What to send, and how much of the answer may be read. */
+export interface Outgoing {
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
+  body?: string
+  /** The body's media type. */
+  type?: string
+  maxBytes: number
+}
+
+/** One request. */
 export const send = (
   url: URL,
   headers: Record<string, string>,
   internalHosts: ReadonlySet<string>,
-  body?: string
+  out: Outgoing
 ): Promise<{ body: string } | { failure: OutboundFailure }> => {
+  const { body } = out
   const host = url.hostname.replace(/^\[|\]$/g, "")
   const trusted = internalHosts.has(host)
   // A literal address is connected to without a lookup, so it is judged here.
@@ -82,13 +91,13 @@ export const send = (
     const connect = url.protocol === "https:" ? httpsRequest : httpRequest
     const request = connect(url, {
       agent: false,
-      method: body === undefined ? "GET" : "POST",
+      method: out.method,
       headers: {
         ...headers,
         accept: "application/json",
         ...(body === undefined
           ? {}
-          : { "content-type": "application/json", "content-length": String(Buffer.byteLength(body)) })
+          : { "content-type": out.type ?? "application/json", "content-length": String(Buffer.byteLength(body)) })
       },
       signal: AbortSignal.timeout(TIMEOUT_MS),
       ...(trusted ? {} : { lookup: publicOnly })
@@ -102,7 +111,7 @@ export const send = (
       let size = 0
       response.on("data", (chunk: Buffer) => {
         size += chunk.length
-        if (size <= MAX_BYTES) return void chunks.push(chunk)
+        if (size <= out.maxBytes) return void chunks.push(chunk)
         resolve({ failure: "too_large" })
         request.destroy()
       })

@@ -88,11 +88,13 @@ digest, so pin the image yourself. Install, then `mcp-catalog inspect <id>` prin
 
 ## REST APIs as MCP servers (DRAFT)
 
-`packages/arc-mcp/src/rest` offers chosen `GET` and `POST` operations of an API as MCP tools.
+`packages/arc-mcp/src/rest` offers chosen `GET`, `POST`, `PUT`, `PATCH` and `DELETE` operations of an API as MCP tools.
 
-- `readOpenApi` reads an OpenAPI 3.x JSON document. Operations that cannot be offered say why: not `GET` or `POST`, a
-  required header or cookie parameter, a non-scalar required parameter, a body that is not a flat JSON object, a
-  reference outside the document.
+- `readOpenApi` reads an OpenAPI 3.x JSON document. Operations that cannot be offered say why: another method, a
+  required header or cookie parameter, a non-scalar required parameter, a body that is neither a JSON nor a form
+  encoded object, a reference outside the document. A body's values are listed one by one, nested ones included
+  (`line_items[0][price_data][unit_amount]`; a list at its first position), each with whether the API needs it:
+  always, or whenever something in its group is sent. Groups of free-form keys (`metadata`) are not listed.
 - `chooseOperations` takes an allow list or a block list and returns the chosen ids.
 - An integration file holds what was chosen: base URL, subscription header if any, and the tools with their description,
   classification, capability and parameters. The server does not read the OpenAPI document. `manifestOf` gives the
@@ -108,15 +110,24 @@ INTEGRATION_FILE=./parcels.json MCP_OIDC_ISSUER=... MCP_OIDC_AUDIENCE=... REST_P
 ```
 
 A tenant administrator makes an integration in the console (**APIs**): import the document, tick the operations,
-describe and classify each, choose the key, save. The control API reads the document again on save, so paths and
+describe and classify each, choose the key, save. For an operation with a body, each value is **offered** to the agent
+under a short flat name, **fixed** for every call, or **left out** (`shapeTool`); every value the API needs must be
+offered or fixed. The model, policy and the approval card see only the flat values, so Cedar and the card do not
+change. A number can be offered in units and sent multiplied (**scale**: 10, 100 or 1000): an amount the agent gives
+in dollars goes to Stripe in cents, and policy sees dollars; a value with a fraction of a cent is refused, never
+rounded. An operation can keep only some fields of its answer (`keep`): the server may then read up to 1 MiB and
+gives the model those fields, which must fit in 32 KiB. A key goes in a header of its own, or in `Authorization` as a
+bearer token or a Basic user (`scheme`). The control API reads the document again on save, so paths and
 parameters come from it and only the description and classification from the console. The secret must be listed for the
 host (`docs/config-scopes.md`). The key is stored with the integration: one per integration and tenant.
 
-**A `POST` is a write.** Policy asks a person before each call, and the approver sees the amount and ids, not the rest.
+**Anything but a `GET` is a write.** Policy asks a person before each call, and the approver sees the amount and ids, not the rest.
 The platform sends the run's idempotency key as `Idempotency-Key`, and our server refuses a write without one: **the
 API must honour it**, or a retried call can act twice. A required number of the request can be named the amount
 (`amountParam`, *Money at stake* in the console), so the amount limits apply to it. That number is what the model sent:
-it protects only when the API itself refuses a wrong one.
+it protects only when the API itself refuses a wrong one. The currency is not part of policy: the limit of 1000 is the
+same number in any currency, so fix the currency of a payment and read the limit in it [Unverified: a limit per
+currency is not built].
 
 Agents get the tools through the generic worker (`apps/worker`, `docs/agent-spec.md`). It runs each integration's
 server inside its own process, with a token made at startup, and checks before every call that the integration is
@@ -130,7 +141,8 @@ get their own key is undecided.
 ### Try it
 
 `agents/examples/holidays/README.md` adds a real public API as an integration and runs it as an admitted job on the
-generic worker, with a local model.
+generic worker, with a local model. `agents/examples/travel/README.md` shows a chat that pays in Stripe's test mode
+through Stripe's own API: a form encoded body, a bearer key, fixed values and an amount in cents.
 
 ## Stdio
 

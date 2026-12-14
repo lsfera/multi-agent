@@ -179,16 +179,16 @@ const call = async (
 }
 
 describe("reading an OpenAPI document", () => {
-  it("lists GET and POST operations and says why the others cannot be offered", async () => {
+  it("lists GET, POST, PUT, PATCH and DELETE operations and says why the others cannot be offered", async () => {
     const api = await read()
     expect(api.suggestedBaseUrl).toBe("https://api.parcels.example/v1")
     expect(Object.fromEntries(api.operations.map((o) => [o.id, o.unsupported ?? "ok"]))).toEqual({
       listParcels: "ok",
       createParcel: "ok",
       getParcel: "ok",
-      deleteParcel: "only GET and POST are supported",
+      deleteParcel: "ok",
       book: "ok",
-      printLabels: "needs a field that is not a single value: ids",
+      printLabels: "needs a field with no single value in it: ids",
       search: "needs a header parameter: x-trace"
     })
     // A field that can be left out and is not a single value is left out.
@@ -209,9 +209,9 @@ describe("reading an OpenAPI document", () => {
     const choose = (choice: Parameters<typeof chooseOperations>[1]) =>
       Effect.runPromise(chooseOperations(api, choice).pipe(Effect.catch((e) => Effect.succeed(e.reason))))
     expect(await choose({ only: ["getParcel"] })).toEqual(["getParcel"])
-    expect(await choose({ allExcept: ["getParcel", "book"] })).toEqual(["listParcels", "createParcel"])
+    expect(await choose({ allExcept: ["getParcel", "book"] })).toEqual(["listParcels", "createParcel", "deleteParcel"])
     expect(await choose({ only: ["nothing"] })).toBe("no operation nothing")
-    expect(await choose({ only: ["deleteParcel"] })).toBe("deleteParcel cannot be offered as a tool")
+    expect(await choose({ only: ["search"] })).toBe("search cannot be offered as a tool")
   })
 
   it("rejects what is not OpenAPI 3", async () => {
@@ -232,7 +232,9 @@ describe("addresses", () => {
 
 describe("the REST server", () => {
   it("judges the address a name resolves to", async () => {
-    expect(await send(new URL("https://localhost:1/"), {}, new Set())).toEqual({ failure: "blocked_address" })
+    expect(await send(new URL("https://localhost:1/"), {}, new Set(), { method: "GET", maxBytes: 1024 })).toEqual({
+      failure: "blocked_address"
+    })
   })
 
   it("refuses two tools with one name", async () => {

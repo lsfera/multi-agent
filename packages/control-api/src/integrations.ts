@@ -4,6 +4,7 @@ import {
   draftTools,
   type InvalidOpenApi,
   readOpenApi,
+  shapeTool,
   Slug
 } from "@agent-platform/arc-mcp"
 import { ClassificationSchema } from "@agent-platform/arc-runtime"
@@ -79,9 +80,32 @@ const CreateBody = Schema.Struct({
     description: Schema.NonEmptyString.check(Schema.isMaxLength(500)),
     classification: ClassificationSchema,
     /** For a write: the parameter holding the money at stake. */
-    amountParam: Schema.optional(Schema.String)
+    amountParam: Schema.optional(Schema.String),
+    /** The body values offered to the agent, each under a flat name. Absent: the body's top level values. */
+    arguments: Schema.optional(
+      Schema.Array(Schema.Struct({
+        field: Schema.String,
+        name: Schema.String,
+        description: Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(500))),
+        required: Schema.optional(Schema.Boolean),
+        scale: Schema.optional(Schema.Literals([10, 100, 1000]))
+      })).check(Schema.isMaxLength(40))
+    ),
+    /** Values sent on every call and never offered to the agent. */
+    fixed: Schema.optional(
+      Schema.Array(Schema.Struct({
+        field: Schema.String,
+        value: Schema.Union([Schema.String.check(Schema.isMaxLength(2000)), Schema.Number, Schema.Boolean])
+      })).check(Schema.isMaxLength(40))
+    ),
+    /** The fields of the answer the agent is given. */
+    keep: Schema.optional(Schema.Array(Schema.String))
   })),
-  subscription: Schema.optional(Schema.Struct({ header: Schema.String, secret: Schema.String }))
+  subscription: Schema.optional(Schema.Struct({
+    header: Schema.String,
+    secret: Schema.String,
+    scheme: Schema.optional(Schema.Literals(["bearer", "basic"]))
+  }))
 })
 
 /** The address in one canonical form, so what is checked is what is later called. Credentials in it would be stored. */
@@ -112,18 +136,29 @@ export const createIntegration = Effect.fn("api.createIntegration")(function*(us
   const api = yield* invalid(readOpenApi(q.document))
   const chosen = yield* invalid(chooseOperations(api, { only: q.operations.map((o) => o.id) }))
   const said = new Map(q.operations.map((o) => [o.id, o]))
-  // Paths, methods and parameters come from the document; the description, the sensitivity and which value is money
-  // are the administrator's.
+  // Paths, methods and parameters come from the document; the description, the sensitivity, which value is money, what
+  // the agent is offered and what is fixed are the administrator's.
   const tools = yield* Effect.forEach(draftTools(q.id, api, chosen), (t) => {
     const choice = said.get(t.operationId)
-    if (!choice) return Effect.fail(new BadRequest({ reason: `${t.operationId} was not chosen` }))
+    const operation = api.operations.find((o) => o.id === t.operationId)
+    if (!choice || !operation) return Effect.fail(new BadRequest({ reason: `${t.operationId} was not chosen` }))
     const { amountParam, classification, description } = choice
-    return Effect.succeed({ ...t, description, classification, ...(amountParam ? { amountParam } : {}) })
+    const shaped = shapeTool(t, operation, {
+      ...(choice.arguments ? { arguments: choice.arguments } : {}),
+      ...(choice.fixed ? { fixed: choice.fixed } : {}),
+      ...(choice.keep ? { keep: choice.keep } : {})
+    })
+    if (typeof shaped === "string") return Effect.fail(new BadRequest({ reason: shaped }))
+    return Effect.succeed({ ...shaped, description, classification, ...(amountParam ? { amountParam } : {}) })
   })
+  const subscription = q.subscription && {
+    header: q.subscription.header,
+    ...(q.subscription.scheme ? { scheme: q.subscription.scheme } : {})
+  }
   const definition = yield* invalid(decodeIntegration({
     id: q.id,
     baseUrl: address.base,
-    ...(q.subscription ? { subscription: { header: q.subscription.header } } : {}),
+    ...(subscription ? { subscription } : {}),
     tools
   }))
   const at = yield* nowIso

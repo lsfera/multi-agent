@@ -41,7 +41,14 @@ type Saved = Effect.Success<ReturnType<typeof fetchIntegrations>>[number]
 const definitionOf = (i: Saved) => ({
   id: i.id,
   baseUrl: i.baseUrl,
-  ...(i.subscription ? { subscription: { header: i.subscription.header } } : {}),
+  ...(i.subscription
+    ? {
+      subscription: {
+        header: i.subscription.header,
+        ...(i.subscription.scheme ? { scheme: i.subscription.scheme } : {})
+      }
+    }
+    : {}),
   tools: i.tools
 })
 

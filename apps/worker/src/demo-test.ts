@@ -10,20 +10,22 @@ import { type Call, signIn } from "./client"
 // only set up and admitted: a person has it, in the console's Chat. Needs what the demo needs: its API and its model.
 //   pnpm --filter @agent-platform/worker demo-test [demo.json]
 
+const IntegrationSchema = Schema.Struct({
+  id: Schema.NonEmptyString,
+  /** Where the OpenAPI document is: on the web, or a file beside this one. */
+  documentUrl: Schema.optional(Schema.NonEmptyString),
+  documentFile: Schema.optional(Schema.NonEmptyString),
+  baseUrl: Schema.NonEmptyString,
+  /** As the console sends them; the control API checks them. */
+  operations: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
+  subscription: Schema.optional(Schema.Record(Schema.String, Schema.Unknown))
+})
+type Integration = typeof IntegrationSchema.Type
+
+/** One integration, or several (an API of the demo's own and a real one, say). */
 const DemoSchema = Schema.Struct({
-  integration: Schema.Struct({
-    id: Schema.NonEmptyString,
-    /** Where the OpenAPI document is: on the web, or a file beside this one. */
-    documentUrl: Schema.optional(Schema.NonEmptyString),
-    documentFile: Schema.optional(Schema.NonEmptyString),
-    baseUrl: Schema.NonEmptyString,
-    operations: Schema.Array(Schema.Struct({
-      id: Schema.String,
-      description: Schema.String,
-      classification: Schema.String,
-      amountParam: Schema.optional(Schema.String)
-    }))
-  }),
+  integration: Schema.optional(IntegrationSchema),
+  integrations: Schema.optional(Schema.Array(IntegrationSchema)),
   job: Schema.NonEmptyString
 })
 
@@ -32,8 +34,12 @@ const file = process.argv[2]
   : new URL("../../../agents/examples/holidays/demo.json", import.meta.url)
 const demo = Schema.decodeUnknownSync(DemoSchema)(JSON.parse(await readFile(file, "utf8")))
 
-const documentOf = async (): Promise<unknown> => {
-  const { documentFile, documentUrl } = demo.integration
+const integrations: readonly Integration[] = [
+  ...(demo.integration ? [demo.integration] : []),
+  ...(demo.integrations ?? [])
+]
+
+const documentOf = async ({ documentFile, documentUrl }: Integration): Promise<unknown> => {
   if (documentFile) return JSON.parse(await readFile(new URL(documentFile, file), "utf8"))
   if (documentUrl) return (await fetch(documentUrl)).json()
   throw new Error("the demo names no OpenAPI document")
@@ -53,11 +59,11 @@ const until = async <T>(what: string, check: () => Promise<T | undefined>): Prom
   throw new Error(`gave up waiting for ${what}${last}`)
 }
 
-const addIntegration = async (admin: Call) => {
-  const { documentUrl: _, documentFile: __, ...integration } = demo.integration
+const addIntegration = async (admin: Call, wanted: Integration) => {
+  const { documentUrl: _, documentFile: __, ...integration } = wanted
   const { integrations } = await admin<{ integrations: Array<{ id: string }> }>("/api/integrations")
   if (integrations.some((i) => i.id === integration.id)) return console.log(`integration ${integration.id}: there`)
-  await admin("/api/integrations", { ...integration, document: await documentOf() })
+  await admin("/api/integrations", { ...integration, document: await documentOf(wanted) })
   console.log(`integration ${integration.id}: added`)
 }
 
@@ -107,7 +113,7 @@ const testRelease = async (manager: Call) => {
 }
 
 const admin = await until("the control API", () => signIn("carol"))
-await addIntegration(admin)
+for (const integration of integrations) await addIntegration(admin, integration)
 const manager = await signIn("mia")
 const { agentId } = await jobOf(manager)
 await until(`the worker to register ${agentId} (is it running?)`, async () => {

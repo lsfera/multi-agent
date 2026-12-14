@@ -106,6 +106,30 @@
       "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
     },
     {
+      // As above, with the Stripe key from .env (SECRET_STRIPE_ACME, a test mode key): see agents/examples/travel.
+      "name": "Worker: generic (travel + Stripe)",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/apps/worker",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["run", "start"],
+      "envFile": "${workspaceFolder}/.env",
+      "env": { "REST_INTERNAL_HOSTS": "localhost" },
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
+    },
+    {
+      // Adds the travel API and Stripe as integrations and admits the Stripe chat job.
+      "name": "Set up: travel chat with Stripe",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/apps/worker",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["run", "demo-test", "../../agents/examples/travel/demo-stripe.json"],
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
+    },
+    {
       // Starts Vite, then opens a debuggable Chrome on your machine when it is ready.
       "name": "Console",
       "type": "node",
@@ -219,6 +243,18 @@
         "Console",
         "Worker: generic (travel)",
         "Set up: travel chat demo"
+      ],
+      "stopAll": true
+    },
+    {
+      // The same chat, paying in Stripe's test mode: needs SECRET_STRIPE_ACME in .env. Sign in as Dave, open Chat.
+      "name": "Demo: travel chat with Stripe (API + Console + generic worker + travel API + Stripe)",
+      "configurations": [
+        "Travel API (made up)",
+        "Control API (demo, runs execute)",
+        "Console",
+        "Worker: generic (travel + Stripe)",
+        "Set up: travel chat with Stripe"
       ],
       "stopAll": true
     },

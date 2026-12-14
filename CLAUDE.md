@@ -21,7 +21,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 - `agents/examples/holidays`: use case 04 = a job over a real public API on the generic worker: runbook and `demo.json` (spec in `agents/specs`); the "Demo: holidays test" launch runs and checks it.
 - `agents/examples/staff`: use case 03 = staff questions over a private database (`arc-db`), login per job.
 - `agents/examples/refund`: use case 01 = declaration + domain tools + brain + mocks + scenario tests.
-- `agents/examples/travel`: use case 05 = a chat that plans a trip over a made-up API with one write (`demo.json`, spec in `agents/specs`); the "Demo: travel chat" launch sets it up.
+- `agents/examples/travel`: use case 05 = a chat that plans a trip over a made-up API with one write (`demo.json`, spec in `agents/specs`); the "Demo: travel chat" launch sets it up. `demo-stripe.json` pays through Stripe's own API in test mode instead (`SECRET_STRIPE_ACME` in `.env`, "Demo: travel chat with Stripe").
 - `packages/testing`: the real services tests start in containers (`startPostgres`, `startTemporal`, `startDex`).
 - `policy/` (Cedar schema and baseline), `contracts/schema/` (JSON Schema envelope), `deploy/compose/` (local stand-ins), `docs/`.
 

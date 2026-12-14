@@ -3,6 +3,7 @@ import { useState } from "react"
 import { api } from "../api"
 import { short } from "../short"
 import { usePoll } from "../usePoll"
+import { type BodyField, defaultChoices, type FieldChoice, keepOf, payloadOf, type Scale } from "./bodyChoices"
 
 export function IntegrationsView() {
   const view = usePoll(api.integrations, ["integrations"])
@@ -12,7 +13,8 @@ export function IntegrationsView() {
       <h2>APIs</h2>
       <p className="muted">
         REST APIs turned into agent tools from their OpenAPI document. Agents get them through the generic worker, which
-        calls only the operations listed here. One that changes something (a POST) is asked for approval on every call.
+        calls only the operations listed here. One that changes something (anything but a GET) is asked for approval on
+        every call.
       </p>
       {view.error && <p className="error">{view.error}</p>}
       {view.data?.integrations.length === 0 && <p className="muted">No API integrations yet.</p>}
@@ -61,7 +63,11 @@ function Saved(
       </div>
       <div className="muted">{i.baseUrl} · created by {i.createdBy} · version {short(i.version)}</div>
       <div className="muted">
-        {i.subscription ? `Key ${i.subscription.secret} in ${i.subscription.header}` : "No key"}
+        {!i.subscription
+          ? "No key"
+          : i.subscription.scheme
+          ? `Key ${i.subscription.secret} as Authorization: ${i.subscription.scheme}`
+          : `Key ${i.subscription.secret} in ${i.subscription.header}`}
       </div>
       {!i.keyPermitted && <p className="error">This key may no longer be sent to this host.</p>}
       <ul>
@@ -70,9 +76,24 @@ function Saved(
             <strong>{t.name}</strong>: {t.description}{" "}
             <span className="muted">
               ({t.classification}
-              {t.method === "POST" ? ", changes something" : ""}
-              {t.amountParam ? `, amount in ${t.amountParam}` : ""})
+              {t.method !== undefined && t.method !== "GET" ? `, ${t.method}, changes something` : ""}
+              {t.amountParam ? `, amount in ${t.amountParam}` : ""}
+              {t.encoding === "form" ? ", form encoded" : ""})
             </span>
+            {(t.fixed?.length ?? 0) > 0 && (
+              <div className="muted">
+                Fixed: {t.fixed!.map((x) => `${x.field} = ${String(x.value)}`).join(", ")}
+              </div>
+            )}
+            {t.parameters.some((p) => p.field || p.scale) && (
+              <div className="muted">
+                Gives:{" "}
+                {t.parameters.filter((p) => p.in === "body").map((p) =>
+                  `${p.name}${p.field ? ` → ${p.field}` : ""}${p.scale ? ` (×${p.scale})` : ""}`
+                ).join(", ")}
+              </div>
+            )}
+            {t.keep && <div className="muted">Keeps from the answer: {t.keep.join(", ")}</div>}
           </li>
         ))}
       </ul>
@@ -96,7 +117,15 @@ interface Said {
   description: string
   classification: Classification
   amountParam?: string
+  /** Each body value: offered under a name, fixed, or left out. */
+  body: Record<string, FieldChoice>
+  /** The answer fields kept, as typed. Empty: all of it. */
+  keep: string
 }
+
+type Operation = ApiPreview["operations"][number]
+const isWrite = (o: Pick<Operation, "method">) => o.method !== "GET"
+type Scheme = "" | "bearer" | "basic"
 
 const hostOf = (url: string) => URL.canParse(url) ? new URL(url).hostname : ""
 
@@ -110,6 +139,7 @@ function Wizard({ keys, onClose }: { keys: View["keys"]; onClose: () => void }) 
   const [said, setSaid] = useState<Record<string, Said>>({})
   const [needsKey, setNeedsKey] = useState(false)
   const [header, setHeader] = useState(DEFAULT_HEADER)
+  const [scheme, setScheme] = useState<Scheme>("")
   const [secret, setSecret] = useState("")
   const [error, setError] = useState<string>()
 
@@ -119,8 +149,33 @@ function Wizard({ keys, onClose }: { keys: View["keys"]; onClose: () => void }) 
   const key = usable.some((k) => k.secret === secret) ? secret : ""
   const offered = read?.preview.operations ?? []
   const picked = offered.filter((o) => chosen.includes(o.id))
-  const wordsFor = (o: ApiPreview["operations"][number]): Said =>
-    said[o.id] ?? { description: o.summary || `${o.method} ${o.path}`, classification: "confidential" }
+  const wordsFor = (o: Operation): Said =>
+    said[o.id] ?? {
+      description: o.summary || `${o.method} ${o.path}`,
+      classification: "confidential",
+      body: defaultChoices(o.fields ?? []),
+      keep: ""
+    }
+  const change = (o: Operation, over: Partial<Said>) => setSaid({ ...said, [o.id]: { ...wordsFor(o), ...over } })
+  const bodyOf = (o: Operation) => o.fields ? payloadOf(o.fields, wordsFor(o).body) : undefined
+  /** The numbers the agent must give: what policy can read as the money at stake. */
+  const amounts = (o: Operation) => {
+    const body = bodyOf(o)
+    const offered = body && "arguments" in body
+      ? body.arguments.filter((a) => {
+        const f = o.fields?.find((x) => x.field === a.field)
+        return f && (f.type === "number" || f.type === "integer") && (a.required || f.required)
+      }).map((a) => a.name)
+      : []
+    const others = o.parameters.filter((p) =>
+      p.in !== "body" && p.required && (p.type === "number" || p.type === "integer")
+    ).map((p) => p.name)
+    return [...others, ...offered]
+  }
+  const problems = picked.flatMap((o) => {
+    const body = bodyOf(o)
+    return body && "problem" in body ? [`${o.id}: ${body.problem}`] : []
+  })
 
   const readDocument = async () => {
     setError(undefined)
@@ -147,8 +202,22 @@ function Wizard({ keys, onClose }: { keys: View["keys"]; onClose: () => void }) 
         id,
         baseUrl,
         document: read!.document,
-        operations: picked.map((o) => ({ id: o.id, ...wordsFor(o) })),
-        ...(needsKey ? { subscription: { header, secret: key } } : {})
+        operations: picked.map((o) => {
+          const { description, classification, amountParam, keep } = wordsFor(o)
+          const body = bodyOf(o)
+          const kept = keepOf(keep)
+          return {
+            id: o.id,
+            description,
+            classification,
+            ...(amountParam ? { amountParam } : {}),
+            ...(body && "arguments" in body ? body : {}),
+            ...(kept.length > 0 ? { keep: kept } : {})
+          }
+        }),
+        ...(needsKey
+          ? { subscription: { header: scheme ? "Authorization" : header, secret: key, ...(scheme ? { scheme } : {}) } }
+          : {})
       })
       onClose()
     } catch (e) {
@@ -158,8 +227,8 @@ function Wizard({ keys, onClose }: { keys: View["keys"]; onClose: () => void }) 
   const ready = [
     Boolean(read && /^[a-z0-9][a-z0-9-]{0,62}$/.test(id) && host),
     picked.length > 0,
-    picked.every((o) => wordsFor(o).description.trim()),
-    !needsKey || Boolean(header.trim() && key),
+    picked.every((o) => wordsFor(o).description.trim()) && problems.length === 0,
+    !needsKey || Boolean((scheme || header.trim()) && key),
     true
   ][step]
 
@@ -253,53 +322,64 @@ function Wizard({ keys, onClose }: { keys: View["keys"]; onClose: () => void }) 
                     size={60}
                     maxLength={500}
                     value={words.description}
-                    onChange={(e) => setSaid({ ...said, [o.id]: { ...words, description: e.target.value } })}
+                    onChange={(e) => change(o, { description: e.target.value })}
                   />
                 </label>{" "}
                 <label>
                   Sensitivity{" "}
                   <select
                     value={words.classification}
-                    onChange={(e) =>
-                      setSaid({ ...said, [o.id]: { ...words, classification: e.target.value as Classification } })}
+                    onChange={(e) => change(o, { classification: e.target.value as Classification })}
                   >
                     {LEVELS.map((l) => <option key={l} value={l}>{l}</option>)}
                   </select>
                 </label>
-                {o.method === "POST" && (
+                {isWrite(o) && (
                   <div>
                     <p className="muted">
-                      This one changes something: a person approves every call, and no amount above 1000 is ever let
-                      through.
+                      This one changes something ({o.method}): a person approves every call, and no amount above 1000 is
+                      ever let through.
                     </p>
                     <label>
                       Money at stake{" "}
                       <select
+                        aria-label={`money at stake in ${o.id}`}
                         value={words.amountParam ?? ""}
-                        onChange={(e) =>
-                          setSaid({
-                            ...said,
-                            [o.id]: {
-                              description: words.description,
-                              classification: words.classification,
-                              ...(e.target.value ? { amountParam: e.target.value } : {})
-                            }
-                          })}
+                        onChange={(e) => {
+                          const { amountParam: _, ...rest } = words
+                          setSaid({ ...said, [o.id]: e.target.value ? { ...rest, amountParam: e.target.value } : rest })
+                        }}
                       >
                         <option value="">none</option>
-                        {o.parameters.filter((p) => p.required && (p.type === "number" || p.type === "integer")).map((
-                          p
-                        ) => <option key={p.name} value={p.name}>{p.name}</option>)}
+                        {amounts(o).map((name) => <option key={name} value={name}>{name}</option>)}
                       </select>
                     </label>
                   </div>
                 )}
-                {o.parameters.map((p) => (
+                {o.parameters.filter((p) => p.in !== "body").map((p) => (
                   <div key={p.name} className="muted">
-                    {p.name} ({p.type}
+                    {p.name} ({p.in}, {p.type}
                     {p.required ? ", required" : ""}){p.description ? `: ${p.description}` : ""}
                   </div>
                 ))}
+                {o.fields && (
+                  <BodyChoices
+                    operation={o}
+                    fields={o.fields}
+                    choices={words.body}
+                    onChange={(body) => change(o, { body })}
+                  />
+                )}
+                <label>
+                  Keep only these fields of the answer{" "}
+                  <input
+                    aria-label={`answer fields kept by ${o.id}`}
+                    size={40}
+                    placeholder="all of it (or, say: id, url, status)"
+                    value={words.keep}
+                    onChange={(e) => change(o, { keep: e.target.value })}
+                  />
+                </label>
               </fieldset>
             )
           })}
@@ -315,8 +395,22 @@ function Wizard({ keys, onClose }: { keys: View["keys"]; onClose: () => void }) 
           {needsKey && (
             <>
               <label>
-                Header <input value={header} onChange={(e) => setHeader(e.target.value)} />
+                Sent as{" "}
+                <select
+                  aria-label="how the key is sent"
+                  value={scheme}
+                  onChange={(e) => setScheme(e.target.value as Scheme)}
+                >
+                  <option value="">a header of its own</option>
+                  <option value="bearer">Authorization: Bearer (Stripe and most others)</option>
+                  <option value="basic">Authorization: Basic, the key as user</option>
+                </select>
               </label>
+              {!scheme && (
+                <label>
+                  Header <input value={header} onChange={(e) => setHeader(e.target.value)} />
+                </label>
+              )}
               <label>
                 Secret{" "}
                 <select value={key} onChange={(e) => setSecret(e.target.value)}>
@@ -346,7 +440,7 @@ function Wizard({ keys, onClose }: { keys: View["keys"]; onClose: () => void }) 
           </div>
           <div>
             <dt>Key</dt>
-            <dd>{needsKey ? `${key} in ${header}` : "none"}</dd>
+            <dd>{needsKey ? `${key} ${scheme ? `as Authorization: ${scheme}` : `in ${header}`}` : "none"}</dd>
           </div>
           <div>
             <dt>Tools</dt>
@@ -354,8 +448,9 @@ function Wizard({ keys, onClose }: { keys: View["keys"]; onClose: () => void }) 
               {picked.map((o) => (
                 <div key={o.id}>
                   {o.method} {o.path}: {wordsFor(o).description} ({wordsFor(o).classification}
-                  {o.method === "POST" ? ", approval on every call" : ""}
-                  {wordsFor(o).amountParam ? `, amount in ${wordsFor(o).amountParam}` : ""})
+                  {isWrite(o) ? ", approval on every call" : ""}
+                  {wordsFor(o).amountParam ? `, amount in ${wordsFor(o).amountParam}` : ""}
+                  {summaryOf(bodyOf(o))})
                 </div>
               ))}
             </dd>
@@ -363,12 +458,142 @@ function Wizard({ keys, onClose }: { keys: View["keys"]; onClose: () => void }) 
         </dl>
       )}
 
+      {step === 2 && problems.map((p) => <p key={p} className="error">{p}</p>)}
       {error && <p className="error">{error}</p>}
       <div className="row">
         <button onClick={() => (step === 0 ? onClose() : setStep(step - 1))}>{step === 0 ? "Cancel" : "Back"}</button>
         {step < STEPS.length - 1
           ? <button className="primary" disabled={!ready} onClick={() => setStep(step + 1)}>Next</button>
           : <button className="primary" onClick={() => void save()}>Save integration</button>}
+      </div>
+    </div>
+  )
+}
+
+const summaryOf = (body: ReturnType<typeof payloadOf> | undefined) =>
+  body && "arguments" in body ? `, gives ${body.arguments.length} values, fixes ${body.fixed.length}` : ""
+
+const SCALES: Array<[Scale | "", string]> = [
+  ["", "as it is"],
+  [100, "units, sent ×100 (cents)"],
+  [10, "units, sent ×10"],
+  [1000, "units, sent ×1000"]
+]
+
+/**
+ * Each value of a body: offered to the agent under a flat name, fixed for every call, or left out. The ones in use and
+ * the ones the API needs come first; the rest are behind "all values".
+ */
+function BodyChoices(
+  { operation: o, fields, choices, onChange }: {
+    operation: Operation
+    fields: readonly BodyField[]
+    choices: Record<string, FieldChoice>
+    onChange: (next: Record<string, FieldChoice>) => void
+  }
+) {
+  const [all, setAll] = useState(fields.length <= 20)
+  const set = (field: string, over: Partial<FieldChoice>) =>
+    onChange({ ...choices, [field]: { ...choices[field]!, ...over } })
+  const shown = all ? fields : fields.filter((f) => f.required || choices[f.field]?.use !== "left")
+  return (
+    <div aria-label={`body of ${o.id}`}>
+      <p className="muted">
+        The body ({o.encoding === "form" ? "form encoded" : "JSON"}): offer a value to the agent under a short name, fix
+        it for every call, or leave it out. The agent never sees fixed values.
+      </p>
+      {shown.map((f) => {
+        const c = choices[f.field]!
+        const numeric = f.type === "number" || f.type === "integer"
+        return (
+          <div key={f.field} className="row wrapping">
+            <code title={f.description}>{f.field}</code>
+            <span className="muted">
+              {f.type}
+              {f.required ? ", needed" : f.neededWith ? `, needed with ${f.neededWith}` : ""}
+            </span>
+            <select
+              aria-label={`use of ${f.field}`}
+              value={c.use}
+              onChange={(e) => set(f.field, { use: e.target.value as FieldChoice["use"] })}
+            >
+              <option value="offered">offered as</option>
+              <option value="fixed">fixed to</option>
+              <option value="left">left out</option>
+            </select>
+            {c.use === "offered" && (
+              <>
+                <input
+                  aria-label={`name of ${f.field}`}
+                  size={14}
+                  value={c.name}
+                  onChange={(e) => set(f.field, { name: e.target.value })}
+                />
+                <label>
+                  <input
+                    type="checkbox"
+                    aria-label={`${f.field} required`}
+                    checked={c.required || f.required}
+                    disabled={f.required}
+                    onChange={(e) => set(f.field, { required: e.target.checked })}
+                  />{" "}
+                  required
+                </label>
+                {numeric && (
+                  <select
+                    aria-label={`scale of ${f.field}`}
+                    value={c.scale ?? ""}
+                    onChange={(e) => {
+                      const { scale: _, ...rest } = c
+                      onChange({
+                        ...choices,
+                        [f.field]: e.target.value ? { ...rest, scale: Number(e.target.value) as Scale } : rest
+                      })
+                    }}
+                  >
+                    {SCALES.map(([v, text]) => <option key={text} value={v}>{text}</option>)}
+                  </select>
+                )}
+              </>
+            )}
+            {c.use === "fixed" && (
+              f.enum
+                ? (
+                  <select
+                    aria-label={`value of ${f.field}`}
+                    value={c.value}
+                    onChange={(e) => set(f.field, { value: e.target.value })}
+                  >
+                    <option value="" disabled>choose</option>
+                    {f.enum.map((v) => <option key={v} value={v}>{v}</option>)}
+                  </select>
+                )
+                : (
+                  <input
+                    aria-label={`value of ${f.field}`}
+                    size={24}
+                    value={c.value}
+                    placeholder={f.type === "boolean" ? "true or false" : f.type}
+                    onChange={(e) => set(f.field, { value: e.target.value })}
+                  />
+                )
+            )}
+          </div>
+        )
+      })}
+      <div className="row">
+        {!all && <button onClick={() => setAll(true)}>All {fields.length} values</button>}
+        <button
+          onClick={() =>
+            onChange(Object.fromEntries(
+              Object.entries(choices).map(([field, c]) => {
+                const needed = fields.find((f) => f.field === field)?.required
+                return [field, c.use === "offered" && !needed ? { ...c, use: "left" as const } : c]
+              })
+            ))}
+        >
+          Offer only what is needed
+        </button>
       </div>
     </div>
   )

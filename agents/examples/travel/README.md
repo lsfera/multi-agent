@@ -41,6 +41,33 @@ REST_INTERNAL_HOSTS=localhost pnpm --filter @agent-platform/worker start        
 pnpm --filter @agent-platform/worker demo-test ../../agents/examples/travel/demo.json
 ```
 
+## Pay in Stripe's test mode
+
+The same chat can make a real payment page with Stripe instead of the made-up invoice. It calls Stripe's own API, which
+the platform takes as it is: no code, only choices in an integration ([`demo-stripe.json`](demo-stripe.json)).
+
+- **Integration `stripe`**: one operation, `POST /v1/checkout/sessions`, from [`stripe-openapi.json`](stripe-openapi.json),
+  a cut of Stripe's published description (theirs is over the 1 MiB upload limit). The body is form encoded. The agent
+  gives three values: `flight`, `amount` in dollars (sent in cents) and `email`. Mode, currency, quantity and the
+  return address are fixed. The agent sees only the session's id, link, total, currency and status.
+- **Agent** [`travel-stripe`](../../specs/travel-stripe.spec.json) and **job** [`travel-stripe-chat`](../../../jobs/travel-stripe-chat.job.json).
+- **Key**: in Stripe's dashboard, in a sandbox (test mode), make a restricted key that may only write Checkout
+  Sessions. Put it in `.env` at the repository root as `SECRET_STRIPE_ACME=rk_test_...`, never in a chat or a file in
+  git. `config/scopes.json` lets the secret `stripe-acme` be sent to `api.stripe.com` only.
+
+Then pick **Demo: travel chat with Stripe** in Run and Debug, and chat as before (approve as Alice). The link opens
+Stripe's hosted page; pay with a test card such as `4242 4242 4242 4242`.
+
+What differs from the made-up API, and matters:
+
+- **Stripe charges the amount it is sent.** The made-up API refuses a price that is not the flight's; Stripe cannot
+  know the flight. Here only the approver checks the price against the flights shown.
+- **The limit of 1000 is in dollars,** because policy sees the amount before it is turned into cents. It has no idea of
+  currency.
+- A test of this agent kept from a run answers from the recording and does not reach Stripe.
+- [Unverified] Stripe's acceptance of these exact fields and of `http://localhost` as the return address has not been
+  tried with a real key yet. The tests send them to a stand-in that reads them as Stripe documents them.
+
 ## Things to try
 
 - **The hard cap:** ask for the business fare. It costs more than 1000, so policy denies the call whoever approves.

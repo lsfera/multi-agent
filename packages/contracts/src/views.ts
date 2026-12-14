@@ -362,6 +362,21 @@ export const ApiParameterSchema = Schema.Struct({
   type: Schema.Literals(["string", "integer", "number", "boolean"]),
   required: Schema.Boolean,
   enum: Schema.optional(Schema.Array(Schema.String)),
+  description: Schema.optional(Schema.String),
+  /** For a body value: where it goes in the body (`line_items[0][price_data][unit_amount]`). Absent: its name. */
+  field: Schema.optional(Schema.String),
+  /** Sent multiplied by this: an amount in units, sent in cents, has 100. */
+  scale: Schema.optional(Schema.Literals([10, 100, 1000]))
+})
+/** One value of a body, nested or not, which an administrator can offer to the model or fix. */
+export const ApiBodyFieldSchema = Schema.Struct({
+  field: Schema.String,
+  type: Schema.Literals(["string", "integer", "number", "boolean"]),
+  /** Needed whenever the body is sent. */
+  required: Schema.Boolean,
+  /** Needed whenever anything inside this group is sent. */
+  neededWith: Schema.optional(Schema.String),
+  enum: Schema.optional(Schema.Array(Schema.String)),
   description: Schema.optional(Schema.String)
 })
 export const ApiOperationSchema = Schema.Struct({
@@ -370,6 +385,10 @@ export const ApiOperationSchema = Schema.Struct({
   path: Schema.String,
   summary: Schema.String,
   parameters: Schema.Array(ApiParameterSchema),
+  /** Absent: a JSON body, or none. */
+  encoding: Schema.optional(Schema.Literal("form")),
+  /** Every single value of the body, nested ones included. */
+  fields: Schema.optional(Schema.Array(ApiBodyFieldSchema)),
   /** Why it cannot be offered as a tool. */
   unsupported: Schema.optional(Schema.String)
 })
@@ -387,10 +406,20 @@ export const ApiToolSchema = Schema.Struct({
   classification: ClassificationSchema,
   capability: Schema.String,
   parameters: Schema.Array(ApiParameterSchema),
-  /** Absent: GET. A POST changes something, and policy asks a person before each call. */
-  method: Schema.optional(Schema.Literals(["GET", "POST"])),
+  /** Absent: GET. Anything else changes something, and policy asks a person before each call. */
+  method: Schema.optional(Schema.Literals(["GET", "POST", "PUT", "PATCH", "DELETE"])),
   /** The parameter holding the money at stake, which policy limits and approvers see. */
-  amountParam: Schema.optional(Schema.String)
+  amountParam: Schema.optional(Schema.String),
+  /** Absent: a JSON body. */
+  encoding: Schema.optional(Schema.Literal("form")),
+  /** Values the administrator fixed: sent on every call, never offered to the model. */
+  fixed: Schema.optional(Schema.Array(Schema.Struct({
+    in: Schema.Literals(["query", "body"]),
+    field: Schema.String,
+    value: Schema.Union([Schema.String, Schema.Number, Schema.Boolean])
+  }))),
+  /** The fields of the answer the model is given. Absent: all of it. */
+  keep: Schema.optional(Schema.Array(Schema.String))
 })
 /** A saved integration. Only what was chosen is kept; the document it came from is not. */
 export const ApiIntegrationSchema = Schema.Struct({
@@ -398,8 +427,15 @@ export const ApiIntegrationSchema = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
   baseUrl: Schema.String,
-  /** Absent: the API takes no key. The header it goes in, and the secret NAME that holds it. */
-  subscription: Schema.optional(Schema.Struct({ header: Schema.String, secret: Schema.String })),
+  /**
+   * Absent: the API takes no key. The header it goes in, and the secret NAME that holds it; with a scheme, it goes in
+   * `Authorization` as a bearer token or a Basic user.
+   */
+  subscription: Schema.optional(Schema.Struct({
+    header: Schema.String,
+    secret: Schema.String,
+    scheme: Schema.optional(Schema.Literals(["bearer", "basic"]))
+  })),
   tools: Schema.Array(ApiToolSchema),
   createdBy: Schema.String,
   createdAt: Schema.String

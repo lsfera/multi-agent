@@ -1,0 +1,9 @@
+{
+  "id": "travel-stripe-chat",
+  "tenant": "acme",
+  "name": "Plan a trip, pay with Stripe",
+  "description": "Chat with an agent that finds events and flights and makes a payment page in Stripe's test mode. The events and flights are made up.",
+  "agentId": "travel-stripe",
+  "input": {},
+  "manual": true
+}

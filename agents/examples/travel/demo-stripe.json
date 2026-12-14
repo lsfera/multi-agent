@@ -1,0 +1,91 @@
+{
+  "integrations": [
+    {
+      "id": "travel",
+      "documentFile": "openapi.json",
+      "baseUrl": "http://localhost:8899",
+      "operations": [
+        {
+          "id": "listEvents",
+          "description": "Events in a city, optionally in one month (1 to 12).",
+          "classification": "public"
+        },
+        {
+          "id": "searchFlights",
+          "description": "Flights between two cities on one date (YYYY-MM-DD), with prices.",
+          "classification": "public"
+        },
+        {
+          "id": "createInvoice",
+          "description": "Invoice one flight to one traveller. Changes something: a person approves it first.",
+          "classification": "internal",
+          "amountParam": "amount"
+        }
+      ]
+    },
+    {
+      "id": "stripe",
+      "documentFile": "stripe-openapi.json",
+      "baseUrl": "https://api.stripe.com",
+      "subscription": {
+        "header": "Authorization",
+        "scheme": "bearer",
+        "secret": "stripe-acme"
+      },
+      "operations": [
+        {
+          "id": "PostCheckoutSessions",
+          "description": "Make a Stripe payment page for one flight, and give its link. Changes something: a person approves it first.",
+          "classification": "internal",
+          "amountParam": "amount",
+          "arguments": [
+            {
+              "field": "line_items[0][price_data][product_data][name]",
+              "name": "flight",
+              "required": true,
+              "description": "What is paid for: airline, flight id, from and to, and the date."
+            },
+            {
+              "field": "line_items[0][price_data][unit_amount]",
+              "name": "amount",
+              "required": true,
+              "scale": 100,
+              "description": "The flight's price in Australian dollars, exactly as searchFlights gave it."
+            },
+            {
+              "field": "customer_email",
+              "name": "email",
+              "description": "Where Stripe sends the receipt, if the traveller gave an address."
+            }
+          ],
+          "fixed": [
+            {
+              "field": "mode",
+              "value": "payment"
+            },
+            {
+              "field": "line_items[0][price_data][currency]",
+              "value": "aud"
+            },
+            {
+              "field": "line_items[0][quantity]",
+              "value": 1
+            },
+            {
+              "field": "success_url",
+              "value": "http://localhost:5173/"
+            }
+          ],
+          "keep": [
+            "id",
+            "url",
+            "amount_total",
+            "currency",
+            "status"
+          ]
+        }
+      ]
+    }
+  ],
+  "job": "travel-stripe-chat"
+}

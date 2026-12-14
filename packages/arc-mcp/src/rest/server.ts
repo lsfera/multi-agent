@@ -4,14 +4,17 @@ import { createRemoteJWKSet, jwtVerify } from "jose"
 import { createHash, timingSafeEqual } from "node:crypto"
 import { createServer, type IncomingMessage } from "node:http"
 import {
+  bodyEntries,
   IDEMPOTENCY_HEADER,
   inputSchemaOf,
   type Integration,
   type IntegrationTool,
+  isWrite,
   KEY_HEADER,
   SERVER_VERSION
 } from "./definition"
 import { send } from "./outbound"
+import { formOf, keepOf, nest, type Scalar, scaled } from "./request"
 
 // An MCP server over one API integration: it offers the chosen operations and nothing else. It holds no subscription
 // key; each call brings its own, which is sent to the API and never returned or logged. A write is only made with the
@@ -30,18 +33,29 @@ export interface RestServerOptions {
   host?: string
 }
 
+type Parameter = IntegrationTool["parameters"][number]
+const BAD = Symbol("bad")
+
+/** One argument as sent: of its kind, scaled when it is, absent when it may be. `BAD` when it cannot be sent. */
+const valueOf = (p: Parameter, args: Record<string, unknown>): Scalar | undefined | typeof BAD => {
+  const value = args[p.name]
+  if (value === undefined) return p.required ? BAD : undefined
+  if (typeof value !== (p.type === "integer" ? "number" : p.type)) return BAD
+  if (p.type === "integer" && !Number.isInteger(value)) return BAD
+  if (typeof value === "number") return scaled(value, p.scale) ?? BAD
+  return value as Scalar
+}
+
 /** The request for one call, or nothing when the arguments cannot make a safe one. */
 export const urlFor = (baseUrl: string, tool: IntegrationTool, args: Record<string, unknown>): URL | undefined => {
   let path = tool.path
   const query = new URLSearchParams()
+  for (const f of tool.fixed ?? []) if (f.in === "query") query.set(f.field, String(f.value))
   for (const p of tool.parameters) {
     if (p.in === "body") continue
-    const value = args[p.name]
-    if (value === undefined) {
-      if (p.required) return undefined
-      continue
-    }
-    if (p.type === "integer" && !Number.isInteger(value)) return undefined
+    const value = valueOf(p, args)
+    if (value === BAD) return undefined
+    if (value === undefined) continue
     const text = String(value)
     if (p.in === "query") query.set(p.name, text)
     // "." and ".." survive encoding and would move the request to another path.
@@ -54,22 +68,49 @@ export const urlFor = (baseUrl: string, tool: IntegrationTool, args: Record<stri
   return url
 }
 
-/** The JSON body for one call of a POST, or nothing when a value it needs is missing or not of its kind. */
-export const bodyFor = (tool: IntegrationTool, args: Record<string, unknown>): string | undefined => {
-  const body: Record<string, unknown> = {}
-  for (const p of tool.parameters) {
-    if (p.in !== "body") continue
-    const value = args[p.name]
-    if (value === undefined) {
-      if (p.required) return undefined
-      continue
-    }
-    if (typeof value !== (p.type === "integer" ? "number" : p.type)) return undefined
-    if (p.type === "integer" && !Number.isInteger(value)) return undefined
-    body[p.name] = value
-  }
-  return JSON.stringify(body)
+/**
+ * The body for one call of a write that has one, JSON or form encoded, with the fixed values; nothing when a value it
+ * needs is missing or not of its kind.
+ */
+export const bodyFor = (
+  tool: IntegrationTool,
+  args: Record<string, unknown>
+): { text: string; type: string } | undefined => {
+  let bad = false
+  const entries = bodyEntries(tool, (p) => {
+    const value = valueOf(p, args)
+    if (value !== BAD) return value
+    bad = true
+    return undefined
+  })
+  if (bad) return undefined
+  if (tool.encoding === "form") return { text: formOf(entries), type: "application/x-www-form-urlencoded" }
+  const built = nest(entries)
+  return built.ok ? { text: JSON.stringify(built.body), type: "application/json" } : undefined
 }
+
+const HAS_BODY = new Set(["POST", "PUT", "PATCH"])
+
+/** The header a key goes in, and its value. */
+const keyHeader = (subscription: Integration["subscription"], key: string): Record<string, string> =>
+  !subscription
+    ? {}
+    : subscription.scheme === "bearer"
+    ? { authorization: `Bearer ${key}` }
+    : subscription.scheme === "basic"
+    ? { authorization: `Basic ${Buffer.from(`${key}:`).toString("base64")}` }
+    : { [subscription.header]: key }
+
+/** The answer the model is given: the kept fields only, when the tool keeps some. */
+const answerOf = (tool: IntegrationTool, body: string): string | undefined => {
+  if (!tool.keep) return body
+  const kept = keepOf(body, tool.keep)
+  return kept === undefined ? undefined : JSON.stringify(kept)
+}
+
+/** What the model may be given at most. A tool that keeps only some fields may read more and cut it down. */
+const MAX_ANSWER = 32 * 1024
+const MAX_READ = 1024 * 1024
 
 const answer = (text: string, isError = false) => ({
   content: [{ type: "text" as const, text }],
@@ -78,17 +119,18 @@ const answer = (text: string, isError = false) => ({
 
 const factory = (o: RestServerOptions, key: string | undefined, idempotencyKey: string | undefined) => () => {
   const server = new McpServer({ name: o.integration.id, version: SERVER_VERSION })
-  const header = o.integration.subscription?.header
+  const subscription = o.integration.subscription
   for (const tool of o.integration.tools) {
     server.registerTool(
       tool.name,
       { description: tool.description, inputSchema: fromJsonSchema(inputSchemaOf(tool)) },
       async (args) => {
-        if (header && !key) return answer("no_key", true)
+        if (subscription && !key) return answer("no_key", true)
         const url = urlFor(o.integration.baseUrl, tool, args as Record<string, unknown>)
-        const write = tool.method === "POST"
-        const body = write ? bodyFor(tool, args as Record<string, unknown>) : undefined
-        if (!url || (write && body === undefined)) return answer("bad_arguments", true)
+        const write = isWrite(tool.method)
+        const withBody = HAS_BODY.has(tool.method ?? "GET")
+        const body = withBody ? bodyFor(tool, args as Record<string, unknown>) : undefined
+        if (!url || (withBody && body === undefined)) return answer("bad_arguments", true)
         // Without it a retry would be a second write.
         const once: Record<string, string> | undefined = !write
           ? {}
@@ -96,11 +138,20 @@ const factory = (o: RestServerOptions, key: string | undefined, idempotencyKey: 
           ? { "idempotency-key": idempotencyKey }
           : undefined
         if (once === undefined) return answer("no_idempotency_key", true)
-        const headers = { ...(header && key ? { [header]: key } : {}), ...once }
-        const out = await send(url, headers, o.internalHosts ?? new Set(), body)
+        const sent = key ? keyHeader(subscription, key) : {}
+        const headers = { ...sent, ...once }
+        const out = await send(url, headers, o.internalHosts ?? new Set(), {
+          method: tool.method ?? "GET",
+          ...(body ? { body: body.text, type: body.type } : {}),
+          maxBytes: tool.keep ? MAX_READ : MAX_ANSWER
+        })
         if ("failure" in out) return answer(out.failure, true)
-        // An API may echo the key back; it must not reach the model or a trace.
-        return answer(header && key ? out.body.replaceAll(key, "[key]") : out.body)
+        const kept = answerOf(tool, out.body)
+        if (kept === undefined) return answer("unreadable_answer", true)
+        if (Buffer.byteLength(kept) > MAX_ANSWER) return answer("too_large", true)
+        // An API may echo the key back, as itself or as it was sent; it must not reach the model or a trace.
+        const secrets = key ? [key, ...Object.values(sent).map((v) => v.replace(/^(Bearer|Basic) /, ""))] : []
+        return answer(secrets.reduce((text, secret) => text.replaceAll(secret, "[key]"), kept))
       }
     )
   }

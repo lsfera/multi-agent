@@ -62,7 +62,12 @@ export const fetchBinding = (
 const IntegrationsAnswer = Schema.Array(Schema.Struct({
   id: Schema.String,
   baseUrl: Schema.String,
-  subscription: Schema.optional(Schema.Struct({ header: Schema.String, secret: Schema.String })),
+  subscription: Schema.optional(Schema.Struct({
+    header: Schema.String,
+    secret: Schema.String,
+    // Without it, a bearer key would be sent bare.
+    scheme: Schema.optional(Schema.Literals(["bearer", "basic"]))
+  })),
   /** Checked again by the worker's side on every call that would send the key. */
   keyPermitted: Schema.Boolean,
   /** Hash of the definition. A run is held to it and records it. */

@@ -19,7 +19,7 @@ use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
 | 1 | Try before admitting | merged 2026-12-14 (`8a73d78`, CI green); a live run with Ollama still to do |
 | 2 | Runs become tests | merged 2026-12-14 (`8d7e3b1`, CI green); a live run with Ollama still to do |
 | 3 | The customer's data without code | not started |
-| 4 | APIs as they are | not started |
+| 4 | APIs as they are | built on `feat/apis-as-they-are`, not merged; a live run with a Stripe test key still to do |
 | 5 | Start runs where users are | not started |
 
 Update this table at the end of each iteration.
@@ -168,6 +168,22 @@ Open: the tools of Stripe's hosted server take a nested `parameters` object, whi
 - **Demo:** the travel invoice made in Stripe test mode with one call, a Checkout Session: one write, one approval, a
   real hosted payment page. [Unverified: its required fields.] Needs a Stripe sandbox key from Luca in `.env`, never in
   the chat.
+
+Chosen while building it (Luca chose this iteration for a SaaS first user, 2026-12-14; the rest is Claude's, Luca may
+revisit):
+- **Request mapping**, not lists and objects as arguments: every body value is offered under a flat name, fixed, or
+  left out; what the API needs must be offered or fixed. Cedar, the approval card and `ArgsSchema` are unchanged.
+- **Money: scale in the mapping, not minor units in policy.** The agent, policy and approvers see units (dollars); the
+  request sends them multiplied (cents), and a fraction of a cent is refused. So Cedar's `amount` keeps its meaning and
+  the refund example is untouched. Con: policy still knows no currency; a limit per currency is not built.
+- **Answers:** `keep` names the answer fields the model gets; the server reads up to 1 MiB for such a tool.
+- **Keys:** a header of its own, or `Authorization` as Bearer or Basic.
+- **Sandbox address per integration: not built.** Stripe's sandbox is a key, not an address; a trial still stops at
+  its first write.
+- **Demo:** `demo-stripe.json`, a second agent and job, so the made-up invoice demo works without a key.
+- [Unverified] Not tried against Stripe itself: no key here, and pulling Stripe's mock server image (`stripe/stripe-mock`)
+  to test against was not allowed without Luca's say. The tests use a stand-in that reads the request as Stripe
+  documents it.
 
 ## 5. Start runs where users are
 

@@ -196,6 +196,38 @@ test("apis: a tenant admin makes an integration from an OpenAPI document, choosi
         get: { operationId: "listParcels", summary: "List parcels" },
         post: { operationId: "createParcel" },
         delete: { operationId: "removeParcel" }
+      },
+      "/search": {
+        get: {
+          operationId: "searchParcels",
+          parameters: [{ name: "x-trace", in: "header", required: true, schema: { type: "string" } }]
+        }
+      },
+      "/charges": {
+        post: {
+          operationId: "charge",
+          requestBody: {
+            content: {
+              "application/x-www-form-urlencoded": {
+                schema: {
+                  type: "object",
+                  required: ["mode"],
+                  properties: {
+                    mode: { type: "string", enum: ["payment", "setup"] },
+                    note: { type: "string" },
+                    items: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        properties: { name: { type: "string" }, unit_amount: { type: "integer" } }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -209,16 +241,33 @@ test("apis: a tenant admin makes an integration from an OpenAPI document, choosi
   await wizard.getByLabel("Name").fill("parcels")
   await next.click()
   await expect(next).toBeDisabled() // nothing is offered until it is ticked
-  await expect(wizard.getByRole("checkbox", { name: /removeParcel/ })).toBeDisabled()
+  await expect(wizard.getByRole("checkbox", { name: /searchParcels/ })).toBeDisabled()
   await wizard.getByRole("checkbox", { name: /listParcels/ }).check()
   await wizard.getByRole("checkbox", { name: /createParcel/ }).check()
+  await wizard.getByRole("checkbox", { name: /charge/ }).check()
   await next.click()
   await wizard.getByRole("group", { name: "listParcels" }).getByLabel("Description").fill("Parcels on their way")
   const create = wizard.getByRole("group", { name: "createParcel" })
   await expect(create).toContainText("a person approves every call")
+
+  // A form encoded body with a list: the agent gives a name and an amount in units, sent in cents; mode is fixed.
+  const charge = wizard.getByRole("group", { name: "charge" })
+  await charge.getByLabel("use of mode").selectOption("fixed")
+  await expect(next).toBeDisabled() // a fixed value must be given
+  await charge.getByLabel("value of mode").selectOption("payment")
+  await charge.getByLabel("use of note").selectOption("left")
+  await charge.getByLabel("use of items[0][name]").selectOption("offered")
+  await charge.getByLabel("name of items[0][name]").fill("item")
+  await charge.getByLabel("use of items[0][unit_amount]").selectOption("offered")
+  await charge.getByLabel("name of items[0][unit_amount]").fill("amount")
+  await charge.getByLabel("items[0][unit_amount] required").check()
+  await charge.getByLabel("scale of items[0][unit_amount]").selectOption("100")
+  await charge.getByLabel("money at stake in charge").selectOption("amount")
+  await charge.getByLabel("answer fields kept by charge").fill("id, url")
   await next.click()
   await wizard.getByLabel("This API needs a subscription key").check()
   await expect(next).toBeDisabled()
+  await wizard.getByLabel("how the key is sent").selectOption("bearer")
   await wizard.getByLabel("Secret").selectOption("api-acme-parcels")
   await next.click()
   await wizard.getByRole("button", { name: "Save integration" }).click()
@@ -226,7 +275,10 @@ test("apis: a tenant admin makes an integration from an OpenAPI document, choosi
   const card = page.getByLabel("integration parcels")
   await expect(card).toContainText("Parcels on their way")
   await expect(card).toContainText("changes something")
-  await expect(card).toContainText("Key api-acme-parcels in Ocp-Apim-Subscription-Key")
+  await expect(card).toContainText("Key api-acme-parcels as Authorization: bearer")
+  await expect(card).toContainText("Fixed: mode = payment")
+  await expect(card).toContainText("amount → items[0][unit_amount] (×100)")
+  await expect(card).toContainText("Keeps from the answer: id, url")
   await card.getByRole("button", { name: "Delete" }).click()
   await card.getByRole("button", { name: "Click again to delete this integration" }).click()
   await expect(page.getByText("No API integrations yet.")).toBeVisible()

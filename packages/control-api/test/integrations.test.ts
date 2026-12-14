@@ -1,4 +1,5 @@
 import { Effect } from "effect"
+import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { tenantId } from "../src/ids"
 import {
@@ -25,6 +26,12 @@ const document = {
         parameters: [{ name: "parcelId", in: "path", required: true, schema: { type: "string" } }]
       },
       delete: { operationId: "removeParcel" }
+    },
+    "/search": {
+      get: {
+        operationId: "search",
+        parameters: [{ name: "x-trace", in: "header", required: true, schema: { type: "string" } }]
+      }
     }
   }
 }
@@ -114,7 +121,8 @@ describe("API integrations", () => {
       ["listParcels", "ok"],
       ["createParcel", "ok"],
       ["getParcel", "ok"],
-      ["removeParcel", "only GET and POST are supported"]
+      ["removeParcel", "a part of the path has no parameter"],
+      ["search", "needs a header parameter: x-trace"]
     ])
     const bad = await t.call("POST", "/api/integrations/preview", "carol", { document: { swagger: "2.0" } })
     expect(bad.status).toBe(400)
@@ -164,6 +172,82 @@ describe("API integrations", () => {
     expect(saved!.tools[0]).toMatchObject({ method: "POST", amountParam: "price", capability: "parcels.write" })
   })
 
+  it("take a form encoded API as it is: named arguments, fixed values, cents, kept fields and a bearer key", async () => {
+    const t = setup()
+    ;(t.scopes.tenants.acme.apiKeys as Record<string, string[]>)["stripe-acme"] = ["api.stripe.com"]
+    const stripe = JSON.parse(
+      readFileSync(new URL("../../../agents/examples/travel/stripe-openapi.json", import.meta.url), "utf8")
+    ) as unknown
+    const checkout = (over: Record<string, unknown> = {}) => ({
+      id: "PostCheckoutSessions",
+      description: "A payment page for one flight",
+      classification: "internal",
+      amountParam: "amount",
+      arguments: [
+        { field: "line_items[0][price_data][product_data][name]", name: "flight", required: true },
+        { field: "line_items[0][price_data][unit_amount]", name: "amount", required: true, scale: 100 }
+      ],
+      fixed: [
+        { field: "mode", value: "payment" },
+        { field: "line_items[0][price_data][currency]", value: "usd" },
+        { field: "line_items[0][quantity]", value: 1 }
+      ],
+      keep: ["id", "url"],
+      ...over
+    })
+    const create = (operation: Record<string, unknown>, subscription: Record<string, unknown> = {}) =>
+      t.create({
+        id: "stripe",
+        baseUrl: "https://api.stripe.com",
+        document: stripe,
+        operations: [operation],
+        subscription: { header: "Authorization", scheme: "bearer", secret: "stripe-acme", ...subscription }
+      })
+    const missing = await create(checkout({ fixed: [{ field: "mode", value: "payment" }] }))
+    expect(await t.reason(missing)).toBe(
+      "PostCheckoutSessions needs line_items[0][price_data][currency]: offer it to the agent or fix it"
+    )
+    expect((await create(checkout({ keep: ["not a path"] }))).status).toBe(400)
+    expect((await create(checkout(), { header: "x-key" })).status).toBe(400) // a bearer key goes in Authorization
+    expect((await create(checkout())).status).toBe(200)
+
+    const [saved] = (await t.view()).integrations
+    expect(saved!.subscription).toEqual({ header: "Authorization", scheme: "bearer", secret: "stripe-acme" })
+    expect(saved!.tools[0]).toMatchObject({
+      name: "stripe.PostCheckoutSessions",
+      method: "POST",
+      encoding: "form",
+      amountParam: "amount",
+      keep: ["id", "url"],
+      parameters: [
+        {
+          name: "flight",
+          in: "body",
+          type: "string",
+          required: true,
+          field: "line_items[0][price_data][product_data][name]"
+        },
+        {
+          name: "amount",
+          in: "body",
+          type: "number",
+          required: true,
+          field: "line_items[0][price_data][unit_amount]",
+          scale: 100
+        }
+      ],
+      fixed: [
+        { in: "body", field: "mode", value: "payment" },
+        { in: "body", field: "line_items[0][price_data][currency]", value: "usd" },
+        { in: "body", field: "line_items[0][quantity]", value: 1 }
+      ]
+    })
+    // Its version holds all of it, so a run is held to exactly what was chosen.
+    const version = await (await t.call("GET", `/api/definitions/versions/integration/${saved!.version}`, "carol"))
+      .json() as { content: { tools: Array<{ fixed?: unknown[] }> } }
+    expect(version.content.tools[0]!.fixed).toHaveLength(3)
+  })
+
   it("send a key only where the operator allowed it", async () => {
     const t = setup()
     for (
@@ -187,7 +271,7 @@ describe("API integrations", () => {
     const t = setup()
     const choose = (id: string) => [{ id, description: "d", classification: "public" }]
     expect((await t.create({ operations: [] })).status).toBe(400)
-    expect((await t.create({ operations: choose("removeParcel") })).status).toBe(400)
+    expect((await t.create({ operations: choose("search") })).status).toBe(400)
     expect((await t.create({ operations: choose("nothing") })).status).toBe(400)
     expect((await t.create({ id: "Not A Slug" })).status).toBe(400)
     expect((await t.create({ baseUrl: "ftp://api.parcels.example" })).status).toBe(400)

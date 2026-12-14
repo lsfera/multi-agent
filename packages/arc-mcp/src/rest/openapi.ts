@@ -20,12 +20,30 @@ export interface Parameter {
   description?: string
 }
 
+/** One value somewhere in a body, nested or not, which an administrator can offer to the model or fix. */
+export interface BodyField {
+  /** As forms write it: `line_items[0][price_data][unit_amount]`. A list is offered at its first position. */
+  field: string
+  type: "string" | "integer" | "number" | "boolean"
+  /** Needed whenever the body is sent: required at each level down to it. */
+  required: boolean
+  /** Needed whenever anything inside this group is sent (`line_items[0][price_data]` for its `currency`). */
+  neededWith?: string
+  enum?: readonly string[]
+  description?: string
+}
+
 export interface Operation {
   id: string
   method: string
   path: string
   summary: string
+  /** Path and query parameters, and the body's top level values: what is offered when nothing else is chosen. */
   parameters: readonly Parameter[]
+  /** Absent: a JSON body, or none. */
+  encoding?: "form"
+  /** Every single value of the body, nested ones included, for an administrator to offer under a name or fix. */
+  fields?: readonly BodyField[]
   /** Why it cannot be offered as a tool. */
   unsupported?: string
 }
@@ -47,6 +65,11 @@ const Document = Schema.Struct({
 })
 
 const METHODS = ["get", "put", "post", "delete", "patch", "head", "options", "trace"]
+const SUPPORTED = new Set(["get", "post", "put", "patch", "delete"])
+const WITH_BODY = new Set(["post", "put", "patch"])
+const SCALARS = new Set(["string", "integer", "number", "boolean"])
+/** Enough for an API's real bodies; past it, optional values are not listed. */
+const MAX_FIELDS = 400
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v)
 
 /** `#/components/...` only. Anything else (another file, a URL) is not followed. */
@@ -99,57 +122,122 @@ const operationId = (method: string, path: string, raw: Record<string, unknown>)
     : `${method}_${path.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "")}`
 
 /**
- * The fields of a POST's JSON body, one parameter each: a flat object of single values is all that is offered. A field
- * that is not one is left out if the API can do without it.
+ * One branch of an `anyOf` or `oneOf`: a group or a list before a single value, and never Stripe's way of saying
+ * "unset" (an empty string as the only value).
  */
-const bodyOf = (root: unknown, raw: unknown): Array<Parameter | { skip: string; required: boolean }> => {
-  if (raw === undefined) return []
-  const unusable = [{ skip: "a body that is not a flat JSON object", required: true }]
-  const body = resolve(root, raw)
-  const content = isRecord(body?.content) ? body.content : {}
-  const json = isRecord(content["application/json"]) ? content["application/json"] : undefined
-  const schema = resolve(root, json?.schema)
-  if (!schema || schema.type !== "object" || !isRecord(schema.properties)) return unusable
-  const needed = new Set(Array.isArray(schema.required) ? schema.required : [])
-  return Object.entries(schema.properties).map(([name, property]) => {
-    const p = resolve(root, property)
-    const required = needed.has(name)
-    const skip = (why: string) => ({ skip: `${why}: ${name}`, required })
-    if (!/^[A-Za-z0-9_.-]{1,60}$/.test(name)) return skip("an unusable field name")
-    if (!p) return skip("a field that is not a single value")
-    const type = p.type
-    if (type !== "string" && type !== "integer" && type !== "number" && type !== "boolean") {
-      return skip("a field that is not a single value")
-    }
-    const values = p.enum
-    return {
-      name,
-      in: "body" as const,
-      type,
-      required,
+const branchOf = (root: unknown, schema: Record<string, unknown>): Record<string, unknown> | undefined => {
+  const choices = [schema.anyOf, schema.oneOf].flatMap((x) => Array.isArray(x) ? x : [])
+  if (choices.length === 0) return schema
+  const branches = choices.map((c) => resolve(root, c)).filter((b): b is Record<string, unknown> =>
+    b !== undefined && !(Array.isArray(b.enum) && b.enum.length === 1 && b.enum[0] === "")
+  )
+  return branches.find((b) => b.type === "object" || b.type === "array") ?? branches[0]
+}
+
+/**
+ * Every single value of a body schema, at its path, down to a depth; groups of free-form keys are left out. `need` is
+ * the group whose presence makes this one needed: "" for the body itself, nothing when it may always be left out.
+ */
+const leavesOf = (
+  root: unknown,
+  raw: unknown,
+  path: string,
+  need: string | undefined,
+  depth: number,
+  out: BodyField[]
+) => {
+  if (out.length >= MAX_FIELDS && need !== "") return
+  const found = resolve(root, raw)
+  const schema = found && branchOf(root, found)
+  if (!schema || depth > 6) return
+  const type = schema.type
+  if (typeof type === "string" && SCALARS.has(type)) {
+    const values = schema.enum
+    out.push({
+      field: path,
+      type: type as BodyField["type"],
+      required: need === "",
+      ...(need ? { neededWith: need } : {}),
       ...(type === "string" && Array.isArray(values) && values.every((v) => typeof v === "string")
         ? { enum: values as string[] }
         : {}),
-      ...(text(p.description) ? { description: text(p.description) } : {})
+      ...(text(schema.description) || text(found.description)
+        ? { description: text(schema.description) || text(found.description) }
+        : {})
+    })
+    return
+  }
+  // A list is sent from its first position, so that one is needed whenever the list is.
+  if (type === "array") return leavesOf(root, schema.items, `${path}[0]`, need ?? path, depth + 1, out)
+  if (type !== "object" || !isRecord(schema.properties)) return
+  const needed = new Set(Array.isArray(schema.required) ? schema.required : [])
+  for (const [name, property] of Object.entries(schema.properties)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,59}$/.test(name)) continue
+    // Required inside this group: needed whenever the group is, or whenever anything in it is sent.
+    const child = needed.has(name) ? (need ?? path) : undefined
+    leavesOf(root, property, path ? `${path}[${name}]` : name, child, depth + 1, out)
+  }
+}
+
+/**
+ * A body's values: those at its top level are offered as parameters when nothing else is chosen; every value, nested
+ * ones included, is listed for an administrator to offer under a name or fix. A required value that is not a single
+ * one, and has none inside it, cannot be sent.
+ */
+const bodyOf = (root: unknown, raw: unknown): {
+  parameters: Array<Parameter | { skip: string; required: boolean }>
+  encoding?: "form"
+  fields: BodyField[]
+} => {
+  if (raw === undefined) return { parameters: [], fields: [] }
+  const body = resolve(root, raw)
+  const content = isRecord(body?.content) ? body.content : {}
+  const json = isRecord(content["application/json"]) ? content["application/json"] : undefined
+  const form = isRecord(content["application/x-www-form-urlencoded"])
+    ? content["application/x-www-form-urlencoded"]
+    : undefined
+  const schema = resolve(root, (json ?? form)?.schema)
+  const encoding = json ? {} : { encoding: "form" as const }
+  if (!schema || schema.type !== "object" || !isRecord(schema.properties)) {
+    return {
+      parameters: [{ skip: "a body that is not a JSON or form encoded object", required: body?.required === true }],
+      fields: []
     }
+  }
+  const needed = new Set(Array.isArray(schema.required) ? schema.required : [])
+  const fields: BodyField[] = []
+  const parameters = Object.entries(schema.properties).map(([name, property]) => {
+    const required = needed.has(name)
+    const skip = (why: string) => ({ skip: `${why}: ${name}`, required })
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,59}$/.test(name)) return skip("an unusable field name")
+    const before = fields.length
+    leavesOf(root, property, name, required ? "" : undefined, 0, fields)
+    const top = fields.slice(before).find((f) => f.field === name)
+    // Nested values can be offered one by one, so only a required value with none to offer blocks the operation.
+    if (!top) {
+      return fields.length > before
+        ? { skip: `a group of values: ${name}`, required: false }
+        : skip("a field with no single value in it")
+    }
+    const { field: _, ...rest } = top
+    return { name, in: "body" as const, ...rest }
   })
+  return { parameters, ...encoding, fields }
 }
 
 const operationOf = (root: unknown, path: string, method: string, item: Record<string, unknown>): Operation => {
   const raw = isRecord(item[method]) ? item[method] : {}
   const listed = [item.parameters, raw.parameters].flatMap((x) => Array.isArray(x) ? x : [])
-  const found = [
-    ...listed.map((p) => parameterOf(root, p)),
-    ...(method === "post" ? bodyOf(root, raw.requestBody) : [])
-  ]
+  const body = WITH_BODY.has(method) ? bodyOf(root, raw.requestBody) : { parameters: [], fields: [] }
+  const found = [...listed.map((p) => parameterOf(root, p)), ...body.parameters]
   // An operation's own parameter replaces the path's one of the same name and place.
   const byName = new Map<string, Parameter>()
   for (const p of found) if ("name" in p) byName.set(`${p.in} ${p.name}`, p)
   const parameters = [...byName.values()]
   const blocking = found.find((p): p is { skip: string; required: boolean } => "skip" in p && p.required)
   const inPath = [...path.matchAll(/\{([^}]*)\}/g)].flatMap((m) => m[1] === undefined ? [] : [m[1]])
-  const unsupported = method !== "get" && method !== "post"
-    ? "only GET and POST are supported"
+  const unsupported = !SUPPORTED.has(method)
+    ? "only GET, POST, PUT, PATCH and DELETE are supported"
     : blocking
     ? `needs ${blocking.skip}`
     : inPath.some((n) => !parameters.some((p) => p.in === "path" && p.name === n))
@@ -165,6 +253,8 @@ const operationOf = (root: unknown, path: string, method: string, item: Record<s
     path,
     summary: text(raw.summary) || text(raw.description),
     parameters,
+    ...(body.encoding ? { encoding: body.encoding } : {}),
+    ...(body.fields.length > 0 ? { fields: body.fields } : {}),
     ...(unsupported ? { unsupported } : {})
   }
 }
