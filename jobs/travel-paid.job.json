@@ -1,0 +1,22 @@
+{
+  "id": "travel-paid",
+  "tenant": "acme",
+  "name": "Book a paid flight",
+  "description": "Started by Stripe when a payment page of the travel chat is paid (checkout.session.completed). Booking waits for a person, as every write of a webhook run does.",
+  "agentId": "travel-paid",
+  "input": {},
+  "manual": false,
+  "push": {
+    "format": "stripe",
+    "eventType": "checkout.session.completed",
+    "secret": "hook-acme-stripe",
+    "input": {
+      "id": "string",
+      "client_reference_id": "string",
+      "amount_total": "number"
+    },
+    "maxStringLength": 200,
+    "ratePerMinute": 60,
+    "maxConcurrent": 5
+  }
+}

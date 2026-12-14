@@ -52,6 +52,11 @@ The job has no (or minimal) input. When the schedule fires, the agent calls a re
 | Governance | A hook is live only while the job is admitted and the admission is current (same staleness rule). Runs started by a hook have no human present, so they are treated like scheduled runs: the manager's per-tool approval waivers apply, nothing else. Hook secrets are a manager action (`jobs/admit`-level), audited. | Whether hook runs should share the schedule waivers or have their own list is a question for Luca. |
 | Observability | Metrics per hook: accepted, rejected (auth, replay, size, schema), throttled, duplicates. Rejections are audited without payload. | |
 
+Built ([jobs.md](jobs.md#triggers)): HMAC over timestamp and body, the event id as idempotency key, 429 over the rate or
+the concurrency cap, a body size cap, and no approval waivers for hook runs. A hook also takes events as Stripe signs them
+(`format: "stripe"`), so a SaaS tool that has its own signature needs no relay. Jobs made in the console can have a
+webhook too, with a secret from the tenant's `hookSecrets`.
+
 ## Config and secrets for every input and output (Luca's requirement)
 
 Every input (pull connector, push hook) and every output (a connector the agent writes through, a sink) has its own

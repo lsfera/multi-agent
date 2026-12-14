@@ -51,6 +51,14 @@ const flightById = (id: string) => {
   return from && to && date && n ? flight(from, to, date, Number(n)) : undefined
 }
 
+/** A flight booked once it was paid: what the agent started by Stripe's payment event makes. */
+export interface Booking {
+  bookingId: string
+  flightId: string
+  paymentId: string
+  status: "confirmed"
+}
+
 export interface Invoice {
   invoiceId: string
   flightId: string
@@ -99,6 +107,7 @@ interface Answer {
 
 export const travelApi = () => {
   const invoices = new Map<string, Invoice>()
+  const bookings = new Map<string, Booking>()
   // Held from the moment a request with the key arrives, so a second one sent before the first is answered waits for
   // it instead of making a second invoice.
   const byKey = new Map<string, Promise<Answer>>()
@@ -133,6 +142,54 @@ export const travelApi = () => {
     return { status: 201, body: invoice }
   }
 
+  const makeBooking = async (request: IncomingMessage): Promise<Answer> => {
+    let body: { flightId?: unknown; paymentId?: unknown }
+    try {
+      body = JSON.parse(await read(request)) as typeof body
+    } catch (e) {
+      return e instanceof TooLarge
+        ? { status: 413, body: { error: "the request is too large" } }
+        : { status: 400, body: { error: "not JSON" } }
+    }
+    const booked = typeof body.flightId === "string" ? flightById(body.flightId) : undefined
+    const payment = typeof body.paymentId === "string" ? body.paymentId.trim() : ""
+    if (!booked) return { status: 404, body: { error: "no such flight" } }
+    if (!payment || payment.length > 200) return { status: 400, body: { error: "give the payment's id" } }
+    // One booking per payment, whatever key a second request comes with.
+    const already = [...bookings.values()].find((b) => b.paymentId === payment)
+    if (already) {
+      return already.flightId === booked.id
+        ? { status: 200, body: already }
+        : { status: 409, body: { error: "that payment booked another flight" } }
+    }
+    const booking: Booking = {
+      bookingId: `BK-${2001 + bookings.size}`,
+      flightId: booked.id,
+      paymentId: payment,
+      status: "confirmed"
+    }
+    bookings.set(booking.bookingId, booking)
+    return { status: 201, body: booking }
+  }
+
+  /** A write keyed by Idempotency-Key: a repeat waits for the first and gets its answer, and makes nothing more. */
+  const once = async (request: IncomingMessage, make: (r: IncomingMessage) => Promise<Answer>): Promise<Answer> => {
+    const key = String(request.headers["idempotency-key"] ?? "")
+    if (!key) return { status: 400, body: { error: "an Idempotency-Key is required" } }
+    const before = byKey.get(key)
+    if (before) {
+      request.resume() // its body is not needed: the first request with this key decides
+      const first = await before
+      return { status: first.status === 201 ? 200 : first.status, body: first.body }
+    }
+    const making = make(request)
+    byKey.set(key, making) // before anything is awaited
+    const made = await making
+    // Only a write that was made keeps its key: a refused request may be corrected and sent again.
+    if (made.status !== 201) byKey.delete(key)
+    return made
+  }
+
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost")
     const query = (name: string) => url.searchParams.get(name) ?? ""
@@ -160,19 +217,11 @@ export const travelApi = () => {
       return send(response, 200, { flights: FARES.map((f) => flight(slug(from), slug(to), date, f.n)) })
     }
     if (request.method === "POST" && url.pathname === "/invoices") {
-      const key = String(request.headers["idempotency-key"] ?? "")
-      if (!key) return send(response, 400, { error: "an Idempotency-Key is required" })
-      const before = byKey.get(key)
-      if (before) {
-        request.resume() // its body is not needed: the first request with this key decides
-        const first = await before
-        return send(response, first.status === 201 ? 200 : first.status, first.body)
-      }
-      const making = makeInvoice(request)
-      byKey.set(key, making) // before anything is awaited
-      const made = await making
-      // Only a made invoice keeps its key: a refused request may be corrected and sent again.
-      if (made.status !== 201) byKey.delete(key)
+      const made = await once(request, makeInvoice)
+      return send(response, made.status, made.body)
+    }
+    if (request.method === "POST" && url.pathname === "/bookings") {
+      const made = await once(request, makeBooking)
       return send(response, made.status, made.body)
     }
     const shown = request.method === "GET" ? /^\/invoices\/(INV-\d+)$/.exec(url.pathname) : null
@@ -188,5 +237,5 @@ export const travelApi = () => {
     send(response, 404, { error: "not found" })
   })
 
-  return { server, invoices }
+  return { server, invoices, bookings }
 }

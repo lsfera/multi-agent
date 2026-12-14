@@ -75,7 +75,17 @@ export interface NewJob {
   agentId: string
   input: Record<string, string | number | boolean>
   manual: boolean
-  schedule?: { every: string; overlap: "skip" | "buffer_one" | "allow_all" }
+  schedule?:
+    | { every: string; overlap: "skip" | "buffer_one" | "allow_all" }
+    | { cron: string; timezone: string; overlap: "skip" | "buffer_one" | "allow_all" }
+  push?: {
+    format: "cloudevents" | "stripe"
+    eventType: string
+    secret: string
+    input: Record<string, "string" | "number" | "boolean">
+    ratePerMinute: number
+    maxConcurrent: number
+  }
   test?: { expect: Record<string, string | number | boolean> }
 }
 

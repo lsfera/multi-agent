@@ -81,8 +81,16 @@ input. Operators and managers can read these definitions; only the administrator
 - An agent may call only tools of the tenant's saved API integrations, which read (`GET`) or change something (`POST`;
   policy asks a person before each call, [mcp.md](mcp.md)). It has bounds: 20 tools, 25 steps, 8000 characters of
   instructions, an approval wait of 7 days.
-- A job starts by hand, on an interval (`1m` to `365d`), or both. No `cron` (a line Temporal refuses would stop every
-  schedule from being set) and no webhooks: those stay in git.
+- A job starts by hand, on a schedule, by a webhook, or a mix. A schedule repeats on an interval (`1m` to `365d`) or
+  at set times: a cron line with a timezone. The line is checked before saving against a strict subset (five numeric
+  fields, `*`, ranges, lists and steps; no names, `?`, `L` or `@daily`; no day of the month that none of the chosen
+  months has), so a line Temporal would refuse is not saved. If Temporal refuses a schedule anyway, the other jobs'
+  schedules are still set and the API says which failed.
+- A webhook (below, `push`) takes events as Stripe sends them or as signed CloudEvents, of one event type, with the
+  fields it copies into the run input (up to 20, each a string, number or boolean). Its secret is a name the tenant's
+  webhooks may use (`hookSecrets` in `scopes.json`, [config-scopes.md](config-scopes.md)), checked when saving and
+  again at each event; the value is in the secret store. An agent that talks with a person cannot have a schedule or a
+  webhook.
 - An id is used once: a job id across git and all tenants, an agent id within its tenant. Where a file and the console
   clash, the file wins.
 - **Edit** saves it again under the same id (`PUT /api/definitions/agents/<id>`, `PUT /api/definitions/jobs/<id>`):
@@ -164,11 +172,17 @@ saving something else under it, leaves the earlier versions readable.
   `overlap` (`skip`, `buffer_one`, `allow_all`; stated explicitly, `skip` avoids a pile of pending approvals), optional `startPaused`.
   Scheduled runs are requested by `schedule:<jobId>`. Pause state belongs to operators and survives a redeploy; re-admission
   after revoke creates the schedule again, with its initial state.
-- `push` (webhook): only while the job is admitted. A producer POSTs a CloudEvent (structured JSON) to `POST /hooks/<jobId>` on
-  the hook port (`HOOK_PORT`, default 8788, started only when a job declares `push`). Callers sign `${x-timestamp}.${body}` with
-  HMAC-SHA256 in `x-signature-256: sha256=<hex>`; the secret is `SECRET_<name>` (and `SECRET_<name>_NEXT` while rotating), never in
-  git. The CloudEvent id is the idempotency key (a redelivery returns 202 with `duplicate: true`). Declared `data` fields are
-  mapped to the run input with type and length checks, everything else is dropped. Each hook has a rate limit (429 with
+- `push` (webhook): only while the job is admitted, for jobs in git and jobs made in the console. A producer POSTs an
+  event to `POST /hooks/<jobId>` on the hook port (`HOOK_PORT`, default 8788, always started). The secret is
+  `SECRET_<name>` (and `SECRET_<name>_NEXT` while rotating), never in git. `format` says how events come:
+  - `cloudevents` (default): a CloudEvent (structured JSON). Callers sign `${x-timestamp}.${body}` with HMAC-SHA256 in
+    `x-signature-256: sha256=<hex>`. Declared fields are read from `data`.
+  - `stripe`: an event as Stripe sends it, checked as Stripe says (`Stripe-Signature: t=...,v1=...`, an HMAC-SHA256 of
+    `<t>.<body>` with the endpoint's `whsec_` secret, at most 300 s old). Declared fields are read from
+    `data.object`.
+
+  The event id is the idempotency key (a redelivery returns 202 with `duplicate: true` and starts nothing). Declared
+  fields are mapped to the run input with type and length checks, everything else is dropped. Each hook has a rate limit (429 with
   `Retry-After`), a concurrency cap and a body size cap. Hook runs are requested by `hook:<jobId>` and get no approval waivers:
   every write waits for a human.
 - `auto` trigger: dropped (Luca, 2026-12-13). Event-driven starts are the push mode in docs/job-input-modes.md.

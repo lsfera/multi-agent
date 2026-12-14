@@ -9,7 +9,8 @@
     "test": "vitest run",
     "start": "tsx src/main.ts",
     "run-job": "tsx src/run-job.ts",
-    "demo-test": "tsx src/demo-test.ts"
+    "demo-test": "tsx src/demo-test.ts",
+    "demo": "tsx src/demo.ts"
   },
   "dependencies": {
     "@agent-platform/arc-config": "workspace:*",

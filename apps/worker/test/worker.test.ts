@@ -349,6 +349,43 @@ describe("the worker", () => {
       await Effect.runPromise(Fiber.interrupt(worker))
     }
   }, 90_000)
+  it("picks up an agent file added while it runs, and serves the last good set while a file is broken", async () => {
+    const own = await mkdtemp(join(tmpdir(), "specs-live-"))
+    await writeFile(join(own, "stock.spec.json"), JSON.stringify(spec))
+    const env = {
+      TEMPORAL_ADDRESS: temporal.address,
+      TASK_QUEUE: "file-agent-test",
+      CONTROL_API_URL: apiUrl,
+      INGEST_TOKEN: "ingest",
+      AGENTS_DIR: own,
+      REST_INTERNAL_HOSTS: "127.0.0.1",
+      OLLAMA_URL: modelUrl
+    }
+    const ids = () => store.agents.map((a) => a.id).sort()
+    const worker = Effect.runFork(
+      program.pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env })))
+    )
+    const ask = (workflowId: string) =>
+      temporal.client.workflow.execute("agentRun", {
+        taskQueue: env.TASK_QUEUE,
+        workflowId,
+        args: [{ agentId: "from-a-file", tenant: "acme", requester: "dave", input: { question: "What is out?" } }]
+      })
+    try {
+      await expect.poll(ids, { timeout: 20_000 }).toContain("stock-assistant")
+      await writeFile(join(own, "added.spec.json"), JSON.stringify({ ...spec, id: "from-a-file", name: "From a file" }))
+      await expect.poll(ids, { timeout: 30_000 }).toContain("from-a-file")
+      expect(await ask("file-agent-run")).toMatchObject({ status: "succeeded" })
+      // Half saved: the worker keeps what it had rather than stopping or dropping agents.
+      await writeFile(join(own, "half.spec.json"), "{ \"id\": ")
+      await new Promise((r) => setTimeout(r, 7_000))
+      expect(await ask("file-agent-run-2")).toMatchObject({ status: "succeeded" })
+    } finally {
+      await Effect.runPromise(Fiber.interrupt(worker))
+      await rm(own, { recursive: true, force: true })
+    }
+  }, 120_000)
+
   it("finishes a run that is under way when it starts again for a new agent", async () => {
     const env = {
       TEMPORAL_ADDRESS: temporal.address,

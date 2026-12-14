@@ -269,3 +269,129 @@ describe("hook definitions", () => {
     expect(await ok({ input: { ticketId: "fixed" } })).toBe(false)
   })
 })
+
+describe("hook ingress: events as Stripe sends them", () => {
+  const WHSEC = "whsec_test_secret"
+  const paid = (over: Record<string, unknown> = {}, object: Record<string, unknown> = {}) => ({
+    id: "evt_1Paid",
+    object: "event",
+    type: "checkout.session.completed",
+    livemode: false,
+    data: {
+      object: {
+        id: "cs_test_1",
+        object: "checkout.session",
+        amount_total: 21200,
+        currency: "aud",
+        client_reference_id: "FL-SYD-MEL-1",
+        customer_details: { email: "dave@example.com" },
+        ...object
+      }
+    },
+    ...over
+  })
+  // As Stripe signs: an HMAC of "<t>.<body>" with the endpoint's secret, given as t=...,v1=...
+  const stripeSigned = (body: string, o: { secret?: string; ts?: number; extra?: string } = {}) => {
+    const t = String(o.ts ?? NOW)
+    const v1 = createHmac("sha256", o.secret ?? WHSEC).update(`${t}.${body}`).digest("hex")
+    return { "stripe-signature": `t=${t},${o.extra ?? ""}v1=${v1}`, "content-type": "application/json" }
+  }
+  const stripePush = {
+    ...base.push,
+    format: "stripe",
+    eventType: "checkout.session.completed",
+    secret: "hook-acme-stripe",
+    input: { id: "string", amount_total: "number", client_reference_id: "string" },
+    maxStringLength: 100,
+    ratePerMinute: 30,
+    maxConcurrent: 10
+  }
+  const postStripe = (body: unknown, headers?: Record<string, string>) => {
+    const raw = JSON.stringify(body)
+    return app.request("/hooks/ticket-hook", { method: "POST", body: raw, headers: headers ?? stripeSigned(raw) })
+  }
+
+  it("starts a run from the object of a signed event, one run per event id", async () => {
+    await setup([WHSEC], { push: stripePush })
+    app = createHookApp({
+      jobs: [job],
+      store,
+      controller,
+      secrets: staticSecrets({ "hook-acme-stripe": [WHSEC] }),
+      run: (program) => clock.runPromise(program)
+    })
+    const res = await postStripe(paid())
+    expect(res.status).toBe(202)
+    expect(controller.started[0]).toMatchObject({
+      runId: hookRunId("ticket-hook", "evt_1Paid"),
+      requester: "hook:ticket-hook",
+      input: { channel: "hook", id: "cs_test_1", amount_total: 21200, client_reference_id: "FL-SYD-MEL-1" }
+    })
+    // Stripe sends an event again until it gets a 2xx: the same event is one run.
+    expect(await (await postStripe(paid())).json()).toMatchObject({ duplicate: true })
+    expect(controller.started).toHaveLength(1)
+  })
+
+  it("refuses a wrong or stale signature, a CloudEvent's headers, another type and a missing field", async () => {
+    await setup([WHSEC], { push: stripePush })
+    app = createHookApp({
+      jobs: [job],
+      store,
+      controller,
+      secrets: staticSecrets({ "hook-acme-stripe": [WHSEC] }),
+      run: (program) => clock.runPromise(program)
+    })
+    const raw = JSON.stringify(paid())
+    const as = async (headers: Record<string, string>) =>
+      (await app.request("/hooks/ticket-hook", { method: "POST", body: raw, headers })).status
+    expect(await as(stripeSigned(raw, { secret: "whsec_other" }))).toBe(401)
+    expect(await as(stripeSigned(raw, { ts: NOW - 301 }))).toBe(401)
+    expect(await as(stripeSigned(`${raw} `))).toBe(401)
+    expect(await as(signed(raw, { secret: WHSEC }))).toBe(401) // our scheme is not Stripe's
+    expect(await as({ "stripe-signature": `t=${NOW},v0=abc` })).toBe(401)
+    // A signature among others (Stripe lists one per active secret) is enough.
+    expect(await as(stripeSigned(raw, { extra: "v1=0000," }))).toBe(202)
+    expect((await postStripe(paid({ id: "evt_2", type: "invoice.paid" }))).status).toBe(422)
+    expect((await postStripe(paid({ id: "evt_3" }, { client_reference_id: null }))).status).toBe(422)
+    expect((await postStripe({ id: "evt_4", type: "checkout.session.completed" })).status).toBe(400)
+  })
+})
+
+describe("hook ingress: jobs made in the console", () => {
+  const scopes = {
+    levels: ["organization", "tenant"],
+    organization: {},
+    tenants: { acme: { teams: [], secrets: [], hookSecrets: ["ticket-hook"] } }
+  } as const
+  const madeInConsole = async (o: { scopes?: unknown } = {}) => {
+    const fromFile = job
+    await Effect.runPromise(store.insertJobDefinition({
+      tenant: tenantId("acme"),
+      id: fromFile.id,
+      job: fromFile,
+      createdBy: "carol",
+      createdAt: "2026-12-13T10:00:00.000Z"
+    }))
+    app = createHookApp({
+      jobs: [],
+      store,
+      controller,
+      scopes: (o.scopes ?? scopes) as never,
+      secrets: staticSecrets({ "ticket-hook": [SECRET] }),
+      run: (program) => clock.runPromise(program)
+    })
+  }
+
+  it("serves the hook of an admitted console job, read from the store at each call", async () => {
+    await madeInConsole()
+    expect((await post(event())).status).toBe(202)
+    await Effect.runPromise(store.deleteJobDefinition(tenantId("acme"), jobId("ticket-hook")))
+    expect((await post(event({ id: "evt-2" }))).status).toBe(404)
+  })
+
+  it("will not use a secret the tenant may no longer use for hooks", async () => {
+    await madeInConsole({ scopes: { ...scopes, tenants: { acme: { teams: [], secrets: ["ticket-hook"] } } } })
+    expect((await post(event())).status).toBe(503)
+    expect(controller.started).toEqual([])
+  })
+})

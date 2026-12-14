@@ -5,6 +5,7 @@ import { Effect, Schema } from "effect"
 import { randomUUID } from "node:crypto"
 import type { ResourceRef } from "./authz"
 import { nowIso } from "./clock"
+import { cronProblem } from "./cron"
 import { BadRequest, Conflict, NotFound } from "./errors"
 import { runId as makeRunId } from "./ids"
 import { everyMs, jobHash, JobSchema, JobTestSchema } from "./jobs"
@@ -17,6 +18,7 @@ import {
   parse,
   reconcileSchedules,
   require_,
+  ScopesTag,
   store,
   tenantJobs
 } from "./service"
@@ -65,7 +67,8 @@ export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: 
       ...(t.method !== undefined && t.method !== "GET" ? { writes: true } : {})
     })),
     canCreate: yield* allowed(user, "definitions/write", ref(user, "-")),
-    canTry: yield* allowed(user, "agents/try", ref(user, "-"))
+    canTry: yield* allowed(user, "agents/try", ref(user, "-")),
+    hookSecrets: [...((yield* ScopesTag).tenants[user.tenant]?.hookSecrets ?? [])]
   } satisfies DefinitionsView
 })
 
@@ -203,6 +206,7 @@ export const deleteAgent = Effect.fn("api.deleteAgent")(function*(user: User, id
   return { ok: true }
 })
 
+const Overlap = Schema.Literals(["skip", "buffer_one", "allow_all"])
 const CreateJob = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
@@ -210,12 +214,33 @@ const CreateJob = Schema.Struct({
   agentId: Schema.String,
   input: InputSchema,
   manual: Schema.Boolean,
-  // Intervals only. A cron line Temporal refuses would stop every other job's schedule from being set.
-  schedule: Schema.optional(
-    Schema.Struct({ every: Schema.String, overlap: Schema.Literals(["skip", "buffer_one", "allow_all"]) })
-  ),
+  // An interval, or a cron line in a timezone. The line is checked here (cron.ts), before Temporal ever sees it.
+  schedule: Schema.optional(Schema.Struct({
+    every: Schema.optional(Schema.String),
+    cron: Schema.optional(Schema.String),
+    timezone: Schema.optional(Schema.String),
+    overlap: Overlap
+  })),
+  push: Schema.optional(Schema.Struct({
+    format: Schema.Literals(["cloudevents", "stripe"]),
+    eventType: Schema.String,
+    secret: Schema.String,
+    input: Schema.Record(Schema.String, Schema.Literals(["string", "number", "boolean"])),
+    ratePerMinute: Schema.Number,
+    maxConcurrent: Schema.Number
+  })),
   test: Schema.optional(JobTestSchema)
 })
+
+const knownTimezone = (tz: string) => {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: tz })
+    return true
+  } catch {
+    return false
+  }
+}
+const FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,59}$/
 
 const jobLimits = (j: typeof CreateJob.Type): string | undefined => {
   if (j.name.length > 100 || (j.description ?? "").length > 500) return "the name or description is too long"
@@ -225,10 +250,34 @@ const jobLimits = (j: typeof CreateJob.Type): string | undefined => {
   const expected = Object.entries(j.test?.expect ?? {})
   if (expected.length > 20) return "no more than 20 expected fields"
   if (expected.some(([k, v]) => k.length > 60 || String(v).length > 2_000)) return "an expected field is too long"
-  if (!j.manual && !j.schedule) return "choose how the job starts: by hand, on a schedule, or both"
-  if (j.schedule) {
-    const ms = everyMs(j.schedule.every)
+  if (!j.manual && !j.schedule && !j.push) return "choose how the job starts: by hand, on a schedule, by a webhook"
+  const s = j.schedule
+  if (s && (s.every === undefined) === (s.cron === undefined)) {
+    return "repeat by an interval or by a cron line, not both"
+  }
+  if (s?.every !== undefined) {
+    if (s.timezone !== undefined) return "an interval has no timezone"
+    const ms = everyMs(s.every)
     if (!(ms >= 60_000 && ms <= 365 * DAY)) return "repeat between every 1m and every 365d"
+  }
+  if (s?.cron !== undefined) {
+    const problem = cronProblem(s.cron)
+    if (problem) return problem
+    if (s.timezone === undefined) return "a cron line needs a timezone"
+    if (!knownTimezone(s.timezone)) return `there is no timezone ${s.timezone}`
+  }
+  if (j.push) {
+    const fields = Object.keys(j.push.input)
+    if (j.push.eventType.length === 0 || j.push.eventType.length > 200) return "give the event type the hook takes"
+    if (fields.length > 20) return "no more than 20 fields from an event"
+    if (fields.some((f) => !FIELD_NAME.test(f))) return "an event field is a name of letters, digits and _"
+    if (fields.some((f) => f in j.input)) return "an event field has the name of an input"
+    if (!Number.isInteger(j.push.ratePerMinute) || j.push.ratePerMinute < 1 || j.push.ratePerMinute > 600) {
+      return "a webhook takes from 1 to 600 events a minute"
+    }
+    if (!Number.isInteger(j.push.maxConcurrent) || j.push.maxConcurrent < 1 || j.push.maxConcurrent > 50) {
+      return "a webhook has from 1 to 50 runs going at once"
+    }
   }
   return undefined
 }
@@ -246,9 +295,21 @@ const checkedJob = (user: User, body: unknown) =>
       Schema.decodeUnknownEffect(JobSchema)({ ...q, tenant: user.tenant }),
       () => new BadRequest({ reason: "check the id, the name and the interval (for example 1h)" })
     )
-    const made = (yield* store((s) => s.listAgentDefinitions(user.tenant))).map((d) => d.id)
-    const registered = (yield* store((s) => s.listAgents(user.tenant))).map((a) => a.id)
-    if (![...made, ...registered].includes(job.agentId)) return yield* bad(`there is no agent ${job.agentId}`)
+    const made = yield* store((s) => s.listAgentDefinitions(user.tenant))
+    const registered = yield* store((s) => s.listAgents(user.tenant))
+    if (![...made.map((d) => d.id), ...registered.map((a) => a.id)].includes(job.agentId)) {
+      return yield* bad(`there is no agent ${job.agentId}`)
+    }
+    const talks = made.find((d) => d.id === job.agentId)?.spec.conversation === true ||
+      registered.find((a) => a.id === job.agentId)?.conversation === true
+    if (talks && (job.schedule || job.push)) {
+      return yield* bad("an agent that talks with a person is started by hand only")
+    }
+    // A hook's secret is one the tenant may use for hooks (scopes.json): a tenant admin must not pick just any.
+    const hookSecrets = (yield* ScopesTag).tenants[user.tenant]?.hookSecrets ?? []
+    if (job.push && !hookSecrets.includes(job.push.secret)) {
+      return yield* bad(`${job.push.secret} is not a secret this tenant's webhooks may use`)
+    }
     return job
   })
 

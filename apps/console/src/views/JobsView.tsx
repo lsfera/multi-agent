@@ -12,7 +12,9 @@ const trigger = (j: JobView) =>
   [
     j.manual ? "manual" : undefined,
     j.push
-      ? `webhook ${j.push.eventType} (max ${j.push.ratePerMinute}/min, ${j.push.maxConcurrent} at once; every write waits for a human)`
+      ? `${
+        j.push.format === "stripe" ? "Stripe webhook" : "webhook"
+      } ${j.push.eventType} at /hooks/${j.id} (max ${j.push.ratePerMinute}/min, ${j.push.maxConcurrent} at once; every write waits for a human)`
       : undefined,
     j.schedule
       ? (j.schedule.cron ? `cron ${j.schedule.cron} (${j.schedule.timezone})` : `every ${j.schedule.every}`)

@@ -26,7 +26,9 @@ type Integration = typeof IntegrationSchema.Type
 const DemoSchema = Schema.Struct({
   integration: Schema.optional(IntegrationSchema),
   integrations: Schema.optional(Schema.Array(IntegrationSchema)),
-  job: Schema.NonEmptyString
+  job: Schema.NonEmptyString,
+  /** Jobs started by something else (a webhook): admitted once their agent is served, with no test run. */
+  alsoAdmit: Schema.optional(Schema.Array(Schema.NonEmptyString))
 })
 
 const file = process.argv[2]
@@ -67,7 +69,7 @@ const addIntegration = async (admin: Call, wanted: Integration) => {
   console.log(`integration ${integration.id}: added`)
 }
 
-const jobOf = async (manager: Call) => {
+const jobOf = async (manager: Call, id = demo.job) => {
   type Job = {
     id: string
     agentId: string
@@ -77,23 +79,23 @@ const jobOf = async (manager: Call) => {
     admission: { status: string }
     releaseTest?: { runId: string; result: string; problems?: string[] }
   }
-  const found = (await manager<Job[]>("/api/jobs")).find((j) => j.id === demo.job)
-  if (!found) throw new Error(`the control API has no job ${demo.job}: start it with JOBS_DIR`)
+  const found = (await manager<Job[]>("/api/jobs")).find((j) => j.id === id)
+  if (!found) throw new Error(`the control API has no job ${id}: start it with JOBS_DIR`)
   return found
 }
 
-const admit = async (manager: Call) => {
-  if ((await jobOf(manager)).admission.status === "admitted") return
+const admit = async (manager: Call, id = demo.job) => {
+  if ((await jobOf(manager, id)).admission.status === "admitted") return console.log(`job ${id}: admitted`)
   // Refused while the worker has not yet picked up what was just added, so tried until it is.
-  await until(`job ${demo.job} to be admitted`, async () => {
-    const { release } = await jobOf(manager)
-    await manager(`/api/jobs/${demo.job}/admit`, {
+  await until(`job ${id} to be admitted`, async () => {
+    const { release } = await jobOf(manager, id)
+    await manager(`/api/jobs/${id}/admit`, {
       release,
       view: ["operator", "approver"],
       edit: [],
       run: ["operator"]
     })
-    console.log(`job ${demo.job}: release ${release} admitted`)
+    console.log(`job ${id}: release ${release} admitted`)
     return true
   })
 }
@@ -115,11 +117,16 @@ const testRelease = async (manager: Call) => {
 const admin = await until("the control API", () => signIn("carol"))
 for (const integration of integrations) await addIntegration(admin, integration)
 const manager = await signIn("mia")
-const { agentId } = await jobOf(manager)
-await until(`the worker to register ${agentId} (is it running?)`, async () => {
-  const agents = await admin<Array<{ id: string }>>("/api/agents")
-  return agents.some((a) => a.id === agentId) || undefined
-})
+const served = (agentId: string) =>
+  until(`the worker to register ${agentId} (is it running?)`, async () => {
+    const agents = await admin<Array<{ id: string }>>("/api/agents")
+    return agents.some((a) => a.id === agentId) || undefined
+  })
+await served((await jobOf(manager)).agentId)
+for (const id of demo.alsoAdmit ?? []) {
+  await served((await jobOf(manager, id)).agentId)
+  await admit(manager, id)
+}
 const { chat, test } = await jobOf(manager)
 if (chat) {
   await admit(manager)

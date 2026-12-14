@@ -361,8 +361,26 @@ test("agents and jobs made in the console: a tenant admin writes them and a mana
   await expect(job.getByRole("button", { name: "Save job" })).toBeDisabled() // a field without a name
   await job.getByLabel("expected 1 name").fill("answer")
   await job.getByLabel("expected 1 value").fill("I-1")
+  // At set times, and when Stripe says a payment page was paid.
+  await job.getByLabel("Repeat").selectOption("cron")
+  await job.getByLabel("cron line").fill("0 25 * * 1-5")
+  await job.getByLabel("timezone").fill("Europe/Rome")
+  await job.getByLabel("Started by a webhook").check()
+  const hook = job.getByLabel("webhook", { exact: true })
+  await hook.getByLabel("Sent by").selectOption("stripe")
+  await hook.getByLabel("Event type").fill("checkout.session.completed")
+  await hook.getByLabel("Checked with the secret").selectOption("hook-acme-stripe") // scopes.json, hookSecrets
+  await hook.getByRole("button", { name: "Add event field" }).click()
+  await hook.getByLabel("event field 1 name").fill("client_reference_id")
+  await job.getByRole("button", { name: "Save job" }).click()
+  await expect(job).toContainText("the hour must be from 0 to 23") // checked before Temporal sees it
+  await job.getByLabel("cron line").fill("0 9 * * 1-5")
   await job.getByRole("button", { name: "Save job" }).click()
   await expect(page.getByLabel("job daily-stock")).toContainText("not admitted")
+  await expect(page.getByLabel("job daily-stock")).toContainText("cron 0 9 * * 1-5 (Europe/Rome)")
+  await expect(page.getByLabel("job daily-stock")).toContainText(
+    "Stripe webhook checkout.session.completed at /hooks/daily-stock"
+  )
   await page.getByRole("button", { name: "Sign out" }).click()
 
   await signIn(page, "Mia (manager)")

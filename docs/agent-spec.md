@@ -57,10 +57,11 @@ console ([jobs.md](jobs.md)): no TypeScript.
 - The spec picks its model: `"model": { "provider": "ollama" | "anthropic" | "openai", "id": "..." }`.
 - The worker serves one tenant (`TENANT`). An agent whose integration or operation is missing is left out, with a
   warning; while no agent can be served, the worker waits.
-- It reads spec files at startup: restart it after adding or changing one.
-- It looks for changes to console agents and integrations every 5 s, and starts its Temporal worker again when what it
-  serves changes. Calls under way are finished first (up to 2 minutes, also when the process is stopped); new work waits
-  until then. A run whose agent or integration changed then stops ([jobs.md](jobs.md#versions)).
+- It looks for changes to spec files, console agents and integrations every 5 s, and starts its Temporal worker again
+  when what it serves changes. Calls under way are finished first (up to 2 minutes, also when the process is stopped);
+  new work waits until then. A run whose agent or integration changed then stops ([jobs.md](jobs.md#versions)).
+- A spec file that cannot be read or is not a valid spec is reported once, and the worker keeps serving the last set of
+  files that was good until it is fixed.
 - Database queries, catalog MCP servers, keys per job and recorded model runs are not served by this worker; the example
   workers still cover those.
 

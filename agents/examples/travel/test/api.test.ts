@@ -2,7 +2,7 @@ import { request } from "node:http"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { travelApi } from "../src/api"
 
-const { invoices, server } = travelApi()
+const { bookings, invoices, server } = travelApi()
 let base = ""
 beforeAll(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
@@ -70,6 +70,29 @@ describe("the demo travel API", () => {
     expect((await two.json() as { invoiceId: string }).invoiceId).toBe(one.invoiceId)
     expect(one.status).toBe(201)
     expect(invoices.size).toBe(before + 1)
+  })
+
+  it("books a paid flight once per payment, whatever key a repeat comes with", async () => {
+    const { flights: [first, second] } = await get("/flights?from=Sydney&to=Melbourne&date=2027-04-11")
+    const book = (key: string | undefined, body: unknown) =>
+      fetch(`${base}/bookings`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(key ? { "idempotency-key": key } : {}) },
+        body: JSON.stringify(body)
+      })
+    const body = { flightId: first.id, paymentId: "cs_test_1" }
+    expect((await book(undefined, body)).status).toBe(400)
+    expect((await book("b0", { ...body, flightId: "FL-NOPE" })).status).toBe(404)
+    expect((await book("b0", { ...body, paymentId: "" })).status).toBe(400)
+    const made = await book("b1", body)
+    expect(made.status).toBe(201)
+    const booking = await made.json() as { bookingId: string }
+    expect(booking).toMatchObject({ flightId: first.id, paymentId: "cs_test_1", status: "confirmed" })
+    expect(await (await book("b1", body)).json()).toEqual(booking)
+    // Stripe may send its event again, and a new run has a new key: the payment still books once.
+    expect(await (await book("b2", body)).json()).toEqual(booking)
+    expect((await book("b3", { ...body, flightId: second.id })).status).toBe(409)
+    expect(bookings.size).toBe(1)
   })
 
   it("answers a body that is too large instead of leaving it waiting", async () => {

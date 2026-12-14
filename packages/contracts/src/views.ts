@@ -147,6 +147,8 @@ export const DefinitionsViewSchema = Schema.Struct({
     writes: Schema.optional(Schema.Boolean)
   })),
   canCreate: Schema.Boolean,
+  /** The secrets a webhook of a job made here may be checked with (scopes.json `hookSecrets`). */
+  hookSecrets: list(Schema.String),
   /** May run an agent as a trial (`agents/try`). */
   canTry: Schema.Boolean
 })
@@ -262,7 +264,15 @@ export const JobViewSchema = Schema.Struct({
   /** Write tools of the agent: the ones a manager may waive approval for. */
   writeTools: list(Schema.String),
   push: Schema.optional(
-    Schema.Struct({ eventType: Schema.String, ratePerMinute: Schema.Number, maxConcurrent: Schema.Number })
+    Schema.Struct({
+      format: Schema.Literals(["cloudevents", "stripe"]),
+      eventType: Schema.String,
+      /** The name of the secret events are checked with, never its value. */
+      secret: Schema.String,
+      input: Schema.Record(Schema.String, Schema.Literals(["string", "number", "boolean"])),
+      ratePerMinute: Schema.Number,
+      maxConcurrent: Schema.Number
+    })
   ),
   schedule: Schema.optional(Schema.Struct({
     cron: Schema.optional(Schema.String),

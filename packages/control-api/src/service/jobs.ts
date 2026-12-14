@@ -237,8 +237,14 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
         writeTools: (agents.find((a) => a.id === j.agentId)?.tools ?? []).filter((t) => t.sideEffect === "write").map((
           t
         ) => t.name),
-        push: j.push &&
-          { eventType: j.push.eventType, ratePerMinute: j.push.ratePerMinute, maxConcurrent: j.push.maxConcurrent },
+        push: j.push && {
+          format: j.push.format ?? "cloudevents",
+          eventType: j.push.eventType,
+          secret: j.push.secret,
+          input: j.push.input,
+          ratePerMinute: j.push.ratePerMinute,
+          maxConcurrent: j.push.maxConcurrent
+        },
         schedule: j.schedule &&
           {
             cron: j.schedule.cron,

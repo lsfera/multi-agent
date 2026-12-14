@@ -20,7 +20,7 @@ use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
 | 2 | Runs become tests | merged 2026-12-14 (`8d7e3b1`, CI green); a live run with Ollama still to do |
 | 3 | The customer's data without code | not started |
 | 4 | APIs as they are | merged 2026-12-14 (`a4d7009`, cap `e01d997`, CI green); a live run with a Stripe test key still to do |
-| 5 | Start runs where users are | not started |
+| 5 | Start runs where users are | built on `feat/start-runs-where-users-are`, not merged; a real Stripe event still to do |
 
 Update this table at the end of each iteration.
 
@@ -38,7 +38,6 @@ Update this table at the end of each iteration.
   - Policy checks the amount the model sends; only an API that refuses a wrong price makes that safe. Stripe does not:
     there the approver is the only check on the price, under the tenant's cap (or none, if the tenant turned it off).
   - The run record cannot be changed through PostgreSQL but is not signed, and the ingest token can add to any run.
-  - The seeded `payments.refund` approval has no run behind it: deciding it fails.
 
 ## How to resume
 
@@ -200,6 +199,24 @@ revisit):
 - One command per demo (`pnpm demo travel`) instead of five launch configurations [lean: keep the launches too].
 - The worker picks up spec file changes without a restart.
 - The seeded `payments.refund` approval gets a run, or goes.
+
+Built (2026-12-14):
+
+- **Console jobs** repeat on an interval or at set times (cron line and timezone), and can be started by a webhook.
+  - Cron is a strict subset checked before saving (`cron.ts`). If Temporal refuses a schedule anyway, the others are
+    still set and the API names the jobs that failed, then tries again on its next sync.
+  - A console job's webhook secret must be in its tenant's `hookSecrets` (`scopes.json`), checked at save and at each
+    event. An agent that talks with a person cannot have a schedule or a webhook.
+- **Stripe events** start runs: `push.format: "stripe"` checks `Stripe-Signature` and reads fields from
+  `data.object`. The travel demo's Stripe variant has a second agent and job, `travel-paid`, that book the flight once
+  the page is paid; the travel API gained `POST /bookings`, one booking per payment.
+- **The hook port is always on**, so a console job's webhook needs no restart.
+- **`pnpm demo <holidays|travel|travel-stripe>`** starts everything and sets the demo up; data is kept in
+  `platform_demo` (`--fresh`, `--memory`). The launches stay.
+- **The worker re-reads spec files** every 5 s and keeps the last good set while a file is broken.
+- **Sample data** (the `payments.refund` approval with no run) is seeded only with `SAMPLE_DATA=on`, which the browser
+  tests set.
+- [Unverified] No event from Stripe itself yet: a test signs one as Stripe documents it and follows it to the booking.
 
 ## Not in these iterations
 

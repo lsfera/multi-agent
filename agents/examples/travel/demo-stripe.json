@@ -20,6 +20,11 @@
           "description": "Invoice one flight to one traveller. Changes something: a person approves it first.",
           "classification": "internal",
           "amountParam": "amount"
+        },
+        {
+          "id": "confirmBooking",
+          "description": "Book a flight that was paid for. Changes something: a person approves it first.",
+          "classification": "internal"
         }
       ]
     },
@@ -51,6 +56,12 @@
               "required": true,
               "scale": 100,
               "description": "The flight's price in Australian dollars, exactly as searchFlights gave it."
+            },
+            {
+              "field": "client_reference_id",
+              "name": "flightId",
+              "required": true,
+              "description": "The flight's id exactly as searchFlights gave it: the booking is made from it once paid."
             },
             {
               "field": "customer_email",
@@ -87,5 +98,6 @@
       ]
     }
   ],
-  "job": "travel-stripe-chat"
+  "job": "travel-stripe-chat",
+  "alsoAdmit": ["travel-paid"]
 }

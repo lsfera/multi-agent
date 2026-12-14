@@ -28,13 +28,14 @@ import {
   postAgentRegistration
 } from "@agent-platform/control-api"
 import { TelemetryLive } from "@agent-platform/telemetry"
-import { Config, Data, Effect, Layer, Option, Redacted } from "effect"
+import { Config, Data, Effect, Layer, Option, Redacted, Ref } from "effect"
 import { type ControlApi, integrationOf, plan, savedIntegrations, serveIntegration, versionOf } from "./integrations"
 import { loadSpecs } from "./specs"
 
 // One worker for every agent, whether a spec file in a folder or one made in the console: adding a scenario needs no
 // code, only an agent, an API integration saved in the console and, to run it, a job. When agents or integrations
-// change, the worker stops and starts again with the new set; runs wait in Temporal meanwhile. Configuration:
+// change, the worker stops and starts again with the new set; runs wait in Temporal meanwhile. Spec files are read
+// again every few seconds too, so an edited file needs no restart; one that cannot be read keeps the last good set. Configuration:
 // TEMPORAL_ADDRESS, TASK_QUEUE, CONTROL_API_URL, INGEST_TOKEN, TENANT, AGENTS_DIR (default agents/specs),
 // REST_INTERNAL_HOSTS (none). A spec picks its model with model.provider: `ollama` (OLLAMA_URL), `anthropic`
 // (ANTHROPIC_API_KEY) or `openai` (OPENAI_BASE_URL, OPENAI_API_KEY); without one, MODEL_PROVIDER (default anthropic).
@@ -87,7 +88,9 @@ export const program = Effect.scoped(Effect.gen(function*() {
   const internal = yield* Config.String("REST_INTERNAL_HOSTS").pipe(Config.withDefault(""))
   const internalHosts = new Set(internal.split(",").map((h) => h.trim()).filter(Boolean))
 
-  const files = yield* loadSpecs(yield* configProvider({ documents: {}, folders: { agents: agentsDir } }))
+  const folder = yield* configProvider({ documents: {}, folders: { agents: agentsDir } })
+  // A bad file at startup stops the worker; later, while someone edits one, the last good set is served.
+  const goodFiles = yield* Ref.make(yield* loadSpecs(folder))
   const secrets = yield* secretsProvider()
 
   const defaultProvider = yield* Config.String("MODEL_PROVIDER").pipe(Config.withDefault("anthropic"))
@@ -112,13 +115,26 @@ export const program = Effect.scoped(Effect.gen(function*() {
   })
 
   // Once per new message, not once per look.
+  const badFile = yield* Ref.make("")
   let said = ""
   const tell = (message: string) => {
     if (message === said) return Effect.void
     said = message
     return message === "" ? Effect.void : Effect.logWarning(message)
   }
-  const look = lookNow(api, files).pipe(Effect.option)
+  const files = loadSpecs(folder).pipe(
+    Effect.tap((specs) => Ref.set(goodFiles, specs)),
+    Effect.tap(() => Ref.set(badFile, "")),
+    Effect.catch((e) =>
+      Effect.gen(function*() {
+        if ((yield* Ref.getAndSet(badFile, e.reason)) !== e.reason) {
+          yield* Effect.logWarning(`agent files: ${e.reason}; serving the last good set`)
+        }
+        return yield* Ref.get(goodFiles)
+      })
+    )
+  )
+  const look = Effect.flatMap(files, (now) => lookNow(api, now)).pipe(Effect.option)
 
   /** Waits until at least one agent can be served: the worker may start before the API or its integrations exist. */
   const untilServable = Effect.gen(function*() {

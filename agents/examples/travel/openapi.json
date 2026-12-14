@@ -44,6 +44,26 @@
           }
         }
       }
+    },
+    "/bookings": {
+      "post": {
+        "operationId": "confirmBooking",
+        "summary": "Book a paid flight",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["flightId", "paymentId"],
+                "properties": {
+                  "flightId": { "type": "string", "description": "The id of the flight that was paid for" },
+                  "paymentId": { "type": "string", "description": "The id of the payment, as the payment service gave it" }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

@@ -1,20 +1,24 @@
 // A conversation and its run record, end to end: the control API on a real Postgres, the generic worker on a real
 // Temporal server, set up through the console's own routes. The travel chat demo runs here as it ships: its API, its
 // agent file and its integration. Only the model is scripted, and nothing outside the machine is called. Needs Docker.
+import { staticSecrets } from "@agent-platform/arc-config"
 import {
   createApp,
+  createHookApp,
   createTemporalController,
   demoUsers,
   DevAuthenticator,
   poolQueryable,
   PostgresStore,
-  type RunDetail
+  type RunDetail,
+  type Scopes
 } from "@agent-platform/control-api"
 import { type Postgres, startPostgres, startTemporal, type Temporal } from "@agent-platform/testing"
 import { travelApi } from "@agent-platform/travel-example"
 import { serve } from "@hono/node-server"
 import { Client, Connection } from "@temporalio/client"
 import { ConfigProvider, Effect, Fiber } from "effect"
+import { createHmac } from "node:crypto"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
 import { tmpdir } from "node:os"
@@ -40,6 +44,7 @@ const upstream = createServer((request, response) => {
 })
 
 const travel = travelApi()
+let travelUrl = ""
 
 /** What a tool answered at a step, read back from the prompt as a model reads it. */
 const resultAt = (user: string, step: number) => {
@@ -74,6 +79,17 @@ const planTrip = (user: string): [string, Record<string, unknown>] => {
   }
 }
 
+/** The booking agent: books what the paid Checkout Session names, then reports. */
+const bookPaid = (user: string): [string, Record<string, unknown>] => {
+  const booked = /kind="tool_result" step="1">(.*?)<\/untrusted_data>/.exec(user)
+  if (booked) {
+    const { bookingId } = JSON.parse((JSON.parse(booked[1]!) as { text: string }).text)
+    return ["finish_run", { answer: "Booked", bookingId }]
+  }
+  const paid = JSON.parse(/kind="task_input">(.*?)<\/untrusted_data>/.exec(user)![1]!)
+  return ["travel__confirmBooking", { flightId: paid.client_reference_id, paymentId: paid.id }]
+}
+
 // Answers as an OpenAI-compatible model would. For stock it asks which shelf, looks once told, then reports.
 const model = createServer((request, response) => {
   let body = ""
@@ -84,6 +100,8 @@ const model = createServer((request, response) => {
     ) as [string, string]
     const [name, args] = system.includes("plan a trip")
       ? planTrip(user)
+      : system.includes("A payment page for a flight was paid")
+      ? bookPaid(user)
       // Told to, it looks at the shelves first: a call no run of the earlier version made.
       : system.includes("Check the shelves") && user.includes("<user_message step=") && !user.includes("tool_result")
       ? ["shelves__listShelves", {}]
@@ -126,6 +144,12 @@ let app: ReturnType<typeof createApp>
 let api: ReturnType<typeof serve>
 let client: Client
 let connection: Connection
+let controller: Awaited<ReturnType<typeof createTemporalController>>
+const scopes: Scopes = {
+  levels: ["organization", "tenant"],
+  organization: {},
+  tenants: { acme: { teams: [], secrets: [], hookSecrets: ["hook-acme-stripe"] } }
+}
 let folder = ""
 let worker: Fiber.Fiber<unknown, unknown>
 
@@ -171,14 +195,8 @@ beforeAll(async () => {
   await Effect.runPromise(store.ensureSchema())
   const upstreamUrl = await listen(upstream)
   const modelUrl = await listen(model)
-  app = createApp({
-    store,
-    auth,
-    devAuth: auth,
-    controller: await createTemporalController(temporal.address, TASK_QUEUE),
-    ingestToken: "ingest",
-    scopes: { levels: ["organization", "tenant"], organization: {}, tenants: { acme: { teams: [], secrets: [] } } }
-  })
+  controller = await createTemporalController(temporal.address, TASK_QUEUE)
+  app = createApp({ store, auth, devAuth: auth, controller, ingestToken: "ingest", scopes })
   const apiUrl = await new Promise<string>((resolve) => {
     api = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" }, (info) => {
       resolve(`http://127.0.0.1:${info.port}`)
@@ -396,9 +414,14 @@ describe("the travel chat demo", () => {
     const root = new URL("../../../", import.meta.url)
     const json = async (path: string) => JSON.parse(await readFile(new URL(path, root), "utf8"))
     const { documentFile, baseUrl: _, ...integration } = (await json("agents/examples/travel/demo.json")).integration
+    // The booking a paid Stripe page starts, as the Stripe variant of the demo declares it.
+    const booking = (await json("agents/examples/travel/demo-stripe.json")).integrations[0].operations.find((
+      o: { id: string }
+    ) => o.id === "confirmBooking")
     await ok("carol", "POST", "/api/integrations", {
       ...integration,
-      baseUrl: await listen(travel.server),
+      operations: [...integration.operations, booking],
+      baseUrl: travelUrl = await listen(travel.server),
       document: await json(`agents/examples/travel/${documentFile}`)
     })
     await ok("carol", "POST", "/api/definitions/agents", await json("agents/specs/travel-assistant.spec.json"))
@@ -527,6 +550,72 @@ describe("the travel chat demo", () => {
       await ok("carol", "PUT", "/api/settings", { amountCapped: true })
     }
   }, 90_000)
+
+  it("books a paid flight when Stripe says so, once a person approves, and once for a repeated event", async () => {
+    const root = new URL("../../../", import.meta.url)
+    const json = async (path: string) => JSON.parse(await readFile(new URL(path, root), "utf8"))
+    await ok("carol", "POST", "/api/definitions/agents", await json("agents/specs/travel-paid.spec.json"))
+    await expect.poll(
+      async () => (await ok("carol", "GET", "/api/definitions")).agents.find((a: any) => a.id === "travel-paid")?.ready,
+      { timeout: 60_000 }
+    ).toBe(true)
+    // The job as shipped in git, made in the console: started by a Stripe webhook, never by hand.
+    const { tenant: _, push: { maxStringLength: __, ...push }, ...job } = await json("jobs/travel-paid.job.json")
+    await ok("carol", "POST", "/api/definitions/jobs", { ...job, push })
+    const found = (await ok("mia", "GET", "/api/jobs")).find((j: any) => j.id === "travel-paid")
+    expect(found.push).toMatchObject({ format: "stripe", eventType: "checkout.session.completed" })
+    await ok("mia", "POST", "/api/jobs/travel-paid/admit", {
+      release: found.release,
+      view: ["operator", "approver"],
+      edit: [],
+      run: []
+    })
+
+    // Stripe's side: the session the payment page made, paid, signed with the endpoint's secret.
+    const whsec = "whsec_test_travel"
+    const hooks = createHookApp({
+      jobs: [],
+      store,
+      controller,
+      scopes,
+      secrets: staticSecrets({ "hook-acme-stripe": [whsec] })
+    })
+    const { flights } = await (await fetch(`${travelUrl}/flights?from=Sydney&to=Melbourne&date=2027-04-08`)).json()
+    const event = JSON.stringify({
+      id: "evt_paid_1",
+      object: "event",
+      type: "checkout.session.completed",
+      data: { object: { id: "cs_test_1", client_reference_id: flights[0].id, amount_total: 21_200 } }
+    })
+    const send = (body = event, secret = whsec) => {
+      const t = String(Math.floor(Date.now() / 1000))
+      const v1 = createHmac("sha256", secret).update(`${t}.${body}`).digest("hex")
+      return hooks.request("/hooks/travel-paid", {
+        method: "POST",
+        body,
+        headers: { "content-type": "application/json", "stripe-signature": `t=${t},v1=${v1}` }
+      })
+    }
+    expect((await send(event, "whsec_someone_else")).status).toBe(401)
+    const sent = await send()
+    expect(sent.status).toBe(202)
+    const { runId } = await sent.json() as { runId: string }
+
+    // A webhook run gets no waiver: the booking waits for a person.
+    await until(runId, "waiting_approval")
+    expect(travel.bookings.size).toBe(0)
+    const [booking] = (await detail(runId, "alice")).approvals
+    expect(booking).toMatchObject({ tool: "travel.confirmBooking", status: "pending", canDecide: true })
+    await ok("alice", "POST", `/api/approvals/${booking!.id}/decision`, { approved: true })
+    await until(runId, "succeeded")
+    expect([...travel.bookings.values()]).toEqual([
+      expect.objectContaining({ flightId: flights[0].id, paymentId: "cs_test_1" })
+    ])
+
+    // Stripe sends an event again when it is not sure it arrived: the same run, nothing booked twice.
+    expect(await (await send()).json()).toEqual({ runId, duplicate: true })
+    expect(travel.bookings.size).toBe(1)
+  }, 120_000)
 })
 
 describe("a chat kept as a test", () => {

@@ -145,10 +145,14 @@ const fromClient = (client: Client, taskQueue: string): RunController => ({
           j.job.schedule ? [[`${SCHEDULE_PREFIX}${j.job.id}`, { scheduled: j, schedule: j.job.schedule }] as const] : []
         )
       )
+      // One job's schedule that cannot be set must not stop the others: each is tried, and the failures reported once
+      // all are done (the caller tries again later).
+      const failed: string[] = []
       yield* Effect.forEach(wanted, ([id, { scheduled, schedule }]) => {
         const def = scheduleDefinition(scheduled, schedule, taskQueue)
         if (!def) {
-          return Effect.fail(new Unavailable({ cause: `job ${scheduled.job.id}: schedule has no cron or every` }))
+          failed.push(scheduled.job.id)
+          return Effect.logError(`job ${scheduled.job.id}: schedule has no cron or every`)
         }
         return Effect.tryPromise({
           // keep paused/running as the operators left it
@@ -162,7 +166,12 @@ const fromClient = (client: Client, taskQueue: string): RunController => ({
                 ...def,
                 state: { paused: schedule.startPaused ?? false, note: "created from git" }
               })
-            ))
+            )),
+          Effect.catch((e) =>
+            Effect.sync(() => failed.push(scheduled.job.id)).pipe(
+              Effect.andThen(Effect.logError(`the schedule of job ${scheduled.job.id} cannot be set`, e))
+            )
+          )
         )
       }, { concurrency: SCHEDULE_CONCURRENCY, discard: true })
       const found = yield* call(async () => {
@@ -175,6 +184,9 @@ const fromClient = (client: Client, taskQueue: string): RunController => ({
         (id) => attempt(() => client.schedule.getHandle(id).delete()),
         { concurrency: SCHEDULE_CONCURRENCY, discard: true }
       )
+      if (failed.length > 0) {
+        return yield* Effect.fail(new Unavailable({ cause: `schedules not set for ${failed.sort().join(", ")}` }))
+      }
     }),
   scheduleStates: (jobIds) =>
     Effect.forEach(jobIds, (id) =>

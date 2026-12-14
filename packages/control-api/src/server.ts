@@ -38,13 +38,15 @@ const main = Effect.scoped(Effect.gen(function*() {
   // Where the console sends a reader for a run's trace, for example http://localhost:16686 (Jaeger).
   const traceUi = yield* Config.option(Config.URL("TRACE_UI_URL"))
 
-  // DATABASE_URL selects Postgres (schema created at startup, no demo data); otherwise the in-memory store with demo data.
+  // DATABASE_URL selects Postgres (schema created at startup); otherwise the in-memory store, empty unless
+  // SAMPLE_DATA=on asks for the sample runs and approval the browser tests read. They have no workflow behind them.
   const databaseUrl = yield* Config.option(Config.Redacted("DATABASE_URL"))
+  const sampleData = yield* Config.Literals(["on", "off"], "SAMPLE_DATA").pipe(Config.withDefault("off"))
   const store: Store = yield* Option.match(databaseUrl, {
     onNone: () =>
       Effect.sync(() => {
         const m = new MemoryStore()
-        seedDemo(m)
+        if (sampleData === "on") seedDemo(m)
         return m
       }),
     onSome: (url) => Effect.gen(function*() {
@@ -145,8 +147,9 @@ const main = Effect.scoped(Effect.gen(function*() {
       })
   )
   // Push hooks (docs/job-input-modes.md) run on their own port so they can be exposed, scaled and throttled apart from the console API.
-  // Hook-started runs go through the app's store so the console gets live updates.
-  if (jobs.some((j) => j.push)) {
+  // Hook-started runs go through the app's store so the console gets live updates. Always on: a job made in the
+  // console may get a hook at any time; a hook of a job that is not admitted answers 404.
+  {
     const hookPort = yield* Config.Number("HOOK_PORT").pipe(Config.withDefault(8788))
     const hooks = createHookApp({ jobs, scopes, store: app.store, controller, secrets, run: app.run })
     yield* Effect.acquireRelease(
@@ -156,7 +159,7 @@ const main = Effect.scoped(Effect.gen(function*() {
           server.close(() => resume(Effect.void))
         })
     )
-    yield* Effect.logInfo(`webhook ingress on :${hookPort} for ${jobs.filter((j) => j.push).length} job(s)`)
+    yield* Effect.logInfo(`webhook ingress on :${hookPort}`)
   }
   yield* Effect.logInfo(
     `control api on :${port} (${Option.isSome(issuer) ? "oidc" : "dev auth"}, ${

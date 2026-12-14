@@ -5,7 +5,7 @@ const jobsDir = fileURLToPath(new URL("./e2e/jobs", import.meta.url))
 // The repository's own catalog ships no server; the catalog test grants the test entry (packages/testing/catalog).
 const catalogDir = fileURLToPath(new URL("../../packages/testing/catalog", import.meta.url))
 
-// Browser e2e: real control API (in-memory store, dev auth, recording controller) + Vite dev server.
+// Browser e2e: real control API (in-memory store with its sample data, dev auth, recording controller) + Vite dev server.
 // The demo data is mutated by the tests, so they run serially in one worker, in file order.
 // PW_CHROMIUM_PATH points at a preinstalled Chromium; CI uses `playwright install chromium` instead.
 // E2E_MODE=oidc runs the sign-in flow against a fake OpenID Connect provider instead of dev login.
@@ -48,9 +48,17 @@ export default defineConfig({
           OIDC_USER_CLAIM: "name",
           // With OIDC the API refuses to start unless both are set, non-empty and not the dev defaults. Throwaway values: nothing else talks to this API.
           INGEST_TOKEN: "e2e-ingest-token",
-          INSTALLER_TOKEN: "e2e-installer-token"
+          INSTALLER_TOKEN: "e2e-installer-token",
+          SAMPLE_DATA: "on"
         }
-        : { PORT: "8787", TEMPORAL_ADDRESS: "", DATABASE_URL: "", JOBS_DIR: jobsDir, CATALOG_DIR: catalogDir }
+        : {
+          PORT: "8787",
+          TEMPORAL_ADDRESS: "",
+          DATABASE_URL: "",
+          JOBS_DIR: jobsDir,
+          CATALOG_DIR: catalogDir,
+          SAMPLE_DATA: "on"
+        }
     },
     { command: "pnpm dev --strictPort", url: "http://localhost:5173", reuseExistingServer: !process.env.CI }
   ]

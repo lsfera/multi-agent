@@ -17,15 +17,19 @@ All of the data is made up: the events, the airlines, the prices and the invoice
 1. On your machine, start Ollama and get the model: `ollama pull qwen3.8:27b-mlx`.
 2. Open this repository in the dev container.
 3. Stop any control API, console or worker you started earlier.
-4. In VS Code, open **Run and Debug**, pick **Demo: travel chat** and press **F5**.
-5. When the *Set up: travel chat demo* terminal says **READY**, sign in to <http://localhost:5173> as **Dave**, open
-   **Chat** and write, for example: `What is on in Melbourne in April? I'd fly from Auckland.`
+4. Run `pnpm demo travel` in a terminal. It starts the control API, the worker, the console and this API, then sets
+   up the demo; Ctrl-C stops them all. (Or, in VS Code, pick **Demo: travel chat** in **Run and Debug** and press **F5**.)
+5. When it says **ready**, sign in to <http://localhost:5173> as **Dave**, open **Chat** and write, for example:
+   `What is on in Melbourne in April? I'd fly from Auckland.`
+
+`pnpm demo` keeps its data between restarts in a database of its own, `platform_demo`, on the dev container's
+PostgreSQL: runs, approvals and what you change in the console are still there next time. `--fresh` empties it first,
+`--memory` keeps nothing. Schedules of admitted jobs stay in the dev container's Temporal.
 
 Answer what the agent asks. When it is ready to make the invoice, the chat shows the tool and its arguments and waits.
 
 - **Separation of duties** is on: Dave started the run, so Dave cannot approve it. In another browser window, sign in as
-  **Alice** and approve the `travel.createInvoice` card under **Approvals**. The `payments.refund` card there is demo
-  data with no run behind it: deciding it fails.
+  **Alice** and approve the `travel.createInvoice` card under **Approvals**.
 - **To confirm in the chat itself**, sign in as **Carol** first and turn separation of duties off under **Tenant
   settings**.
 
@@ -55,8 +59,31 @@ the platform takes as it is: no code, only choices in an integration ([`demo-str
   Sessions. Put it in `.env` at the repository root as `SECRET_STRIPE_ACME=rk_test_...`, never in a chat or a file in
   git. `config/scopes.json` lets the secret `stripe-acme` be sent to `api.stripe.com` only.
 
-Then pick **Demo: travel chat with Stripe** in Run and Debug, and chat as before (approve as Alice). The link opens
-Stripe's hosted page; pay with a test card such as `4242 4242 4242 4242`.
+Then run `pnpm demo travel-stripe` (or pick **Demo: travel chat with Stripe** in Run and Debug), and chat as before
+(approve as Alice). The link opens Stripe's hosted page; pay with a test card such as `4242 4242 4242 4242`.
+
+### Paid, then booked: Stripe starts a run
+
+Once the page is paid, Stripe sends `checkout.session.completed` to a webhook, and that starts a second agent that
+books the flight. Nobody starts it by hand.
+
+- **Job** [`travel-paid`](../../../jobs/travel-paid.job.json): `push` with `format: "stripe"`, so the platform checks
+  the event as Stripe signs it (`Stripe-Signature`, with the endpoint's `whsec_` secret, at most 5 minutes old). It
+  copies three fields of the session into the run: its `id`, `client_reference_id` (the flight, which the chat put
+  there) and `amount_total`.
+- **Agent** [`travel-paid`](../../specs/travel-paid.spec.json): one tool, `travel.confirmBooking`, a write. A run
+  started by a webhook gets no approval waiver, so a person approves the booking (as Alice).
+- **Once only:** the event id names the run, so an event Stripe sends again starts nothing; the API also books a payment
+  once, whatever key a request carries.
+
+To receive Stripe's events on your machine, use the [Stripe CLI](https://docs.stripe.com/stripe-cli):
+
+```sh
+stripe listen --events checkout.session.completed --forward-to localhost:8788/hooks/travel-paid
+```
+
+It prints a signing secret (`whsec_...`). Put it in `.env` as `SECRET_HOOK_ACME_STRIPE` and start the demo again.
+`config/scopes.json` lists `hook-acme-stripe` among the secrets acme's webhooks may use (`hookSecrets`).
 
 What differs from the made-up API, and matters:
 
@@ -67,6 +94,8 @@ What differs from the made-up API, and matters:
 - A test of this agent kept from a run answers from the recording and does not reach Stripe.
 - [Unverified] Stripe's acceptance of these exact fields and of `http://localhost` as the return address has not been
   tried with a real key yet. The tests send them to a stand-in that reads them as Stripe documents them.
+- [Unverified] The webhook has not received an event from Stripe itself yet. A test sends one signed as Stripe
+  documents it and follows it to the booking, on the real worker.
 
 ## Things to try
 

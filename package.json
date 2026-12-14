@@ -5,7 +5,8 @@
     "format": "dprint fmt",
     "format:check": "dprint check",
     "lint": "oxlint",
-    "prepare": "git config core.hooksPath .githooks || true"
+    "prepare": "git config core.hooksPath .githooks || true",
+    "demo": "pnpm --filter @agent-platform/worker demo"
   },
   "devDependencies": {
     "@dprint/typescript": "^0.104.1",

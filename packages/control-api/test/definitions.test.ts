@@ -37,11 +37,25 @@ const job = (over: Record<string, unknown> = {}) => ({
 })
 const grants = { view: ["operator"], edit: [], run: ["operator"] }
 
+const scopes = {
+  levels: ["organization", "tenant"],
+  organization: {},
+  tenants: { acme: { teams: [], secrets: [], hookSecrets: ["hook-acme-stripe"] } }
+} as const
+
 const setup = async (gitJobs: Job[] = [], store = new MemoryStore()) => {
   if (store.agents.length === 0) seedDemo(store)
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const controller = new RecordingController()
-  const app = createApp({ store, auth: devAuth, devAuth, controller, jobs: gitJobs, ingestToken: "ingest" })
+  const app = createApp({
+    store,
+    auth: devAuth,
+    devAuth,
+    controller,
+    jobs: gitJobs,
+    ingestToken: "ingest",
+    scopes: scopes as never
+  })
   const call = (method: string, path: string, user: string, body?: unknown) =>
     app.request(path, {
       method,
@@ -209,22 +223,72 @@ describe("agents made in the console", () => {
 })
 
 describe("jobs made in the console", () => {
-  it("must name an agent, start somehow, and repeat by interval only", async () => {
+  it("must name an agent, start somehow, and repeat by a checked interval or cron line", async () => {
     const t = await setup()
     await t.addIntegration()
     await t.createAgent()
     for (
       const [over, said] of [
         [{ agentId: "nobody" }, "there is no agent nobody"],
-        [{ manual: false, schedule: undefined }, "choose how the job starts: by hand, on a schedule, or both"],
+        [{ manual: false, schedule: undefined }, "choose how the job starts: by hand, on a schedule, by a webhook"],
         [{ schedule: { every: "10s", overlap: "skip" } }, "repeat between every 1m and every 365d"],
         [{ schedule: { every: "400d", overlap: "skip" } }, "repeat between every 1m and every 365d"],
         [{ id: "Bad Id" }, "check the id, the name and the interval (for example 1h)"]
       ] as const
     ) expect(await t.reason(await t.createJob(over))).toBe(said)
-    // A cron line is not part of the form: Temporal refusing one would stop every job's schedule.
-    await t.createJob({ schedule: { cron: "* * * * *", every: "1h", overlap: "skip" } })
-    expect(t.store.jobDefinitions.get("stock-daily")!.job.schedule).toEqual({ every: "1h", overlap: "skip" })
+    // A cron line is checked before it is saved: one Temporal refused would only show when the schedule is made.
+    for (
+      const [schedule, said] of [
+        [{ cron: "0 9 * * 1-5", every: "1h", overlap: "skip" }, "repeat by an interval or by a cron line, not both"],
+        [{ cron: "0 9 * * 1-5", overlap: "skip" }, "a cron line needs a timezone"],
+        [{ cron: "0 9 * * MON", timezone: "UTC", overlap: "skip" }, "names are not taken"],
+        [{ cron: "0 25 * * *", timezone: "UTC", overlap: "skip" }, "the hour must be from 0 to 23"],
+        [{ cron: "0 9 * * 1-5", timezone: "Mars/Olympus", overlap: "skip" }, "there is no timezone Mars/Olympus"],
+        [{ every: "1h", timezone: "UTC", overlap: "skip" }, "an interval has no timezone"]
+      ] as const
+    ) expect(await t.reason(await t.createJob({ schedule }))).toContain(said)
+    const weekdays = { cron: "0 9 * * 1-5", timezone: "Europe/Rome", overlap: "skip" }
+    expect((await t.createJob({ schedule: weekdays })).status).toBe(200)
+    expect(t.store.jobDefinitions.get("stock-daily")!.job.schedule).toEqual(weekdays)
+  })
+
+  it("may be started by a webhook, checked with a secret the tenant may use for hooks", async () => {
+    const t = await setup()
+    await t.addIntegration()
+    await t.createAgent()
+    const push = {
+      format: "stripe",
+      eventType: "checkout.session.completed",
+      secret: "hook-acme-stripe",
+      input: { id: "string", amount_total: "number" },
+      ratePerMinute: 60,
+      maxConcurrent: 5
+    }
+    for (
+      const [over, said] of [
+        [{ secret: "llm-acme" }, "llm-acme is not a secret this tenant's webhooks may use"],
+        [{ input: { "a.b": "string" } }, "an event field is a name of letters, digits and _"],
+        [{ input: { question: "string" } }, "an event field has the name of an input"],
+        [{ ratePerMinute: 0 }, "a webhook takes from 1 to 600 events a minute"],
+        [{ maxConcurrent: 51 }, "a webhook has from 1 to 50 runs going at once"],
+        [{ eventType: "" }, "give the event type the hook takes"]
+      ] as const
+    ) {
+      expect(await t.reason(await t.createJob({ manual: false, schedule: undefined, push: { ...push, ...over } })))
+        .toBe(said)
+    }
+    expect((await t.createJob({ manual: false, schedule: undefined, push })).status).toBe(200)
+    expect(t.store.jobDefinitions.get("stock-daily")!.job.push).toEqual(push)
+    expect((await t.jobs())[0]!.push).toEqual(push)
+    expect((await t.view()).hookSecrets).toEqual(["hook-acme-stripe"])
+  })
+
+  it("is started by hand only when its agent talks with a person", async () => {
+    const t = await setup()
+    await t.addIntegration()
+    await t.createAgent({ conversation: true })
+    expect(await t.reason(await t.createJob({ input: {} })))
+      .toBe("an agent that talks with a person is started by hand only")
   })
 
   it("is admitted by a manager, who sees what it does, only once a worker runs that version of the agent", async () => {

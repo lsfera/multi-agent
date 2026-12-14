@@ -58,7 +58,9 @@ on the host. Then sign in as Dave and open **Chat** ([the demo's page](../agents
 
 ## Things that may surprise you
 
-- **The stand-ins console starts without demo data.** Demo data is seeded only in the in-memory store.
+- **The console starts without sample data.** The in-memory store seeds sample agents, runs and a `payments.refund`
+  approval only with `SAMPLE_DATA=on` (the browser tests set it); that approval has no run behind it. `pnpm demo
+  <name>` sets up a real demo instead, kept in its own database (`platform_demo`).
 - **Starting a worker does not create a run.** It registers its agent with the control API (tenant `acme`, or `TENANT`), so admitted jobs for that agent can be run by hand. In demo mode the run is only recorded as requested; to see it execute, use the stand-ins mode with that agent's worker.
 - **Running the daily triage job by hand:** sign in as Mia and admit it, granting run to a role, then run it as a user with that role.
 - **Run one worker at a time.** All of them listen on the same task queue.

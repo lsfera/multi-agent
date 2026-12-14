@@ -88,6 +88,24 @@ describe("Temporal schedules and manual starts", () => {
     expect(Object.keys(await run(controller.scheduleStates([keep.id])))).toEqual([keep.id])
   })
 
+  it("sets every other job's schedule when Temporal refuses one, then says which", async () => {
+    const controller = await createTemporalController(address, queue)
+    const good = await mk()
+    // Past the checks a saved job gets (cron.ts): as if one had slipped through.
+    const refused = { ...(await mk()), schedule: { cron: "61 * * * *", timezone: "UTC", overlap: "skip" as const } }
+    const release = { id: "sha256:r" }
+    const outcome = await Effect.runPromise(Effect.result(controller.syncSchedules([
+      { job: refused, approvalWaivers: [], release },
+      { job: good, approvalWaivers: [], release }
+    ])))
+    expect(outcome._tag).toBe("Failure")
+    expect(String((outcome as { failure: { cause: unknown } }).failure.cause)).toBe(
+      `schedules not set for ${refused.id}`
+    )
+    const client = new Client({ connection: await Connection.connect({ address }) })
+    expect((await client.schedule.getHandle(`job-${good.id}`).describe()).state.paused).toBe(false)
+  })
+
   it("starts a run with run id == workflow id", async () => {
     const controller = await createTemporalController(address, queue)
     const runId = `run-${randomUUID()}`

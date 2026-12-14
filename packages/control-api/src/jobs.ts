@@ -2,6 +2,7 @@ import { type ConfigSource, SecretName } from "@agent-platform/arc-config"
 import { JobIdSchema, TenantIdSchema } from "@agent-platform/contracts"
 import { Effect, Option, Schema } from "effect"
 import { createHash } from "node:crypto"
+import { cronProblem } from "./cron"
 import { Unavailable } from "./errors"
 import { roleNames } from "./types"
 
@@ -11,8 +12,9 @@ import { roleNames } from "./types"
 
 const Name = JobIdSchema.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,62}$/))
 const Every = Schema.String.check(Schema.isPattern(/^[1-9][0-9]*(s|m|h|d)$/))
-// Five fields (minute hour day-of-month month day-of-week), Temporal syntax; Temporal validates the expression itself when the schedule is created.
-const Cron = Schema.String.check(Schema.isPattern(/^\S+( \S+){4}$/))
+// Five fields (minute hour day-of-month month day-of-week), checked here (cron.ts) as well as by Temporal later: a line
+// Temporal refused would only show when the schedule is made, long after it was saved.
+const Cron = Schema.String.check(Schema.makeFilter((line) => cronProblem(line)))
 
 export const ScheduleSchema = Schema.Struct({
   cron: Schema.optional(Cron),
@@ -47,7 +49,13 @@ const PositiveInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
  * Limits are required, not defaulted: an absent limit would be an unlimited hook.
  */
 export const PushSchema = Schema.Struct({
-  /** Only events of this CloudEvents `type` are accepted. */
+  /**
+   * How the sender signs and shapes its events. `cloudevents` (the default): a CloudEvent signed as in
+   * docs/job-input-modes.md, input from its `data`. `stripe`: an event as Stripe sends it, checked against its
+   * `Stripe-Signature`, input from `data.object`.
+   */
+  format: Schema.optional(Schema.Literals(["cloudevents", "stripe"])),
+  /** Only events of this type are accepted (CloudEvents `type`, or Stripe's, as in checkout.session.completed). */
   eventType: Schema.NonEmptyString,
   /** Name of the signing secret in the secret store (never the value). */
   secret: SecretName,

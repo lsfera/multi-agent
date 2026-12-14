@@ -45,7 +45,12 @@ export const ScopesSchema = Schema.Struct({
        */
       apiKeys: Schema.optional(
         Schema.Record(SecretName, Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1)))
-      )
+      ),
+      /**
+       * Secrets a webhook of a job made in the console may be checked with. A tenant admin picks one when making the
+       * job, so without this list any secret could become a hook's: jobs in git name theirs in the file.
+       */
+      hookSecrets: Schema.optional(Schema.Array(SecretName))
     })
   )
 })

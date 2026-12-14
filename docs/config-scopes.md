@@ -29,6 +29,15 @@ A secret used as the subscription key of an API integration is listed apart, wit
 The integration's address is typed into the console, so this list in git is what stops a secret being sent elsewhere.
 These names are separate from `secrets`: keep database logins and model keys out of this list.
 
+The secrets a webhook made in the console may check events with are listed too, as `hookSecrets`:
+
+```json
+"tenants": { "acme": { "hookSecrets": ["hook-acme-stripe"] } }
+```
+
+A console job's webhook can name only one of these; the list is checked again at each event, so removing a name stops
+the hooks that use it. Jobs in git name their secret in the job file and are reviewed there.
+
 ## Providers
 
 Where secrets and configuration documents are kept is a deployment choice. Both ports are in `packages/arc-config`; a
