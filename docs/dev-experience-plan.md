@@ -1,0 +1,183 @@
+# Plan: building real use cases smoothly (DRAFT)
+
+Items marked [Unverified] or "lean" are not decisions.
+
+**Goal (Luca, 2026-12-14):** a smooth developer experience for solving real users' problems. Governance is in place:
+policy, approvals, versioned releases, a record of every run. The loop of building, trying and fixing an agent is not.
+
+**Measure:** at the end of each iteration, time the holidays and travel demos from "I have an API and a task" to "a
+tested, admitted agent", and from "a user says an answer was wrong" to "a test that shows it".
+
+**Order (Luca, 2026-12-14, on Claude's recommendation):** 1 and 2 first. Then 3 or 4, chosen by the first real user's
+use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
+
+## Status
+
+| # | Iteration | Status |
+| --- | --- | --- |
+| 0 | Push `feat/box-contract`, run CI, merge to `main` | waiting for Luca |
+| 1 | Try before admitting | not started |
+| 2 | Runs become tests | not started |
+| 3 | The customer's data without code | not started |
+| 4 | APIs as they are | not started |
+| 5 | Start runs where users are | not started |
+
+Update this table at the end of each iteration.
+
+## Where it stands (2026-12-14)
+
+- Branch `feat/box-contract`, two commits on `main`: `63c3571` (box contract) and `7ef656d` (run record, chat, `POST`
+  integrations, travel demo, tests in containers). Not pushed. The CI containers job was changed and has never run:
+  `gh workflow run ci.yml --ref feat/box-contract` once the branch is pushed.
+- `video.webm` in the repository root is the Temporal demo the chat copies. Keep it out of git.
+- Known problems, not yet fixed:
+  - Whoever may read a run reads its content, rows from the staff database included ([run-record.md](run-record.md)).
+  - Policy checks the amount the model sends; only an API that refuses a wrong price makes that safe.
+  - The run record cannot be changed through PostgreSQL but is not signed, and the ingest token can add to any run.
+  - The seeded `payments.refund` approval has no run behind it: deciding it fails.
+
+## How to resume
+
+1. Read this page, then `CLAUDE.md`, [run-record.md](run-record.md) and [jobs.md](jobs.md).
+2. `git log --oneline -5` and `git status`, and compare with the status table.
+3. One branch per iteration, from `main` (`feat/<name>`). Commit and push only when Luca asks.
+4. An iteration is done when:
+   - `npx dprint fmt`, `pnpm format:check`, `pnpm lint`, `pnpm -r typecheck` and `pnpm -r test` pass (Docker needed),
+     and `pnpm --filter @agent-platform/console build` and both e2e suites pass (dev login, `E2E_MODE=oidc`);
+   - the demo it touches has run live with Ollama, and a screenshot of it has been looked at;
+   - its doc, this page's status and, if a rule changed, `CLAUDE.md` are updated.
+5. Tests start real services in containers (`packages/testing`); never point them at the devcontainer's Postgres or
+   Temporal. The model is scripted in tests, never a live key.
+
+## Today's loop, and what slows it
+
+1. Carol adds an API and writes the agent. Nothing can be edited: delete and make again.
+2. The worker picks the agent up. Spec files need a worker restart.
+3. Mia admits the job, Bob runs it, and everyone reads the run page.
+4. To change anything, go back to 1. The job's `test` is only checked by `demo-test`, outside the platform.
+
+Also: the demo keeps everything in memory and loses it on restart, a demo needs five processes, the generic worker
+cannot use a database or a catalog MCP server, and API integrations fit only APIs that take flat JSON.
+
+## 1. Try before admitting
+
+**Goal:** the builder edits an agent and tries it, without a manager, an operator or a real write.
+
+- **Edit.** Saving an agent or a job again under its id makes a new version (versions are already kept). The form opens
+  with the current one. As today, a change makes an admission stale.
+- **Try.** On an agent: an input (a first message for a chat agent) and **Try**. The run has `trial: true` in its input,
+  no job, and the builder as requester. It appears under **Runs** marked as a trial. Cedar action `agents/try`, for
+  `tenant_admin` [lean: the builder is the tenant administrator].
+- **Writes in a trial:**
+
+  | Option | Pros | Cons |
+  | --- | --- | --- |
+  | a. Stop at the first write: outcome `would_write`, the call recorded | Simple; nothing can go out | Steps after a write cannot be tried |
+  | b. Answer the write with a made-up result | The whole flow runs | The model works on a fiction; the result shape must be invented per tool |
+  | c. Send writes to a sandbox address of the integration (Stripe test mode, the travel API) | Real behaviour | Needs sandbox settings per integration (iteration 4) |
+
+  Lean: a now, c with iteration 4. Enforced twice, like policy: the workflow does not call a write in a trial, and the
+  last gate (`core.callTool`) refuses one.
+- **The job's test, run by the platform.** **Test this release** on a job starts a trial with the job's input and
+  compares the answer with `test.expect` (the comparison moves from `apps/worker/src/demo-test.ts` into the control API).
+  The result is kept with the release: who, when, which run, pass or fail. Admission shows it. Lean: shown, not required.
+- `demo-test` then uses that instead of its own comparison.
+
+Where: `packages/control-api/src/definitions.ts` (update), `service.ts` (try, release test), `packages/arc-runtime/src/schemas.ts`
+(`trial`), `workflow.ts`, `core.ts`, `packages/contracts` (outcome `would_write`: a contract change), `policy/`, console
+(`AgentsView`, `NewJobForm`, `JobsView`, `RunPage`).
+
+Temporal: the new branch depends on `input.trial`, which runs under way do not have, so their histories replay as before.
+[Unverified: add a replay test; use `patched()` if in doubt.]
+
+Tests: reads go out and the write does not (real Postgres and Temporal, as `conversation.integration.test.ts`); Cedar
+allow and deny for `agents/try`; an edit makes the admission stale; a release test is kept as pass and as fail; e2e:
+Carol edits an agent and tries it.
+
+Not in it: an admitted job keeps running while its agent is being edited. The worker serves one version per agent, so
+an edit stops the admitted release until a manager admits again (as a delete does today). Serving the admitted version
+beside the newest is a later step.
+
+## 2. Runs become tests
+
+**Goal:** any run, good or bad, can be kept as a test of its agent. Tests run before admission, and a problem a user
+reports becomes a test that shows it.
+
+- **Keep as a test** on a run page (`tenant_admin`, Cedar `tests/write`). It keeps, from the run record: the input, what
+  each tool answered and what the person said, in order. And what the answer must hold, proposed from the run's answer
+  and edited by the builder: equal, the same items in any order, or contains.
+- **Running a test** is a trial with `replay: <test>`. The model is live. Tools are answered from the recording, matched
+  by tool and arguments; a call that is not in it fails the test and names the call. Policy is still checked, an
+  approval is answered as it was, what the person said is said again, and nothing reaches an API.
+- On the agent: its tests and **Run all**. On the admission screen: the results for this release.
+- Tests are versioned under the hash of their content, like other definitions. They hold content, so they are read by
+  whoever may read runs.
+
+Open:
+- Should a test also check which tools were called, not only the answer?
+- Does a changed test make another release? Lean: no.
+- A live model gives different answers: run each test several times and show how often it passed [lean: 3 for
+  admission].
+
+Cons: model calls cost money with a paid model; content copied from runs cannot be erased (append-only).
+
+Where: migration 12 and the store, `service.ts` and routes, `arc-runtime` (answer from the recording in `callTool`,
+`requestApproval` and the conversation), the worker (fetch the recording), console.
+
+Tests: matching (unit); a replay passes after the instructions change and fails on an unrecorded call, with no request
+upstream (integration); e2e: keep a run as a test and run it.
+
+## 3. The customer's data without code
+
+- The generic worker serves database queries from `db-catalog` with a login per job (as the staff worker does) and the
+  catalog MCP servers granted to the tenant (reads). The console offers their tools when an agent is made.
+- **Hosted MCP servers** in the catalog: an entry with a URL instead of an image, and a key from the `SecretStore`. The
+  same checks when connecting (name, version, input schema digest); nothing to install.
+- Catalog manifests and query versions become part of a release. Today they are not versioned, and a manifest change
+  does not make an admission stale.
+- The staff example runs on the generic worker; its own worker program goes.
+
+Open: the tools of Stripe's hosted server take a nested `parameters` object, which needs the mapping of iteration 4.
+
+## 4. APIs as they are
+
+- `PUT`, `PATCH` and `DELETE` as writes; form-encoded bodies (Stripe); a key sent as `Authorization: Bearer` or Basic.
+- **Request mapping.** The administrator fixes some values and maps the model's flat arguments into nested fields
+  (`line_items[0][price_data][unit_amount]` from `amount`). The model, policy and approvers keep seeing flat values, so
+  Cedar and the approval card do not change. Alternative: lists and objects as arguments everywhere (`ArgsSchema`, the
+  Cedar context, the approval card): a larger change.
+- **Money.** An integration says the currency (fixed or an argument) and the scale (cents). Policy sees minor units and
+  the currency; the baseline cap is per currency. Con: Cedar's `amount` changes meaning, and the refund example moves to
+  minor units.
+- **Answers.** An integration names the fields kept from an answer, as MCP manifests do, so a large answer stays under
+  the 32 KiB limit and the model sees what it needs.
+- **Sandbox address** per integration, for trials (option c of iteration 1).
+- **Demo:** the travel invoice made in Stripe test mode with one call, a Checkout Session: one write, one approval, a
+  real hosted payment page. [Unverified: its required fields.] Needs a Stripe sandbox key from Luca in `.env`, never in
+  the chat.
+
+## 5. Start runs where users are
+
+- Console jobs get cron (checked before saving: a line Temporal refuses would stop every schedule) and webhooks (secret
+  set through the `SecretStore`).
+- Data kept between restarts in development: the demo launches use their own database (`platform_demo`) on the
+  devcontainer's Postgres. Con: schedules are synced with the devcontainer's Temporal.
+- One command per demo (`pnpm demo travel`) instead of five launch configurations [lean: keep the launches too].
+- The worker picks up spec file changes without a restart.
+- The seeded `payments.refund` approval gets a run, or goes.
+
+## Not in these iterations
+
+- Deployment on AWS, Azure or GCP with their own services.
+- Each run isolated in production: the box exists ([box.md](box.md)) but is not deployed.
+- Several control API instances (live updates are in-process).
+- A signed audit trail and run record, retention, erasure.
+- Custom roles per catalog, a draft and diff view for managers.
+- Writes through MCP servers we did not write: MCP has no standard idempotency key.
+- One approval covering several writes (a full Stripe invoice is four calls).
+
+## Questions for Luca
+
+1. Which use case does the first real user bring? It decides between iterations 3 and 4.
+2. Iteration 1: writes in a trial, option a, b or c? Is a passing release test required to admit?
+3. Iteration 2: may tests that hold customer content be kept without a way to erase them?

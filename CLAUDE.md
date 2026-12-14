@@ -89,6 +89,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 
 ## Working agreements
 - Prefer options with cons flagged over premature decisions; keep [Unverified] markers.
+- Current plan: `docs/dev-experience-plan.md`. Resume from its status table and update it at the end of each iteration.
 - Ids and amounts only in audit and summaries, never payload content. Two exceptions hold content: spans, captured by default (Luca, 2026-12-13), and the run record, always (Luca: whoever sees a run sees it).
 - Test against real infrastructure in containers, not mocks (Luca). A model is the exception: a scripted one, never a live key.
 
