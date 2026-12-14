@@ -77,18 +77,26 @@ proxy to it) is on that network.
 
 ## Why from scratch
 
-Measured on 2026-12-13 (arm64, Grype 0.122.1), same script in each:
+arm64, Grype 0.122.1, same script in each. The first three were measured on 2026-12-14, the last two the day before.
 
 | Base | Size | Findings | Of which fixable |
 | --- | --- | --- | --- |
 | `FROM scratch`, libraries patched at build | 213 MB | 39 (10 high) | 0 |
 | `distroless/nodejs26-debian13:nonroot` | 258 MB | 48 (12 high) | 0 |
+| `dhi.io/node:26-debian13` (Docker Hardened) | 202 MB | 0 reported, **not true** (below) | - |
 | `FROM scratch`, libraries as in the Node image | 213 MB | 47 (12 high) | 8 |
 | `node:26-trixie-slim` as it is | 392 MB | 225 (85 high) | 47 |
 
 The high ones left in the first row are four CVEs in glibc and the GCC runtime with no fix from Debian. Distroless is the
 close alternative: Google rebuilds it, so nobody here has to; in exchange it carries more (OpenSSL, among others) and
-new fixes arrive on their schedule. Docker Hardened Images were not tried: pulling them needs a Docker login.
+new fixes arrive on their schedule.
+
+**Docker Hardened Images: do not read Grype's zero.** Docker's own published statements
+([advisories](https://github.com/docker-hardened-images/advisories), `dhi/vex`) for the exact package versions in that
+image list 9 CVEs as affected, 3 of them high, 20 under investigation, 8 as not affected and 69 as fixed. The three high
+ones are three of our four; the fourth is fixed there. Grype reports none of them: in the records looked at, it holds an
+affected version range only where there is a fix. Its Node is 26.14.0, and pulling it needs `docker login dhi.io`, in CI
+too.
 
 ## Tests
 
