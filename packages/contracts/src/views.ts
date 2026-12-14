@@ -21,7 +21,22 @@ export const UserSchema = Schema.Struct({
   roles: list(RoleSchema),
   displayName: Schema.String
 })
-export const TenantSettingsSchema = Schema.Struct({ tenant: TenantIdSchema, separationOfDuties: Schema.Boolean })
+/**
+ * The most one tool call may move, in whole units of the tool's currency. No approval lifts it. A tenant admin sets it,
+ * or turns it off (`amountCapped: false`, the number kept); a tenant that never did is capped at this default.
+ */
+export const DEFAULT_AMOUNT_CAP = 1000
+export const AmountCapSchema = Schema.Number.check(
+  Schema.isInt(),
+  Schema.isGreaterThanOrEqualTo(0),
+  Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER)
+)
+export const TenantSettingsSchema = Schema.Struct({
+  tenant: TenantIdSchema,
+  separationOfDuties: Schema.Boolean,
+  amountCapped: Schema.Boolean,
+  amountCap: AmountCapSchema
+})
 export const MeSchema = Schema.Struct({ user: UserSchema, settings: TenantSettingsSchema })
 
 /** How the console signs in: told by the API before anyone is signed in. */

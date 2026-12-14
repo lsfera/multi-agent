@@ -59,7 +59,8 @@ export const isAllowed = (
   const resourceAttrs: Record<string, CedarValue> = { tenant: ref("Tenant", resource.tenant) }
   if (resource.type === "Approval") {
     resourceAttrs.requester = ref("User", resource.requester ?? "unknown")
-    resourceAttrs.amount = resource.amount ?? 0
+    // A Cedar Long: an approval keeps the exact amount, so a fraction is rounded up, as tool calls are.
+    resourceAttrs.amount = Math.ceil(resource.amount ?? 0)
   }
   if (resource.type === "Run") {
     resourceAttrs.requester = ref("User", resource.requester ?? "unknown")

@@ -62,15 +62,18 @@ What differs from the made-up API, and matters:
 
 - **Stripe charges the amount it is sent.** The made-up API refuses a price that is not the flight's; Stripe cannot
   know the flight. Here only the approver checks the price against the flights shown.
-- **The limit of 1000 is in dollars,** because policy sees the amount before it is turned into cents. It has no idea of
-  currency.
+- **The tenant's limit (1000 unless a tenant admin changes it) is in dollars,** because policy sees the amount before
+  it is turned into cents. It has no idea of currency.
 - A test of this agent kept from a run answers from the recording and does not reach Stripe.
 - [Unverified] Stripe's acceptance of these exact fields and of `http://localhost` as the return address has not been
   tried with a real key yet. The tests send them to a stand-in that reads them as Stripe documents them.
 
 ## Things to try
 
-- **The hard cap:** ask for the business fare. It costs more than 1000, so policy denies the call whoever approves.
+- **The hard cap:** ask for the business fare. It costs more than the tenant's limit (1000 unless changed), so policy
+  denies the call whoever approves. As Carol, raise the limit in **Tenant settings** and ask again: now it needs an
+  approval. Lower it during a chat and the next invoice is refused. Turn it off and the business fare waits for an
+  approval like any other.
 - **Read the record:** in the history, open a *model* entry to see the prompt the model was given and what it answered
   ([run-record.md](../../../docs/run-record.md)). **Download JSON** saves the whole run.
 - **Traces:** set `TRACE_UI_URL` and the OpenTelemetry variables to link the run to its trace

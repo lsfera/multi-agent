@@ -27,10 +27,12 @@ import type {
 import { AgentSpecSchema } from "@agent-platform/arc-llm"
 import {
   AgentSchema,
+  AmountCapSchema,
   ApiIntegrationSchema,
   type ApprovalId,
   ApprovalIdSchema,
   ApprovalStatusSchema,
+  DEFAULT_AMOUNT_CAP,
   GrantSchema,
   JobGrantsSchema,
   type JobId,
@@ -112,7 +114,11 @@ const BindingRow = Schema.Struct({
   set_by: Schema.String,
   set_at: Ts
 })
-const SettingsRow = Schema.Struct({ separation_of_duties: Schema.Boolean })
+const SettingsRow = Schema.Struct({
+  separation_of_duties: Schema.Boolean,
+  amount_capped: Schema.Boolean,
+  amount_cap: AmountCapSchema
+})
 const AgentDefinitionDoc = Schema.Struct({
   tenant: TenantIdSchema,
   id: Schema.String,
@@ -605,15 +611,30 @@ export class PostgresStore implements Store {
       )
     )
 
-  // A missing row means "never configured": the safe default is separation of duties ON.
+  // A missing row means "never configured": separation of duties on, and the default cap, on.
+  // The cap is a bigint within the safe integers (the table checks it), so float8 reads it exactly.
   getSettings = (tenant: TenantId) =>
-    this.q("SELECT separation_of_duties FROM tenant_settings WHERE tenant = $1", [tenant]).pipe(
+    this.q(
+      "SELECT separation_of_duties, amount_capped, amount_cap::float8 AS amount_cap FROM tenant_settings WHERE tenant = $1",
+      [tenant]
+    ).pipe(
       Effect.flatMap(settingsRows),
-      Effect.map(([row]): TenantSettings => ({ tenant, separationOfDuties: row ? row.separation_of_duties : true }))
+      Effect.map(([row]): TenantSettings =>
+        row
+          ? {
+            tenant,
+            separationOfDuties: row.separation_of_duties,
+            amountCapped: row.amount_capped,
+            amountCap: row.amount_cap
+          }
+          : { tenant, separationOfDuties: true, amountCapped: true, amountCap: DEFAULT_AMOUNT_CAP }
+      )
     )
   putSettings = (s: TenantSettings) =>
     this.q(
-      "INSERT INTO tenant_settings (tenant, separation_of_duties) VALUES ($1,$2) ON CONFLICT (tenant) DO UPDATE SET separation_of_duties = EXCLUDED.separation_of_duties",
-      [s.tenant, s.separationOfDuties]
+      `INSERT INTO tenant_settings (tenant, separation_of_duties, amount_capped, amount_cap) VALUES ($1,$2,$3,$4)
+       ON CONFLICT (tenant) DO UPDATE SET separation_of_duties = EXCLUDED.separation_of_duties,
+       amount_capped = EXCLUDED.amount_capped, amount_cap = EXCLUDED.amount_cap`,
+      [s.tenant, s.separationOfDuties, s.amountCapped, s.amountCap]
     ).pipe(Effect.asVoid)
 }

@@ -132,6 +132,7 @@ export function createApp(rawDeps: Deps) {
     return respond(c, svc.resolveBinding(body))
   })
   ingest.get("/plugins/grants", (c) => respond(c, Effect.flatMap(tenantQuery(c), svc.workerGrants)))
+  ingest.get("/limits", (c) => respond(c, Effect.flatMap(tenantQuery(c), svc.workerLimits)))
   ingest.get("/integrations", (c) => respond(c, Effect.flatMap(tenantQuery(c), integrations.workerIntegrations)))
   ingest.get(
     "/definitions/agents",

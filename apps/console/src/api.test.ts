@@ -44,7 +44,7 @@ describe("decodeAnswer", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
     const me = {
       user: { id: "u", tenant: "acme", roles: ["manager"], displayName: "U" },
-      settings: { tenant: "acme", separationOfDuties: true }
+      settings: { tenant: "acme", separationOfDuties: true, amountCapped: true, amountCap: 1000 }
     }
     expect(decodeAnswer(MeSchema, me).user.roles).toEqual(["manager"])
     expect(() => decodeAnswer(MeSchema, { ...me, user: { ...me.user, roles: ["root"] } })).toThrow(ApiError)

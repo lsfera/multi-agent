@@ -176,6 +176,11 @@ revisit):
 - **Money: scale in the mapping, not minor units in policy.** The agent, policy and approvers see units (dollars); the
   request sends them multiplied (cents), and a fraction of a cent is refused. So Cedar's `amount` keeps its meaning and
   the refund example is untouched. Con: policy still knows no currency; a limit per currency is not built.
+- **The cap is a tenant setting** (Luca, 2026-12-14): `amountCap` in Tenant settings, 1000 by default, changed only by
+  a tenant admin and audited. Workers read it at every policy check that moves money (`Limits`, `GET /internal/limits`),
+  so a lower cap holds from a run's next call; one that cannot be read denies. A tenant admin may turn it off (Luca:
+  opt-out), keeping the number; then approval is the only check on an amount. Policy rounds an amount up, so 1000.40 is
+  over 1000 (it was rounded to the nearest). Not built: a cap per tool, per currency, or per day.
 - **Answers:** `keep` names the answer fields the model gets; the server reads up to 1 MiB for such a tool.
 - **Keys:** a header of its own, or `Authorization` as Bearer or Basic.
 - **Sandbox address per integration: not built.** Stripe's sandbox is a key, not an address; a trial still stops at

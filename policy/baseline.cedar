@@ -38,12 +38,13 @@ forbid (
   resource is Tool
 ) when { context.run_depth > 5 };
 
-// Hard cap, independent of approvals: no single call above 1000.
+// Hard cap, independent of approvals: no single call above the tenant's limit (a tenant setting, 1000 unless changed).
+// On unless the tenant's admin turns it off; then approvals are the only limit on amounts.
 forbid (
   principal is Agent,
   action == Action::"tools/call",
   resource is Tool
-) when { context.amount > 1000 };
+) when { context.amount_capped && context.amount > context.amount_cap };
 
 // ---- Console: role-based access, always within the user's own tenant ----
 permit (principal is User, action == Action::"approvals/read", resource is Approval)

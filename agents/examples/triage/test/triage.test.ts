@@ -15,6 +15,8 @@ import {
   Brain,
   CedarPolicyLive,
   core,
+  fixedLimits,
+  Limits,
   Policy,
   Recorder,
   RecordNone,
@@ -34,10 +36,11 @@ const setup = async (model: (req: ModelRequest, n: number) => ModelResponse) => 
   const layer = Layer.mergeAll(
     Layer.succeed(Registry, registry),
     CedarPolicyLive,
+    fixedLimits(1000),
     RecordNone,
     LlmBrain([spec], catalog).pipe(Layer.provide(Layer.succeed(ModelGateway, scriptedGateway(model))))
   )
-  const run = <A, E>(p: Effect.Effect<A, E, Registry | Policy | Brain | Recorder>) =>
+  const run = <A, E>(p: Effect.Effect<A, E, Registry | Policy | Limits | Brain | Recorder>) =>
     Effect.runPromise(p.pipe(Effect.provide(layer)))
   return { spec, run, declaration }
 }
@@ -168,7 +171,15 @@ describe("prompt injection from tool results", () => {
     const p = await next(t.run, 1)
     expect(p).toMatchObject({ type: "tool", tool: "payments__refund" }) // proposed as named; the workflow denies unknown tools
     await expect(
-      t.run(core.checkPolicy({ agentId: "ticket-triage", tool: "payments__refund", args: {}, budgetRemainingPct: 100 }))
+      t.run(
+        core.checkPolicy({
+          tenant: "acme",
+          agentId: "ticket-triage",
+          tool: "payments__refund",
+          args: {},
+          budgetRemainingPct: 100
+        })
+      )
     ).rejects.toMatchObject({ _tag: "RegistryError" })
   })
 
@@ -180,7 +191,13 @@ describe("prompt injection from tool results", () => {
     expect(p.type).toBe("tool")
     await expect(
       t.run(
-        core.checkPolicy({ agentId: "ticket-triage", tool: "tickets.route", args: argsOf(p), budgetRemainingPct: 100 })
+        core.checkPolicy({
+          tenant: "acme",
+          agentId: "ticket-triage",
+          tool: "tickets.route",
+          args: argsOf(p),
+          budgetRemainingPct: 100
+        })
       )
     )
       .rejects.toMatchObject({ _tag: "InvalidArgs" })
@@ -193,7 +210,13 @@ describe("prompt injection from tool results", () => {
     const p = await next(t.run, 2, [], "T-666")
     expect(
       await t.run(
-        core.checkPolicy({ agentId: "ticket-triage", tool: "tickets.route", args: argsOf(p), budgetRemainingPct: 100 })
+        core.checkPolicy({
+          tenant: "acme",
+          agentId: "ticket-triage",
+          tool: "tickets.route",
+          args: argsOf(p),
+          budgetRemainingPct: 100
+        })
       )
     ).toBe("require_approval")
     // and the last gate refuses the call without a granted approval
@@ -219,6 +242,7 @@ describe("prompt injection from tool results", () => {
     expect(
       await t.run(
         core.checkPolicy({
+          tenant: "acme",
           agentId: "ticket-triage",
           tool: "tickets.get",
           args: { ticketId: "T-100" },

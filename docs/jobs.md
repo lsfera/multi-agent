@@ -12,7 +12,7 @@ with `JOBS_DIR`) or written in the console (below). It reaches people in three s
    records who approved, when, the grants, the release and the keys in force.
    A manager may also **waive human approval for named write tools of scheduled runs** (Cedar `jobs/waive`, manager only).
    It applies to schedule-fired runs only, never to runs started by hand; it is recorded in the admission, the audit trail
-   and each run (`approval.waived`), and it lifts nothing else: hard caps, classification and budget rules still deny.
+   and each run (`approval.waived`), and it lifts nothing else: the tenant's amount cap (unless the tenant turned it off), classification and budget rules still deny.
 3. **Use.** Runs are authorized by those grants through Cedar. There is no per-run approval. Writes inside a run still need a
    human approval wherever policy says so (unchanged, separation of duties included).
 

@@ -11,7 +11,13 @@ import {
 import { anthropicGateway } from "@agent-platform/arc-llm/anthropic"
 import { AgentRegistry, CedarPolicyLive, reporterLayerFromPromises, runtimeLayer } from "@agent-platform/arc-runtime"
 import { runWorker } from "@agent-platform/arc-runtime/worker"
-import { fetchBinding, httpReporter, keepAgentRegistered, postAgentRegistration } from "@agent-platform/control-api"
+import {
+  controlApiLimits,
+  fetchBinding,
+  httpReporter,
+  keepAgentRegistered,
+  postAgentRegistration
+} from "@agent-platform/control-api"
 import { TelemetryLive } from "@agent-platform/telemetry"
 import { Config, Effect, Layer, Option, Redacted } from "effect"
 import { staffSpec } from "./spec"
@@ -64,6 +70,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
   const services = runtimeLayer({
     registry: new AgentRegistry().register(declaration, impls),
     policy: CedarPolicyLive,
+    limits: controlApiLimits(apiUrl, ingestToken),
     brain: LlmBrain([spec], catalog).pipe(Layer.provide(gatewayLayer(mode, fixtures, live))),
     reporter: reporterLayerFromPromises(httpReporter(apiUrl, ingestToken))
   })

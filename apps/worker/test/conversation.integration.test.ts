@@ -484,6 +484,49 @@ describe("the travel chat demo", () => {
     })
     expect(travel.invoices.size).toBe(before)
   }, 90_000)
+
+  it(
+    "holds a run to the tenant's cap as it is at each call, so a lower one set during the chat refuses the invoice",
+    async () => {
+      const before = travel.invoices.size
+      const runId = await start()
+      await ok("carol", "PUT", "/api/settings", { amountCap: 10 })
+      try {
+        await say(runId, "The first one, for Dave Demo.")
+        await until(runId, "failed")
+        const denied = await detail(runId)
+        expect(denied.run.outcome).toBe("denied")
+        expect(denied.approvals).toEqual([])
+        expect(denied.events.find((e) => e.kind === "policy" && e.tool === "travel.createInvoice")).toMatchObject({
+          decision: "deny"
+        })
+        expect(travel.invoices.size).toBe(before)
+      } finally {
+        await ok("carol", "PUT", "/api/settings", { amountCap: 1000 })
+      }
+    },
+    90_000
+  )
+
+  it("asks a person instead of refusing above the cap once the tenant turns the cap off", async () => {
+    const before = travel.invoices.size
+    const runId = await start()
+    await ok("carol", "PUT", "/api/settings", { amountCapped: false })
+    try {
+      await say(runId, "The business one, for Dave Demo.")
+      await until(runId, "waiting_approval")
+      const [asked] = (await detail(runId)).approvals
+      expect(asked).toMatchObject({ tool: "travel.createInvoice", status: "pending" })
+      expect(asked!.amount).toBeGreaterThan(1000)
+      // Approval is now the only check on the amount: a rejection still makes nothing.
+      await ok("alice", "POST", `/api/approvals/${asked!.id}/decision`, { approved: false })
+      await until(runId, "failed")
+      expect((await detail(runId)).run.outcome).toBe("rejected")
+      expect(travel.invoices.size).toBe(before)
+    } finally {
+      await ok("carol", "PUT", "/api/settings", { amountCapped: true })
+    }
+  }, 90_000)
 })
 
 describe("a chat kept as a test", () => {

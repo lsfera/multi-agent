@@ -54,6 +54,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 ## Cedar rules
 - Schema `policy/schema.cedarschema`, policies `policy/baseline.cedar`. Deny by default. Tool attributes come from tool descriptors, so new use cases need no policy code.
 - "Require approval" = allowed with `approval_granted=true` but not false. Console actions use the human as principal; tenant isolation via `principal.tenant == resource.tenant`; separation of duties is a `forbid` using tenant setting context.
+- The hard cap is a tenant setting (`amountCap`, 1000 unless a tenant admin changes it; `amountCapped: false` turns it off, keeping the number): a `forbid` on `context.amount_capped && context.amount > context.amount_cap` that no approval lifts. Both are always in the context, so a request that leaves either out fails Cedar's request validation and denies. Workers read it through the `Limits` service at each check (`controlApiLimits`; tests use `fixedLimits`), so a lowered cap holds from a run's next call; a cap that cannot be read denies. Amounts are rounded up for policy (1000.40 is over 1000); approvals keep the exact amount.
 - Any policy change: keep the Cedar service validation test (`packages/cedar`) and Cedar CLI validation green; add a test for allow and deny.
 
 ## Auth

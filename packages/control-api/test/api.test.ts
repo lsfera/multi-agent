@@ -1,4 +1,4 @@
-import { Reporter } from "@agent-platform/arc-runtime"
+import { Limits, Reporter } from "@agent-platform/arc-runtime"
 import { CedarLive } from "@agent-platform/cedar"
 import { TelemetryLive } from "@agent-platform/telemetry"
 import { ConfigProvider, Effect, Layer } from "effect"
@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net"
 import { beforeEach, describe, expect, it } from "vitest"
 import { isAllowed as isAllowedEffect } from "../src/authz"
 import { approvalId, runId, tenantId } from "../src/ids"
-import { httpReporter, postAgentRegistration, storeReporterLayer } from "../src/index"
+import { controlApiLimits, httpReporter, postAgentRegistration, storeReporterLayer } from "../src/index"
 import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src/index"
 
 function setup() {
@@ -109,6 +109,69 @@ describe("separation of duties is a tenant setting", () => {
       body: JSON.stringify({ approved: true })
     })
     expect(res.status).toBe(200)
+  })
+})
+
+describe("the amount cap is a tenant setting", () => {
+  const put = (user: string, body: unknown) =>
+    t.app.request("/api/settings", { method: "PUT", headers: t.as(user), body: JSON.stringify(body) })
+  const settings = async () => (await t.app.request("/api/settings", { headers: t.as("carol") })).json()
+  const viaApp: typeof fetch = async (input, init) =>
+    t.app.request((input instanceof Request ? input.url : String(input)).replace("http://api", ""), init)
+  const capFor = (token: string, tenant = "acme") =>
+    Effect.runPromise(
+      Effect.gen(function*() {
+        return yield* (yield* Limits).amountCap(tenant)
+      }).pipe(
+        Effect.provide(controlApiLimits("http://api", token, viaApp)),
+        Effect.match({ onFailure: (e) => e._tag, onSuccess: (l) => l.capped ? l.cap : "uncapped" })
+      )
+    )
+
+  it("is 1000 until a tenant admin sets it, and workers read it with the ingest token", async () => {
+    expect(await settings()).toEqual({ tenant: "acme", separationOfDuties: true, amountCapped: true, amountCap: 1000 })
+    expect(await capFor("ingest")).toBe(1000)
+    expect((await put("carol", { amountCap: 250 })).status).toBe(200)
+    // Setting the cap leaves separation of duties as it was.
+    expect(await settings()).toEqual({ tenant: "acme", separationOfDuties: true, amountCapped: true, amountCap: 250 })
+    expect(await capFor("ingest")).toBe(250)
+    const audit = await Effect.runPromise(t.store.listAudit(runId("-")))
+    expect(audit.map((a) => a.outcome)).toContain("amountCap 1000 -> 250 by carol")
+  })
+
+  it("can be turned off by a tenant admin, keeping the number for when it is turned back on", async () => {
+    expect((await put("carol", { amountCap: 250 })).status).toBe(200)
+    expect((await put("alice", { amountCapped: false })).status).toBe(403)
+    expect((await put("carol", { amountCapped: "no" })).status).toBe(400)
+    expect((await put("carol", { amountCapped: false })).status).toBe(200)
+    expect(await settings()).toMatchObject({ amountCapped: false, amountCap: 250 })
+    expect(await capFor("ingest")).toBe("uncapped")
+    expect((await put("carol", { amountCapped: true })).status).toBe(200)
+    expect(await capFor("ingest")).toBe(250)
+    const audit = (await Effect.runPromise(t.store.listAudit(runId("-")))).map((a) => a.outcome)
+    expect(audit).toContain("amountCapped=false by carol")
+    expect(audit).toContain("amountCapped=true by carol")
+  })
+
+  it("is refused unless whole and not negative, and only a tenant admin may change it", async () => {
+    for (const amountCap of [-1, 1.5, "500", null, Number.MAX_SAFE_INTEGER + 2]) {
+      expect((await put("carol", { amountCap })).status).toBe(400)
+    }
+    expect((await put("carol", {})).status).toBe(400)
+    expect((await put("alice", { amountCap: 5000 })).status).toBe(403)
+    expect((await put("bob", { amountCap: 5000 })).status).toBe(403)
+    expect((await settings()).amountCap).toBe(1000)
+    // A cap of 0 is a valid choice: no call that moves money at all.
+    expect((await put("carol", { amountCap: 0 })).status).toBe(200)
+    expect(await capFor("ingest")).toBe(0)
+  })
+
+  it("cannot be read without the ingest token, and a worker that cannot read it is told policy is unavailable", async () => {
+    expect((await t.app.request("/internal/limits?tenant=acme")).status).toBe(403)
+    expect((await t.app.request("/internal/limits?tenant=", { headers: { "x-ingest-token": "ingest" } })).status)
+      .toBe(400)
+    expect(await capFor("wrong")).toBe("PolicyUnavailable")
+    expect(await capFor("ingest", "")).toBe("PolicyUnavailable")
   })
 })
 
@@ -266,7 +329,9 @@ describe("reporters (how runs reach the console)", () => {
 
 describe("concurrent decisions", () => {
   it("lets exactly one of two racing approvers decide", async () => {
-    await Effect.runPromise(t.store.putSettings({ tenant: tenantId("acme"), separationOfDuties: false })) // dave is the requester
+    await Effect.runPromise(
+      t.store.putSettings({ tenant: tenantId("acme"), separationOfDuties: false, amountCapped: true, amountCap: 1000 })
+    ) // dave is the requester
     const post = (u: string) =>
       t.app.request("/api/approvals/appr-1/decision", {
         method: "POST",

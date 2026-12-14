@@ -10,7 +10,7 @@ import {
 import { anthropicGateway } from "@agent-platform/arc-llm/anthropic"
 import { AgentRegistry, CedarPolicyLive, reporterLayerFromPromises, runtimeLayer } from "@agent-platform/arc-runtime"
 import { runWorker } from "@agent-platform/arc-runtime/worker"
-import { httpReporter, keepAgentRegistered, postAgentRegistration } from "@agent-platform/control-api"
+import { controlApiLimits, httpReporter, keepAgentRegistered, postAgentRegistration } from "@agent-platform/control-api"
 import { TelemetryLive } from "@agent-platform/telemetry"
 import { Config, Effect, Layer, Option, Redacted } from "effect"
 import { triageCatalog } from "./catalog"
@@ -90,6 +90,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
   const services = runtimeLayer({
     registry: new AgentRegistry().register(declaration, impls),
     policy: CedarPolicyLive,
+    limits: controlApiLimits(apiUrl, Redacted.value(ingestToken)),
     brain,
     reporter: reporterLayerFromPromises(httpReporter(apiUrl, Redacted.value(ingestToken)))
   })

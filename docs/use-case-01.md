@@ -59,4 +59,5 @@ Multiple clouds, multi-tenancy, a framework adapter, a web console, the auto-hea
 ## Open
 
 - Does the real payments system honor idempotency keys? If not, scenario 7 needs a reconcile-before-retry step.
-- Refund threshold for requiring approval, and the amount cap.
+- Refund threshold for requiring approval. (The amount cap is now a tenant setting, 1000 unless a tenant admin
+  changes it or turns it off; see `policy/baseline.cedar`.)

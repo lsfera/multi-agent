@@ -3,6 +3,7 @@
 // use (host temporal.download), so this runs in CI and wherever that host is reachable, and needs no running Temporal.
 import {
   createRuntimeActivities,
+  fixedLimits,
   reporterLayerFromPromises,
   type RunResult,
   runtimeLayer,
@@ -39,6 +40,7 @@ async function withRun<T>(
   const { activities, dispose, ready } = createRuntimeActivities(runtimeLayer({
     registry: buildRegistry(mocks.services),
     policy: mocks.policy,
+    limits: fixedLimits(1000),
     brain: mocks.brain,
     reporter: reporterLayerFromPromises(mocks.reporter)
   }))

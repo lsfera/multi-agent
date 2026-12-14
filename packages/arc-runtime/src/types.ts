@@ -47,8 +47,20 @@ export interface PolicyRequest {
   agent: AgentDeclaration
   tool: ToolDescriptor
   descriptorHash: string
+  /** Whole units, rounded up, so a fraction above a limit never passes it. */
   amount: number
+  /** The tenant's limit on `amount`: when capped, no call above it, whatever approval it has. */
+  amountCap: AmountCap
   budgetRemainingPct: number
+}
+
+/**
+ * A tenant's limit on what one call may move. A tenant admin may turn it off (`capped: false`); the number is kept
+ * either way, so turning it back on restores it. Both are always given, so policy never has to guess.
+ */
+export interface AmountCap {
+  readonly capped: boolean
+  readonly cap: number
 }
 
 // Wire shapes live in @agent-platform/contracts (shared with the control API); type-only, so the workflow stays Effect-free.

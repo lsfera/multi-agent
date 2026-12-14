@@ -13,6 +13,8 @@ import {
   Brain,
   CedarPolicyLive,
   core,
+  fixedLimits,
+  Limits,
   Policy,
   Recorder,
   RecordNone,
@@ -55,10 +57,11 @@ describe("use case 01 as a spec", () => {
     const layer = Layer.mergeAll(
       Layer.succeed(Registry, new AgentRegistry().register(declaration, compiled)),
       CedarPolicyLive,
+      fixedLimits(1000),
       RecordNone,
       LlmBrain([spec], catalog).pipe(Layer.provide(Layer.succeed(ModelGateway, model)))
     )
-    const run = <A, E>(p: Effect.Effect<A, E, Registry | Policy | Brain | Recorder>) =>
+    const run = <A, E>(p: Effect.Effect<A, E, Registry | Policy | Limits | Brain | Recorder>) =>
       Effect.runPromise(p.pipe(Effect.provide(layer)))
     const read = await run(
       core.nextStep({ agentId: "refund-agent", input: { orderId: "order-123" }, step: 0, history: [] })
@@ -76,6 +79,7 @@ describe("use case 01 as a spec", () => {
     expect(
       await run(
         core.checkPolicy({
+          tenant: "acme",
           agentId: "refund-agent",
           tool: "payments.refund",
           args: (refund as { args: Record<string, string | number> }).args,

@@ -1,6 +1,7 @@
 import {
   type Brain,
   createRuntimeActivities,
+  fixedLimits,
   type Notifier,
   type Policy,
   type Reporter,
@@ -39,6 +40,7 @@ export async function startRuntime(makeWiring: (client: Client) => Wiring) {
   const { activities, dispose, ready } = createRuntimeActivities(runtimeLayer({
     registry: buildRegistry(wiring.services),
     policy: wiring.policy,
+    limits: fixedLimits(1000),
     brain: wiring.brain,
     reporter: wiring.reporter,
     notifier: wiring.notifier

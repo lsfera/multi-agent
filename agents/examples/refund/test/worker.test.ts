@@ -1,4 +1,4 @@
-import { Brain, CedarPolicyLive, type RunResult, runtimeLayer } from "@agent-platform/arc-runtime"
+import { Brain, CedarPolicyLive, fixedLimits, type RunResult, runtimeLayer } from "@agent-platform/arc-runtime"
 import { runWorker } from "@agent-platform/arc-runtime/worker"
 import { MemoryStore, storeReporterLayer, tenantId } from "@agent-platform/control-api"
 import { Client, Connection } from "@temporalio/client"
@@ -15,6 +15,7 @@ describe("worker entrypoint", () => {
     const broken = runtimeLayer({
       registry: buildRegistry(demoServices()),
       policy: CedarPolicyLive,
+      limits: fixedLimits(1000),
       brain: Layer.effect(Brain, Effect.fail("brain config invalid")),
       reporter: storeReporterLayer(new MemoryStore())
     })
@@ -30,6 +31,7 @@ describe("worker entrypoint", () => {
     const layer = runtimeLayer({
       registry: buildRegistry(demoServices()),
       policy: CedarPolicyLive,
+      limits: fixedLimits(1000),
       brain: ScriptedRefundBrain,
       reporter: storeReporterLayer(store)
     })

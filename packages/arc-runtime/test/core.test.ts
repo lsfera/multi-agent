@@ -7,6 +7,7 @@ import {
   type AuditRecord,
   Brain,
   core,
+  fixedLimits,
   Notifier,
   Policy,
   type PolicyDecision,
@@ -78,6 +79,7 @@ function harness(
     RecordNone,
     runtimeLayer({
       registry,
+      limits: fixedLimits(1000),
       policy: Layer.succeed(Policy, {
         decide: () => opts.policyDown ? down : Effect.succeed(opts.decision ?? "allow"),
         isAllowed: () => opts.policyDown ? down : Effect.succeed(opts.allowed ?? true)
@@ -299,9 +301,10 @@ describe("core programs with test layers", () => {
     const h = harness({ policyDown: true })
     const e = await Effect.runPromise(
       Effect.flip(
-        core.checkPolicy({ agentId: "a", tool: "t.get", args: { id: "1" }, budgetRemainingPct: 100 }).pipe(
-          Effect.provide(h.layer)
-        )
+        core.checkPolicy({ tenant: "acme", agentId: "a", tool: "t.get", args: { id: "1" }, budgetRemainingPct: 100 })
+          .pipe(
+            Effect.provide(h.layer)
+          )
       )
     )
     expect(e._tag).toBe("PolicyUnavailable")
@@ -338,7 +341,9 @@ describe("core programs with test layers", () => {
       const h = harness()
       return Effect.runPromise(
         Effect.flip(
-          core.checkPolicy({ agentId: "a", tool, args, budgetRemainingPct: 100 }).pipe(Effect.provide(h.layer))
+          core.checkPolicy({ tenant: "acme", agentId: "a", tool, args, budgetRemainingPct: 100 }).pipe(
+            Effect.provide(h.layer)
+          )
         )
       )
     }
@@ -358,7 +363,13 @@ describe("core programs with test layers", () => {
     it("accepts exactly the declared arguments", async () => {
       const h = harness({ decision: "require_approval" })
       const v = await Effect.runPromise(
-        core.checkPolicy({ agentId: "a", tool: "t.put", args: { id: "1", amount: 5 }, budgetRemainingPct: 100 }).pipe(
+        core.checkPolicy({
+          tenant: "acme",
+          agentId: "a",
+          tool: "t.put",
+          args: { id: "1", amount: 5 },
+          budgetRemainingPct: 100
+        }).pipe(
           Effect.provide(h.layer)
         )
       )

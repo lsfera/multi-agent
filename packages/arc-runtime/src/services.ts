@@ -2,6 +2,7 @@ import { Context, Effect, Layer } from "effect"
 import type { BrainFailed, PolicyUnavailable, RecordFailed, ReportFailed } from "./errors"
 import type { AgentRegistry } from "./registry"
 import type {
+  AmountCap,
   ApprovalRecord,
   Args,
   AuditRecord,
@@ -24,6 +25,14 @@ export class Policy extends Context.Service<Policy, {
   /** The last gate inside the tool-call activity, so a workflow bug cannot bypass policy. */
   isAllowed(req: PolicyRequest, approvalGranted: boolean): Effect.Effect<boolean, PolicyUnavailable>
 }>()("arc/Policy") {}
+
+/**
+ * The limits a tenant set that policy enforces at every call: for now, the largest amount one call may carry. Read
+ * at each check, so a lower limit holds for runs already under way. A limit that cannot be read is a deny.
+ */
+export class Limits extends Context.Service<Limits, {
+  amountCap(tenant: string): Effect.Effect<AmountCap, PolicyUnavailable>
+}>()("arc/Limits") {}
 
 export interface BrainContext {
   agentId: string
@@ -73,6 +82,6 @@ export class Notifier extends Context.Service<Notifier, {
 }>()("arc/Notifier") {}
 export const NotifierNone = Layer.succeed(Notifier, { requested: () => Effect.void })
 
-export type RuntimeServices = Registry | Policy | Brain | Reporter | Notifier
+export type RuntimeServices = Registry | Policy | Limits | Brain | Reporter | Notifier
 
 export type { Proposal }

@@ -1,6 +1,6 @@
 import { CedarPolicyLive, reporterLayerFromPromises, runtimeLayer } from "@agent-platform/arc-runtime"
 import { runWorker } from "@agent-platform/arc-runtime/worker"
-import { httpReporter, keepAgentRegistered, postAgentRegistration } from "@agent-platform/control-api"
+import { controlApiLimits, httpReporter, keepAgentRegistered, postAgentRegistration } from "@agent-platform/control-api"
 import { TelemetryLive } from "@agent-platform/telemetry"
 import { Config, Effect, Layer, Redacted } from "effect"
 import { ScriptedRefundBrain } from "./brain"
@@ -21,6 +21,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
   const services = runtimeLayer({
     registry: buildRegistry(demoServices()),
     policy: CedarPolicyLive,
+    limits: controlApiLimits(apiUrl, Redacted.value(ingestToken)),
     brain: ScriptedRefundBrain,
     reporter: reporterLayerFromPromises(httpReporter(apiUrl, Redacted.value(ingestToken)))
   })

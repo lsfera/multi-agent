@@ -15,10 +15,21 @@ import {
 import { record, recordedCall, recordedObject } from "./record"
 import { canonicalHash, descriptorHash } from "./registry"
 import { ProposalSchema, RunInputSchema } from "./schemas"
-import { Brain, type BrainContext, ModelCalls, Notifier, Policy, Recorder, Registry, Reporter } from "./services"
+import {
+  Brain,
+  type BrainContext,
+  Limits,
+  ModelCalls,
+  Notifier,
+  Policy,
+  Recorder,
+  Registry,
+  Reporter
+} from "./services"
 import { optional } from "./text"
 import type {
   AgentDeclaration,
+  AmountCap,
   ApprovalRecord,
   Args,
   AuditRecord,
@@ -39,12 +50,12 @@ import type {
 // could not be recorded instead of carrying on.
 
 // A declared amount field must hold a finite, non-negative number. Anything else fails the call instead of
-// defaulting to 0, because a 0 would slip under the policy cap.
+// defaulting to 0, because a 0 would slip under the policy cap. As given: an approver sees what will be paid.
 const amountOf = (tool: string, args: Args, field?: string): Effect.Effect<number, InvalidArgs> => {
   if (!field) return Effect.succeed(0)
   const v = args[field]
-  return typeof v === "number" && Number.isFinite(v) && v >= 0
-    ? Effect.succeed(Math.round(v))
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER
+    ? Effect.succeed(v)
     : Effect.fail(new InvalidArgs({ tool, reason: `${field} must be a finite non-negative number` }))
 }
 
@@ -87,18 +98,24 @@ const holdTo = (agentId: string, pinned: Pinned | undefined) =>
     if (!same) return yield* Effect.fail(changed())
   })
 
-const policyRequest = (agentId: string, tool: string, args: Args, budgetRemainingPct: number) =>
+const policyRequest = (agentId: string, tool: string, args: Args, budgetRemainingPct: number, tenant: string) =>
   Effect.gen(function*() {
     const registry = yield* Registry
     const { descriptor } = yield* registry.tool(agentId, tool)
     const agent = yield* registry.agent(agentId)
     yield* checkArgs(descriptor, args)
     const amount = yield* amountOf(tool, args, descriptor.amountField)
+    if (!tenant) return yield* Effect.fail(new PolicyUnavailable({ cause: "no tenant to read the limits of" }))
+    // Read now, not when the run started: a limit lowered during a run holds at its next call. A call that moves
+    // nothing is under every cap, so it is not read: a cap of 0, the strictest, stands in and changes no decision.
+    const amountCap: AmountCap = amount === 0 ? { capped: true, cap: 0 } : yield* (yield* Limits).amountCap(tenant)
     return {
       agent,
       tool: descriptor,
       descriptorHash: descriptorHash(descriptor),
-      amount,
+      // Policy compares whole numbers: rounded up, 1000.40 is over a limit of 1000.
+      amount: Math.ceil(amount),
+      amountCap,
       budgetRemainingPct
     } satisfies PolicyRequest
   })
@@ -201,6 +218,8 @@ export const checkPolicy = Effect.fn("arc.checkPolicy")(
       tool: string
       args: Args
       budgetRemainingPct: number
+      /** Whose limits apply. A request without one (from a workflow begun before it was sent) is denied. */
+      tenant: string
       step?: number
       pinned?: Pinned | undefined
     }
@@ -217,7 +236,7 @@ export const checkPolicy = Effect.fn("arc.checkPolicy")(
       // Here as well as at the call: a denied call never gets that far.
       yield* captureContent({ "arc.content.tool.arguments": r.args })
       const policy = yield* Policy
-      const req = yield* policyRequest(r.agentId, r.tool, r.args, r.budgetRemainingPct)
+      const req = yield* policyRequest(r.agentId, r.tool, r.args, r.budgetRemainingPct, r.tenant)
       const decision: PolicyDecision = yield* policy.decide(req)
       return { decision, req }
     }).pipe(Effect.tapError((e) => record({ ...entry, problem: noDecision(e) })))
@@ -225,6 +244,8 @@ export const checkPolicy = Effect.fn("arc.checkPolicy")(
     yield* Effect.annotateCurrentSpan({
       "arc.policy.decision": decision,
       "arc.policy.amount": req.amount,
+      "arc.policy.amount_capped": req.amountCap.capped,
+      "arc.policy.amount_cap": req.amountCap.cap,
       "arc.policy.budget_remaining_pct": req.budgetRemainingPct,
       "arc.tool.descriptor_hash": req.descriptorHash
     })
@@ -311,7 +332,7 @@ export const callTool = Effect.fn("arc.callTool")(
   }): Effect.fn.Return<
     Record<string, unknown>,
     PolicyViolation | ToolFailed | InvalidArgs | RegistryError | DefinitionChanged | PolicyUnavailable | RecordFailed,
-    Registry | Policy | Recorder
+    Registry | Policy | Limits | Recorder
   > {
     // Audit entries carry ids only. Spans also carry the content, unless TELEMETRY_CONTENT=off.
     yield* Effect.annotateCurrentSpan({
@@ -326,7 +347,7 @@ export const callTool = Effect.fn("arc.callTool")(
     const registry = yield* Registry
     const policy = yield* Policy
     const { impl } = yield* registry.tool(r.agentId, r.tool)
-    const req = yield* policyRequest(r.agentId, r.tool, r.args, r.budgetRemainingPct)
+    const req = yield* policyRequest(r.agentId, r.tool, r.args, r.budgetRemainingPct, r.tenant)
     const allowed = !r.replaying && !(r.trial && req.tool.sideEffect === "write") &&
       (yield* policy.isAllowed(req, r.approved))
     const at = optional("step", r.step)

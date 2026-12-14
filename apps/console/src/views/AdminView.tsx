@@ -6,13 +6,22 @@ export function AdminView() {
   const settings = usePoll(api.settings, ["settings"])
   const agents = usePoll(api.agents, ["agents"])
   const [sod, setSod] = useState<boolean>()
+  const [capped, setCapped] = useState<boolean>()
+  const [cap, setCap] = useState<string>()
   const [message, setMessage] = useState<string>()
   useEffect(() => {
     if (settings.data && sod === undefined) setSod(settings.data.separationOfDuties)
-  }, [settings.data, sod])
+    if (settings.data && capped === undefined) setCapped(settings.data.amountCapped)
+    if (settings.data && cap === undefined) setCap(String(settings.data.amountCap))
+  }, [settings.data, sod, capped, cap])
   const save = async () => {
+    const amountCap = Number(cap)
+    if (cap === undefined || cap.trim() === "" || !Number.isSafeInteger(amountCap) || amountCap < 0) {
+      setMessage("The limit must be a whole number, 0 or more.")
+      return
+    }
     try {
-      await api.putSettings({ separationOfDuties: Boolean(sod) })
+      await api.putSettings({ separationOfDuties: Boolean(sod), amountCapped: capped ?? true, amountCap })
       setMessage("Saved.")
     } catch (e) {
       setMessage((e as Error).message)
@@ -27,9 +36,35 @@ export function AdminView() {
           Separation of duties: nobody can approve their own request
         </label>
         <p className="muted">
-          Turning this off lets a requester who is also an approver decide their own requests. Changes are recorded in
-          the audit trail.
+          Turning this off lets a requester who is also an approver decide their own requests.
         </p>
+        <label>
+          <input type="checkbox" checked={capped ?? true} onChange={(e) => setCapped(e.target.checked)} />{" "}
+          Cap what one tool call may move
+        </label>{" "}
+        <label>
+          at most{" "}
+          <input
+            type="number"
+            min={0}
+            step={1}
+            value={cap ?? ""}
+            disabled={capped === false}
+            onChange={(e) => setCap(e.target.value)}
+            aria-label="Most one tool call may move"
+          />
+        </label>
+        <p className="muted">
+          In the tool's currency. No approval lifts it, and a fraction counts as the next whole number, so 1000.40 is
+          over a limit of 1000. A change holds for runs already under way, from their next call.
+        </p>
+        {capped === false && (
+          <p className="muted">
+            <strong>Off:</strong>{" "}
+            any amount can be paid once someone approves it. The approver is the only check on the amount.
+          </p>
+        )}
+        <p className="muted">Changes are recorded in the audit trail.</p>
         <button className="primary" onClick={() => void save()}>Save</button>
         {message && <span className="muted"> {message}</span>}
       </div>

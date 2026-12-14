@@ -1,5 +1,12 @@
 import type { AgentSpec } from "@agent-platform/arc-llm"
-import type { ApprovalId, JobId, RunEvent, RunId, TenantId } from "@agent-platform/contracts"
+import {
+  type ApprovalId,
+  DEFAULT_AMOUNT_CAP,
+  type JobId,
+  type RunEvent,
+  type RunId,
+  type TenantId
+} from "@agent-platform/contracts"
 import { Effect } from "effect"
 import { Unavailable } from "./errors"
 import { approvalId, runId, tenantId } from "./ids"
@@ -408,7 +415,11 @@ export class MemoryStore implements Store {
       this.admissions.delete(`${tenant}/${jobId}`)
     })
   getSettings = (tenant: TenantId) =>
-    Effect.sync(() => this.settings.get(tenant) ?? { tenant, separationOfDuties: true }) // safe default: on
+    // Never configured: separation of duties on, and the default cap, on.
+    Effect.sync(() =>
+      this.settings.get(tenant) ??
+        { tenant, separationOfDuties: true, amountCapped: true, amountCap: DEFAULT_AMOUNT_CAP }
+    )
   putSettings = (s: TenantSettings) =>
     Effect.sync(() => {
       this.settings.set(s.tenant, s)

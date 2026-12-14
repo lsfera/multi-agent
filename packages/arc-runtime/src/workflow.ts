@@ -233,6 +233,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       let verdict: "allow" | "deny" | "require_approval"
       try {
         verdict = await act.checkPolicy({
+          tenant: input.tenant,
           agentId: agent.id,
           tool: tool.name,
           args: proposal.args,

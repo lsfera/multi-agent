@@ -21,6 +21,7 @@ import {
 } from "@agent-platform/arc-runtime"
 import { runWorker } from "@agent-platform/arc-runtime/worker"
 import {
+  controlApiLimits,
   fetchAgentDefinitions,
   httpReporter,
   keepAgentRegistered,
@@ -183,6 +184,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
       const services = runtimeLayer({
         registry,
         policy: CedarPolicyLive,
+        limits: controlApiLimits(api.apiUrl, api.ingestToken),
         brain: Option.isSome(boxUrl)
           ? BoxBrain(now.ready, catalog, { url: boxUrl.value, defaultProvider })
           : LlmBrain(now.ready, catalog).pipe(Layer.provide(Layer.succeed(ModelGateway, gateway))),

@@ -21,7 +21,9 @@ action "tools/call" appliesTo {
     budget_remaining_pct: Long,
     run_depth: Long,
     approval_granted: Bool,
-    amount: Long,               // minor units or whole currency units, as the caller defines; 0 for reads
+    amount: Long,               // whole units as the tool gives them, rounded up; 0 for a tool with no amount
+    amount_capped: Bool,        // false only when the tenant's admin turned the limit off (tenant settings)
+    amount_cap: Long,           // the tenant's limit on one call (tenant settings), read at each check
   },
 };
 

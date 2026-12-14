@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 import type { AgentDeclaration, PolicyRequest, ToolDescriptor } from "../src/index"
-import { AgentRegistry, CedarPolicyLive, descriptorHash, Policy, RegistryError } from "../src/index"
+import { AgentRegistry, CedarPolicyLive, descriptorHash, fixedLimits, Policy, RegistryError } from "../src/index"
 
 const read: ToolDescriptor = {
   name: "tickets.get",
@@ -40,6 +40,7 @@ const req = (tool: ToolDescriptor, over: Partial<PolicyRequest> = {}): PolicyReq
   tool,
   descriptorHash: descriptorHash(tool),
   amount: 0,
+  amountCap: { capped: true, cap: 1000 },
   budgetRemainingPct: 100,
   ...over
 })
@@ -112,6 +113,23 @@ describe("cedar policy driven by descriptors", () => {
     expect(await policy.decide(req(write, { amount: 5000 }))).toBe("deny")
     expect(await policy.decide(req(write, { amount: 20, budgetRemainingPct: 0 }))).toBe("deny")
   })
+  it("takes the cap from the tenant: up to it needs approval, above it is denied whoever approves", async () => {
+    const capped = (cap: number) => ({ capped: true, cap })
+    expect(await policy.decide(req(write, { amount: 250, amountCap: capped(250) }))).toBe("require_approval")
+    expect(await policy.decide(req(write, { amount: 251, amountCap: capped(250) }))).toBe("deny")
+    expect(await policy.isAllowed(req(write, { amount: 251, amountCap: capped(250) }), true)).toBe(false)
+    expect(await policy.decide(req(write, { amount: 5000, amountCap: capped(10_000) }))).toBe("require_approval")
+    // A cap of 0 lets no call with an amount through; a read carries none.
+    expect(await policy.decide(req(write, { amount: 1, amountCap: capped(0) }))).toBe("deny")
+    expect(await policy.decide(req(read, { amountCap: capped(0) }))).toBe("allow")
+  })
+  it("lifts the cap for a tenant that turned it off: any amount still needs approval, and other rules still deny", async () => {
+    const off = { capped: false, cap: 1000 }
+    expect(await policy.decide(req(write, { amount: 5000, amountCap: off }))).toBe("require_approval")
+    expect(await policy.isAllowed(req(write, { amount: 5000, amountCap: off }), false)).toBe(false)
+    expect(await policy.isAllowed(req(write, { amount: 5000, amountCap: off }), true)).toBe(true)
+    expect(await policy.decide(req(write, { amount: 5000, amountCap: off, budgetRemainingPct: 0 }))).toBe("deny")
+  })
   it("enforces least privilege from the declared capabilities", async () => {
     const limited = { ...ticketAgent, capabilities: ["tickets.read"] }
     expect(await policy.decide(req(read, { agent: limited }))).toBe("allow")
@@ -135,11 +153,18 @@ describe("amount handling", () => {
     const { Layer } = await import("effect")
     const registry = new AgentRegistry().register(ticketAgent, impls)
     const layer = Layer.mergeAll(
-      runtimeLayer({ registry, policy: CedarPolicyLive, brain: Layer.empty as never, reporter: Layer.empty as never }),
+      runtimeLayer({
+        registry,
+        policy: CedarPolicyLive,
+        limits: fixedLimits(1000),
+        brain: Layer.empty as never,
+        reporter: Layer.empty as never
+      }),
       RecordNone
     )
     const run = (amount: unknown) => Effect.runPromise(Effect.flip(
       checkPolicy({
+        tenant: "acme",
         agentId: "ticket-agent",
         tool: "tickets.close",
         args: { ticketId: "t1", credit: amount as number },
@@ -148,6 +173,41 @@ describe("amount handling", () => {
     ))
     expect((await run("5000"))._tag).toBe("InvalidArgs")
     expect((await run(Number.NaN))._tag).toBe("InvalidArgs")
+  })
+
+  it("rounds an amount up, so a fraction above the tenant's cap is over it", async () => {
+    const { core, RecordNone, runtimeLayer } = await import("../src/index")
+    const { Layer } = await import("effect")
+    const registry = new AgentRegistry().register(ticketAgent, impls)
+    const decide = (credit: number, cap: number, tenant = "acme", capped = true) =>
+      Effect.runPromise(
+        core.checkPolicy({
+          tenant,
+          agentId: "ticket-agent",
+          tool: "tickets.close",
+          args: { ticketId: "t1", credit },
+          budgetRemainingPct: 100
+        }).pipe(
+          Effect.provide(Layer.mergeAll(
+            runtimeLayer({
+              registry,
+              policy: CedarPolicyLive,
+              limits: fixedLimits(cap, { capped }),
+              brain: Layer.empty as never,
+              reporter: Layer.empty as never
+            }),
+            RecordNone
+          )),
+          Effect.match({ onFailure: (e) => e._tag, onSuccess: (d) => d })
+        )
+      )
+    expect(await decide(1000, 1000)).toBe("require_approval")
+    expect(await decide(1000.01, 1000)).toBe("deny")
+    expect(await decide(999.99, 1000)).toBe("require_approval")
+    // A request that names no tenant (from a run begun before tenants were sent) cannot be judged.
+    expect(await decide(10, 1000, "")).toBe("PolicyUnavailable")
+    // Turned off by the tenant, the cap no longer denies; the call still needs approval.
+    expect(await decide(1000.01, 1000, "acme", false)).toBe("require_approval")
   })
 })
 

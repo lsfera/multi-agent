@@ -16,7 +16,9 @@ const authRequest = (req: PolicyRequest, approvalGranted: boolean): AuthRequest 
     budget_remaining_pct: req.budgetRemainingPct,
     run_depth: 1,
     approval_granted: approvalGranted,
-    amount: req.amount
+    amount: req.amount,
+    amount_capped: req.amountCap.capped,
+    amount_cap: req.amountCap.cap
   },
   entities: [
     { uid: { type: "Tenant", id: "platform" }, attrs: {}, parents: [] },

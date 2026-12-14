@@ -3,6 +3,8 @@ import {
   AgentRegistry,
   CedarPolicyLive,
   core,
+  fixedLimits,
+  type Limits,
   type Policy,
   type Recorder,
   RecordNone,
@@ -150,19 +152,24 @@ describe("the seeded shop database", () => {
       },
       { "shop.refunds": tool.impl }
     )
-    const attempt: Effect.Effect<Record<string, unknown>, unknown, Registry | Policy | Recorder> = core.callTool({
-      agentId: "staff-agent",
-      tool: "shop.refunds",
-      args: { customerId: "C-1" },
-      runId: "r",
-      tenant: "acme",
-      idempotencyKey: "r:0:shop.refunds",
-      jobId: "refund-review",
-      approved: false,
-      budgetRemainingPct: 100
-    })
+    const attempt: Effect.Effect<Record<string, unknown>, unknown, Registry | Policy | Limits | Recorder> = core
+      .callTool({
+        agentId: "staff-agent",
+        tool: "shop.refunds",
+        args: { customerId: "C-1" },
+        runId: "r",
+        tenant: "acme",
+        idempotencyKey: "r:0:shop.refunds",
+        jobId: "refund-review",
+        approved: false,
+        budgetRemainingPct: 100
+      })
     const out = await Effect.runPromise(
-      attempt.pipe(Effect.provide(Layer.mergeAll(Layer.succeed(Registry, registry), CedarPolicyLive, RecordNone)))
+      attempt.pipe(
+        Effect.provide(
+          Layer.mergeAll(Layer.succeed(Registry, registry), CedarPolicyLive, fixedLimits(1000), RecordNone)
+        )
+      )
     )
     expect(out.refunds).toHaveLength(1)
   })

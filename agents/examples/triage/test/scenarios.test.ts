@@ -15,6 +15,7 @@ import {
   type AuditRecord,
   CedarPolicyLive,
   createRuntimeActivities,
+  fixedLimits,
   Notifier,
   reporterLayerFromPromises,
   type RunResult,
@@ -130,6 +131,7 @@ async function withRun(
   const services_ = runtimeLayer({
     registry: new AgentRegistry().register(declaration, impls),
     policy: CedarPolicyLive,
+    limits: fixedLimits(1000),
     notifier,
     brain: LlmBrain([spec], catalog).pipe(Layer.provide(Layer.succeed(ModelGateway, model))),
     reporter: reporterLayerFromPromises({

@@ -455,9 +455,20 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     await run(store.upsertAgent(agent))
     await run(store.upsertAgent({ ...agent, name: "Refund v2" }))
     expect(await run(store.listAgents(t))).toEqual([{ ...agent, name: "Refund v2" }])
-    expect(await run(store.getSettings(t))).toEqual({ tenant: t, separationOfDuties: true })
-    await run(store.putSettings({ tenant: t, separationOfDuties: false }))
-    expect(await run(store.getSettings(t))).toEqual({ tenant: t, separationOfDuties: false })
+    expect(await run(store.getSettings(t))).toEqual({
+      tenant: t,
+      separationOfDuties: true,
+      amountCapped: true,
+      amountCap: 1000
+    })
+    const off = { tenant: t, separationOfDuties: false, amountCapped: false, amountCap: 1000 }
+    await run(store.putSettings(off))
+    expect(await run(store.getSettings(t))).toEqual(off)
+    // The largest cap a tenant can set reads back exactly.
+    await run(store.putSettings({ ...off, amountCapped: true, amountCap: Number.MAX_SAFE_INTEGER }))
+    expect((await run(store.getSettings(t))).amountCap).toBe(Number.MAX_SAFE_INTEGER)
+    await run(store.putSettings({ ...off, amountCapped: true, amountCap: 0 }))
+    expect(await run(store.getSettings(t))).toMatchObject({ amountCapped: true, amountCap: 0 })
   })
 })
 

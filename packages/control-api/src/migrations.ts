@@ -186,6 +186,16 @@ export const migrations: readonly Migration[] = [
       `DROP TRIGGER IF EXISTS test_runs_no_truncate ON test_runs`,
       `CREATE TRIGGER test_runs_no_truncate BEFORE TRUNCATE ON test_runs FOR EACH STATEMENT EXECUTE FUNCTION test_runs_are_kept()`
     ]
+  },
+  {
+    version: 15,
+    name: "a tenant's amount cap",
+    statements: [
+      // 1000 is DEFAULT_AMOUNT_CAP: the cap every tenant had before it was a setting, and it stays on.
+      `ALTER TABLE tenant_settings ADD COLUMN IF NOT EXISTS amount_cap bigint NOT NULL DEFAULT 1000
+     CHECK (amount_cap BETWEEN 0 AND 9007199254740991)`,
+      `ALTER TABLE tenant_settings ADD COLUMN IF NOT EXISTS amount_capped boolean NOT NULL DEFAULT true`
+    ]
   }
 ]
 

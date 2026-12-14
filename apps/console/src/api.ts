@@ -161,6 +161,6 @@ export const api = {
     call("/api/config/bindings", { method: "DELETE", body: JSON.stringify(b) }, OkSchema),
   agents: () => call("/api/agents", {}, AgentsSchema),
   settings: () => call("/api/settings", {}, TenantSettingsSchema),
-  putSettings: (s: Pick<TenantSettings, "separationOfDuties">) =>
+  putSettings: (s: Partial<Pick<TenantSettings, "separationOfDuties" | "amountCapped" | "amountCap">>) =>
     call("/api/settings", { method: "PUT", body: JSON.stringify(s) }, TenantSettingsSchema)
 }

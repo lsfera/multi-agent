@@ -125,9 +125,9 @@ host (`docs/config-scopes.md`). The key is stored with the integration: one per 
 The platform sends the run's idempotency key as `Idempotency-Key`, and our server refuses a write without one: **the
 API must honour it**, or a retried call can act twice. A required number of the request can be named the amount
 (`amountParam`, *Money at stake* in the console), so the amount limits apply to it. That number is what the model sent:
-it protects only when the API itself refuses a wrong one. The currency is not part of policy: the limit of 1000 is the
-same number in any currency, so fix the currency of a payment and read the limit in it [Unverified: a limit per
-currency is not built].
+it protects only when the API itself refuses a wrong one. The currency is not part of policy: the tenant's limit (1000
+unless a tenant admin changes or turns it off) is the same number in any currency, so fix the currency of a payment and
+read the limit in it [Unverified: a limit per currency is not built].
 
 Agents get the tools through the generic worker (`apps/worker`, `docs/agent-spec.md`). It runs each integration's
 server inside its own process, with a token made at startup, and checks before every call that the integration is

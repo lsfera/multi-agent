@@ -1,7 +1,7 @@
 import { Effect, Layer } from "effect"
 import { ReportFailed, ToolFailed } from "./errors"
 import type { AgentRegistry } from "./registry"
-import { Brain, Notifier, NotifierNone, Policy, Registry, Reporter } from "./services"
+import { Brain, Limits, Notifier, NotifierNone, Policy, Registry, Reporter } from "./services"
 import type { ApprovalRecord, Args, AuditRecord, RunEvent, RunUpdate, ToolContext } from "./types"
 
 /** Wires the services for one use case. Anything not supplied (the notifier) gets a no-op default. */
@@ -13,16 +13,31 @@ export function runtimeLayer<
   E3 = never,
   R3 = never,
   E4 = never,
-  R4 = never
+  R4 = never,
+  E5 = never,
+  R5 = never
 >(s: {
   registry: AgentRegistry
   policy: Layer.Layer<Policy, E1, R1>
+  /** Where the tenant's limits come from. No default: a worker says whose limits it enforces. */
+  limits: Layer.Layer<Limits, E5, R5>
   brain: Layer.Layer<Brain, E2, R2>
   reporter: Layer.Layer<Reporter, E3, R3>
   notifier?: Layer.Layer<Notifier, E4, R4>
 }) {
-  return Layer.mergeAll(Layer.succeed(Registry, s.registry), s.policy, s.brain, s.reporter, s.notifier ?? NotifierNone)
+  return Layer.mergeAll(
+    Layer.succeed(Registry, s.registry),
+    s.policy,
+    s.limits,
+    s.brain,
+    s.reporter,
+    s.notifier ?? NotifierNone
+  )
 }
+
+/** The same limits for every tenant: for tests and for a worker that serves no platform tenant. */
+export const fixedLimits = (cap: number, options: { readonly capped?: boolean } = {}) =>
+  Layer.succeed(Limits, { amountCap: () => Effect.succeed({ capped: options.capped ?? true, cap }) })
 
 /** Adapts promise-based infrastructure (an HTTP client, a store) at the edge. */
 export function reporterLayerFromPromises(r: {
