@@ -1,4 +1,7 @@
 import { Schema } from "effect"
+import { ApprovalIdSchema, RunIdSchema, TenantIdSchema } from "./ids"
+
+export * from "./ids"
 
 // One definition of what crosses the runtime <-> control API boundary. The runtime reports `RunUpdate`,
 // `AuditRecord` and `ApprovalRecord`; the control API stores `Run`, `AuditEntry` and `Approval` and decodes the
@@ -59,8 +62,8 @@ export const ApprovalRecordSchema = Schema.Struct({
 
 // Stored by the control API (and the body of its internal ingest endpoints).
 export const RunSchema = Schema.Struct({
-  id: Schema.NonEmptyString,
-  tenant: Schema.NonEmptyString,
+  id: RunIdSchema,
+  tenant: TenantIdSchema,
   agentId: Schema.String,
   status: RunStatusSchema,
   outcome: Schema.optional(Schema.String),
@@ -75,9 +78,9 @@ export const AuditEntrySchema = Schema.Struct({
   outcome: Schema.String
 })
 export const ApprovalSchema = Schema.Struct({
-  id: Schema.NonEmptyString,
-  runId: Schema.String,
-  tenant: Schema.NonEmptyString,
+  id: ApprovalIdSchema,
+  runId: RunIdSchema,
+  tenant: TenantIdSchema,
   requester: Schema.String,
   amount: Schema.Number,
   /** Which tool call is waiting, and what an approver should see about it (from the tool descriptor). */
@@ -145,6 +148,15 @@ const Instant = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\
 /** Why a model stopped. The same values as the model gateway's. */
 export const ModelStopSchema = Schema.Literals(["tool_call", "end", "max_tokens", "refusal"])
 
+/** What a model answered: at most one tool call, the text, why it stopped and what it cost. The gateway's response. */
+export const ModelResponseSchema = Schema.Struct({
+  /** The tool the model chose, if any. At most one: the gateway asks for sequential calls. */
+  call: Schema.optional(Schema.Struct({ name: Schema.String, input: JsonObject })),
+  text: Schema.String,
+  stop: ModelStopSchema,
+  usage: Schema.Struct({ inputTokens: Count, outputTokens: Count })
+})
+
 /** One request to a model, and the answer when there was one. */
 export const ModelCallSchema = Schema.Struct({
   provider: Schema.optional(Schema.String),
@@ -152,12 +164,7 @@ export const ModelCallSchema = Schema.Struct({
   system: Schema.String,
   user: Schema.String,
   tools: Schema.Array(Schema.Struct({ name: Schema.String, description: Schema.String, inputSchema: JsonObject })),
-  response: Schema.optional(Schema.Struct({
-    call: Schema.optional(Schema.Struct({ name: Schema.String, input: JsonObject })),
-    text: Schema.String,
-    stop: ModelStopSchema,
-    usage: Schema.Struct({ inputTokens: Count, outputTokens: Count })
-  })),
+  response: Schema.optional(ModelResponseSchema),
   /** Where the request was made from. */
   ranIn: Schema.Literals(["worker", "box"]),
   durationMs: Millis
@@ -264,3 +271,20 @@ export const RunEventSchema = Schema.Union([
 
 export type ModelCall = typeof ModelCallSchema.Type
 export type RunEvent = typeof RunEventSchema.Type
+
+/** Everything there is to show about one run, as far as the reader may see and do it (the control API's answer). */
+export const RunDetailSchema = Schema.Struct({
+  run: RunSchema,
+  audit: Schema.Array(AuditEntrySchema),
+  /** The run record, in the order it was written. */
+  events: Schema.Array(RunEventSchema),
+  /** The approvals it asked for. `canDecide`: still pending, and this reader may decide it. */
+  approvals: Schema.Array(Schema.Struct({ ...ApprovalSchema.fields, canDecide: Schema.optional(Schema.Boolean) })),
+  canKill: Schema.Boolean,
+  /** Present when this reader started the run: they may end it, and answer the question at `question` if there is one. */
+  reply: Schema.optional(Schema.Struct({ question: Schema.optional(Schema.Number) })),
+  /** The run's trace, and where to open it when the deployment says. */
+  trace: Schema.Struct({ id: Schema.String, url: Schema.optional(Schema.String) })
+})
+export type RunDetail = typeof RunDetailSchema.Type
+export * from "./views"

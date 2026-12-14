@@ -14,7 +14,9 @@ import { clientCredentials } from "./oauth"
 
 const LABEL = "agent-platform.mcp"
 
-export class InstallError extends Data.TaggedError("InstallError")<{ readonly step: string; readonly reason: string }> {
+export class InstallError
+  extends Data.TaggedError("InstallError")<{ readonly step: string; readonly reason: string; readonly cause?: unknown }>
+{
   override get message() {
     return `${this.step}: ${this.reason}`
   }
@@ -207,7 +209,10 @@ export const install = (o: InstallOptions) =>
 
     const image = `mcp-${entry.id}:${hash.slice(7, 19)}`
     yield* Effect.acquireUseRelease(
-      Effect.promise(() => mkdtemp(join(tmpdir(), "mcp-catalog-"))),
+      Effect.tryPromise({
+        try: () => mkdtemp(join(tmpdir(), "mcp-catalog-")),
+        catch: (cause) => new InstallError({ step: "build", reason: "cannot make a build directory", cause })
+      }),
       (dir) =>
         Effect.gen(function*() {
           yield* Effect.tryPromise({
@@ -222,7 +227,7 @@ export const install = (o: InstallOptions) =>
           })
           yield* docker({ step: "build", args: ["build", "-q", "-t", image, dir] })
         }),
-      (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true }))
+      (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true }).catch(() => {}))
     )
     yield* step("image built from the pinned digest")
 

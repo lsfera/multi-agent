@@ -1,7 +1,9 @@
 import { staticSecrets } from "@agent-platform/arc-config"
-import { Effect } from "effect"
+import { Effect, ManagedRuntime } from "effect"
+import { TestClock } from "effect/testing"
 import { createHmac } from "node:crypto"
-import { beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { jobId, runId, tenantId } from "../src/ids"
 import {
   createHookApp,
   decodeJob,
@@ -52,14 +54,15 @@ const signed = (body: string, o: { secret?: string; ts?: number; header?: string
   }
 }
 
-let job: Job, store: MemoryStore, controller: RecordingController, now: number, app: ReturnType<typeof createHookApp>
+let clock: ManagedRuntime.ManagedRuntime<TestClock.TestClock, never>
+let job: Job, store: MemoryStore, controller: RecordingController, app: ReturnType<typeof createHookApp>
 const setup = async (secrets: string[] = [SECRET], jobOver: Record<string, unknown> = {}) => {
   job = await Effect.runPromise(decodeJob({ ...base, ...jobOver }))
   store = new MemoryStore()
   seedDemo(store)
   await Effect.runPromise(
     store.putAdmission({
-      tenant: "acme",
+      tenant: tenantId("acme"),
       jobId: job.id,
       definitionHash: jobHashForTest(job),
       release: releaseOf(job, store.agents.find((a) => a.id === job.agentId), []).hash,
@@ -70,14 +73,16 @@ const setup = async (secrets: string[] = [SECRET], jobOver: Record<string, unkno
     })
   )
   controller = new RecordingController()
-  now = NOW
+  await clock?.dispose()
+  clock = ManagedRuntime.make(TestClock.layer()) // the hook app reads time from Effect's Clock
+  await clock.runPromise(TestClock.setTime(NOW * 1000))
   app = createHookApp({
     jobs: [job],
     store,
     controller,
     secrets: staticSecrets({ "ticket-hook": secrets }),
-    nowSeconds: () => now,
-    buckets: new TokenBuckets(() => now * 1000)
+    run: (program) => clock.runPromise(program),
+    buckets: new TokenBuckets()
   })
 }
 const post = (body: unknown, headers?: Record<string, string>) => {
@@ -85,6 +90,9 @@ const post = (body: unknown, headers?: Record<string, string>) => {
   return app.request("/hooks/ticket-hook", { method: "POST", body: raw, headers: headers ?? signed(raw) })
 }
 beforeEach(() => setup())
+afterEach(async () => {
+  await clock?.dispose()
+})
 
 describe("hook ingress: what was admitted", () => {
   it("is closed once its agent reads an API that the admission did not cover", async () => {
@@ -92,7 +100,7 @@ describe("hook ingress: what was admitted", () => {
       a.id === "refund-agent" ? { ...a, tools: [{ ...a.tools[0]!, name: "parcels.getParcel" }] } : a
     )
     await Effect.runPromise(store.insertIntegration({
-      tenant: "acme",
+      tenant: tenantId("acme"),
       id: "parcels",
       title: "Parcels",
       baseUrl: "https://api.parcels.example",
@@ -115,7 +123,7 @@ describe("hook ingress: accepting", () => {
     expect(controller.started).toEqual([{
       runId,
       agentId: "refund-agent",
-      tenant: "acme",
+      tenant: tenantId("acme"),
       requester: "hook:ticket-hook",
       jobId: "ticket-hook",
       jobVersion: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
@@ -161,13 +169,13 @@ describe("hook ingress: authentication", () => {
 
   it("answers 404 for an unknown hook, a job without a hook, a job that is not admitted, and a stale admission", async () => {
     expect((await app.request("/hooks/nope", { method: "POST", body: "{}" })).status).toBe(404)
-    await Effect.runPromise(store.deleteAdmission("acme", "ticket-hook"))
+    await Effect.runPromise(store.deleteAdmission(tenantId("acme"), jobId("ticket-hook")))
     expect((await post(event())).status).toBe(404)
     await setup()
     await Effect.runPromise(
       store.putAdmission({
-        tenant: "acme",
-        jobId: "ticket-hook",
+        tenant: tenantId("acme"),
+        jobId: jobId("ticket-hook"),
         definitionHash: "sha256:old",
         release: "sha256:old",
         grants: { view: [], edit: [], run: [] },
@@ -207,7 +215,8 @@ describe("hook ingress: throttling and parallelism", () => {
     const limited = await post(event({ id: "c" }))
     expect(limited.status).toBe(429)
     expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0)
-    now += 30 // ratePerMinute 2: one token per 30 s
+    // ratePerMinute 2: one token per 30 s
+    await clock.runPromise(TestClock.adjust("30 seconds"))
     expect((await post(event({ id: "c" }))).status).toBe(202)
   })
 
@@ -223,8 +232,8 @@ describe("hook ingress: throttling and parallelism", () => {
     for (const id of ["r1", "r2"]) {
       await Effect.runPromise(
         store.upsertRun({
-          id,
-          tenant: "acme",
+          id: runId(id),
+          tenant: tenantId("acme"),
           agentId: "refund-agent",
           status: "waiting_approval",
           startedAt: "2026-12-13T10:00:00.000Z",
@@ -236,8 +245,8 @@ describe("hook ingress: throttling and parallelism", () => {
     expect((await post(event({ id: "x" }))).status).toBe(429)
     await Effect.runPromise(
       store.upsertRun({
-        id: "r1",
-        tenant: "acme",
+        id: runId("r1"),
+        tenant: tenantId("acme"),
         agentId: "refund-agent",
         status: "succeeded",
         startedAt: "2026-12-13T10:00:00.000Z",

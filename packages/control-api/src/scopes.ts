@@ -19,7 +19,10 @@ export const ScopesSchema = Schema.Struct({
   levels: Schema.Array(Schema.Literals(ORDER)).check(
     Schema.makeFilter((levels) =>
       levels[0] === "organization" &&
-        levels.every((l, i) => i === 0 || ORDER.indexOf(l) > ORDER.indexOf(levels[i - 1]!))
+        levels.every((l, i) => {
+          const wider = levels[i - 1] // none for the first level
+          return wider === undefined || ORDER.indexOf(l) > ORDER.indexOf(wider)
+        })
         ? undefined
         : "levels must start with organization and go from wider to narrower"
     )

@@ -12,7 +12,13 @@ import {
 } from "@agent-platform/arc-llm"
 import { anthropicGateway } from "@agent-platform/arc-llm/anthropic"
 import { mergeCatalogs } from "@agent-platform/arc-mcp"
-import { AgentRegistry, CedarPolicyLive, reporterLayerFromPromises, runtimeLayer } from "@agent-platform/arc-runtime"
+import {
+  AgentRegistry,
+  CedarPolicyLive,
+  RegistryError,
+  reporterLayerFromPromises,
+  runtimeLayer
+} from "@agent-platform/arc-runtime"
 import { runWorker } from "@agent-platform/arc-runtime/worker"
 import {
   fetchAgentDefinitions,
@@ -22,7 +28,7 @@ import {
 } from "@agent-platform/control-api"
 import { TelemetryLive } from "@agent-platform/telemetry"
 import { Config, Data, Effect, Layer, Option, Redacted } from "effect"
-import { type ControlApi, plan, savedIntegrations, serveIntegration, versionOf } from "./integrations"
+import { type ControlApi, integrationOf, plan, savedIntegrations, serveIntegration, versionOf } from "./integrations"
 import { loadSpecs } from "./specs"
 
 // One worker for every agent, whether a spec file in a folder or one made in the console: adding a scenario needs no
@@ -34,6 +40,11 @@ import { loadSpecs } from "./specs"
 // BOX_URL (none): every model step is run by the box there (docs/box.md), and the model settings above are not used.
 
 class BadSetting extends Data.TaggedError("BadSetting")<{ readonly message: string }> {}
+
+/** An agent's tool belongs to an integration that is not being served: it must not be registered without its version. */
+export class IntegrationUnresolved
+  extends Data.TaggedError("IntegrationUnresolved")<{ readonly agent: string; readonly integration: string }>
+{}
 
 /** The agents made in the console. One that cannot be read is left out: it must not stop the others. */
 const consoleSpecs = (api: ControlApi) =>
@@ -137,21 +148,35 @@ export const program = Effect.scoped(Effect.gen(function*() {
 
   const serve = (now: Look) =>
     Effect.scoped(Effect.gen(function*() {
-      let catalog: ToolCatalog = {}
-      for (const saved of now.needed) {
-        catalog = yield* mergeCatalogs(catalog, yield* serveIntegration(saved, { ...api, secrets, internalHosts }))
-      }
+      const catalog = yield* Effect.reduce(
+        now.needed,
+        () => ({}) as ToolCatalog,
+        (soFar, saved) =>
+          Effect.flatMap(
+            serveIntegration(saved, { ...api, secrets, internalHosts }),
+            (served) => mergeCatalogs(soFar, served)
+          )
+      )
       const registry = new AgentRegistry()
       const registrations = []
       const versions = new Map(now.needed.map((i) => [i.id, i.version]))
       for (const spec of now.ready) {
         const { declaration, impls } = yield* compileSpec(spec, catalog)
         // The versions of the APIs it reads: every run records them and is held to them.
-        const integrations = Object.fromEntries(
-          spec.tools.map((t) => t.split(".")[0]!).map((id) => [id, versions.get(id)!])
-        )
+        const integrations: Record<string, string> = {}
+        for (const tool of spec.tools) {
+          const id = integrationOf(tool)
+          const version = versions.get(id)
+          if (version === undefined) {
+            return yield* Effect.fail(new IntegrationUnresolved({ agent: spec.id, integration: id }))
+          }
+          integrations[id] = version
+        }
         const served = { ...declaration, integrations }
-        registry.register(served, impls)
+        yield* Effect.try({
+          try: () => registry.register(served, impls),
+          catch: (e) => e instanceof RegistryError ? e : new RegistryError({ reason: `cannot register ${spec.id}` })
+        })
         const source = now.fromConsole.has(spec.id) ? { source: "console" as const } : {}
         registrations.push({ ...served, ...source, spec, tenant: api.tenant })
       }

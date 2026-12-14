@@ -34,12 +34,12 @@ export const runWorker = <E>(
   Effect.gen(function*() {
     const rt = yield* Effect.acquireRelease(
       Effect.sync(() => createRuntimeActivities(o.layer)),
-      (r) => Effect.promise(() => r.dispose())
+      (r) => Effect.promise(() => r.dispose().catch(() => {}))
     )
     yield* start("services", () => rt.ready) // bad policy or config fails here, before we poll for work
     const connection = yield* Effect.acquireRelease(
       start("connect", () => NativeConnection.connect({ address: o.address ?? "localhost:7233" })),
-      (c) => Effect.promise(() => c.close())
+      (c) => Effect.promise(() => c.close().catch(() => {}))
     )
     const worker = yield* start(
       "worker",

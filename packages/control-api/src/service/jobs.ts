@@ -1,0 +1,392 @@
+import { specHash } from "@agent-platform/arc-llm"
+import { canonicalHash } from "@agent-platform/arc-runtime"
+import type { JobId, TenantId } from "@agent-platform/contracts"
+import { Effect, Ref, Schema, Semaphore } from "effect"
+import { createHash, randomUUID } from "node:crypto"
+import type { ResourceRef } from "../authz"
+import { nowIso } from "../clock"
+import type { ScheduledJob } from "../controller"
+import { BadRequest, Conflict, NotFound } from "../errors"
+import { runId as makeRunId } from "../ids"
+import { AdmitBodySchema, canonical, type Job, jobHash } from "../jobs"
+import { isDbSlot, isLlmSlot, resolve, type Scopes } from "../scopes"
+import type { AdmissionStatus, Agent, ApiIntegration, Binding, JobAdmission, JobGrants, JobView, User } from "../types"
+import {
+  agentVersion,
+  integrationVersion,
+  jobVersion,
+  type ReleaseVersion,
+  releaseVersion,
+  type Version
+} from "../versions"
+import {
+  allowed,
+  ControllerTag,
+  filterAllowed,
+  JobsTag,
+  keepVersion,
+  MAX_MESSAGE,
+  parse,
+  require_,
+  SchedulesTag,
+  ScopesTag,
+  store
+} from "./core"
+
+// ---- Jobs (catalog): definitions in git, admitted by a manager with role assignments, then started by a human or a schedule ----
+
+const NO_GRANTS: JobGrants = { view: [], edit: [], run: [] }
+
+/** The saved integrations an agent's tools come from: a tool named `<integration>.<operation>`. */
+const readBy = (agent: Agent | undefined, integrations: readonly ApiIntegration[]) => {
+  const read = new Set((agent?.tools ?? []).map((t) => t.name.split(".")[0]))
+  return integrations.filter((i) => read.has(i.id)).sort((a, b) => a.id.localeCompare(b.id))
+}
+
+const versionsBy = (versions: readonly Version[]) => Object.fromEntries(versions.map((v) => [v.name, v.hash]))
+
+/**
+ * The release in force for a job: the exact versions of the job, of its agent and of the APIs the agent reads. A tool
+ * named `<integration>.<operation>` comes from the saved integration of that id: where it calls, with which key, and
+ * every operation as the administrator described it.
+ */
+export const releaseOf = (
+  job: Job,
+  agent: Agent | undefined,
+  integrations: readonly ApiIntegration[]
+): ReleaseVersion => {
+  const read = readBy(agent, integrations).map(integrationVersion)
+  return releaseVersion(job.id, {
+    job: jobHash(job),
+    ...(agent?.specHash ? { agent: agent.specHash } : {}),
+    ...(read.length > 0 ? { integrations: versionsBy(read) } : {})
+  })
+}
+
+/** What a run is given of its release: what it compares with what the worker serves. */
+export const runRelease = (release: ReleaseVersion) => {
+  const { job: _, ...served } = release.content
+  return { id: release.hash, ...served }
+}
+
+/**
+ * Is the manager's admission still about what is deployed now? Another release in force (the definition, the agent's
+ * spec or an API it reads changed) makes it stale, and so do other keys.
+ */
+export const admissionStatus = (
+  job: Job,
+  admission: JobAdmission | undefined,
+  agent: Agent | undefined,
+  integrations: readonly ApiIntegration[],
+  currentBindings?: string
+): AdmissionStatus => {
+  if (!admission) return "not_admitted"
+  if (admission.release !== releaseOf(job, agent, integrations).hash) return "stale"
+  if (admission.bindingsHash && currentBindings && admission.bindingsHash !== currentBindings) return "stale"
+  return "admitted"
+}
+
+/**
+ * What a manager approves about keys: for every model key and database slot, the name in force for this job and where it
+ * is set.
+ */
+export const jobBindingsHash = (scopes: Scopes, bindings: readonly Binding[], job: Job): string => {
+  const slots = [...new Set([...Object.keys(scopes.organization), ...bindings.map((b) => b.slot)])]
+    .filter((slot) => isLlmSlot(slot) || isDbSlot(slot)).sort()
+  const target = { tenant: job.tenant, team: job.team, jobId: job.id }
+  const inForce = slots.flatMap((slot) => {
+    const e = resolve(scopes, bindings, target, slot).effective
+    return e ? [[slot, e.level, e.secret]] : []
+  })
+  return `sha256:${createHash("sha256").update(canonical(inForce)).digest("hex")}`
+}
+
+/** Everything Cedar and the console need to know about one job. */
+const jobContext = (
+  job: Job,
+  admissions: readonly JobAdmission[],
+  agents: readonly Agent[],
+  integrations: readonly ApiIntegration[],
+  currentBindings: string
+) => {
+  const admission = admissions.find((a) => a.jobId === job.id && a.tenant === job.tenant)
+  const agent = agents.find((a) => a.id === job.agentId)
+  const status = admissionStatus(job, admission, agent, integrations, currentBindings)
+  const grants = status === "admitted" && admission ? admission.grants : NO_GRANTS
+  const ref: ResourceRef = {
+    type: "Job",
+    id: job.id,
+    tenant: job.tenant,
+    job: { admitted: status === "admitted", ...grants }
+  }
+  return { admission, status, grants, ref, release: releaseOf(job, agent, integrations) }
+}
+
+/** A tenant's jobs: those in git and those made in the console. A job in git wins its id. */
+export const tenantJobs = Effect.fn("api.tenantJobs")(function*(tenant: TenantId) {
+  const git = yield* JobsTag
+  const made = (yield* store((s) => s.listJobDefinitions(tenant))).map((d) => d.job)
+  return [...git.filter((j) => j.tenant === tenant), ...made.filter((j) => !git.some((g) => g.id === j.id))]
+})
+
+const tenantJobContexts = (user: User) => Effect.gen(function*() {
+  const mine = yield* tenantJobs(user.tenant)
+  const admissions = yield* store((s) => s.listAdmissions(user.tenant))
+  const agents = yield* store((s) => s.listAgents(user.tenant))
+  const integrations = yield* store((s) => s.listIntegrations(user.tenant))
+  const bindings = yield* store((s) => s.listBindings(user.tenant))
+  const scopes = yield* ScopesTag
+  return mine.map((job) => ({
+    job,
+    ...jobContext(job, admissions, agents, integrations, jobBindingsHash(scopes, bindings, job))
+  }))
+})
+
+const ownJob = (user: User, id: JobId) => Effect.gen(function*() {
+  const found = (yield* tenantJobContexts(user)).find((c) => c.job.id === id) // another tenant's job looks like one that does not exist
+  return found ?? (yield* Effect.fail(new NotFound()))
+})
+
+export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
+  const visible = yield* filterAllowed(yield* tenantJobContexts(user), (c) => allowed(user, "jobs/read", c.ref))
+  const controller = yield* ControllerTag
+  const states = yield* controller.scheduleStates(
+    visible.filter((c) => c.job.schedule && c.status === "admitted").map((c) => c.job.id)
+  )
+  const agents = yield* store((s) => s.listAgents(user.tenant))
+  const made = yield* store((s) => s.listAgentDefinitions(user.tenant))
+  const git = yield* JobsTag
+  // What the agent is, as far as the API knows: the console's words when it wrote them, else what a worker registered.
+  const agentOf = (id: string): JobView["agent"] => {
+    const spec = made.find((d) => d.id === id)?.spec
+    if (spec) return { name: spec.name, tools: [...spec.tools], instructions: spec.instructions }
+    const known = agents.find((a) => a.id === id)
+    return known && { name: known.name, tools: known.tools.map((t) => t.name) }
+  }
+  return visible.map(({ job: j, status, admission, release }): JobView => ({
+    id: j.id,
+    name: j.name,
+    description: j.description,
+    agentId: j.agentId,
+    manual: j.manual,
+    origin: git.some((g) => g.id === j.id) ? "git" : "console",
+    input: { ...j.input },
+    agent: agentOf(j.agentId),
+    ...(j.test ? { test: { expect: { ...j.test.expect } } } : {}),
+    release: release.hash,
+    admission: {
+      status,
+      grants: admission?.grants,
+      approvedBy: admission?.approvedBy,
+      approvedAt: admission?.approvedAt,
+      waivedTools: admission?.waivedTools,
+      ...(admission
+        ? {
+          versions: {
+            release: admission.release,
+            job: admission.definitionHash,
+            agent: admission.agentSpecHash,
+            integrations: admission.integrationVersions
+          }
+        }
+        : {})
+    },
+    chat: agents.find((a) => a.id === j.agentId)?.conversation === true,
+    writeTools: (agents.find((a) => a.id === j.agentId)?.tools ?? []).filter((t) => t.sideEffect === "write").map((t) =>
+      t.name
+    ),
+    push: j.push &&
+      { eventType: j.push.eventType, ratePerMinute: j.push.ratePerMinute, maxConcurrent: j.push.maxConcurrent },
+    schedule: j.schedule &&
+      {
+        cron: j.schedule.cron,
+        every: j.schedule.every,
+        timezone: j.schedule.timezone,
+        overlap: j.schedule.overlap,
+        ...states[j.id]
+      }
+  }))
+})
+
+/** Jobs whose admission is current, across tenants: exactly the ones allowed to have a schedule. */
+const activeJobs = Effect.gen(function*() {
+  const git = yield* JobsTag
+  const made = yield* store((s) => s.listAllJobDefinitions())
+  const out: ScheduledJob[] = []
+  for (const tenant of new Set([...git.map((j) => j.tenant), ...made.map((d) => d.tenant)])) {
+    const admissions = yield* store((s) => s.listAdmissions(tenant))
+    const agents = yield* store((s) => s.listAgents(tenant))
+    const integrations = yield* store((s) => s.listIntegrations(tenant))
+    const bindings = yield* store((s) => s.listBindings(tenant))
+    const scopes = yield* ScopesTag
+    for (const j of yield* tenantJobs(tenant)) {
+      const c = jobContext(j, admissions, agents, integrations, jobBindingsHash(scopes, bindings, j))
+      if (c.status === "admitted" && c.admission) {
+        out.push({ job: j, approvalWaivers: c.admission.waivedTools, release: runRelease(c.release) })
+      }
+    }
+  }
+  return out
+})
+
+/** Makes Temporal's schedules match what is admitted: at startup and after anything that can change that. */
+export const reconcileSchedules = Effect.gen(function*() {
+  const controller = yield* ControllerTag
+  const { lock, owed } = yield* SchedulesTag
+  yield* Effect.gen(function*() {
+    yield* Ref.set(owed, false)
+    yield* controller.syncSchedules(yield* activeJobs)
+  }).pipe(Effect.onError(() => Ref.set(owed, true)), Semaphore.withPermit(lock))
+}).pipe(Effect.withSpan("api.reconcileSchedules"))
+
+/**
+ * Manual trigger. Authorized by the manager's run grant, not by a per-run approval. The human becomes the requester,
+ * so separation of duties still keeps them from approving their own writes inside the run.
+ */
+const RunBody = Schema.Struct({
+  /** The first thing the person says, for a job whose agent holds a conversation. */
+  message: Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(MAX_MESSAGE)))
+})
+
+export const runJob = Effect.fn("api.runJob")(function*(user: User, id: JobId, body: unknown = {}) {
+  yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id })
+  const { job, ref, release } = yield* ownJob(user, id)
+  yield* require_(user, "jobs/run", ref)
+  if (!job.manual) return yield* Effect.fail(new Conflict({ reason: "this job is not started by hand" }))
+  const agent = (yield* store((s) => s.listAgents(user.tenant))).find((a) => a.id === job.agentId)
+  if (!agent) return yield* Effect.fail(new Conflict({ reason: "agent is not registered" }))
+  // The one part of a run's input a person writes themselves, and only where the agent is there to talk to them.
+  const { message } = yield* parse(RunBody, body)
+  if (message !== undefined && !agent.conversation) {
+    return yield* Effect.fail(new BadRequest({ reason: "this job takes no message" }))
+  }
+  const input = message === undefined ? job.input : { ...job.input, message }
+  if (agent.conversation && typeof input.message !== "string") {
+    return yield* Effect.fail(new BadRequest({ reason: "say something to start" }))
+  }
+  const runId = makeRunId(`run-${job.id}-${yield* Effect.sync(() => randomUUID())}`) // made here, so branded here
+  const controller = yield* ControllerTag
+  yield* controller.start(runId, {
+    agentId: job.agentId,
+    tenant: job.tenant,
+    requester: user.id,
+    input,
+    jobId: job.id,
+    jobVersion: jobHash(job),
+    // Only an admitted job gets this far, so the release in force is the admitted one.
+    release: runRelease(release)
+  })
+  const startedAt = yield* nowIso
+  yield* store((s) => s.appendAudit({ runId, ts: startedAt, step: "job.started", outcome: `${job.id} by ${user.id}` }))
+  return { runId }
+})
+
+const PauseBody = Schema.Struct({ paused: Schema.Boolean })
+export const setJobPaused = Effect.fn("api.setJobPaused")(function*(user: User, id: JobId, body: unknown) {
+  yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id })
+  const { job, ref } = yield* ownJob(user, id)
+  yield* require_(user, "jobs/pause", ref)
+  if (!job.schedule) return yield* Effect.fail(new Conflict({ reason: "this job has no schedule" }))
+  const { paused } = yield* parse(PauseBody, body)
+  const controller = yield* ControllerTag
+  yield* controller.setSchedulePaused(job.id, paused, `${paused ? "paused" : "resumed"} by ${user.id}`)
+  const at = yield* nowIso
+  yield* store((s) =>
+    s.appendAudit({
+      runId: "-",
+      ts: at,
+      step: "job.schedule",
+      outcome: `${job.id} ${paused ? "paused" : "resumed"} by ${user.id}`
+    })
+  )
+  return { ok: true, paused }
+})
+
+/** A manager admits (or re-admits after a change) a job to the catalog and assigns who may view, edit and run it. */
+export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: JobId, body: unknown) {
+  yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id })
+  const { job, ref } = yield* ownJob(user, id)
+  yield* require_(user, "jobs/admit", ref)
+  const { waiveApproval = [], release: seen, ...grants } = yield* parse(AdmitBodySchema, body)
+  const agent = (yield* store((s) => s.listAgents(user.tenant))).find((a) => a.id === job.agentId)
+  const integrations = yield* store((s) => s.listIntegrations(job.tenant))
+  // Only the person who starts a run may answer in it, so one nobody starts would wait for nobody.
+  if (agent?.conversation && (job.schedule || job.push)) {
+    return yield* Effect.fail(
+      new Conflict({ reason: "this agent talks with a person, so its job cannot have a schedule or a webhook" })
+    )
+  }
+  const release = releaseOf(job, agent, integrations)
+  if (seen !== release.hash) {
+    return yield* Effect.fail(
+      new Conflict({ reason: "this job, its agent or an API it reads changed since you looked: read it again" })
+    )
+  }
+  // Admitted only once a worker serves the release: a console agent as it was written, the APIs as they are saved.
+  const made = (yield* store((s) => s.listAgentDefinitions(user.tenant))).find((d) => d.id === job.agentId)
+  const read = readBy(agent, integrations).map(integrationVersion)
+  if (
+    (made && agent?.specHash !== specHash(made.spec)) ||
+    canonicalHash(agent?.integrations ?? {}) !== canonicalHash(versionsBy(read))
+  ) {
+    return yield* Effect.fail(
+      new Conflict({ reason: "the worker has not picked up the agent and its APIs as they are now: try again shortly" })
+    )
+  }
+  const waived = [...new Set(waiveApproval)]
+  if (waived.length > 0) {
+    yield* require_(user, "jobs/waive", ref) // a narrower power than admitting
+    const writeTools = new Set((agent?.tools ?? []).filter((t) => t.sideEffect === "write").map((t) => t.name))
+    if (!agent) {
+      return yield* Effect.fail(new BadRequest({ reason: "agent is not registered, so approvals cannot be waived" }))
+    }
+    const bad = waived.filter((t) => !writeTools.has(t))
+    if (bad.length > 0) {
+      return yield* Effect.fail(new BadRequest({ reason: `not a write tool of this agent: ${bad.join(", ")}` }))
+    }
+  }
+  // What is admitted is kept, so it can be read again whatever later happens to the names that point at it.
+  yield* Effect.forEach(
+    [jobVersion(job), ...(made ? [agentVersion(made.spec)] : []), ...read, release],
+    (v) => keepVersion(job.tenant, user.id, v),
+    { discard: true }
+  )
+  const approvedAt = yield* nowIso
+  const admission: JobAdmission = {
+    tenant: job.tenant,
+    jobId: job.id,
+    definitionHash: jobHash(job),
+    agentSpecHash: agent?.specHash,
+    grants: { view: [...grants.view], edit: [...grants.edit], run: [...grants.run] },
+    waivedTools: waived,
+    approvedBy: user.id,
+    approvedAt,
+    bindingsHash: jobBindingsHash(yield* ScopesTag, yield* store((s) => s.listBindings(job.tenant)), job),
+    release: release.hash,
+    ...(read.length > 0 ? { integrationVersions: versionsBy(read) } : {})
+  }
+  yield* store((s) => s.putAdmission(admission))
+  yield* store((s) =>
+    s.appendAudit({
+      runId: "-",
+      ts: approvedAt,
+      step: "job.admitted",
+      outcome: `${job.id} by ${user.id}; release ${release.hash}; view ${grants.view.join(",") || "-"}; edit ${
+        grants.edit.join(",") || "-"
+      }; run ${grants.run.join(",") || "-"}; approval waived for scheduled runs: ${waived.join(",") || "-"}`
+    })
+  )
+  yield* reconcileSchedules
+  return { ok: true }
+})
+
+export const revokeJob = Effect.fn("api.revokeJob")(function*(user: User, id: JobId) {
+  yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id })
+  const { job, ref } = yield* ownJob(user, id)
+  yield* require_(user, "jobs/admit", ref)
+  yield* store((s) => s.deleteAdmission(job.tenant, job.id))
+  const at = yield* nowIso
+  yield* store((s) => s.appendAudit({ runId: "-", ts: at, step: "job.revoked", outcome: `${job.id} by ${user.id}` }))
+  yield* reconcileSchedules
+  return { ok: true }
+})

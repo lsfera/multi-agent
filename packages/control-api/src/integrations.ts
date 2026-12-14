@@ -7,6 +7,7 @@ import {
   Slug
 } from "@agent-platform/arc-mcp"
 import { ClassificationSchema } from "@agent-platform/arc-runtime"
+import type { TenantId } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
 import type { ResourceRef } from "./authz"
 import { nowIso } from "./clock"
@@ -23,7 +24,7 @@ const ref = (user: User, id: string): ResourceRef => ({ type: "Integration", id,
 const invalid = <A, R>(e: Effect.Effect<A, InvalidOpenApi, R>) =>
   Effect.mapError(e, (x) => new BadRequest({ reason: x.reason }))
 
-const keysOf = (tenant: string) =>
+const keysOf = (tenant: TenantId) =>
   Effect.map(
     ScopesTag,
     (s) => Object.entries(s.tenants[tenant]?.apiKeys ?? {}).map(([secret, hosts]) => ({ secret, hosts }))
@@ -32,7 +33,7 @@ const keysOf = (tenant: string) =>
 const permitted = (keys: IntegrationsView["keys"], secret: string, host: string) =>
   keys.some((k) => k.secret === secret && k.hosts.includes(host))
 
-export const listIntegrations = (user: User) => Effect.gen(function*() {
+export const listIntegrations = Effect.fn("api.listIntegrations")(function*(user: User) {
   yield* require_(user, "integrations/read", ref(user, "-"))
   const keys = yield* keysOf(user.tenant)
   const saved = yield* store((s) => s.listIntegrations(user.tenant))
@@ -51,15 +52,14 @@ export const listIntegrations = (user: User) => Effect.gen(function*() {
  * For a worker: its tenant's saved integrations. A key that may no longer be sent to the host is reported as such, and
  * the worker must not send it.
  */
-export const workerIntegrations = (tenant: string) =>
-  Effect.gen(function*() {
-    const keys = yield* keysOf(tenant)
-    return (yield* store((s) => s.listIntegrations(tenant))).map((i) => ({
-      ...i,
-      version: integrationVersion(i).hash,
-      keyPermitted: !i.subscription || permitted(keys, i.subscription.secret, new URL(i.baseUrl).hostname)
-    }))
-  })
+export const workerIntegrations = Effect.fn("api.workerIntegrations")(function*(tenant: TenantId) {
+  const keys = yield* keysOf(tenant)
+  return (yield* store((s) => s.listIntegrations(tenant))).map((i) => ({
+    ...i,
+    version: integrationVersion(i).hash,
+    keyPermitted: !i.subscription || permitted(keys, i.subscription.secret, new URL(i.baseUrl).hostname)
+  }))
+})
 
 const PreviewBody = Schema.Struct({ document: Schema.Unknown })
 

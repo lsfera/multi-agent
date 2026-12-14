@@ -18,6 +18,12 @@
       { "object": "Effect", "property": "runSyncExit", "message": "Run effects only at the edges (see CLAUDE.md, Effect-TS rules)." },
       { "object": "Effect", "property": "runFork", "message": "Run effects only at the edges (see CLAUDE.md, Effect-TS rules)." },
       { "object": "Effect", "property": "runCallback", "message": "Run effects only at the edges (see CLAUDE.md, Effect-TS rules)." },
+      { "object": "Effect", "property": "runForkWith", "message": "Run effects only at the edges (see CLAUDE.md, Effect-TS rules)." },
+      { "object": "Effect", "property": "runPromiseWith", "message": "Run effects only at the edges (see CLAUDE.md, Effect-TS rules)." },
+      { "object": "Effect", "property": "runPromiseExitWith", "message": "Run effects only at the edges (see CLAUDE.md, Effect-TS rules)." },
+      { "object": "Effect", "property": "runSyncWith", "message": "Run effects only at the edges (see CLAUDE.md, Effect-TS rules)." },
+      { "object": "Effect", "property": "runSyncExitWith", "message": "Run effects only at the edges (see CLAUDE.md, Effect-TS rules)." },
+      { "object": "Effect", "property": "runCallbackWith", "message": "Run effects only at the edges (see CLAUDE.md, Effect-TS rules)." },
       { "object": "ManagedRuntime", "property": "make", "message": "Run effects only at the edges (see CLAUDE.md, Effect-TS rules)." }
     ]
   },
@@ -30,7 +36,7 @@
         "**/*.test.ts",
         "**/test/**",
         "**/e2e/**",
-        "packages/control-api/src/{app,server,hooks,reporter}.ts",
+        "packages/control-api/src/{app,server,hooks}.ts",
         "packages/arc-runtime/src/activities.ts",
         "agents/examples/triage/src/spec.ts"
       ],

@@ -1,6 +1,6 @@
 import { requireSecret, type SecretStore } from "@agent-platform/arc-config"
 import type { ToolCatalog } from "@agent-platform/arc-llm"
-import { type Args, canonicalHash, type ToolDescriptor, ToolFailed } from "@agent-platform/arc-runtime"
+import { type Args, canonicalHash, rowDecoder, type ToolDescriptor, ToolFailed } from "@agent-platform/arc-runtime"
 import {
   Client,
   ProtocolError,
@@ -9,7 +9,8 @@ import {
   StreamableHTTPClientTransport
 } from "@modelcontextprotocol/client"
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
-import { Data, Effect, Redacted, Semaphore } from "effect"
+import { Data, Effect, Redacted } from "effect"
+import { connectionCell } from "./cell"
 import type { Connection, ResultShape, ServedManifest, ServedTool } from "./manifest"
 import { clientCredentials } from "./oauth"
 import { IDEMPOTENCY_HEADER, KEY_HEADER } from "./rest/definition"
@@ -156,56 +157,41 @@ export const decodeResult = (
   if (bytes > MAX_RESULT_BYTES) return Effect.fail("bad_result")
   if (shape.kind === "text") return Effect.succeed({ text: texts.join("\n") })
 
-  const rows: Record<string, unknown>[] = []
-  for (const text of texts) {
-    let value: unknown
-    try {
-      value = JSON.parse(text)
-    } catch {
-      return Effect.fail("bad_result")
-    }
-    for (const row of Array.isArray(value) ? value : [value]) {
-      if (row === null || typeof row !== "object" || Array.isArray(row)) return Effect.fail("bad_result")
-      const out: Record<string, unknown> = {}
-      for (const [name, field] of Object.entries(shape.fields)) {
-        const v = (row as Record<string, unknown>)[name]
-        if (v === undefined || v === null) {
-          if (field.required !== false) return Effect.fail("bad_result")
-        } else if (typeof v !== field.type) return Effect.fail("bad_result")
-        else out[name] = v
+  const decodeRow = rowDecoder(shape.fields)
+  return Effect.gen(function*() {
+    const rows: Record<string, unknown>[] = []
+    for (const text of texts) {
+      const value = yield* Effect.try({
+        try: () => JSON.parse(text) as unknown,
+        catch: (): CallFailure => "bad_result"
+      })
+      for (const row of Array.isArray(value) ? value : [value]) {
+        if (row === null || typeof row !== "object" || Array.isArray(row)) {
+          return yield* Effect.fail<CallFailure>("bad_result")
+        }
+        rows.push(yield* decodeRow(row).pipe(Effect.mapError((): CallFailure => "bad_result")))
       }
-      rows.push(out)
     }
-  }
-  return Effect.succeed({ [shape.key]: rows })
+    return { [shape.key]: rows }
+  })
 }
 
 /** One tenant's connection. A dropped one is opened and verified again on the next call. */
 const session = (manifest: ServedManifest, connection: Connection, secrets: SecretStore) =>
   Effect.gen(function*() {
-    const lock = yield* Semaphore.make(1)
-    let current: Client | undefined
-    const drop = Effect.suspend(() => {
-      const client = current
-      current = undefined
-      return client ? close(client) : Effect.void
+    const cell = yield* connectionCell({
+      open: (hungUp) =>
+        Effect.gen(function*() {
+          const client = yield* connect(manifest.server.id, connection, secrets)
+          yield* verify(manifest, client).pipe(Effect.onError(() => close(client)))
+          client.onclose = () => hungUp(client)
+          return client
+        }),
+      close
     })
-    const open = Effect.gen(function*() {
-      const client = yield* connect(manifest.server.id, connection, secrets)
-      yield* verify(manifest, client).pipe(Effect.onError(() => close(client)))
-      client.onclose = () => {
-        if (current === client) current = undefined
-      }
-      current = client
-      return client
-    })
-    const get = lock.withPermits(1)(Effect.suspend(() => current ? Effect.succeed(current) : open))
-    yield* Effect.addFinalizer(() => drop)
-    yield* get
-    return { get, drop }
+    yield* cell.get
+    return cell
   })
-
-type Session = Effect.Success<ReturnType<typeof session>>
 
 const descriptorOf = (t: ServedTool): ToolDescriptor => ({
   name: t.name,
@@ -238,10 +224,13 @@ export const mcpCatalog = (options: {
   Effect.gen(function*() {
     const { manifest, secrets } = options
     const timeout = Math.min(options.timeoutMs ?? CALL_TIMEOUT_MS, CALL_TIMEOUT_MS)
-    const sessions = new Map<string, Session>()
-    for (const [tenant, connection] of Object.entries(options.connections)) {
-      sessions.set(tenant, yield* session(manifest, connection, secrets))
-    }
+    const sessions = new Map(
+      yield* Effect.forEach(
+        Object.entries(options.connections),
+        ([tenant, connection]) => Effect.map(session(manifest, connection, secrets), (s) => [tenant, s] as const),
+        { concurrency: "unbounded" }
+      )
+    )
 
     const call = (
       tool: ServedTool,
@@ -270,7 +259,7 @@ export const mcpCatalog = (options: {
               : e instanceof SdkError && e.code === SdkErrorCode.RequestTimeout
               ? "timeout"
               : "disconnected"
-        }).pipe(Effect.tapError((e) => e === "disconnected" ? s.drop : Effect.void))
+        }).pipe(Effect.tapError((e) => e === "disconnected" ? s.drop(client) : Effect.void))
         return yield* decodeResult(tool.result, result)
       }).pipe(Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.fail<CallFailure>("timeout") }))
 

@@ -1,5 +1,5 @@
 import { SecretName } from "@agent-platform/arc-config"
-import { ClassificationSchema, ParamSpecSchema } from "@agent-platform/arc-runtime"
+import { ClassificationSchema, ParamSpecSchema, ResultFieldSchema } from "@agent-platform/arc-runtime"
 import { Schema } from "effect"
 
 // The trust boundary for an MCP server. The manifest is reviewed in git and is the only source of what an agent may see:
@@ -9,11 +9,6 @@ import { Schema } from "effect"
 export const Slug = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,62}$/))
 const ToolName = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_.-]{1,60}$/))
 
-const FieldSchema = Schema.Struct({
-  type: Schema.Literals(["string", "number", "boolean"]),
-  required: Schema.optional(Schema.Boolean)
-})
-
 /** How a tool result is decoded. Anything not declared here never reaches the agent. */
 export const ResultSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("text") }),
@@ -21,7 +16,7 @@ export const ResultSchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("rows"),
     key: Schema.NonEmptyString,
-    fields: Schema.Record(Schema.String, FieldSchema)
+    fields: Schema.Record(Schema.String, ResultFieldSchema)
   })
 ])
 

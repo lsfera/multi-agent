@@ -75,11 +75,12 @@ const parameterOf = (root: unknown, raw: unknown): Parameter | { skip: string; r
   if (p.in !== "path" && p.in !== "query") return skip(`a ${String(p.in)} parameter`)
   if (!/^[A-Za-z0-9_.-]{1,60}$/.test(name)) return skip("an unusable parameter name")
   const schema = resolve(root, p.schema)
-  const type = schema?.type
+  if (!schema) return skip("a parameter that is not a single value")
+  const type = schema.type
   if (type !== "string" && type !== "integer" && type !== "number" && type !== "boolean") {
     return skip("a parameter that is not a single value")
   }
-  const values = schema!.enum
+  const values = schema.enum
   return {
     name,
     in: p.in,
@@ -115,11 +116,12 @@ const bodyOf = (root: unknown, raw: unknown): Array<Parameter | { skip: string; 
     const required = needed.has(name)
     const skip = (why: string) => ({ skip: `${why}: ${name}`, required })
     if (!/^[A-Za-z0-9_.-]{1,60}$/.test(name)) return skip("an unusable field name")
-    const type = p?.type
+    if (!p) return skip("a field that is not a single value")
+    const type = p.type
     if (type !== "string" && type !== "integer" && type !== "number" && type !== "boolean") {
       return skip("a field that is not a single value")
     }
-    const values = p!.enum
+    const values = p.enum
     return {
       name,
       in: "body" as const,
@@ -128,7 +130,7 @@ const bodyOf = (root: unknown, raw: unknown): Array<Parameter | { skip: string; 
       ...(type === "string" && Array.isArray(values) && values.every((v) => typeof v === "string")
         ? { enum: values as string[] }
         : {}),
-      ...(text(p!.description) ? { description: text(p!.description) } : {})
+      ...(text(p.description) ? { description: text(p.description) } : {})
     }
   })
 }
@@ -145,7 +147,7 @@ const operationOf = (root: unknown, path: string, method: string, item: Record<s
   for (const p of found) if ("name" in p) byName.set(`${p.in} ${p.name}`, p)
   const parameters = [...byName.values()]
   const blocking = found.find((p): p is { skip: string; required: boolean } => "skip" in p && p.required)
-  const inPath = [...path.matchAll(/\{([^}]*)\}/g)].map((m) => m[1]!)
+  const inPath = [...path.matchAll(/\{([^}]*)\}/g)].flatMap((m) => m[1] === undefined ? [] : [m[1]])
   const unsupported = method !== "get" && method !== "post"
     ? "only GET and POST are supported"
     : blocking
@@ -181,7 +183,7 @@ export const readOpenApi = (document: unknown): Effect.Effect<ApiDocument, Inval
     return {
       title: doc.info.title,
       ...(suggested ? { suggestedBaseUrl: suggested } : {}),
-      operations: operations.map((o) => seen.get(o.id)! > 1 ? { ...o, unsupported: "its id is used twice" } : o)
+      operations: operations.map((o) => (seen.get(o.id) ?? 0) > 1 ? { ...o, unsupported: "its id is used twice" } : o)
     }
   })
 

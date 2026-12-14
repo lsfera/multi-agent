@@ -3,7 +3,7 @@ import {
   createRuntimeActivities,
   type Notifier,
   type Policy,
-  reporterLayerFromPromises,
+  type Reporter,
   type RunResult,
   runtimeLayer,
   workflowsPath
@@ -26,7 +26,7 @@ export interface Wiring {
   brain: Layer.Layer<Brain, unknown>
   policy: Layer.Layer<Policy, unknown>
   notifier?: Layer.Layer<Notifier>
-  reporter: Parameters<typeof reporterLayerFromPromises>[0]
+  reporter: Layer.Layer<Reporter>
 }
 
 /** Starts a worker for the generic runtime wired to a use case's services. Returns helpers and a cleanup. */
@@ -40,7 +40,7 @@ export async function startRuntime(makeWiring: (client: Client) => Wiring) {
     registry: buildRegistry(wiring.services),
     policy: wiring.policy,
     brain: wiring.brain,
-    reporter: reporterLayerFromPromises(wiring.reporter),
+    reporter: wiring.reporter,
     notifier: wiring.notifier
   }))
   await ready

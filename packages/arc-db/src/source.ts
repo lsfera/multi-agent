@@ -1,4 +1,4 @@
-import { ClassificationSchema, ParamSpecSchema } from "@agent-platform/arc-runtime"
+import { ClassificationSchema, ParamSpecSchema, ResultFieldSchema } from "@agent-platform/arc-runtime"
 import { Data, Effect, Schema } from "effect"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -24,13 +24,7 @@ const QuerySchema = Schema.Struct({
   /** Rows come back under `key`, with these columns only. The SQL has to produce these types. */
   result: Schema.Struct({
     key: Schema.NonEmptyString,
-    fields: Schema.Record(
-      Schema.String,
-      Schema.Struct({
-        type: Schema.Literals(["string", "number", "boolean"]),
-        required: Schema.optional(Schema.Boolean)
-      })
-    )
+    fields: Schema.Record(Schema.String, ResultFieldSchema)
   })
 })
 

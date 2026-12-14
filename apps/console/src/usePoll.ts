@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { subscribe, type Topic } from "./live"
 
 /**
@@ -8,13 +8,23 @@ import { subscribe, type Topic } from "./live"
 export function usePoll<T>(load: () => Promise<T>, topics?: Topic[], intervalMs = topics ? 30_000 : 3000) {
   const [data, setData] = useState<T>()
   const [error, setError] = useState<string>()
+  // Each load takes a number; only the newest one still mounted may write, so a slow older answer cannot overwrite it.
+  const latest = useRef(0)
   const refresh = useCallback(async () => {
+    const mine = ++latest.current
     try {
-      setData(await load())
+      const next = await load()
+      if (mine !== latest.current) return
+      setData(next)
       setError(undefined)
     } catch (e) {
+      if (mine !== latest.current) return
       setError((e as Error).message)
     }
+  }, [load])
+  // Leaving (or a new `load`) retires what is still in flight.
+  useEffect(() => () => {
+    latest.current++
   }, [load])
   const key = topics?.join(",")
   useEffect(() => {

@@ -1,18 +1,32 @@
+import { decodeSpec } from "@agent-platform/arc-llm"
+import { canonicalHash } from "@agent-platform/arc-runtime"
 import { startPostgres } from "@agent-platform/testing"
 import { Effect } from "effect"
 import { randomUUID } from "node:crypto"
 import pg from "pg"
 import { afterAll, describe, expect, it } from "vitest"
+import { approvalId, jobId, runId as toRunId, tenantId } from "../src/ids"
 import {
   type Agent,
   type ApiIntegration,
   type Approval,
+  decodeJob,
   MemoryStore,
   poolQueryable,
   PostgresStore,
   type Run,
-  type Store
+  type Store,
+  type TenantId
 } from "../src/index"
+import type { DefinitionVersion } from "../src/store"
+import {
+  agentVersion,
+  integrationVersion,
+  jobVersion,
+  releaseVersion,
+  typedVersion,
+  type Version
+} from "../src/versions"
 
 // The same contract runs against every adapter: memory, and Postgres on a real server started for these tests.
 const run = <A>(e: Effect.Effect<A, unknown>) => Effect.runPromise(e)
@@ -37,8 +51,10 @@ const adapters: Array<[string, () => Promise<{ store: Store; sql?: (q: string) =
 
 describe.each(adapters)("Store contract: %s", (_, make) => {
   const id = () => randomUUID()
-  const mkRun = (tenant: string, over: Partial<Run> = {}): Run => ({
-    id: id(),
+  const runOf = () => toRunId(id())
+  const tenantOf = () => tenantId(id())
+  const mkRun = (tenant: TenantId, over: Partial<Run> = {}): Run => ({
+    id: runOf(),
     tenant,
     agentId: "refund-agent",
     status: "running",
@@ -47,9 +63,9 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     summary: { orderId: "o-1", amount: 45.5 },
     ...over
   })
-  const mkApproval = (tenant: string, over: Partial<Approval> = {}): Approval => ({
-    id: id(),
-    runId: id(),
+  const mkApproval = (tenant: TenantId, over: Partial<Approval> = {}): Approval => ({
+    id: approvalId(id()),
+    runId: runOf(),
     tenant,
     requester: "dave",
     amount: 45.5,
@@ -62,7 +78,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
 
   it("saves console agents per tenant, and a console job id once across tenants", async () => {
     const { store } = await make()
-    const tenant = id(), other = id(), name = id()
+    const tenant = tenantOf(), other = tenantOf(), name = jobId(id())
     const agent = {
       tenant,
       id: "helper",
@@ -107,7 +123,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
 
   it("saves an API integration once per tenant and id", async () => {
     const { store } = await make()
-    const tenant = id(), other = id()
+    const tenant = tenantOf(), other = tenantOf()
     const saved: ApiIntegration = {
       tenant,
       id: "parcels",
@@ -129,7 +145,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
 
   it("round-trips runs, keeps tenants apart and orders newest first", async () => {
     const { store } = await make()
-    const t = id(), other = id()
+    const t = tenantOf(), other = tenantOf()
     const older = mkRun(t, { startedAt: "2026-12-12T09:00:00.000Z" })
     const newer = mkRun(t, { startedAt: "2026-12-12T11:00:00.000Z" })
     await run(store.upsertRun(older))
@@ -137,7 +153,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     await run(store.upsertRun(mkRun(other)))
     expect((await run(store.listRuns(t))).map((r) => r.id)).toEqual([newer.id, older.id])
     expect(await run(store.getRun(newer.id))).toEqual(newer)
-    expect(await run(store.getRun(id()))).toBeUndefined()
+    expect(await run(store.getRun(runOf()))).toBeUndefined()
     await run(store.upsertRun({ ...newer, status: "succeeded", outcome: "refunded" }))
     expect(await run(store.getRun(newer.id))).toMatchObject({
       status: "succeeded",
@@ -148,17 +164,17 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
 
   it("appends audit entries in order per run", async () => {
     const { store } = await make()
-    const runId = id()
+    const runId = runOf()
     for (const step of ["a", "b", "c"]) {
       await run(store.appendAudit({ runId, ts: "2026-12-12T10:00:00.000Z", step, outcome: "ok" }))
     }
     expect((await run(store.listAudit(runId))).map((e) => e.step)).toEqual(["a", "b", "c"])
-    expect(await run(store.listAudit(id()))).toEqual([])
+    expect(await run(store.listAudit(runOf()))).toEqual([])
   })
 
   it("inserts an approval once and never reopens a decided one", async () => {
     const { store } = await make()
-    const a = mkApproval(id())
+    const a = mkApproval(tenantOf())
     expect(await run(store.insertApprovalIfAbsent(a))).toBe(true)
     expect(await run(store.getApproval(a.id))).toEqual(a)
     expect(
@@ -178,7 +194,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
 
   it("lets exactly one of two concurrent deciders win", async () => {
     const { store } = await make()
-    const a = mkApproval(id())
+    const a = mkApproval(tenantOf())
     await run(store.insertApprovalIfAbsent(a))
     const decide = (by: string, status: "approved" | "rejected") =>
       run(store.decideApproval({ ...a, status, decidedBy: by, decidedAt: "2026-12-12T10:05:00.000Z" }))
@@ -190,19 +206,19 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
 
   it("filters approvals by tenant and status", async () => {
     const { store } = await make()
-    const t = id()
+    const t = tenantOf()
     const pending = mkApproval(t),
       done = mkApproval(t, { status: "approved", decidedBy: "alice", decidedAt: "2026-12-12T10:05:00.000Z" })
     await run(store.insertApprovalIfAbsent(pending))
     await run(store.insertApprovalIfAbsent(done))
-    await run(store.insertApprovalIfAbsent(mkApproval(id())))
+    await run(store.insertApprovalIfAbsent(mkApproval(tenantOf())))
     expect((await run(store.listApprovals(t))).map((a) => a.id).sort()).toEqual([pending.id, done.id].sort())
     expect((await run(store.listApprovals(t, "pending"))).map((a) => a.id)).toEqual([pending.id])
   })
 
   it("lists the approvals of one run", async () => {
     const { store } = await make()
-    const t = id(), runId = id()
+    const t = tenantOf(), runId = runOf()
     const first = mkApproval(t, { runId }), second = mkApproval(t, { runId })
     await run(store.insertApprovalIfAbsent(first))
     await run(store.insertApprovalIfAbsent(second))
@@ -212,10 +228,10 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
 
   it("stores job admissions per tenant, replaces on re-admit, and deletes", async () => {
     const { store } = await make()
-    const t = id(), other = id()
+    const t = tenantOf(), other = tenantOf()
     const admission = {
       tenant: t,
-      jobId: "j1",
+      jobId: jobId("j1"),
       definitionHash: "sha256:a",
       agentSpecHash: "sha256:s",
       release: "sha256:r",
@@ -231,14 +247,14 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     const renewed = { ...admission, definitionHash: "sha256:b", agentSpecHash: undefined, release: "sha256:n" }
     await run(store.putAdmission(renewed))
     expect(await run(store.listAdmissions(t))).toEqual([renewed])
-    await run(store.deleteAdmission(t, "j1"))
+    await run(store.deleteAdmission(t, jobId("j1")))
     expect(await run(store.listAdmissions(t))).toEqual([])
     expect(await run(store.listAdmissions(other))).toHaveLength(1)
   })
 
   it("sets, replaces and removes a binding per scope and slot, per tenant", async () => {
     const { store } = await make()
-    const t = id(), other = id()
+    const t = tenantOf(), other = tenantOf()
     const binding = {
       tenant: t,
       level: "job" as const,
@@ -260,7 +276,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
 
   it("writes a grant's progress only while no newer decision replaced it", async () => {
     const { store } = await make()
-    const t = id()
+    const t = tenantOf()
     const grant = {
       tenant: t,
       serverId: "s",
@@ -288,7 +304,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
 
   it("replaces an agent on upsert and defaults separation of duties to ON", async () => {
     const { store } = await make()
-    const t = id()
+    const t = tenantOf()
     const agent: Agent = {
       id: "refund-agent",
       tenant: t,
@@ -308,29 +324,123 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
   })
 })
 
+const sampleAgent = {
+  id: "stock-helper",
+  name: "Stock helper",
+  description: "Says what is out of stock",
+  riskTier: "standard",
+  instructions: "Answer from the tools.",
+  tools: ["stock.listItems"],
+  output: { answer: { type: "string", description: "The answer" } },
+  limits: { maxSteps: 4, approvalTimeoutMs: 60_000 },
+  model: { provider: "ollama", id: "stand-in" }
+}
+const sampleJob = {
+  id: "stock-daily",
+  tenant: "acme",
+  name: "Daily stock",
+  agentId: "stock-helper",
+  input: { q: "?" },
+  manual: true
+}
+const sampleIntegration = {
+  id: "stock",
+  baseUrl: "https://stock.example",
+  subscription: { header: "x-key", secret: "STOCK_KEY" },
+  tools: [{
+    name: "stock.listItems",
+    operationId: "listItems",
+    path: "/items",
+    description: "List items",
+    classification: "internal" as const,
+    capability: "stock.read",
+    parameters: [{ name: "q", in: "query" as const, type: "string" as const, required: false }]
+  }]
+}
+
 describe.each(adapters)("Definition versions: %s", (_, make) => {
-  it("writes a version once, lists a name newest first, and keeps tenants apart", async () => {
+  it("writes a version once, lists a name newest first without content, and keeps tenants apart", async () => {
     const { store } = await make()
-    const tenant = randomUUID()
-    const version = (hash: string, createdAt: string, content: unknown) => ({
+    const tenant = tenantId(randomUUID())
+    const meta = (v: DefinitionVersion) => ({
+      tenant: v.tenant,
+      kind: v.kind,
+      hash: v.hash,
+      name: v.name,
+      createdBy: v.createdBy,
+      createdAt: v.createdAt
+    })
+    const make1 = (v: Version, createdAt: string): DefinitionVersion => ({
+      ...v,
       tenant,
-      kind: "agent" as const,
-      hash,
-      name: "helper",
-      content,
       createdBy: "carol",
       createdAt
     })
-    const one = version("sha256:one", "2026-12-12T10:00:00.000Z", { id: "helper", tools: ["a.b"], n: 1 })
-    const two = version("sha256:two", "2026-12-12T11:00:00.000Z", { id: "helper" })
+    const one = make1(
+      releaseVersion("helper", { job: "helper", agent: "sha256:a", integrations: { api: "sha256:b" } }),
+      "2026-12-12T10:00:00.000Z"
+    )
+    const two = make1(releaseVersion("helper", { job: "helper" }), "2026-12-12T11:00:00.000Z")
     expect(await run(store.insertVersion(one))).toBe(true)
-    expect(await run(store.insertVersion({ ...one, content: { id: "other" }, createdBy: "zed" }))).toBe(false)
+    expect(await run(store.insertVersion({ ...one, createdBy: "zed" }))).toBe(false)
     expect(await run(store.insertVersion(two))).toBe(true)
-    expect(await run(store.getVersion(tenant, "agent", "sha256:one"))).toEqual(one)
-    expect(await run(store.getVersion(tenant, "job", "sha256:one"))).toBeUndefined()
-    expect(await run(store.getVersion(randomUUID(), "agent", "sha256:one"))).toBeUndefined()
-    expect(await run(store.listVersions(tenant, "agent", "helper"))).toEqual([two, one])
-    expect(await run(store.listVersions(randomUUID(), "agent", "helper"))).toEqual([])
+    expect(await run(store.getVersion(tenant, "release", one.hash))).toEqual(one)
+    expect(await run(store.getVersion(tenant, "job", one.hash))).toBeUndefined()
+    expect(await run(store.getVersion(tenantId(randomUUID()), "release", one.hash))).toBeUndefined()
+    expect(await run(store.listVersions(tenant, "release", "helper"))).toEqual([meta(two), meta(one)])
+    expect(await run(store.listVersions(tenantId(randomUUID()), "release", "helper"))).toEqual([])
+  })
+
+  it("keeps an agent, a job and an integration as written, and reads each back through its hash", async () => {
+    const { store } = await make()
+    const tenant = tenantId(randomUUID())
+    const spec = await run(decodeSpec(sampleAgent))
+    const job = await run(decodeJob(sampleJob))
+    const versions: Version[] = [agentVersion(spec), jobVersion(job), integrationVersion({ ...sampleIntegration })]
+    for (const v of versions) {
+      const stored: DefinitionVersion = { ...v, tenant, createdBy: "carol", createdAt: "2026-12-12T10:00:00.000Z" }
+      expect(await run(store.insertVersion(stored))).toBe(true)
+      expect(await run(store.getVersion(tenant, v.kind, v.hash))).toEqual(stored)
+      expect((await run(store.listVersions(tenant, v.kind, v.name))).map((m) => m.hash)).toEqual([v.hash])
+      expect(await run(typedVersion((await run(store.getVersion(tenant, v.kind, v.hash)))!))).toEqual(stored)
+    }
+  })
+
+  it("reads an old version a newer schema would refuse, and refuses one whose content no longer matches its hash", async () => {
+    const { store } = await make()
+    const tenant = tenantId(randomUUID())
+    // Written before a field became required: its hash is of what was written.
+    const old = { id: "stock-helper", name: "Old", legacy: true }
+    const written = { kind: "agent" as const, hash: canonicalHash(old), name: "stock-helper", content: old }
+    await run(
+      store.insertVersion(
+        {
+          ...written,
+          tenant,
+          createdBy: "carol",
+          createdAt: "2026-12-12T10:00:00.000Z"
+        } as unknown as DefinitionVersion
+      )
+    )
+    const read = await run(store.getVersion(tenant, "agent", written.hash))
+    expect(read?.content).toEqual(old)
+    expect(await run(store.listVersions(tenant, "agent", "stock-helper"))).toHaveLength(1)
+    // ... but is not a typed value today
+    await expect(run(typedVersion(read!))).rejects.toBeDefined()
+    // content that is not what the hash says is never handed out
+    await run(
+      store.insertVersion(
+        {
+          ...written,
+          hash: "sha256:wrong",
+          tenant,
+          createdBy: "carol",
+          createdAt: "2026-12-12T10:00:00.000Z"
+        } as unknown as DefinitionVersion
+      )
+    )
+    await expect(run(store.getVersion(tenant, "agent", "sha256:wrong"))).rejects.toBeDefined()
+    expect(await run(store.listVersions(tenant, "agent", "stock-helper"))).toHaveLength(2)
   })
 })
 
@@ -338,11 +448,11 @@ describe.each(adapters.filter(([n]) => n.startsWith("postgres")))("Version immut
   it("rejects UPDATE, DELETE and TRUNCATE at the database", async () => {
     const { store, sql } = await make()
     await run(store.insertVersion({
-      tenant: randomUUID(),
-      kind: "agent",
+      tenant: tenantId(randomUUID()),
+      kind: "release",
       hash: "sha256:one",
       name: "helper",
-      content: {},
+      content: { job: "helper" },
       createdBy: "carol",
       createdAt: "2026-12-12T10:00:00.000Z"
     }))

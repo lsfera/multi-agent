@@ -26,18 +26,19 @@ export function runtimeLayer<
 
 /** Adapts promise-based infrastructure (an HTTP client, a store) at the edge. */
 export function reporterLayerFromPromises(r: {
-  run(u: RunUpdate): Promise<unknown>
-  audit(e: AuditRecord): Promise<unknown>
-  approval(a: ApprovalRecord): Promise<unknown>
-  event(e: RunEvent): Promise<unknown>
+  run(u: RunUpdate, signal?: AbortSignal): Promise<unknown>
+  audit(e: AuditRecord, signal?: AbortSignal): Promise<unknown>
+  approval(a: ApprovalRecord, signal?: AbortSignal): Promise<unknown>
+  event(e: RunEvent, signal?: AbortSignal): Promise<unknown>
 }) {
-  const wrap = <A>(f: () => Promise<A>) =>
+  // The effect's signal reaches the call, so an interrupted activity cancels its report.
+  const wrap = <A>(f: (signal: AbortSignal) => Promise<A>) =>
     Effect.tryPromise({ try: f, catch: (cause) => new ReportFailed({ cause }) }).pipe(Effect.asVoid)
   return Layer.succeed(Reporter, {
-    run: (u) => wrap(() => r.run(u)),
-    audit: (e) => wrap(() => r.audit(e)),
-    approval: (a) => wrap(() => r.approval(a)),
-    event: (e) => wrap(() => r.event(e))
+    run: (u) => wrap((s) => r.run(u, s)),
+    audit: (e) => wrap((s) => r.audit(e, s)),
+    approval: (a) => wrap((s) => r.approval(a, s)),
+    event: (e) => wrap((s) => r.event(e, s))
   })
 }
 

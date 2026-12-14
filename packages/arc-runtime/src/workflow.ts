@@ -81,6 +81,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   setHandler(approvalSignal, (d) => {
     decision = acceptDecision(pendingApprovalId, decision, d)
   })
+  const decidedNow = (): ApprovalDecisionSignal | undefined => decision
   setHandler(killSignal, () => {
     killed = true
   })
@@ -255,9 +256,12 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         const answered = await condition(() => decision !== undefined || killed, timeout)
         pendingApprovalId = undefined // from here on, a signal for this request is stale
         if (killed) return await finish("cancelled")
-        if (!answered) return await finish("approval_timeout", undefined, "approval") // never act on timeout
-        if (!decision!.approved) return await finish("rejected", undefined, "approval")
-        await audit("approval.granted", decision!.approver)
+        // Read through a function: the signal handler set it while we waited, which narrowing cannot see.
+        // Once set it stays set (acceptDecision keeps the first), so `answered` implies a decision; checking both fails closed.
+        const decided = decidedNow()
+        if (!answered || decided === undefined) return await finish("approval_timeout", undefined, "approval") // never act on timeout
+        if (!decided.approved) return await finish("rejected", undefined, "approval")
+        await audit("approval.granted", decided.approver)
         approved = true
         decision = undefined // a decision covers one call only
         await update("running")

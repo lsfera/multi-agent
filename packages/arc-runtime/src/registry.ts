@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { createHash } from "node:crypto"
 import { RegistryError } from "./errors"
 import { AgentDeclarationSchema } from "./schemas"
@@ -76,18 +76,22 @@ export class AgentRegistry {
     return this
   }
 
-  agent(id: string): AgentDeclaration {
+  /** An unknown agent is a typed failure, not a throw. */
+  agent(id: string): Effect.Effect<AgentDeclaration, RegistryError> {
     const e = this.agents.get(id)
-    if (!e) throw new RegistryError({ reason: `unknown agent ${id}` })
-    return e.declaration
+    return e ? Effect.succeed(e.declaration) : Effect.fail(new RegistryError({ reason: `unknown agent ${id}` }))
   }
 
-  tool(agentId: string, tool: string): { descriptor: ToolDescriptor; impl: ToolImpl; hash: string } {
+  tool(
+    agentId: string,
+    tool: string
+  ): Effect.Effect<{ descriptor: ToolDescriptor; impl: ToolImpl; hash: string }, RegistryError> {
     const e = this.agents.get(agentId)
     const descriptor = e?.declaration.tools.find((t) => t.name === tool)
     const impl = e?.impls[tool]
-    if (!e || !descriptor || !impl) throw new RegistryError({ reason: `agent ${agentId} has no tool ${tool}` })
-    return { descriptor, impl, hash: descriptorHash(descriptor) }
+    return e && descriptor && impl
+      ? Effect.succeed({ descriptor, impl, hash: descriptorHash(descriptor) })
+      : Effect.fail(new RegistryError({ reason: `agent ${agentId} has no tool ${tool}` }))
   }
 
   list(): AgentDeclaration[] {

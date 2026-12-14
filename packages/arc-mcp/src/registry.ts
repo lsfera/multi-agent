@@ -60,10 +60,11 @@ export const draftFromRegistry = (name: string, id: string, fetchImpl: typeof fe
     if (!server) return yield* Effect.fail(fail(`${name} is not in the registry`))
     const oci = server.packages?.find((p) => p.registryType === "oci")
     const draft = template(id)
+    const [publisher = server.name] = server.name.split("/")
     return {
       ...draft,
       title: server.name,
-      publisher: server.name.split("/")[0]!,
+      publisher,
       description: server.description ?? "TODO",
       source: { kind: "registry" as const, name: server.name, url: REGISTRY },
       version: server.version,

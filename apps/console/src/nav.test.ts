@@ -1,8 +1,9 @@
+import { TenantIdSchema } from "@agent-platform/contracts"
 import type { Role } from "@agent-platform/control-api/types"
 import { describe, expect, it } from "vitest"
 import { visibleViews } from "./nav"
 
-const user = (roles: Role[]) => ({ id: "u", tenant: "t", roles, displayName: "U" })
+const user = (roles: Role[]) => ({ id: "u", tenant: TenantIdSchema.make("t"), roles, displayName: "U" })
 
 describe("visibleViews", () => {
   it("shows one view per role", () => {

@@ -1,12 +1,6 @@
-import {
-  Brain,
-  CedarPolicyLive,
-  reporterLayerFromPromises,
-  type RunResult,
-  runtimeLayer
-} from "@agent-platform/arc-runtime"
+import { Brain, CedarPolicyLive, type RunResult, runtimeLayer } from "@agent-platform/arc-runtime"
 import { runWorker } from "@agent-platform/arc-runtime/worker"
-import { MemoryStore, storeReporter } from "@agent-platform/control-api"
+import { MemoryStore, storeReporterLayer, tenantId } from "@agent-platform/control-api"
 import { Client, Connection } from "@temporalio/client"
 import { Cause, Effect, Exit, Fiber, Layer } from "effect"
 import { randomUUID } from "node:crypto"
@@ -22,7 +16,7 @@ describe("worker entrypoint", () => {
       registry: buildRegistry(demoServices()),
       policy: CedarPolicyLive,
       brain: Layer.effect(Brain, Effect.fail("brain config invalid")),
-      reporter: reporterLayerFromPromises(storeReporter(new MemoryStore()))
+      reporter: storeReporterLayer(new MemoryStore())
     })
     const exit = await Effect.runPromiseExit(Effect.scoped(runWorker({ layer: broken, taskQueue: "never", address })))
     expect(Exit.isFailure(exit)).toBe(true)
@@ -37,7 +31,7 @@ describe("worker entrypoint", () => {
       registry: buildRegistry(demoServices()),
       policy: CedarPolicyLive,
       brain: ScriptedRefundBrain,
-      reporter: reporterLayerFromPromises(storeReporter(store))
+      reporter: storeReporterLayer(store)
     })
     const worker = Effect.runFork(Effect.scoped(runWorker({ layer, taskQueue, address })))
     const connection = await Connection.connect({ address })
@@ -50,7 +44,7 @@ describe("worker entrypoint", () => {
       })
       let pending
       for (let i = 0; i < 100 && !pending; i++) {
-        pending = (await Effect.runPromise(store.listApprovals("acme", "pending")))[0]
+        pending = (await Effect.runPromise(store.listApprovals(tenantId("acme"), "pending")))[0]
         if (!pending) await new Promise((r) => setTimeout(r, 100))
       }
       expect(pending).toBeDefined()

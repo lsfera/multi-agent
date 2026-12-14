@@ -1,6 +1,13 @@
 import { CaptureContentFromEnv } from "@agent-platform/arc-runtime"
 import { Cedar, CedarLive } from "@agent-platform/cedar"
-import { Effect, Layer, ManagedRuntime } from "effect"
+import {
+  ApprovalIdSchema,
+  ApprovalStatusSchema,
+  JobIdSchema,
+  RunIdSchema,
+  TenantIdSchema
+} from "@agent-platform/contracts"
+import { Effect, Layer, ManagedRuntime, Schema } from "effect"
 import type { Context } from "hono"
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
@@ -11,7 +18,7 @@ import { withAuditLog } from "./audit-log"
 import type { Authenticator, DevAuthenticator } from "./auth"
 import type { RunController } from "./controller"
 import * as definitions from "./definitions"
-import { type ApiError, statusOf } from "./errors"
+import { type ApiError, BadRequest, NotFound, statusOf } from "./errors"
 import { ChangeHub, withChangeEvents } from "./events"
 import * as integrations from "./integrations"
 import type { Job } from "./jobs"
@@ -19,7 +26,7 @@ import type { PluginCatalog } from "./plugins"
 import type { Scopes } from "./scopes"
 import * as svc from "./service"
 import type { Store } from "./store"
-import type { Approval, AuditEntry, Run, User } from "./types"
+import type { User } from "./types"
 
 export interface Deps {
   store: Store
@@ -46,6 +53,10 @@ export interface Deps {
   /** Telemetry export (spans, logs). Built with the app's runtime and flushed on dispose. */
   telemetry?: Layer.Layer<any, unknown> // provides services we never read (the exporter flusher), hence any
 }
+
+const DevLoginBody = Schema.Struct({ userId: Schema.String })
+const decodeDevLogin = Schema.decodeUnknownOption(DevLoginBody)
+const decodeStatusQuery = Schema.decodeUnknownEffect(Schema.UndefinedOr(ApprovalStatusSchema))
 
 type Env = { Variables: Record<string, never> }
 
@@ -83,6 +94,11 @@ export function createApp(rawDeps: Deps) {
     return out.ok ? c.json(out.value as never) : c.json({ error: out.error }, out.status)
   }
   const json = (c: Context) => c.req.json().catch(() => undefined)
+  // A service names its tenant in the query. One that is not a tenant id is a bad request, not an empty answer.
+  const tenantQuery = (c: Context) =>
+    Schema.decodeUnknownEffect(TenantIdSchema)(c.req.query("tenant")).pipe(
+      Effect.mapError(() => new BadRequest({ reason: "invalid tenant" }))
+    )
 
   // Tells the console how to sign in. No secrets here: the OIDC client is public (PKCE).
   app.get("/auth/config", (c) => c.json(deps.oidc ? { mode: "oidc", ...deps.oidc } : { mode: "dev" }))
@@ -91,8 +107,9 @@ export function createApp(rawDeps: Deps) {
     const dev = deps.devAuth
     app.get("/auth/dev-users", (c) => c.json(dev.listUsers()))
     app.post("/auth/dev-login", async (c) => {
-      const body = (await json(c)) as { userId?: string } | undefined
-      const token = body?.userId ? dev.issue(body.userId) : undefined
+      const body = decodeDevLogin(await json(c))
+      if (body._tag === "None") return c.json({ error: "invalid body" }, 400)
+      const token = dev.issue(body.value.userId)
       return token ? c.json({ token }) : c.json({ error: "unknown user" }, 401)
     })
   }
@@ -114,9 +131,12 @@ export function createApp(rawDeps: Deps) {
     const body = await json(c)
     return respond(c, svc.resolveBinding(body))
   })
-  ingest.get("/plugins/grants", (c) => respond(c, svc.workerGrants(c.req.query("tenant") ?? "")))
-  ingest.get("/integrations", (c) => respond(c, integrations.workerIntegrations(c.req.query("tenant") ?? "")))
-  ingest.get("/definitions/agents", (c) => respond(c, definitions.workerAgentDefinitions(c.req.query("tenant") ?? "")))
+  ingest.get("/plugins/grants", (c) => respond(c, Effect.flatMap(tenantQuery(c), svc.workerGrants)))
+  ingest.get("/integrations", (c) => respond(c, Effect.flatMap(tenantQuery(c), integrations.workerIntegrations)))
+  ingest.get(
+    "/definitions/agents",
+    (c) => respond(c, Effect.flatMap(tenantQuery(c), definitions.workerAgentDefinitions))
+  )
   app.route("/internal", ingest)
 
   // The installer has its own secret: what it is told to run is more sensitive than what workers report.
@@ -142,6 +162,17 @@ export function createApp(rawDeps: Deps) {
   const api = new Hono()
   const withUser = <A>(c: Context, f: (u: User) => Effect.Effect<A, ApiError, svc.ApiServices>) =>
     respond(c, Effect.flatMap(svc.authenticate(c.req.header("authorization")), f))
+  // An id in the path is decoded before it reaches a program; one that is not an id names nothing, so it is a 404.
+  const withId = <S extends Schema.Decoder<unknown>, A>(
+    c: Context,
+    schema: S,
+    f: (u: User, id: S["Type"]) => Effect.Effect<A, ApiError, svc.ApiServices>
+  ) =>
+    withUser(c, (u) =>
+      Schema.decodeUnknownEffect(schema)(c.req.param("id")).pipe(
+        Effect.mapError(() => new NotFound()),
+        Effect.flatMap((id) => f(u, id))
+      ))
 
   // Live updates (server-sent events). The console uses fetch, not EventSource, because EventSource cannot send the bearer token.
   api.get("/events", async (c) => {
@@ -164,34 +195,39 @@ export function createApp(rawDeps: Deps) {
   })
   api.get("/me", (c) => withUser(c, svc.me))
   api.get("/runs", (c) => withUser(c, svc.listRuns))
-  api.get("/runs/:id", (c) => withUser(c, (u) => svc.getRun(u, c.req.param("id"), deps.traceUiUrl)))
+  api.get("/runs/:id", (c) => withId(c, RunIdSchema, (u, id) => svc.getRun(u, id, deps.traceUiUrl)))
   api.post("/runs/:id/messages", async (c) => {
     const body = await json(c)
-    return withUser(c, (u) => svc.sendMessage(u, c.req.param("id"), body))
+    return withId(c, RunIdSchema, (u, id) => svc.sendMessage(u, id, body))
   })
-  api.post("/runs/:id/end", (c) => withUser(c, (u) => svc.endConversation(u, c.req.param("id"))))
-  api.post("/runs/:id/kill", (c) => withUser(c, (u) => svc.killRun(u, c.req.param("id"))))
+  api.post("/runs/:id/end", (c) => withId(c, RunIdSchema, svc.endConversation))
+  api.post("/runs/:id/kill", (c) => withId(c, RunIdSchema, svc.killRun))
   api.get("/jobs", (c) => withUser(c, svc.listJobs))
   api.post("/jobs/:id/run", async (c) => {
     const body = await json(c)
-    return withUser(c, (u) => svc.runJob(u, c.req.param("id"), body ?? {}))
+    return withId(c, JobIdSchema, (u, id) => svc.runJob(u, id, body ?? {}))
   })
   api.post("/jobs/:id/pause", async (c) => {
     const body = await json(c)
-    return withUser(c, (u) => svc.setJobPaused(u, c.req.param("id"), body))
+    return withId(c, JobIdSchema, (u, id) => svc.setJobPaused(u, id, body))
   })
   api.post("/jobs/:id/admit", async (c) => {
     const body = await json(c)
-    return withUser(c, (u) => svc.admitJob(u, c.req.param("id"), body))
+    return withId(c, JobIdSchema, (u, id) => svc.admitJob(u, id, body))
   })
-  api.delete("/jobs/:id/admit", (c) => withUser(c, (u) => svc.revokeJob(u, c.req.param("id"))))
+  api.delete("/jobs/:id/admit", (c) => withId(c, JobIdSchema, svc.revokeJob))
   api.get(
     "/approvals",
-    (c) => withUser(c, (u) => svc.listApprovals(u, c.req.query("status") as Approval["status"] | undefined))
+    (c) =>
+      withUser(c, (u) =>
+        decodeStatusQuery(c.req.query("status")).pipe(
+          Effect.mapError(() => new BadRequest({ reason: "invalid status" })),
+          Effect.flatMap((status) => svc.listApprovals(u, status))
+        ))
   )
   api.post("/approvals/:id/decision", async (c) => {
     const body = await json(c)
-    return withUser(c, (u) => svc.decideApproval(u, c.req.param("id"), body))
+    return withId(c, ApprovalIdSchema, (u, id) => svc.decideApproval(u, id, body))
   })
   api.get("/agents", (c) => withUser(c, svc.listAgents))
   api.get("/config", (c) => withUser(c, svc.getConfig))
@@ -247,7 +283,7 @@ export function createApp(rawDeps: Deps) {
     const body = await json(c)
     return withUser(c, (u) => definitions.createJob(u, body))
   })
-  api.delete("/definitions/jobs/:id", (c) => withUser(c, (u) => definitions.deleteJob(u, c.req.param("id"))))
+  api.delete("/definitions/jobs/:id", (c) => withId(c, JobIdSchema, definitions.deleteJob))
   api.get("/settings", (c) => withUser(c, svc.getSettings))
   api.put("/settings", async (c) => {
     const body = await json(c)

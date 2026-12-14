@@ -68,12 +68,14 @@ export const configProviders: Record<string, ConfigProviderFactory> = {
 }
 
 /** An unknown name fails: falling back to another provider would read other values than the ones meant. */
-const pick = <A>(table: Record<string, A>, variable: string, name: string) =>
-  Object.hasOwn(table, name)
-    ? Effect.succeed(table[name]!)
+const pick = <A>(table: Record<string, A>, variable: string, name: string) => {
+  const found = Object.hasOwn(table, name) ? table[name] : undefined
+  return found !== undefined
+    ? Effect.succeed(found)
     : Effect.fail(
       new ProviderError({ reason: `${variable}=${name}: unknown, use one of ${Object.keys(table).join(", ")}` })
     )
+}
 
 /** `SECRETS_PROVIDER`, default `env`. */
 export const secretsProvider = (env: Env = process.env, providers = secretProviders) =>

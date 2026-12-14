@@ -1,0 +1,347 @@
+import { Schema } from "effect"
+import { ClassificationSchema, JobIdSchema, TenantIdSchema } from "./ids"
+
+// What the control API answers to the console, as Schemas: the API's types are derived from them (control-api
+// `types.ts`) and the console decodes every answer against them, so shape and check cannot drift.
+
+/** An array the program may build and change, as the hand-written types had it. */
+const list = <S extends Schema.Top>(item: S) => Schema.mutable(Schema.Array(item))
+
+const Scalar = Schema.Union([Schema.String, Schema.Number, Schema.Boolean])
+const Ok = Schema.Struct({ ok: Schema.Literal(true) })
+
+// ---- Who is asking ----
+
+export const roleNames = ["approver", "operator", "tenant_admin", "manager"] as const
+export const RoleSchema = Schema.Literals(roleNames)
+export const UserSchema = Schema.Struct({
+  id: Schema.String,
+  tenant: TenantIdSchema,
+  roles: list(RoleSchema),
+  displayName: Schema.String
+})
+export const TenantSettingsSchema = Schema.Struct({ tenant: TenantIdSchema, separationOfDuties: Schema.Boolean })
+export const MeSchema = Schema.Struct({ user: UserSchema, settings: TenantSettingsSchema })
+
+/** How the console signs in: told by the API before anyone is signed in. */
+export const OidcConfigSchema = Schema.Struct({
+  clientId: Schema.String,
+  authorizationEndpoint: Schema.String,
+  tokenEndpoint: Schema.String
+})
+export const AuthConfigSchema = Schema.Union([
+  Schema.Struct({ mode: Schema.Literal("dev") }),
+  Schema.Struct({ mode: Schema.Literal("oidc"), ...OidcConfigSchema.fields })
+])
+export const DevUsersSchema = list(UserSchema)
+export const DevLoginSchema = Schema.Struct({ token: Schema.String })
+
+// ---- Small answers ----
+
+export const OkSchema = Ok
+export const StartedRunSchema = Schema.Struct({ runId: Schema.String })
+export const PausedSchema = Schema.Struct({ ok: Schema.Literal(true), paused: Schema.Boolean })
+export const TriedToolSchema = Schema.Struct({ result: Schema.Unknown })
+
+// ---- Agents ----
+
+export const ToolInfoSchema = Schema.Struct({
+  name: Schema.String,
+  description: Schema.String,
+  sideEffect: Schema.Literals(["none", "read", "write"]),
+  classification: Schema.String,
+  capability: Schema.String,
+  idempotent: Schema.optional(Schema.Boolean),
+  summaryFields: Schema.optional(list(Schema.String)),
+  amountField: Schema.optional(Schema.String)
+})
+export const AgentSchema = Schema.Struct({
+  id: Schema.String,
+  tenant: TenantIdSchema,
+  name: Schema.String,
+  description: Schema.String,
+  riskTier: Schema.String,
+  capabilities: list(Schema.String),
+  tools: list(ToolInfoSchema),
+  specHash: Schema.optional(Schema.String),
+  /** It talks with a person: starting it takes a first message, and it may ask for more. */
+  conversation: Schema.optional(Schema.Boolean),
+  /** The version of each API integration the worker serves the agent with. */
+  integrations: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /** "console": made in the console rather than in git. */
+  source: Schema.optional(Schema.Literal("console")),
+  limits: Schema.Struct({ maxSteps: Schema.Number, approvalTimeoutMs: Schema.Number })
+})
+export const AgentsSchema = list(AgentSchema)
+
+/** What a console agent says: the shape of a file in agents/specs. */
+export const AgentSpecDataSchema = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  description: Schema.String,
+  riskTier: Schema.String,
+  conversation: Schema.optional(Schema.Boolean),
+  instructions: Schema.String,
+  tools: Schema.Array(Schema.String),
+  output: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      type: Schema.Literals(["string", "number", "boolean"]),
+      description: Schema.String,
+      enum: Schema.optional(Schema.Array(Schema.String)),
+      required: Schema.optional(Schema.Boolean)
+    })
+  ),
+  limits: Schema.Struct({
+    maxSteps: Schema.Number,
+    approvalTimeoutMs: Schema.Number,
+    inputTimeoutMs: Schema.optional(Schema.Number),
+    maxTotalTokens: Schema.optional(Schema.Number),
+    maxRepairs: Schema.optional(Schema.Number)
+  }),
+  model: Schema.Struct({
+    provider: Schema.optional(Schema.String),
+    id: Schema.String,
+    maxTokens: Schema.optional(Schema.Number),
+    effort: Schema.optional(Schema.Literals(["low", "medium", "high", "xhigh", "max"]))
+  })
+})
+
+/** What the console's forms start from (see definitions.ts). */
+export const DefinitionsViewSchema = Schema.Struct({
+  /** `ready`: a worker has picked up this version. */
+  agents: list(Schema.Struct({
+    id: Schema.String,
+    spec: AgentSpecDataSchema,
+    version: Schema.String,
+    createdBy: Schema.String,
+    createdAt: Schema.String,
+    ready: Schema.Boolean
+  })),
+  /** Every agent a job may name. */
+  agentIds: list(Schema.String),
+  /** What an agent may be given: the operations of the saved API integrations. `writes`: it changes something. */
+  tools: list(Schema.Struct({
+    name: Schema.String,
+    description: Schema.String,
+    classification: Schema.String,
+    writes: Schema.optional(Schema.Boolean)
+  })),
+  canCreate: Schema.Boolean
+})
+
+/** One version in the history of a name. */
+export const VersionInfoSchema = Schema.Struct({
+  hash: Schema.String,
+  createdBy: Schema.String,
+  createdAt: Schema.String
+})
+
+// ---- Jobs ----
+
+/** Which roles may do what with an admitted job. */
+export const JobGrantsSchema = Schema.Struct({ view: list(RoleSchema), edit: list(RoleSchema), run: list(RoleSchema) })
+export const AdmissionStatusSchema = Schema.Literals(["not_admitted", "admitted", "stale"])
+export const JobVersionsSchema = Schema.Struct({
+  release: Schema.optional(Schema.String),
+  job: Schema.String,
+  agent: Schema.optional(Schema.String),
+  integrations: Schema.optional(Schema.Record(Schema.String, Schema.String))
+})
+export const JobViewSchema = Schema.Struct({
+  id: JobIdSchema,
+  name: Schema.String,
+  description: Schema.optional(Schema.String),
+  agentId: Schema.String,
+  manual: Schema.Boolean,
+  /** Where the definition lives: a file in git, or made in the console. */
+  origin: Schema.Literals(["git", "console"]),
+  /** What every run is given, and what the agent may do: what a manager admits. */
+  input: Schema.Record(Schema.String, Scalar),
+  agent: Schema.optional(
+    Schema.Struct({ name: Schema.String, tools: list(Schema.String), instructions: Schema.optional(Schema.String) })
+  ),
+  /** What to check an answer against, when the job says. */
+  test: Schema.optional(Schema.Struct({ expect: Schema.Record(Schema.String, Scalar) })),
+  /** The release a manager would admit now: the manager sends it back, so what is admitted is what was looked at. */
+  release: Schema.String,
+  admission: Schema.Struct({
+    status: AdmissionStatusSchema,
+    grants: Schema.optional(JobGrantsSchema),
+    approvedBy: Schema.optional(Schema.String),
+    approvedAt: Schema.optional(Schema.String),
+    waivedTools: Schema.optional(list(Schema.String)),
+    /** What was admitted, by hash: each can be read back. */
+    versions: Schema.optional(JobVersionsSchema)
+  }),
+  /** The agent talks with a person: the job is started with a first message. */
+  chat: Schema.Boolean,
+  /** Write tools of the agent: the ones a manager may waive approval for. */
+  writeTools: list(Schema.String),
+  push: Schema.optional(
+    Schema.Struct({ eventType: Schema.String, ratePerMinute: Schema.Number, maxConcurrent: Schema.Number })
+  ),
+  schedule: Schema.optional(Schema.Struct({
+    cron: Schema.optional(Schema.String),
+    every: Schema.optional(Schema.String),
+    timezone: Schema.optional(Schema.String),
+    overlap: Schema.String,
+    paused: Schema.optional(Schema.Boolean),
+    nextRuns: Schema.optional(list(Schema.String)),
+    lastRunAt: Schema.optional(Schema.String)
+  }))
+})
+export const JobsSchema = list(JobViewSchema)
+
+// ---- Keys ----
+
+export const ScopeLevelSchema = Schema.Literals(["organization", "tenant", "team", "job"])
+export const SlotViewSchema = Schema.Struct({
+  slot: Schema.String,
+  /** What applies here, and where it was set. Absent: nothing is bound, so anything needing it fails. */
+  effective: Schema.optional(Schema.Struct({ level: ScopeLevelSchema, secret: Schema.String })),
+  /** The binding made at exactly this scope, if any. */
+  own: Schema.optional(Schema.Struct({
+    secret: Schema.String,
+    allowOverride: Schema.Boolean,
+    setBy: Schema.String,
+    setAt: Schema.String
+  })),
+  canSet: Schema.Boolean
+})
+export const ScopeViewSchema = Schema.Struct({
+  level: Schema.Literals(["tenant", "team", "job"]),
+  scopeId: Schema.String,
+  slots: list(SlotViewSchema)
+})
+export const ConfigViewSchema = Schema.Struct({
+  levels: list(ScopeLevelSchema),
+  /** Secret names this tenant may bind. Never values. */
+  secrets: list(Schema.String),
+  scopes: list(ScopeViewSchema)
+})
+
+// ---- MCP servers ----
+
+export const GrantPhaseSchema = Schema.Literals(["pending", "installing", "ready", "failed"])
+/** A tenant administrator's decision to run a catalog server, and what the installer has done about it. */
+export const GrantSchema = Schema.Struct({
+  tenant: TenantIdSchema,
+  serverId: Schema.String,
+  /** The catalog entry that was reviewed. Anything else is not installed. */
+  entryHash: Schema.String,
+  /** The tools agents may use, a subset of the entry's. */
+  tools: list(Schema.String),
+  reason: Schema.String,
+  grantedBy: Schema.String,
+  grantedAt: Schema.String,
+  desired: Schema.Literals(["installed", "removed"]),
+  /** Bumped by every administrator decision, so a late report about an earlier one is refused. */
+  revision: Schema.Number,
+  phase: GrantPhaseSchema,
+  steps: list(Schema.String),
+  detail: Schema.optional(Schema.String),
+  url: Schema.optional(Schema.String),
+  healthy: Schema.optional(Schema.Boolean),
+  updatedAt: Schema.String
+})
+export const PluginToolInfoSchema = Schema.Struct({
+  name: Schema.String,
+  description: Schema.String,
+  sideEffect: Schema.Literals(["none", "read"]),
+  classification: Schema.String,
+  capability: Schema.String,
+  parameters: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      type: Schema.Literals(["string", "number", "boolean"]),
+      description: Schema.optional(Schema.String),
+      required: Schema.optional(Schema.Boolean)
+    })
+  )
+})
+/** What a catalog entry is, for review before anything runs. */
+export const PluginInfoSchema = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  publisher: Schema.String,
+  description: Schema.String,
+  license: Schema.String,
+  version: Schema.String,
+  image: Schema.String,
+  source: Schema.String,
+  hash: Schema.String,
+  assessment: list(Schema.String),
+  secrets: list(Schema.Struct({ slot: Schema.String, description: Schema.String })),
+  tools: list(PluginToolInfoSchema)
+})
+export const PluginViewSchema = Schema.Struct({
+  ...PluginInfoSchema.fields,
+  grant: Schema.optional(GrantSchema),
+  /** The catalog changed since the grant: it needs a new one. */
+  stale: Schema.Boolean,
+  /** Agents of this tenant that declare one of its tools. */
+  usedBy: list(Schema.String),
+  canGrant: Schema.Boolean
+})
+export const PluginsSchema = list(PluginViewSchema)
+
+// ---- API integrations: REST APIs an administrator turned into tools from their OpenAPI document ----
+
+export const ApiParameterSchema = Schema.Struct({
+  name: Schema.String,
+  in: Schema.Literals(["path", "query", "body"]),
+  type: Schema.Literals(["string", "integer", "number", "boolean"]),
+  required: Schema.Boolean,
+  enum: Schema.optional(Schema.Array(Schema.String)),
+  description: Schema.optional(Schema.String)
+})
+export const ApiOperationSchema = Schema.Struct({
+  id: Schema.String,
+  method: Schema.String,
+  path: Schema.String,
+  summary: Schema.String,
+  parameters: Schema.Array(ApiParameterSchema),
+  /** Why it cannot be offered as a tool. */
+  unsupported: Schema.optional(Schema.String)
+})
+/** What a document contains, before anything is chosen. */
+export const ApiPreviewSchema = Schema.Struct({
+  title: Schema.String,
+  suggestedBaseUrl: Schema.optional(Schema.String),
+  operations: Schema.Array(ApiOperationSchema)
+})
+export const ApiToolSchema = Schema.Struct({
+  name: Schema.String,
+  operationId: Schema.String,
+  path: Schema.String,
+  description: Schema.String,
+  classification: ClassificationSchema,
+  capability: Schema.String,
+  parameters: Schema.Array(ApiParameterSchema),
+  /** Absent: GET. A POST changes something, and policy asks a person before each call. */
+  method: Schema.optional(Schema.Literals(["GET", "POST"])),
+  /** The parameter holding the money at stake, which policy limits and approvers see. */
+  amountParam: Schema.optional(Schema.String)
+})
+/** A saved integration. Only what was chosen is kept; the document it came from is not. */
+export const ApiIntegrationSchema = Schema.Struct({
+  tenant: TenantIdSchema,
+  id: Schema.String,
+  title: Schema.String,
+  baseUrl: Schema.String,
+  /** Absent: the API takes no key. The header it goes in, and the secret NAME that holds it. */
+  subscription: Schema.optional(Schema.Struct({ header: Schema.String, secret: Schema.String })),
+  tools: Schema.Array(ApiToolSchema),
+  createdBy: Schema.String,
+  createdAt: Schema.String
+})
+export const IntegrationsViewSchema = Schema.Struct({
+  /** `keyPermitted` is false when the key may no longer be sent to this host. */
+  integrations: list(
+    Schema.Struct({ ...ApiIntegrationSchema.fields, keyPermitted: Schema.Boolean, version: Schema.String })
+  ),
+  canCreate: Schema.Boolean,
+  /** Secrets that may be used as an API key, each with the only hosts it may be sent to. Never values. */
+  keys: list(Schema.Struct({ secret: Schema.String, hosts: Schema.Array(Schema.String) }))
+})

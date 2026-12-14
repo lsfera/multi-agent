@@ -1,14 +1,12 @@
 /**
  * Token bucket per key, in memory. Approximate across several ingress instances (each has its own bucket); an exact
- * global limit would need shared state [Unverified]. The clock is injected so tests do not sleep.
+ * global limit would need shared state [Unverified]. The caller gives the time, so tests do not sleep and there is one clock.
  */
 export class TokenBuckets {
   private readonly buckets = new Map<string, { tokens: number; at: number }>()
-  constructor(private readonly now: () => number = Date.now) {}
 
-  /** Takes a token for `key` at `perMinute`. Returns 0 if allowed, otherwise seconds until a token is available. */
-  take(key: string, perMinute: number): number {
-    const t = this.now()
+  /** Takes a token for `key` at `perMinute`, at time `t` (ms). Returns 0 if allowed, otherwise seconds until a token is available. */
+  take(key: string, perMinute: number, t: number): number {
     const b = this.buckets.get(key) ?? { tokens: perMinute, at: t }
     const refilled = Math.min(perMinute, b.tokens + ((t - b.at) / 60_000) * perMinute)
     if (refilled >= 1) {

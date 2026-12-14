@@ -3,6 +3,7 @@ import { Client, Connection } from "@temporalio/client"
 import { Effect } from "effect"
 import { randomUUID } from "node:crypto"
 import { afterAll, describe, expect, it } from "vitest"
+import { runId as runIdOf, tenantId } from "../src/ids"
 import { createTemporalController, decodeJob } from "../src/index"
 import { jobHash } from "../src/jobs"
 
@@ -90,7 +91,9 @@ describe("Temporal schedules and manual starts", () => {
   it("starts a run with run id == workflow id", async () => {
     const controller = await createTemporalController(address, queue)
     const runId = `run-${randomUUID()}`
-    await run(controller.start(runId, { agentId: "a", tenant: "acme", requester: "bob", input: { x: 1 } }))
+    await run(
+      controller.start(runIdOf(runId), { agentId: "a", tenant: tenantId("acme"), requester: "bob", input: { x: 1 } })
+    )
     const client = new Client({ connection: await Connection.connect({ address }) })
     const handle = client.workflow.getHandle(runId)
     const d = await handle.describe()

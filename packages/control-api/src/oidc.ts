@@ -1,4 +1,5 @@
-import { Effect, Schema } from "effect"
+import { TenantIdSchema } from "@agent-platform/contracts"
+import { Effect, Option, Schema } from "effect"
 import { createRemoteJWKSet, errors as joseErrors, type JWTPayload, jwtVerify } from "jose"
 import type { Authenticator } from "./auth"
 import { Unauthenticated, Unavailable } from "./errors"
@@ -13,6 +14,7 @@ const isRole = (r: string): r is Role => (roleNames as readonly string[]).includ
 export type ClaimsToUser = (claims: JWTPayload) => User | undefined
 
 const str = (v: unknown) => (typeof v === "string" && v.length > 0 ? v : undefined)
+const decodeTenant = Schema.decodeUnknownOption(TenantIdSchema)
 
 /**
  * Cloud mapping: the identity provider puts the tenant and roles in a `groups` claim as `<tenant>:<role>`
@@ -26,7 +28,7 @@ export const groupsMapping = (userClaim = "email"): ClaimsToUser => (claims) => 
     return i > 0 ? [{ tenant: g.slice(0, i), role: g.slice(i + 1) }] : []
   })
   const tenants = new Set(parsed.map((p) => p.tenant))
-  const tenant = tenants.size === 1 ? [...tenants][0] : undefined
+  const tenant = tenants.size === 1 ? Option.getOrUndefined(decodeTenant([...tenants][0])) : undefined
   if (!id || !tenant) return undefined
   return { id, tenant, roles: parsed.map((p) => p.role).filter(isRole), displayName: str(claims.name) ?? id }
 }
@@ -34,7 +36,7 @@ export const groupsMapping = (userClaim = "email"): ClaimsToUser => (claims) => 
 const Directory = Schema.Record(
   Schema.String,
   Schema.Struct({
-    tenant: Schema.String,
+    tenant: TenantIdSchema,
     roles: Schema.Array(Schema.Literals(roleNames))
   })
 )

@@ -1,3 +1,4 @@
+import { Reporter } from "@agent-platform/arc-runtime"
 import { CedarLive } from "@agent-platform/cedar"
 import { TelemetryLive } from "@agent-platform/telemetry"
 import { ConfigProvider, Effect, Layer } from "effect"
@@ -5,7 +6,8 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { beforeEach, describe, expect, it } from "vitest"
 import { isAllowed as isAllowedEffect } from "../src/authz"
-import { httpReporter, postAgentRegistration, storeReporter } from "../src/index"
+import { approvalId, runId, tenantId } from "../src/ids"
+import { httpReporter, postAgentRegistration, storeReporterLayer } from "../src/index"
 import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src/index"
 
 function setup() {
@@ -29,6 +31,21 @@ describe("authentication", () => {
   it("rejects anonymous and forged tokens", async () => {
     expect((await t.app.request("/api/runs")).status).toBe(401)
     expect((await t.app.request("/api/runs", { headers: { authorization: "Bearer a.b" } })).status).toBe(401)
+  })
+})
+
+describe("untrusted input is decoded", () => {
+  it("refuses a status filter that is not an approval status", async () => {
+    expect((await t.app.request("/api/approvals?status=bogus", { headers: t.as("alice") })).status).toBe(400)
+    expect((await t.app.request("/api/approvals?status=pending", { headers: t.as("alice") })).status).toBe(200)
+  })
+
+  it("dev login: a malformed body is a 400, an unknown user a 401, a known user a token", async () => {
+    const login = (body: string) => t.app.request("/auth/dev-login", { method: "POST", body })
+    expect((await login(JSON.stringify({ userId: 7 }))).status).toBe(400)
+    expect((await login("not json")).status).toBe(400)
+    expect((await login(JSON.stringify({ userId: "nobody" }))).status).toBe(401)
+    expect((await login(JSON.stringify({ userId: "alice" }))).status).toBe(200)
   })
 })
 
@@ -204,15 +221,23 @@ describe("reporters (how runs reach the console)", () => {
   }
 
   it("store reporter writes runs, audit and approvals, and ignores a repeated approval after a decision", async () => {
-    const r = storeReporter(t.store)
-    await r.approval(record)
+    const r = (f: (r: typeof Reporter.Service) => Effect.Effect<void, unknown>) =>
+      Effect.runPromise(Effect.flatMap(Reporter, f).pipe(Effect.provide(storeReporterLayer(t.store))))
+    await r((x) => x.approval(record))
     await t.app.request("/api/approvals/appr-x/decision", {
       method: "POST",
       headers: t.as("alice"),
       body: JSON.stringify({ approved: false })
     })
-    await r.approval(record) // activity retry
-    expect((await Effect.runPromise(t.store.getApproval("appr-x")))?.status).toBe("rejected")
+    await r((x) => x.approval(record)) // activity retry
+    expect((await Effect.runPromise(t.store.getApproval(approvalId("appr-x"))))?.status).toBe("rejected")
+  })
+
+  it("http reporter gives up on a control API that does not answer", async () => {
+    const hung = (_url: string, init: RequestInit) =>
+      new Promise<Response>((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal!.reason)))
+    const r = httpReporter("http://api", "ingest", hung, 20)
+    await expect(r.audit({ runId: "run-h", step: "x", outcome: "y" })).rejects.toThrow()
   })
 
   it("http reporter goes through the internal endpoints with the token", async () => {
@@ -229,10 +254,11 @@ describe("reporters (how runs reach the console)", () => {
     })
     await r.audit({ runId: "run-h", step: "x", outcome: "y" })
     await r.approval({ ...record, id: "appr-h", runId: "run-h" })
-    expect((await Effect.runPromise(t.store.getRun("run-h")))?.status).toBe("running")
-    expect((await Effect.runPromise(t.store.listApprovals("acme", "pending"))).some((a) => a.id === "appr-h")).toBe(
-      true
-    )
+    expect((await Effect.runPromise(t.store.getRun(runId("run-h"))))?.status).toBe("running")
+    expect((await Effect.runPromise(t.store.listApprovals(tenantId("acme"), "pending"))).some((a) => a.id === "appr-h"))
+      .toBe(
+        true
+      )
     const bad = httpReporter("http://api", "wrong", viaApp)
     await expect(bad.audit({ runId: "run-h", step: "x", outcome: "y" })).rejects.toThrow(/403/)
   })
@@ -240,7 +266,7 @@ describe("reporters (how runs reach the console)", () => {
 
 describe("concurrent decisions", () => {
   it("lets exactly one of two racing approvers decide", async () => {
-    await Effect.runPromise(t.store.putSettings({ tenant: "acme", separationOfDuties: false })) // dave is the requester
+    await Effect.runPromise(t.store.putSettings({ tenant: tenantId("acme"), separationOfDuties: false })) // dave is the requester
     const post = (u: string) =>
       t.app.request("/api/approvals/appr-1/decision", {
         method: "POST",
@@ -315,7 +341,7 @@ describe("agent registration by workers", () => {
       ingestToken: "ingest"
     })
     const viaApp = (url: string, init: RequestInit) => app.request(url.replace("http://api", ""), init)
-    const agents = () => Effect.runPromise(store.listAgents("acme"))
+    const agents = () => Effect.runPromise(store.listAgents(tenantId("acme")))
     return { store, viaApp, agents }
   }
 

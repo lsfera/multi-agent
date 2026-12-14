@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect"
 import { Unavailable } from "./errors"
-import type { AgentDefinition, DefinitionVersion, JobDefinition, Store } from "./store"
+import type { AgentDefinition, DefinitionVersion, JobDefinition, Store, StoredVersion, VersionMeta } from "./store"
 import type {
   Agent,
   ApiIntegration,
@@ -14,15 +14,110 @@ import type {
   TenantSettings
 } from "./types"
 
-import { RunEventSchema } from "@agent-platform/contracts"
+import { AgentSpecSchema } from "@agent-platform/arc-llm"
+import {
+  AgentSchema,
+  ApiIntegrationSchema,
+  type ApprovalId,
+  ApprovalIdSchema,
+  ApprovalStatusSchema,
+  GrantSchema,
+  JobGrantsSchema,
+  type JobId,
+  JobIdSchema,
+  RunEventSchema,
+  type RunId,
+  RunIdSchema,
+  RunStatusSchema,
+  SummarySchema,
+  type TenantId,
+  TenantIdSchema
+} from "@agent-platform/contracts"
+import { JobSchema } from "./jobs"
 import { migrate, migrations, type Queryable } from "./migrations"
+import { intact } from "./versions"
 export type { Queryable } from "./migrations"
 
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v))
 const json = (v: unknown) => (v === undefined ? null : JSON.stringify(v))
 const opt = <T>(v: T | null): T | undefined => (v === null ? undefined : v)
 
-const runFrom = (r: any): Run => ({ // eslint-disable-line @typescript-eslint/no-explicit-any
+const Ts = Schema.Union([Schema.instanceOf(Date), Schema.String])
+const RunRow = Schema.Struct({
+  id: RunIdSchema,
+  tenant: TenantIdSchema,
+  agent_id: Schema.String,
+  status: RunStatusSchema,
+  outcome: Schema.NullOr(Schema.String),
+  started_at: Ts,
+  requester: Schema.String,
+  summary: SummarySchema
+})
+const ApprovalRow = Schema.Struct({
+  id: ApprovalIdSchema,
+  run_id: RunIdSchema,
+  tenant: TenantIdSchema,
+  requester: Schema.String,
+  amount: Schema.Number,
+  status: ApprovalStatusSchema,
+  tool: Schema.NullOr(Schema.String),
+  tool_description: Schema.NullOr(Schema.String),
+  summary: Schema.NullOr(SummarySchema),
+  decided_by: Schema.NullOr(Schema.String),
+  decided_at: Schema.NullOr(Ts),
+  reason: Schema.NullOr(Schema.String)
+})
+const VersionKind = Schema.Literals(["agent", "job", "integration", "release"])
+const VersionMetaRow = Schema.Struct({
+  tenant: TenantIdSchema,
+  kind: VersionKind,
+  hash: Schema.String,
+  name: Schema.String,
+  created_by: Schema.String,
+  created_at: Ts
+})
+// The content is read as stored: a version is history, and a schema written later must not decide whether an older
+// one can be read. Its hash says whether it is still what was written.
+const VersionRow = Schema.Struct({ ...VersionMetaRow.fields, content: Schema.Unknown })
+const AuditRow = Schema.Struct({ run_id: Schema.String, ts: Ts, step: Schema.String, outcome: Schema.String })
+const AdmissionRow = Schema.Struct({
+  job_id: JobIdSchema,
+  definition_hash: Schema.String,
+  agent_spec_hash: Schema.NullOr(Schema.String),
+  grants: JobGrantsSchema,
+  waived_tools: Schema.Array(Schema.String),
+  approved_by: Schema.String,
+  approved_at: Ts,
+  bindings_hash: Schema.NullOr(Schema.String),
+  release: Schema.NullOr(Schema.String),
+  integration_versions: Schema.NullOr(Schema.Record(Schema.String, Schema.String))
+})
+const BindingRow = Schema.Struct({
+  level: Schema.Literals(["tenant", "team", "job"]),
+  scope_id: Schema.String,
+  slot: Schema.String,
+  secret: Schema.String,
+  allow_override: Schema.Boolean,
+  set_by: Schema.String,
+  set_at: Ts
+})
+const SettingsRow = Schema.Struct({ separation_of_duties: Schema.Boolean })
+const AgentDefinitionDoc = Schema.Struct({
+  tenant: TenantIdSchema,
+  id: Schema.String,
+  spec: AgentSpecSchema,
+  createdBy: Schema.String,
+  createdAt: Schema.String
+})
+const JobDefinitionDoc = Schema.Struct({
+  tenant: TenantIdSchema,
+  id: JobIdSchema,
+  job: JobSchema,
+  createdBy: Schema.String,
+  createdAt: Schema.String
+})
+
+const runFrom = (r: typeof RunRow.Type): Run => ({
   id: r.id,
   tenant: r.tenant,
   agentId: r.agent_id,
@@ -32,12 +127,12 @@ const runFrom = (r: any): Run => ({ // eslint-disable-line @typescript-eslint/no
   requester: r.requester,
   summary: r.summary
 })
-const approvalFrom = (r: any): Approval => ({ // eslint-disable-line @typescript-eslint/no-explicit-any
+const approvalFrom = (r: typeof ApprovalRow.Type): Approval => ({
   id: r.id,
   runId: r.run_id,
   tenant: r.tenant,
   requester: r.requester,
-  amount: Number(r.amount),
+  amount: r.amount,
   status: r.status,
   tool: opt(r.tool),
   toolDescription: opt(r.tool_description),
@@ -46,13 +141,11 @@ const approvalFrom = (r: any): Approval => ({ // eslint-disable-line @typescript
   decidedAt: r.decided_at === null ? undefined : iso(r.decided_at),
   reason: opt(r.reason)
 })
-
-const versionFrom = (r: any): DefinitionVersion => ({ // eslint-disable-line @typescript-eslint/no-explicit-any
+const versionMeta = (r: typeof VersionMetaRow.Type): VersionMeta => ({
   tenant: r.tenant,
   kind: r.kind,
   hash: r.hash,
   name: r.name,
-  content: r.content,
   createdBy: r.created_by,
   createdAt: iso(r.created_at)
 })
@@ -62,6 +155,30 @@ const APPROVAL_COLS =
 
 const StoredRunEvent = Schema.fromJsonString(RunEventSchema)
 
+/** A row this version cannot read is an error (Unavailable), not a value of the wrong shape. */
+const decodeRows = <S extends Schema.Decoder<unknown>>(schema: S) => {
+  const decode = Schema.decodeUnknownEffect(Schema.Array(schema))
+  return (rows: readonly unknown[]): Effect.Effect<ReadonlyArray<S["Type"]>, Unavailable, S["DecodingServices"]> =>
+    decode(rows).pipe(Effect.mapError((cause) => new Unavailable({ cause })))
+}
+const runRows = decodeRows(RunRow)
+const approvalRows = decodeRows(ApprovalRow)
+const auditRows = decodeRows(AuditRow)
+const admissionRows = decodeRows(AdmissionRow)
+const bindingRows = decodeRows(BindingRow)
+const settingsRows = decodeRows(SettingsRow)
+const versionMetaRows = decodeRows(VersionMetaRow)
+const versionRows = decodeRows(VersionRow)
+/** The documents of a table that keeps each thing as one jsonb column. */
+const docs = <T>(rows: ReadonlyArray<{ readonly doc: T }>) => rows.map((r) => r.doc)
+const agentDocs = (rows: readonly unknown[]) => Effect.map(decodeRows(Schema.Struct({ doc: AgentSchema }))(rows), docs)
+const grantDocs = (rows: readonly unknown[]) => Effect.map(decodeRows(Schema.Struct({ doc: GrantSchema }))(rows), docs)
+const integrationDocs = (rows: readonly unknown[]) =>
+  Effect.map(decodeRows(Schema.Struct({ doc: ApiIntegrationSchema }))(rows), docs)
+const agentDefinitionDocs = (rows: readonly unknown[]) =>
+  Effect.map(decodeRows(Schema.Struct({ doc: AgentDefinitionDoc }))(rows), docs)
+const jobDefinitionDocs = (rows: readonly unknown[]) =>
+  Effect.map(decodeRows(Schema.Struct({ doc: JobDefinitionDoc }))(rows), docs)
 export class PostgresStore implements Store {
   constructor(private readonly db: Queryable) {}
 
@@ -70,19 +187,24 @@ export class PostgresStore implements Store {
     return Effect.tryPromise({ try: () => migrate(this.db, migrations), catch: (cause) => new Unavailable({ cause }) })
   }
 
-  private q(sql: string, params: unknown[] = []): Effect.Effect<any[], Unavailable> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  // Rows come back as `unknown`: each read decodes them against the table's row schema, so nothing is used undecoded.
+  private q(sql: string, params: unknown[] = []): Effect.Effect<unknown[], Unavailable> {
     return Effect.tryPromise({
       try: async () => (await this.db.query(sql, params)).rows,
       catch: (cause) => new Unavailable({ cause })
     })
   }
 
-  listRuns = (tenant: string) =>
+  listRuns = (tenant: TenantId) =>
     this.q("SELECT * FROM runs WHERE tenant = $1 ORDER BY started_at DESC", [tenant]).pipe(
+      Effect.flatMap(runRows),
       Effect.map((rows) => rows.map(runFrom))
     )
-  getRun = (id: string) =>
-    this.q("SELECT * FROM runs WHERE id = $1", [id]).pipe(Effect.map((rows) => rows[0] ? runFrom(rows[0]) : undefined))
+  getRun = (id: RunId) =>
+    this.q("SELECT * FROM runs WHERE id = $1", [id]).pipe(
+      Effect.flatMap(runRows),
+      Effect.map((rows) => rows[0] ? runFrom(rows[0]) : undefined)
+    )
   upsertRun = (r: Run) =>
     this.q(
       `INSERT INTO runs (id, tenant, agent_id, status, outcome, started_at, requester, summary) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)
@@ -91,8 +213,9 @@ export class PostgresStore implements Store {
       [r.id, r.tenant, r.agentId, r.status, r.outcome ?? null, r.startedAt, r.requester, json(r.summary)]
     ).pipe(Effect.asVoid)
 
-  listAudit = (runId: string) =>
+  listAudit = (runId: RunId) =>
     this.q("SELECT run_id, ts, step, outcome FROM audit WHERE run_id = $1 ORDER BY seq", [runId]).pipe(
+      Effect.flatMap(auditRows),
       Effect.map((rows) =>
         rows.map((r): AuditEntry => ({ runId: r.run_id, ts: iso(r.ts), step: r.step, outcome: r.outcome }))
       )
@@ -103,14 +226,10 @@ export class PostgresStore implements Store {
 
   // The entry is kept as text: jsonb cannot hold a NUL character, which a tool's answer can. It is decoded on the way
   // out as on the way in, so a row this version cannot read is an error rather than a wrong shape.
-  listRunEvents = (runId: string) =>
+  listRunEvents = (runId: RunId) =>
     this.q("SELECT doc FROM run_events WHERE run_id = $1 ORDER BY seq", [runId]).pipe(
-      Effect.flatMap((rows) =>
-        Schema.decodeUnknownEffect(Schema.Array(StoredRunEvent))(rows.map((r) => r.doc)).pipe(
-          Effect.mapError((cause) => new Unavailable({ cause }))
-        )
-      ),
-      Effect.map((events) => [...events])
+      Effect.flatMap(decodeRows(Schema.Struct({ doc: StoredRunEvent }))),
+      Effect.map((rows) => rows.map((r) => r.doc))
     )
   appendRunEvent = (e: typeof RunEventSchema.Type) =>
     this.q("INSERT INTO run_events (id, run_id, ts, doc) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING", [
@@ -119,17 +238,18 @@ export class PostgresStore implements Store {
       e.ts,
       JSON.stringify(e)
     ]).pipe(Effect.asVoid)
-  listApprovals = (tenant: string, status?: Approval["status"]) =>
+  listApprovals = (tenant: TenantId, status?: Approval["status"]) =>
     this.q(
       `SELECT ${APPROVAL_COLS} FROM approvals WHERE tenant = $1 AND ($2::text IS NULL OR status = $2) ORDER BY id`,
       [tenant, status ?? null]
     )
-      .pipe(Effect.map((rows) => rows.map(approvalFrom)))
-  listRunApprovals = (runId: string) =>
+      .pipe(Effect.flatMap(approvalRows), Effect.map((rows) => rows.map(approvalFrom)))
+  listRunApprovals = (runId: RunId) =>
     this.q(`SELECT ${APPROVAL_COLS} FROM approvals WHERE run_id = $1 ORDER BY id`, [runId])
-      .pipe(Effect.map((rows) => rows.map(approvalFrom)))
-  getApproval = (id: string) =>
+      .pipe(Effect.flatMap(approvalRows), Effect.map((rows) => rows.map(approvalFrom)))
+  getApproval = (id: ApprovalId) =>
     this.q(`SELECT ${APPROVAL_COLS} FROM approvals WHERE id = $1`, [id]).pipe(
+      Effect.flatMap(approvalRows),
       Effect.map((rows) => rows[0] ? approvalFrom(rows[0]) : undefined)
     )
   insertApprovalIfAbsent = (a: Approval) =>
@@ -158,9 +278,9 @@ export class PostgresStore implements Store {
       [d.id, d.status, d.decidedBy ?? null, d.decidedAt ?? null, d.reason ?? null]
     ).pipe(Effect.map((rows) => rows.length === 1))
 
-  listAgents = (tenant: string) =>
+  listAgents = (tenant: TenantId) =>
     this.q("SELECT doc FROM agents WHERE tenant = $1 ORDER BY id", [tenant]).pipe(
-      Effect.map((rows) => rows.map((r): Agent => r.doc))
+      Effect.flatMap(agentDocs)
     )
   upsertAgent = (a: Agent) =>
     this.q(
@@ -168,22 +288,23 @@ export class PostgresStore implements Store {
       [a.tenant, a.id, json(a)]
     ).pipe(Effect.asVoid)
 
-  listAdmissions = (tenant: string) =>
+  listAdmissions = (tenant: TenantId) =>
     this.q(
       "SELECT job_id, definition_hash, agent_spec_hash, grants, waived_tools, approved_by, approved_at, bindings_hash, release, integration_versions FROM job_admissions WHERE tenant = $1 ORDER BY job_id",
       [tenant]
     ).pipe(
+      Effect.flatMap(admissionRows),
       Effect.map((rows) => rows.map((r): JobAdmission => ({
         tenant,
         jobId: r.job_id,
         definitionHash: r.definition_hash,
         agentSpecHash: opt(r.agent_spec_hash),
         grants: r.grants,
-        waivedTools: r.waived_tools,
+        waivedTools: [...r.waived_tools],
         approvedBy: r.approved_by,
         approvedAt: iso(r.approved_at),
-        ...(r.bindings_hash ? { bindingsHash: r.bindings_hash as string } : {}),
-        ...(r.release ? { release: r.release as string } : {}),
+        ...(r.bindings_hash ? { bindingsHash: r.bindings_hash } : {}),
+        ...(r.release ? { release: r.release } : {}),
         ...(r.integration_versions ? { integrationVersions: r.integration_versions } : {})
       })))
     )
@@ -207,14 +328,15 @@ export class PostgresStore implements Store {
         json(a.integrationVersions)
       ]
     ).pipe(Effect.asVoid)
-  deleteAdmission = (tenant: string, jobId: string) =>
+  deleteAdmission = (tenant: TenantId, jobId: JobId) =>
     this.q("DELETE FROM job_admissions WHERE tenant = $1 AND job_id = $2", [tenant, jobId]).pipe(Effect.asVoid)
 
-  listBindings = (tenant: string) =>
+  listBindings = (tenant: TenantId) =>
     this.q(
       "SELECT level, scope_id, slot, secret, allow_override, set_by, set_at FROM bindings WHERE tenant = $1 ORDER BY level, scope_id, slot",
       [tenant]
     ).pipe(
+      Effect.flatMap(bindingRows),
       Effect.map((rows) => rows.map((r): Binding => ({
         tenant,
         level: r.level,
@@ -243,7 +365,7 @@ export class PostgresStore implements Store {
 
   listGrants = () =>
     this.q("SELECT doc FROM plugin_grants ORDER BY tenant, server_id").pipe(
-      Effect.map((rows) => rows.map((r): Grant => r.doc))
+      Effect.flatMap(grantDocs)
     )
   putGrant = (g: Grant) =>
     this.q(
@@ -263,16 +385,16 @@ export class PostgresStore implements Store {
       g.revision
     ]).pipe(Effect.asVoid)
 
-  listIntegrations = (tenant: string) =>
+  listIntegrations = (tenant: TenantId) =>
     this.q("SELECT doc FROM api_integrations WHERE tenant = $1 ORDER BY id", [tenant]).pipe(
-      Effect.map((rows) => rows.map((r): ApiIntegration => r.doc))
+      Effect.flatMap(integrationDocs)
     )
   insertIntegration = (i: ApiIntegration) =>
     this.q(
       "INSERT INTO api_integrations (tenant, id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, id) DO NOTHING RETURNING id",
       [i.tenant, i.id, json(i)]
     ).pipe(Effect.map((rows) => rows.length === 1))
-  deleteIntegration = (tenant: string, id: string) =>
+  deleteIntegration = (tenant: TenantId, id: string) =>
     this.q("DELETE FROM api_integrations WHERE tenant = $1 AND id = $2", [tenant, id]).pipe(Effect.asVoid)
 
   insertVersion = (v: DefinitionVersion) =>
@@ -281,54 +403,63 @@ export class PostgresStore implements Store {
        VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7) ON CONFLICT (tenant, kind, hash) DO NOTHING RETURNING hash`,
       [v.tenant, v.kind, v.hash, v.name, json(v.content), v.createdBy, v.createdAt]
     ).pipe(Effect.map((rows) => rows.length === 1))
-  getVersion = (tenant: string, kind: DefinitionKind, hash: string) =>
-    this.q("SELECT * FROM definition_versions WHERE tenant = $1 AND kind = $2 AND hash = $3", [tenant, kind, hash])
-      .pipe(
-        Effect.map((rows) => rows[0] ? versionFrom(rows[0]) : undefined)
-      )
-  listVersions = (tenant: string, kind: DefinitionKind, name: string) =>
+  getVersion = (tenant: TenantId, kind: DefinitionKind, hash: string) =>
     this.q(
-      "SELECT * FROM definition_versions WHERE tenant = $1 AND kind = $2 AND name = $3 ORDER BY created_at DESC, hash",
+      "SELECT tenant, kind, hash, name, content, created_by, created_at FROM definition_versions WHERE tenant = $1 AND kind = $2 AND hash = $3",
+      [tenant, kind, hash]
+    ).pipe(
+      Effect.flatMap(versionRows),
+      Effect.flatMap(([row]): Effect.Effect<StoredVersion | undefined, Unavailable> => {
+        if (!row) return Effect.succeed(undefined)
+        const version: StoredVersion = { ...versionMeta(row), content: row.content }
+        // The hash is the promise: content someone changed underneath is not handed out as that version.
+        return intact(version)
+          ? Effect.succeed(version)
+          : Effect.fail(new Unavailable({ cause: `stored ${kind} ${hash} does not match its hash` }))
+      })
+    )
+  /** Only what the list shows: the content of a version is read one at a time, by its hash. */
+  listVersions = (tenant: TenantId, kind: DefinitionKind, name: string) =>
+    this.q(
+      "SELECT tenant, kind, hash, name, created_by, created_at FROM definition_versions WHERE tenant = $1 AND kind = $2 AND name = $3 ORDER BY created_at DESC, hash",
       [tenant, kind, name]
-    ).pipe(Effect.map((rows) => rows.map(versionFrom)))
+    ).pipe(Effect.flatMap(versionMetaRows), Effect.map((rows) => rows.map(versionMeta)))
 
-  listAgentDefinitions = (tenant: string) =>
+  listAgentDefinitions = (tenant: TenantId) =>
     this.q("SELECT doc FROM agent_definitions WHERE tenant = $1 ORDER BY id", [tenant]).pipe(
-      Effect.map((rows) => rows.map((r): AgentDefinition => r.doc))
+      Effect.flatMap(agentDefinitionDocs)
     )
   insertAgentDefinition = (d: AgentDefinition) =>
     this.q(
       "INSERT INTO agent_definitions (tenant, id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, id) DO NOTHING RETURNING id",
       [d.tenant, d.id, json(d)]
     ).pipe(Effect.map((rows) => rows.length === 1))
-  deleteAgentDefinition = (tenant: string, id: string) =>
+  deleteAgentDefinition = (tenant: TenantId, id: string) =>
     this.q("DELETE FROM agent_definitions WHERE tenant = $1 AND id = $2", [tenant, id]).pipe(Effect.asVoid)
-  deleteAgent = (tenant: string, id: string) =>
+  deleteAgent = (tenant: TenantId, id: string) =>
     this.q("DELETE FROM agents WHERE tenant = $1 AND id = $2", [tenant, id]).pipe(Effect.asVoid)
 
-  listJobDefinitions = (tenant: string) =>
+  listJobDefinitions = (tenant: TenantId) =>
     this.q("SELECT doc FROM job_definitions WHERE tenant = $1 ORDER BY id", [tenant]).pipe(
-      Effect.map((rows) => rows.map((r): JobDefinition => r.doc))
+      Effect.flatMap(jobDefinitionDocs)
     )
   listAllJobDefinitions = () =>
     this.q("SELECT doc FROM job_definitions ORDER BY id", []).pipe(
-      Effect.map((rows) => rows.map((r): JobDefinition => r.doc))
+      Effect.flatMap(jobDefinitionDocs)
     )
   insertJobDefinition = (d: JobDefinition) =>
     this.q(
       "INSERT INTO job_definitions (id, tenant, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (id) DO NOTHING RETURNING id",
       [d.id, d.tenant, json(d)]
     ).pipe(Effect.map((rows) => rows.length === 1))
-  deleteJobDefinition = (tenant: string, id: string) =>
+  deleteJobDefinition = (tenant: TenantId, id: JobId) =>
     this.q("DELETE FROM job_definitions WHERE tenant = $1 AND id = $2", [tenant, id]).pipe(Effect.asVoid)
 
   // A missing row means "never configured": the safe default is separation of duties ON.
-  getSettings = (tenant: string) =>
+  getSettings = (tenant: TenantId) =>
     this.q("SELECT separation_of_duties FROM tenant_settings WHERE tenant = $1", [tenant]).pipe(
-      Effect.map((rows): TenantSettings => ({
-        tenant,
-        separationOfDuties: rows[0] ? rows[0].separation_of_duties : true
-      }))
+      Effect.flatMap(settingsRows),
+      Effect.map(([row]): TenantSettings => ({ tenant, separationOfDuties: row ? row.separation_of_duties : true }))
     )
   putSettings = (s: TenantSettings) =>
     this.q(

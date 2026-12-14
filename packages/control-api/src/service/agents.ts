@@ -1,0 +1,49 @@
+import { decodeSpec, specHash } from "@agent-platform/arc-llm"
+import { Effect, Ref } from "effect"
+import { nowIso } from "../clock"
+import { BadRequest } from "../errors"
+import { canonical } from "../jobs"
+import { toAgent } from "../reporter"
+import type { User } from "../types"
+import { agentVersion } from "../versions"
+import { keepVersion, parse, require_, SchedulesTag, settingsRef, store } from "./core"
+import { IngestRegistrationSchema } from "./ingest"
+import { reconcileSchedules } from "./jobs"
+
+export const listAgents = Effect.fn("api.listAgents")(function*(user: User) {
+  yield* require_(user, "agents/read", settingsRef(user))
+  return yield* store((s) => s.listAgents(user.tenant))
+})
+
+/**
+ * A worker announces its agent. Written and audited only when something changed, since workers repeat it. A change can
+ * make a job stale, so schedules are checked again; if that fails, the next announcement tries once more.
+ */
+export const ingestAgent = Effect.fn("api.ingestAgent")(function*(body: unknown) {
+  const registration = yield* parse(IngestRegistrationSchema, body)
+  const agent = toAgent(registration)
+  // A worker that has not yet noticed a deletion must not bring the agent back.
+  if (agent.source === "console") {
+    const made = yield* store((s) => s.listAgentDefinitions(agent.tenant))
+    if (!made.some((d) => d.id === agent.id)) return
+  }
+  const known = (yield* store((s) => s.listAgents(agent.tenant))).find((a) => a.id === agent.id)
+  const changed = !known || canonical(known) !== canonical(agent)
+  const { owed } = yield* SchedulesTag
+  if (changed) {
+    if (registration.spec !== undefined) {
+      const spec = yield* Effect.mapError(decodeSpec(registration.spec), (e) => new BadRequest({ reason: e.reason }))
+      if (spec.id !== agent.id || specHash(spec) !== agent.specHash) {
+        return yield* Effect.fail(new BadRequest({ reason: "the spec does not match its hash" }))
+      }
+      yield* keepVersion(agent.tenant, "worker", agentVersion(spec))
+    }
+    yield* Ref.set(owed, true) // before the write, so a repeat still finishes the job if anything below fails
+    yield* store((s) => s.upsertAgent(agent))
+    const ts = yield* nowIso
+    yield* store((s) =>
+      s.appendAudit({ runId: "-", ts, step: "agent.registered", outcome: `${agent.id} for ${agent.tenant}` })
+    )
+  }
+  if (changed || (yield* Ref.get(owed))) yield* reconcileSchedules
+})

@@ -1,6 +1,6 @@
 import type { SecretStore } from "@agent-platform/arc-config"
 import type { ToolCatalog } from "@agent-platform/arc-llm"
-import { type Args, ToolFailed } from "@agent-platform/arc-runtime"
+import { type Args, rowDecoder, ToolFailed } from "@agent-platform/arc-runtime"
 import { Effect, Redacted } from "effect"
 import pg from "pg"
 import type { Query, Source } from "./source"
@@ -48,17 +48,19 @@ const failureOf = (e: unknown): DbFailure => {
   return code === "42501" ? "not_permitted" : code === "57014" ? "timeout" : "query_failed"
 }
 
+/** A connection that could not be made is a result, so that nothing is thrown but real errors. */
+type Outcome = { rows: Record<string, unknown>[] } | { failed: DbFailure }
+
 const run = (url: string, query: Query, args: Args) =>
   Effect.tryPromise({
-    try: async (signal) => {
+    try: async (signal): Promise<Outcome> => {
       const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: CONNECT_MS })
       client.on("error", () => {})
       const close = () => client.end().catch(() => {})
       signal.addEventListener("abort", () => void close(), { once: true })
       try {
-        await client.connect().catch(() => {
-          throw "connect_failed" satisfies DbFailure
-        })
+        const connected = await client.connect().then(() => true, () => false)
+        if (!connected) return { failed: "connect_failed" }
         // Never committed: closing the connection rolls it back.
         await client.query("BEGIN READ ONLY")
         await client.query(`SET LOCAL statement_timeout = ${STATEMENT_MS}`)
@@ -68,35 +70,29 @@ const run = (url: string, query: Query, args: Args) =>
           values: query.args.map((name) => args[name] ?? null),
           queryMode: "extended"
         }
-        return (await client.query<Record<string, unknown>>(config)).rows
+        return { rows: (await client.query<Record<string, unknown>>(config)).rows }
       } finally {
         await close()
       }
     },
-    catch: (e): DbFailure => e === "connect_failed" ? "connect_failed" : failureOf(e)
-  })
+    catch: failureOf
+  }).pipe(Effect.flatMap((o) => "failed" in o ? Effect.fail(o.failed) : Effect.succeed(o.rows)))
 
 /** Only the declared columns leave, with the declared types. */
 export const decodeRows = (
   result: Query["result"],
   rows: ReadonlyArray<Record<string, unknown>>
 ): Effect.Effect<Record<string, unknown>, DbFailure> => {
-  const out: Record<string, unknown>[] = []
-  for (const row of rows.slice(0, MAX_ROWS)) {
-    const kept: Record<string, unknown> = {}
-    for (const [name, field] of Object.entries(result.fields)) {
-      const value = row[name]
-      if (value === undefined || value === null) {
-        if (field.required !== false) return Effect.fail("bad_result")
-      } else if (typeof value !== field.type) return Effect.fail("bad_result")
-      else kept[name] = value
-    }
-    out.push(kept)
-  }
-  const value = { [result.key]: out, ...(rows.length > MAX_ROWS ? { truncated: true } : {}) }
-  return Buffer.byteLength(JSON.stringify(value)) > MAX_RESULT_BYTES
-    ? Effect.fail("too_large")
-    : Effect.succeed(value)
+  const decodeRow = rowDecoder(result.fields)
+  return Effect.gen(function*() {
+    const out = yield* Effect.forEach(
+      rows.slice(0, MAX_ROWS),
+      (row) => decodeRow(row).pipe(Effect.mapError((): DbFailure => "bad_result"))
+    )
+    const value = { [result.key]: out, ...(rows.length > MAX_ROWS ? { truncated: true } : {}) }
+    if (Buffer.byteLength(JSON.stringify(value)) > MAX_RESULT_BYTES) return yield* Effect.fail<DbFailure>("too_large")
+    return value
+  })
 }
 
 export interface DbCatalogOptions {

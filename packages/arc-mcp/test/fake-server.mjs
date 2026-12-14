@@ -32,14 +32,32 @@ const factory = (version) => () => {
 }
 
 export async function serveHttp({ version = "1.0.0+build.1", token } = {}) {
-  const handle = toNodeHandler(createMcpHandler(factory(version)))
+  const mcp = createMcpHandler(factory(version))
+  // How many requests of each JSON-RPC method arrived, so a test can tell a new connection from a reused one.
+  const seen = new Map()
+  const handle = toNodeHandler({
+    fetch: async (request, options) => {
+      const body = await request.clone().json().catch(() => undefined)
+      const method = typeof body?.method === "string" ? body.method : "other"
+      seen.set(method, (seen.get(method) ?? 0) + 1)
+      return mcp.fetch(request, options)
+    }
+  })
+  // While cut, every request loses its socket, as when the network drops.
+  let cut = false
   const http = createServer((req, res) => {
+    if (cut) return void req.socket.destroy()
     if (token && req.headers.authorization !== `Bearer ${token}`) return void res.writeHead(401).end()
     void handle(req, res)
   })
   await new Promise((r) => http.listen(0, "127.0.0.1", r))
   return {
     url: `http://127.0.0.1:${http.address().port}/mcp`,
+    seen: (method) => seen.get(method) ?? 0,
+    cut: (on) => {
+      cut = on
+      if (on) http.closeAllConnections()
+    },
     close: () =>
       new Promise((r) => {
         http.closeAllConnections()

@@ -42,7 +42,10 @@ export default defineConfig({
           JOBS_DIR: jobsDir,
           OIDC_ISSUER: "http://localhost:5556",
           OIDC_CLIENT_ID: "console",
-          OIDC_USER_CLAIM: "name"
+          OIDC_USER_CLAIM: "name",
+          // With OIDC the API refuses to start unless both are set, non-empty and not the dev defaults. Throwaway values: nothing else talks to this API.
+          INGEST_TOKEN: "e2e-ingest-token",
+          INSTALLER_TOKEN: "e2e-installer-token"
         }
         : { PORT: "8787", TEMPORAL_ADDRESS: "", DATABASE_URL: "", JOBS_DIR: jobsDir }
     },

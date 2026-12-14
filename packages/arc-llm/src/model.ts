@@ -1,3 +1,4 @@
+import { ModelResponseSchema } from "@agent-platform/contracts"
 import { Context, Data, Effect, type Redacted } from "effect"
 import { createHash } from "node:crypto"
 
@@ -23,13 +24,8 @@ export interface ModelRequest {
   effort?: Effort
 }
 
-export interface ModelResponse {
-  /** The tool the model chose, if any. At most one: the gateway asks for sequential calls. */
-  call?: { name: string; input: Record<string, unknown> }
-  text: string
-  stop: "tool_call" | "end" | "max_tokens" | "refusal"
-  usage: { inputTokens: number; outputTokens: number }
-}
+/** Defined once, in the contracts (`ModelResponseSchema`): the recorded model call carries the same shape. */
+export type ModelResponse = typeof ModelResponseSchema.Type
 
 /** `retryable` is true for rate limits, overload and network errors; false for bad requests, auth and missing fixtures. */
 export class ModelFailed

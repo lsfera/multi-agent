@@ -1,0 +1,113 @@
+import { Cedar } from "@agent-platform/cedar"
+import type { TenantId } from "@agent-platform/contracts"
+import { Context, Effect, Layer, Ref, Schema, Semaphore } from "effect"
+import type { Authenticator } from "../auth"
+import { type ConsoleAction, isAllowed, type ResourceRef } from "../authz"
+import { nowIso } from "../clock"
+import type { RunController } from "../controller"
+import { BadRequest, Forbidden, type Unavailable } from "../errors"
+import type { Job } from "../jobs"
+import { noPlugins, type PluginCatalog } from "../plugins"
+import { noScopes, type Scopes } from "../scopes"
+import type { Store } from "../store"
+import type { Approval, User } from "../types"
+import type { Version } from "../versions"
+
+/** As long as anything a person types in a chat. */
+export const MAX_MESSAGE = 4000
+
+// Services are tags; programs below are pure descriptions. The HTTP edge (app.ts) runs them.
+export class StoreTag extends Context.Service<StoreTag, Store>()("api/Store") {}
+export class AuthTag extends Context.Service<AuthTag, Authenticator>()("api/Auth") {}
+export class ControllerTag extends Context.Service<ControllerTag, RunController>()("api/Controller") {}
+export class JobsTag extends Context.Service<JobsTag, readonly Job[]>()("api/Jobs") {}
+export class ScopesTag extends Context.Service<ScopesTag, Scopes>()("api/Scopes") {}
+export class PluginsTag extends Context.Service<PluginsTag, PluginCatalog>()("api/Plugins") {}
+/**
+ * One schedule reconcile at a time, so the last to run has read the latest state. `owed` stays set while schedules may
+ * not match what is admitted. Per process [Unverified for several API instances].
+ */
+export class SchedulesTag extends Context.Service<SchedulesTag, {
+  readonly lock: Semaphore.Semaphore
+  readonly owed: Ref.Ref<boolean>
+}>()("api/Schedules") {}
+export type ApiServices = StoreTag | AuthTag | ControllerTag | JobsTag | ScopesTag | PluginsTag | SchedulesTag | Cedar
+
+export const apiLayer = <E>(
+  d: {
+    store: Store
+    auth: Authenticator
+    controller: RunController
+    jobs?: readonly Job[]
+    scopes?: Scopes
+    plugins?: PluginCatalog
+    cedar: Layer.Layer<Cedar, E>
+  }
+) =>
+  Layer.mergeAll(
+    Layer.succeed(StoreTag, d.store),
+    Layer.succeed(AuthTag, d.auth),
+    Layer.succeed(ControllerTag, d.controller),
+    Layer.succeed(JobsTag, d.jobs ?? []),
+    Layer.succeed(ScopesTag, d.scopes ?? noScopes),
+    Layer.succeed(PluginsTag, d.plugins ?? noPlugins),
+    Layer.effect(SchedulesTag, Effect.all({ lock: Semaphore.make(1), owed: Ref.make(false) })),
+    d.cedar
+  )
+
+/** Runs a store call; the port is Effect-native, so failures are already typed as Unavailable. */
+export const store = <A>(f: (s: Store) => Effect.Effect<A, Unavailable>) => Effect.flatMap(StoreTag, f)
+
+export const authenticate = (header: string | undefined) =>
+  Effect.flatMap(AuthTag, (a) => a.authenticate(header)).pipe(
+    Effect.tap((u) => Effect.annotateCurrentSpan({ userId: u.id, tenant: u.tenant }))
+  )
+
+/** Cedar check. A Cedar error is a denial (fail closed), never a pass. */
+export const allowed = (user: User, action: ConsoleAction, resource: ResourceRef, ctx?: Record<string, boolean>) =>
+  isAllowed(user, action, resource, ctx).pipe(
+    // Fail closed, but never silently: a broken policy must be visible, not look like "everyone is forbidden".
+    Effect.tapError((e) =>
+      Effect.logWarning("cedar evaluation failed, denying").pipe(
+        Effect.annotateLogs({ action, userId: user.id, tenant: resource.tenant, cause: String(e) })
+      )
+    ),
+    Effect.orElseSucceed(() => false)
+  )
+/** An enforcement decision, so it is logged: every refusal, and every allowed action that is not a read. */
+export const require_ = (user: User, action: ConsoleAction, resource: ResourceRef, ctx?: Record<string, boolean>) =>
+  allowed(user, action, resource, ctx).pipe(
+    Effect.tap((ok) => {
+      const log = ok && action.endsWith("/read") ? Effect.logDebug("authorization") : Effect.logInfo("authorization")
+      return log.pipe(Effect.annotateLogs({
+        userId: user.id,
+        tenant: user.tenant,
+        action,
+        resource: `${resource.type}::${resource.id}`,
+        decision: ok ? "allow" : "deny"
+      }))
+    }),
+    Effect.filterOrFail((ok) => ok, () => new Forbidden())
+  )
+
+/** Keeps a version. Do this before anything points at it, so no reference is ever to content that was not kept. */
+export const keepVersion = (tenant: TenantId, by: string, v: Version) =>
+  Effect.flatMap(nowIso, (createdAt) => store((s) => s.insertVersion({ ...v, tenant, createdBy: by, createdAt })))
+
+export const approvalRef = (a: Approval): ResourceRef => ({
+  type: "Approval",
+  id: a.id,
+  tenant: a.tenant,
+  requester: a.requester,
+  amount: a.amount
+})
+export const settingsRef = (u: User): ResourceRef => ({ type: "Settings", id: u.tenant, tenant: u.tenant })
+
+export const filterAllowed = <T>(items: readonly T[], check: (t: T) => Effect.Effect<boolean, never, Cedar>) =>
+  Effect.filter(items, check, { concurrency: 1 })
+
+export const parse = <S extends Schema.Decoder<unknown>>(
+  schema: S,
+  body: unknown
+): Effect.Effect<S["Type"], BadRequest, S["DecodingServices"]> =>
+  Schema.decodeUnknownEffect(schema)(body).pipe(Effect.mapError(() => new BadRequest({ reason: "invalid body" })))

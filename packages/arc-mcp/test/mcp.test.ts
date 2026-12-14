@@ -131,6 +131,33 @@ describe("a dropped server", () => {
     })))
     expect(out.cause).toBe("disconnected")
   })
+
+  it("is reached on a new connection by the next call", async () => {
+    const own = await serveHttp()
+    const out = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const catalog = yield* mcpCatalog({
+        manifest,
+        connections: { acme: { transport: "http", url: own.url } },
+        secrets
+      })
+      const search = (query: string) => catalog["kb.search"]!.impl({ query }, ctx)
+      const opened = own.seen("initialize")
+      own.cut(true)
+      const failed = yield* Effect.flip(search("lost"))
+      own.cut(false)
+      const back = yield* search("back")
+      const again = yield* search("again")
+      return { opened, failed: failed.cause, back, again, reopened: own.seen("initialize") }
+    })))
+    await own.close()
+    expect(out).toEqual({
+      opened: 1,
+      failed: "disconnected",
+      back: { articles: [{ articleId: "A-1", title: "back" }] },
+      again: { articles: [{ articleId: "A-1", title: "again" }] },
+      reopened: 2 // one new connection, kept for the call after it
+    })
+  })
 })
 
 describe("startup fails closed", () => {

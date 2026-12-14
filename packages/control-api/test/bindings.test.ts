@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "vitest"
+import { tenantId } from "../src/ids"
 import {
   createApp,
   decodeJob,
@@ -24,7 +25,7 @@ const scopes: Scopes = {
   }
 }
 const binding = (level: Binding["level"], scopeId: string, secret: string, allowOverride = true): Binding => ({
-  tenant: "acme",
+  tenant: tenantId("acme"),
   level,
   scopeId,
   slot: SLOT,
@@ -139,7 +140,7 @@ describe("binding through the API (Cedar)", () => {
     expect((await t.bind("carol", "tenant", "", "llm-globex")).status).toBe(400)
     expect((await t.bind("mia", "team", "nope", "llm-support")).status).toBe(404)
     expect((await t.bind("zed", "job", "nightly", "llm-globex")).status).toBe(404)
-    expect(await Effect.runPromise(t.store.listBindings("acme"))).toEqual([])
+    expect(await Effect.runPromise(t.store.listBindings(tenantId("acme")))).toEqual([])
   })
 
   it("shows what applies at each scope and where it came from, never a value", async () => {

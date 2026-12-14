@@ -11,11 +11,15 @@ import {
   template,
   uninstall
 } from "@agent-platform/arc-mcp"
-import { Cause, Effect, Exit } from "effect"
+import { Cause, Data, Effect, Exit } from "effect"
 import { mkdir, readdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseArgs } from "node:util"
 import { serve } from "./daemon"
+
+class CatalogUnreadable
+  extends Data.TaggedError("CatalogUnreadable")<{ readonly path: string; readonly cause?: unknown }>
+{}
 
 const USAGE = `mcp-catalog <command>
   list                                what the catalog holds
@@ -43,7 +47,12 @@ const say = (line: string) => Effect.sync(() => console.log(line))
 
 const run = Effect.gen(function*() {
   if (command === "list") {
-    for (const entry of yield* Effect.promise(() => readdir(catalogRoot))) {
+    for (
+      const entry of yield* Effect.tryPromise({
+        try: () => readdir(catalogRoot),
+        catch: (cause) => new CatalogUnreadable({ path: catalogRoot, cause })
+      })
+    ) {
       const { entry: e, manifest } = yield* loadEntry(catalogRoot, entry)
       yield* say(`${e.id}  ${e.title} ${e.version}  tools: ${manifest.tools.map((t) => t.name).join(", ")}`)
     }

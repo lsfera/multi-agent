@@ -16,7 +16,19 @@ export interface ControlApi {
   tenant: string
 }
 
-export class IntegrationChanged extends Data.TaggedError("IntegrationChanged")<{ readonly id: string }> {}
+export class IntegrationChanged
+  extends Data.TaggedError("IntegrationChanged")<{ readonly id: string; readonly cause?: unknown }>
+{}
+
+/** The integration a tool name belongs to: `<integration>.<operation>`. */
+export const integrationOf = (tool: string) => {
+  const [id = tool] = tool.split(".")
+  return id
+}
+
+export class IntegrationNotServed
+  extends Data.TaggedError("IntegrationNotServed")<{ readonly id: string; readonly cause?: unknown }>
+{}
 
 export const savedIntegrations = (api: ControlApi) =>
   Effect.map(
@@ -43,7 +55,7 @@ export const plan = (specs: ReadonlyArray<AgentSpec>, saved: ReadonlyMap<string,
       const uses: Saved[] = []
       let reason: string | undefined
       for (const tool of spec.tools) {
-        const id = tool.split(".")[0]!
+        const id = integrationOf(tool)
         const found = saved.get(id)
         if (!found) {
           reason = `no API integration "${id}" is saved: add it in the console under APIs`
@@ -101,8 +113,11 @@ export const serveIntegration = (
 
     const token = randomBytes(32).toString("base64url")
     const server = yield* Effect.acquireRelease(
-      Effect.promise(() => serveRest({ integration: definition, auth: { token }, internalHosts: o.internalHosts })),
-      (s) => Effect.promise(s.close)
+      Effect.tryPromise({
+        try: () => serveRest({ integration: definition, auth: { token }, internalHosts: o.internalHosts }),
+        catch: (cause) => new IntegrationNotServed({ id: saved.id, cause })
+      }),
+      (s) => Effect.promise(() => s.close().catch(() => {}))
     )
     const catalog = yield* mcpCatalog({
       manifest: manifestOf(definition),

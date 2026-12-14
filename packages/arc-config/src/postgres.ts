@@ -50,8 +50,9 @@ const open = (key: Buffer, name: string, slot: Slot, sealed: Buffer) => {
 /** Tries each key; throws the last failure when none opens the value. */
 const openWith = (keys: readonly Buffer[], name: string, slot: Slot, sealed: Buffer): string => {
   const [key, ...rest] = keys
+  if (!key) throw new Error("no key to open the value with")
   try {
-    return open(key!, name, slot, sealed)
+    return open(key, name, slot, sealed)
   } catch (e) {
     if (rest.length === 0) throw e
     return openWith(rest, name, slot, sealed)

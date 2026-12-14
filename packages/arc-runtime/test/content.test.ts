@@ -1,4 +1,4 @@
-import { ConfigProvider, Effect, Layer } from "effect"
+import { ConfigProvider, Effect } from "effect"
 import { describe, expect, it } from "vitest"
 import { CaptureContent, CaptureContentFromEnv } from "../src/index"
 

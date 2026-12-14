@@ -1,6 +1,7 @@
 import { decodeSpec, specHash } from "@agent-platform/arc-llm"
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
+import { tenantId } from "../src/ids"
 import {
   createApp,
   decodeJob,
@@ -154,7 +155,7 @@ describe("agents and jobs made in the console: who may", () => {
     // globex has its own agent, and may not take acme's job id: their schedules would share a name.
     const theirs = await t.call("POST", "/api/definitions/jobs", "zed", job({ agentId: "absent" }))
     expect(await t.reason(theirs)).toBe("there is no agent absent")
-    t.store.agents = [...t.store.agents, { ...t.store.agents[0]!, id: "theirs", tenant: "globex" }]
+    t.store.agents = [...t.store.agents, { ...t.store.agents[0]!, id: "theirs", tenant: tenantId("globex") }]
     const same = await t.call("POST", "/api/definitions/jobs", "zed", job({ agentId: "theirs" }))
     expect([same.status, await t.reason(same)]).toEqual([409, "this job id is already taken"])
   })

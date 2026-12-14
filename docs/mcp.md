@@ -142,7 +142,7 @@ files and network, so use it for reviewed servers only.
 - Local Docker only; no cloud deployment.
 - Catalog servers have no write tools: MCP has no standard way to pass an idempotency key. Our own REST server takes it
   in a header.
-- `INSTALLER_TOKEN` has a development default, like `INGEST_TOKEN`.
+- `INSTALLER_TOKEN` has a development default, like `INGEST_TOKEN`, but only with dev login. With OIDC on, both are required and must not be empty or the dev values (`dev-installer`, `dev-ingest`): the API refuses to start.
 - A manifest change does not make job admissions stale (`specHash` covers the spec only).
 - A server can change behaviour without changing its schema or version.
 - A running worker does not pick up new grants.

@@ -1,3 +1,4 @@
+import { ApprovalIdSchema, RunIdSchema, TenantIdSchema } from "@agent-platform/contracts"
 import type { RunDetail, RunEvent } from "@agent-platform/control-api/types"
 import { describe, expect, it } from "vitest"
 import { duration, entriesOf, linked, outputOf, spansOf, ticks, totals, transcriptOf } from "./model"
@@ -57,8 +58,8 @@ const events: RunEvent[] = [
 
 const detail = (over: Partial<RunDetail["run"]> = {}, kept = events): RunDetail => ({
   run: {
-    id: "r",
-    tenant: "acme",
+    id: RunIdSchema.make("r"),
+    tenant: TenantIdSchema.make("acme"),
     agentId: "a",
     requester: "dave",
     status: "succeeded",
@@ -70,9 +71,9 @@ const detail = (over: Partial<RunDetail["run"]> = {}, kept = events): RunDetail 
   audit: [{ runId: "r", ts: t(14), step: "policy:shop.buy", outcome: "require_approval" }],
   events: kept,
   approvals: [{
-    id: "appr-r-1",
-    runId: "r",
-    tenant: "acme",
+    id: ApprovalIdSchema.make("appr-r-1"),
+    runId: RunIdSchema.make("r"),
+    tenant: TenantIdSchema.make("acme"),
     requester: "dave",
     amount: 5,
     status: "approved",

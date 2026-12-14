@@ -7,7 +7,10 @@ import {
   DevAuthenticator,
   MemoryStore,
   registerAgent,
-  storeReporter
+  runId,
+  type Store,
+  storeReporterLayer,
+  tenantId
 } from "@agent-platform/control-api"
 import { Effect } from "effect"
 import { afterEach, describe, expect, it } from "vitest"
@@ -29,13 +32,13 @@ async function setup() {
   const rt = await startRuntime((client) => {
     mocks = createMocks(client, defaultFaults())
     // The console path: runs, audit and approvals go to the control API; no mock approver is attached.
-    return { services: mocks.services, brain: mocks.brain, policy: mocks.policy, reporter: storeReporter(store) }
+    return { services: mocks.services, brain: mocks.brain, policy: mocks.policy, reporter: storeReporterLayer(store) }
   })
   cleanups.push(rt.close)
   const as = (id: string) => ({ authorization: `Bearer ${devAuth.issue(id)}`, "content-type": "application/json" })
   const waitForPending = async () => {
     for (let i = 0; i < 100; i++) {
-      const pending = await Effect.runPromise(store.listApprovals("acme", "pending"))
+      const pending = await Effect.runPromise(store.listApprovals(tenantId("acme"), "pending"))
       if (pending[0]) return pending[0]
       await new Promise((r) => setTimeout(r, 100))
     }
@@ -59,9 +62,9 @@ describe("use case 01 through the console API", () => {
     const r = await result(handle)
     expect(r.status).toBe("succeeded")
     expect(t.mocks.state.refunds.size).toBe(1)
-    const audit = await Effect.runPromise(t.store.listAudit(handle.workflowId))
+    const audit = await Effect.runPromise(t.store.listAudit(runId(handle.workflowId)))
     expect(audit.map((a) => `${a.step}:${a.outcome}`)).toContain("approval.decided:approved by alice")
-    expect((await Effect.runPromise(t.store.getRun(handle.workflowId)))?.status).toBe("succeeded")
+    expect((await Effect.runPromise(t.store.getRun(runId(handle.workflowId))))?.status).toBe("succeeded")
   }, 40_000)
 
   it("14 the requester cannot approve their own request while separation of duties is on", async () => {

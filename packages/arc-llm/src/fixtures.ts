@@ -1,3 +1,4 @@
+import { ModelResponseSchema } from "@agent-platform/contracts"
 import { Effect, Layer, Schema } from "effect"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -20,12 +21,7 @@ export type GatewayMode = "live" | "record" | "replay"
 
 const FixtureSchema = Schema.Struct({
   request: Schema.Unknown,
-  response: Schema.Struct({
-    call: Schema.optional(Schema.Struct({ name: Schema.String, input: Schema.Record(Schema.String, Schema.Unknown) })),
-    text: Schema.String,
-    stop: Schema.Literals(["tool_call", "end", "max_tokens", "refusal"]),
-    usage: Schema.Struct({ inputTokens: Schema.Number, outputTokens: Schema.Number })
-  })
+  response: ModelResponseSchema
 })
 
 const fail = (cause: unknown) => new ModelFailed({ cause, retryable: false })
@@ -39,7 +35,7 @@ export const replayGateway = (dir: string): ModelGatewayService => ({
       catch: () => fail(`no recording for request ${requestKey(req)} in ${dir}; re-record with MODEL_MODE=record`)
     })
     const fixture = yield* Schema.decodeUnknownEffect(FixtureSchema)(JSON.parse(text)).pipe(Effect.mapError(fail))
-    return fixture.response as ModelResponse
+    return fixture.response
   })
 })
 

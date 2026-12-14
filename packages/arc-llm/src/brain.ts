@@ -171,7 +171,8 @@ export const LlmBrain = (
             return { type: "finish", output: input, ...note, usage }
           }
           // Map the wire name back. A name outside the spec stays as it is: the workflow denies unknown tools.
-          const tool = descriptors.find((d) => wireName(d.name) === res.call!.name)?.name ?? res.call.name
+          const wire = res.call.name
+          const tool = descriptors.find((d) => wireName(d.name) === wire)?.name ?? wire
           if (!Object.values(input).every(isScalar)) {
             return invalid("arguments must be strings, numbers or booleans", tool)
           }

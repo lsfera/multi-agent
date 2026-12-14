@@ -58,6 +58,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 
 ## Auth
 - Dev login (`DevAuthenticator`) is used unless `OIDC_ISSUER` is set; then only OIDC exists (no dev routes). The console runs code + PKCE itself and sends the ID token as bearer; the API verifies it with jose (issuer, audience = `OIDC_CLIENT_ID`, expiry, JWKS).
+- With OIDC on, `INGEST_TOKEN` and `INSTALLER_TOKEN` are required and must not be empty or the dev values (`dev-ingest`, `dev-installer`); the API refuses to start otherwise.
 - Tenant and roles: cloud = `groups` claim `<tenant>:<role>` (one tenant per user). Local Dex has no groups for static users, so `OIDC_DIRECTORY_FILE` (`deploy/compose/dev-directory.json`, keyed by `OIDC_USER_CLAIM`, `name` for Dex) is the stand-in. Anything unmapped is rejected.
 - Console e2e: `pnpm --filter @agent-platform/console e2e` runs dev login, then `E2E_MODE=oidc` against a fake provider (`e2e/fake-idp.ts`). Real Dex is covered by `dex.integration.test.ts` (a Dex container).
 

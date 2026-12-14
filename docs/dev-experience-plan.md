@@ -83,7 +83,7 @@ cannot use a database or a catalog MCP server, and API integrations fit only API
   The result is kept with the release: who, when, which run, pass or fail. Admission shows it. Lean: shown, not required.
 - `demo-test` then uses that instead of its own comparison.
 
-Where: `packages/control-api/src/definitions.ts` (update), `service.ts` (try, release test), `packages/arc-runtime/src/schemas.ts`
+Where: `packages/control-api/src/definitions.ts` (update), `service/` (try, release test), `packages/arc-runtime/src/schemas.ts`
 (`trial`), `workflow.ts`, `core.ts`, `packages/contracts` (outcome `would_write`: a contract change), `policy/`, console
 (`AgentsView`, `NewJobForm`, `JobsView`, `RunPage`).
 
@@ -121,7 +121,7 @@ Open:
 
 Cons: model calls cost money with a paid model; content copied from runs cannot be erased (append-only).
 
-Where: migration 12 and the store, `service.ts` and routes, `arc-runtime` (answer from the recording in `callTool`,
+Where: migration 12 and the store, `service/` and routes, `arc-runtime` (answer from the recording in `callTool`,
 `requestApproval` and the conversation), the worker (fetch the recording), console.
 
 Tests: matching (unit); a replay passes after the instructions change and fails on an unrecorded call, with no request

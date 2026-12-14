@@ -1,8 +1,9 @@
 import type { SecretStore } from "@agent-platform/arc-config"
-import { Effect, Redacted, Schema } from "effect"
+import { Clock, Effect, Redacted, Schema } from "effect"
 import { Hono } from "hono"
 import { createHash, createHmac, timingSafeEqual } from "node:crypto"
 import type { RunController } from "./controller"
+import { runId as makeRunId } from "./ids"
 import { type Job, jobHash, type JobPush } from "./jobs"
 import { noScopes, type Scopes } from "./scopes"
 import { admissionStatus, jobBindingsHash, releaseOf, runRelease } from "./service"
@@ -28,8 +29,6 @@ export interface HookDeps {
   controller: RunController
   secrets: SecretStore
   scopes?: Scopes
-  /** Seconds since the epoch; injectable for tests. */
-  nowSeconds?: () => number
   buckets?: TokenBuckets
   /** How to run a request's program. The server passes the API app's runner so hooks are traced too. */
   run?: <A>(program: Effect.Effect<A>) => Promise<A>
@@ -88,7 +87,7 @@ const mapInput = (
 
 /** Event id to run id: stable, and safe as a workflow id whatever the caller sent. */
 export const hookRunId = (jobId: string, eventId: string) =>
-  `hook-${jobId}-${createHash("sha256").update(eventId).digest("hex").slice(0, 32)}`
+  makeRunId(`hook-${jobId}-${createHash("sha256").update(eventId).digest("hex").slice(0, 32)}`)
 
 const handle = (
   d: HookDeps,
@@ -118,7 +117,8 @@ const handle = (
     if (body === "too_large") return reject(413, "payload too large")
 
     const timestamp = headers("x-timestamp") ?? ""
-    const now = (d.nowSeconds ?? (() => Math.floor(Date.now() / 1000)))()
+    const nowMs = yield* Clock.currentTimeMillis // Effect's clock, so tests can move it
+    const now = Math.floor(nowMs / 1000)
     const secrets = yield* d.secrets.get(push.secret)
     if (secrets.length === 0) {
       yield* Effect.logError("hook secret is not configured").pipe(Effect.annotateLogs({ jobId }))
@@ -130,7 +130,7 @@ const handle = (
       return reject(401, "unauthorized")
     }
 
-    const wait = buckets.take(`hook:${job.id}`, push.ratePerMinute)
+    const wait = buckets.take(`hook:${job.id}`, push.ratePerMinute, nowMs)
     if (wait > 0) return reject(429, "rate limit", wait)
 
     const parsed = yield* Effect.try({ try: () => JSON.parse(body) as unknown, catch: () => undefined }).pipe(
@@ -168,7 +168,7 @@ const handle = (
     if (started) {
       yield* d.store.appendAudit({
         runId,
-        ts: new Date((d.nowSeconds ?? (() => Math.floor(Date.now() / 1000)))() * 1000).toISOString(),
+        ts: new Date(nowMs).toISOString(),
         step: "job.started",
         outcome: `${job.id} by hook (event ${event.id})`
       })

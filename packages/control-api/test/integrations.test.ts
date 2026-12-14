@@ -1,5 +1,6 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
+import { tenantId } from "../src/ids"
 import {
   createApp,
   decodeJob,
@@ -216,7 +217,7 @@ describe("a job whose agent reads an API", () => {
     const listed = async () => ((await (await t.call("GET", "/api/jobs", "mia")).json()) as JobView[])[0]!
     /** The worker picks up what is saved, and reports the versions it serves. */
     const pickUp = async () => {
-      const saved = await Effect.runPromise(t.store.listIntegrations("acme"))
+      const saved = await Effect.runPromise(t.store.listIntegrations(tenantId("acme")))
       const integrations = Object.fromEntries(saved.map((i) => [i.id, integrationVersion(i).hash]))
       t.store.agents = t.store.agents.map((a) => (a.id === "refund-agent" ? { ...a, integrations } : a))
     }

@@ -1,4 +1,5 @@
 import type { RunInput } from "@agent-platform/arc-runtime"
+import type { ApprovalId, JobId, RunId, TenantId } from "@agent-platform/contracts"
 import {
   Client,
   Connection,
@@ -7,7 +8,7 @@ import {
   WorkflowExecutionAlreadyStartedError,
   WorkflowIdReusePolicy
 } from "@temporalio/client"
-import { Effect, type Scope } from "effect"
+import { Data, Effect, type Scope } from "effect"
 import { Unavailable } from "./errors"
 import { everyMs, type Job, jobHash } from "./jobs"
 
@@ -31,14 +32,14 @@ export interface ScheduleState {
 export interface RunController {
   /** Starts an agent run. Run id == workflow id. `requester` is the human who asked, or `schedule:<jobId>` for a scheduled run. */
   start(
-    runId: string,
+    runId: RunId,
     input: {
       agentId: string
-      tenant: string
+      tenant: TenantId
       requester: string
       input: Record<string, string | number | boolean>
       /** The job being run, when one is: keys bound to it (or its team) apply. */
-      jobId?: string
+      jobId?: JobId
       /** Which version of that job. */
       jobVersion?: string
       /** The release the run must use: a worker serving anything else does not carry it out. */
@@ -47,19 +48,28 @@ export interface RunController {
   ): Effect.Effect<{ started: boolean }, Unavailable>
   /** Makes the schedules match the jobs (create or update; schedules of removed jobs are deleted). Never changes a paused/running state. */
   syncSchedules(jobs: readonly ScheduledJob[]): Effect.Effect<void, Unavailable>
-  scheduleStates(jobIds: readonly string[]): Effect.Effect<Record<string, ScheduleState>, Unavailable>
-  setSchedulePaused(jobId: string, paused: boolean, note: string): Effect.Effect<void, Unavailable>
+  scheduleStates(jobIds: readonly JobId[]): Effect.Effect<Record<string, ScheduleState>, Unavailable>
+  setSchedulePaused(jobId: JobId, paused: boolean, note: string): Effect.Effect<void, Unavailable>
   deliverApproval(
-    runId: string,
-    decision: { approvalId: string; approved: boolean; approver: string }
+    runId: RunId,
+    decision: { approvalId: ApprovalId; approved: boolean; approver: string }
   ): Effect.Effect<void, Unavailable>
   /** A person's answer to the question a conversation is waiting on, named by its step. */
-  deliverMessage(runId: string, message: { step: number; text: string; by: string }): Effect.Effect<void, Unavailable>
-  kill(runId: string): Effect.Effect<void, Unavailable>
+  deliverMessage(runId: RunId, message: { step: number; text: string; by: string }): Effect.Effect<void, Unavailable>
+  kill(runId: RunId): Effect.Effect<void, Unavailable>
 }
 
-const attempt = (f: () => Promise<unknown>) =>
-  Effect.tryPromise({ try: f, catch: (cause) => new Unavailable({ cause }) }).pipe(Effect.asVoid)
+/** A call to Temporal; any failure is `Unavailable`. */
+const call = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: (cause) => new Unavailable({ cause }) })
+const attempt = (f: () => Promise<unknown>) => Effect.asVoid(call(f))
+
+/** The one Temporal failure the controller treats as an answer. */
+class NoSchedule extends Data.TaggedError("NoSchedule")<{}> {}
+/** A start with an id that was used before: not run again. */
+class AlreadyStarted extends Data.TaggedError("AlreadyStarted")<{}> {}
+
+/** Schedule calls run this many at a time. */
+const SCHEDULE_CONCURRENCY = 4
 
 const SCHEDULE_PREFIX = "job-"
 const overlap = {
@@ -69,14 +79,21 @@ const overlap = {
 } as const
 
 /** A scheduled run is requested by the schedule itself, never by a human, so separation of duties still applies to whoever approves it. */
-export const scheduleRequester = (jobId: string) => `schedule:${jobId}`
+export const scheduleRequester = (jobId: JobId) => `schedule:${jobId}`
 
-const scheduleDefinition = ({ job, approvalWaivers, release }: ScheduledJob, taskQueue: string) => {
-  const s = job.schedule!
-  return {
-    spec: s.cron !== undefined
-      ? { cronExpressions: [s.cron], timezone: s.timezone }
-      : { intervals: [{ every: everyMs(s.every!) }], timezone: s.timezone },
+const scheduleDefinition = (
+  { job, approvalWaivers, release }: ScheduledJob,
+  s: NonNullable<ScheduledJob["job"]["schedule"]>,
+  taskQueue: string
+) => {
+  // A job is validated to have exactly one of cron or every; none is a fault here, not a schedule that never fires.
+  const spec = s.cron !== undefined
+    ? { cronExpressions: [s.cron], timezone: s.timezone }
+    : s.every !== undefined
+    ? { intervals: [{ every: everyMs(s.every) }], timezone: s.timezone }
+    : undefined
+  return spec && {
+    spec,
     action: {
       type: "startWorkflow" as const,
       workflowType: "agentRun",
@@ -102,65 +119,72 @@ const fromClient = (client: Client, taskQueue: string): RunController => ({
   kill: (runId) => attempt(() => client.workflow.getHandle(runId).signal("kill")),
   deliverMessage: (runId, m) => attempt(() => client.workflow.getHandle(runId).signal("message", m)),
   // REJECT_DUPLICATE: a second start with the same id is not run again, even after the first finished (retention permitting).
-  start: (runId, input) => Effect.tryPromise({
-    try: async () => {
-      try {
-        await client.workflow.start("agentRun", {
+  start: (runId, input) =>
+    Effect.tryPromise({
+      try: () =>
+        client.workflow.start("agentRun", {
           taskQueue,
           workflowId: runId,
           args: [input],
           workflowIdReusePolicy: WorkflowIdReusePolicy.REJECT_DUPLICATE
-        })
-        return { started: true }
-      } catch (e) {
-        if (e instanceof WorkflowExecutionAlreadyStartedError) return { started: false }
-        throw e
-      }
-    },
-    catch: (cause) => new Unavailable({ cause })
-  }),
-  syncSchedules: (jobs) => attempt(async () => {
-    const wanted = new Map(jobs.filter((j) => j.job.schedule).map((j) => [`${SCHEDULE_PREFIX}${j.job.id}`, j]))
-    for (const [id, scheduled] of wanted) {
-      const { job } = scheduled
-      const def = scheduleDefinition(scheduled, taskQueue)
-      const handle = client.schedule.getHandle(id)
-      try {
-        await handle.update((prev) => ({ ...def, state: prev.state })) // keep paused/running as the operators left it
-      } catch (e) {
-        if (!(e instanceof ScheduleNotFoundError)) throw e
-        await client.schedule.create({
-          scheduleId: id,
-          ...def,
-          state: { paused: job.schedule!.startPaused ?? false, note: "created from git" }
-        })
-      }
-    }
-    for await (const found of client.schedule.list()) {
-      if (found.scheduleId.startsWith(SCHEDULE_PREFIX) && !wanted.has(found.scheduleId)) {
-        await client.schedule.getHandle(found.scheduleId).delete()
-      }
-    }
-  }),
-  scheduleStates: (jobIds) => Effect.tryPromise({
-    try: async () => {
-      const out: Record<string, ScheduleState> = {}
-      for (const id of jobIds) {
-        try {
-          const d = await client.schedule.getHandle(`${SCHEDULE_PREFIX}${id}`).describe()
-          out[id] = {
-            paused: d.state.paused,
-            nextRuns: d.info.nextActionTimes.slice(0, 3).map((t) => t.toISOString()),
-            lastRunAt: d.info.recentActions.at(-1)?.takenAt.toISOString()
-          }
-        } catch (e) {
-          if (!(e instanceof ScheduleNotFoundError)) throw e
+        }),
+      catch: (cause) =>
+        cause instanceof WorkflowExecutionAlreadyStartedError ? new AlreadyStarted() : new Unavailable({ cause })
+    }).pipe(
+      Effect.as({ started: true }),
+      Effect.catchTag("AlreadyStarted", () => Effect.succeed({ started: false }))
+    ),
+  syncSchedules: (jobs) =>
+    Effect.gen(function*() {
+      const wanted = new Map<string, { scheduled: ScheduledJob; schedule: NonNullable<Job["schedule"]> }>(
+        jobs.flatMap((j) =>
+          j.job.schedule ? [[`${SCHEDULE_PREFIX}${j.job.id}`, { scheduled: j, schedule: j.job.schedule }] as const] : []
+        )
+      )
+      yield* Effect.forEach(wanted, ([id, { scheduled, schedule }]) => {
+        const def = scheduleDefinition(scheduled, schedule, taskQueue)
+        if (!def) {
+          return Effect.fail(new Unavailable({ cause: `job ${scheduled.job.id}: schedule has no cron or every` }))
         }
-      }
-      return out
-    },
-    catch: (cause) => new Unavailable({ cause })
-  }),
+        return Effect.tryPromise({
+          // keep paused/running as the operators left it
+          try: () => client.schedule.getHandle(id).update((prev) => ({ ...def, state: prev.state })),
+          catch: (cause) => cause instanceof ScheduleNotFoundError ? new NoSchedule() : new Unavailable({ cause })
+        }).pipe(
+          Effect.catchTag("NoSchedule", () =>
+            attempt(() =>
+              client.schedule.create({
+                scheduleId: id,
+                ...def,
+                state: { paused: schedule.startPaused ?? false, note: "created from git" }
+              })
+            ))
+        )
+      }, { concurrency: SCHEDULE_CONCURRENCY, discard: true })
+      const found = yield* call(async () => {
+        const ids: string[] = []
+        for await (const f of client.schedule.list()) ids.push(f.scheduleId)
+        return ids
+      })
+      yield* Effect.forEach(
+        found.filter((id) => id.startsWith(SCHEDULE_PREFIX) && !wanted.has(id)),
+        (id) => attempt(() => client.schedule.getHandle(id).delete()),
+        { concurrency: SCHEDULE_CONCURRENCY, discard: true }
+      )
+    }),
+  scheduleStates: (jobIds) =>
+    Effect.forEach(jobIds, (id) =>
+      Effect.tryPromise({
+        try: () => client.schedule.getHandle(`${SCHEDULE_PREFIX}${id}`).describe(),
+        catch: (cause) => cause instanceof ScheduleNotFoundError ? new NoSchedule() : new Unavailable({ cause })
+      }).pipe(
+        Effect.map((d): [string, ScheduleState][] => [[id, {
+          paused: d.state.paused,
+          nextRuns: d.info.nextActionTimes.slice(0, 3).map((t) => t.toISOString()),
+          lastRunAt: d.info.recentActions.at(-1)?.takenAt.toISOString()
+        }]]),
+        Effect.catchTag("NoSchedule", () => Effect.succeed([])) // no schedule: no state
+      ), { concurrency: SCHEDULE_CONCURRENCY }).pipe(Effect.map((pairs) => Object.fromEntries(pairs.flat()))),
   setSchedulePaused: (jobId, paused, note) => attempt(async () => {
     const h = client.schedule.getHandle(`${SCHEDULE_PREFIX}${jobId}`)
     await (paused ? h.pause(note) : h.unpause(note))
@@ -175,7 +199,7 @@ export const temporalControllerScoped = (
   Effect.gen(function*() {
     const connection = yield* Effect.acquireRelease(
       Effect.tryPromise({ try: () => Connection.connect({ address }), catch: (cause) => new Unavailable({ cause }) }),
-      (c) => Effect.promise(() => c.close())
+      (c) => Effect.promise(() => c.close().catch(() => {})) // a finalizer never fails
     )
     return fromClient(new Client({ connection }), taskQueue)
   })
@@ -189,20 +213,20 @@ export async function createTemporalController(
 }
 
 export class RecordingController implements RunController {
-  approvals: Array<{ runId: string; approvalId: string; approved: boolean; approver: string }> = []
-  kills: string[] = []
-  messages: Array<{ runId: string; step: number; text: string; by: string }> = []
+  approvals: Array<{ runId: RunId; approvalId: ApprovalId; approved: boolean; approver: string }> = []
+  kills: RunId[] = []
+  messages: Array<{ runId: RunId; step: number; text: string; by: string }> = []
   started: Array<
     {
-      runId: string
+      runId: RunId
       agentId: string
-      tenant: string
+      tenant: TenantId
       requester: string
       input: Record<string, string | number | boolean>
     }
   > = []
   synced: ScheduledJob[][] = []
-  paused = new Map<string, boolean>()
+  paused = new Map<JobId, boolean>()
   states: Record<string, ScheduleState> = {}
   start: RunController["start"] = (runId, input) => Effect.sync(() => {
     if (this.started.some((s) => s.runId === runId)) return { started: false } // same id, same as Temporal's REJECT_DUPLICATE
@@ -223,15 +247,15 @@ export class RecordingController implements RunController {
     Effect.sync(() => {
       this.paused.set(id, paused)
     })
-  deliverApproval = (runId: string, d: { approvalId: string; approved: boolean; approver: string }) =>
+  deliverApproval = (runId: RunId, d: { approvalId: ApprovalId; approved: boolean; approver: string }) =>
     Effect.sync(() => {
       this.approvals.push({ runId, ...d })
     })
-  kill = (runId: string) =>
+  kill = (runId: RunId) =>
     Effect.sync(() => {
       this.kills.push(runId)
     })
-  deliverMessage = (runId: string, m: { step: number; text: string; by: string }) =>
+  deliverMessage = (runId: RunId, m: { step: number; text: string; by: string }) =>
     Effect.sync(() => {
       this.messages.push({ runId, ...m })
     })

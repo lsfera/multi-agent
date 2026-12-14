@@ -62,7 +62,7 @@ export const fileConfig = (at: FileLocations): ConfigSource => {
 
 /** Documents held in memory, by name (`scopes.json`, `jobs/x.job.json`). */
 export const staticConfig = (documents: Record<string, string>): ConfigSource => ({
-  read: (name) => Effect.succeed(Object.hasOwn(documents, name) ? Option.some(documents[name]!) : Option.none()),
+  read: (name) => Effect.succeed(Option.fromNullishOr(Object.hasOwn(documents, name) ? documents[name] : undefined)),
   list: (folder) =>
     Effect.succeed(
       Object.keys(documents)

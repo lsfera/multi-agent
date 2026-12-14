@@ -1,5 +1,6 @@
 // DRAFT acceptance scenarios for docs/use-case-01.md, now running on the generic runtime.
 // Against a real Temporal server, started by the harness.
+import { reporterLayerFromPromises } from "@agent-platform/arc-runtime"
 import { afterEach, describe, expect, it } from "vitest"
 import { createMocks, defaultFaults, type Faults } from "../src/mocks"
 import { result, startRuntime } from "./harness"
@@ -14,7 +15,7 @@ async function setup(overrides: Partial<Faults> = {}) {
   let mocks!: ReturnType<typeof createMocks>
   const rt = await startRuntime((client) => {
     mocks = createMocks(client, faults)
-    return mocks
+    return { ...mocks, reporter: reporterLayerFromPromises(mocks.reporter) }
   })
   cleanups.push(rt.close)
   return { faults, mocks, start: rt.start, restartWorker: rt.restartWorker }

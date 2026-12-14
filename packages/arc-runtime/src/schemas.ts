@@ -1,3 +1,4 @@
+import { ClassificationSchema } from "@agent-platform/contracts"
 import { Schema } from "effect"
 
 // Effect Schema is the single source of truth for the runtime's data shapes: the types in types.ts are derived
@@ -75,7 +76,7 @@ export const RunInputSchema = Schema.Struct({
 })
 
 export const SideEffectSchema = Schema.Literals(["none", "read", "write"])
-export const ClassificationSchema = Schema.Literals(["public", "internal", "confidential", "restricted"])
+export { ClassificationSchema }
 /** One declared argument of a tool. Required unless `required: false`. */
 export const ParamSpecSchema = Schema.Struct({
   type: Schema.Literals(["string", "number", "boolean"]),

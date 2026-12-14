@@ -6,7 +6,7 @@ import type { RuntimeError } from "./errors"
 import { recorderFor } from "./record"
 import { type BrainContext, Recorder, RecordNone, Reporter, type RuntimeServices } from "./services"
 import { runTrace } from "./trace"
-import type { Args, AuditRecord, RunUpdate, StepRecord } from "./types"
+import type { AuditRecord, RunUpdate } from "./types"
 
 export const POLICY_VIOLATION = "PolicyViolation"
 const RECORD_FAILED = "RecordFailed"

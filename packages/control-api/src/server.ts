@@ -15,6 +15,7 @@ import { directoryMapping, discover, groupsMapping, OidcAuthenticator } from "./
 import { loadPluginCatalog } from "./plugins-mcp"
 import { PostgresStore } from "./postgres"
 import { loadScopes } from "./scopes"
+import { MissingServiceTokens, resolveServiceTokens } from "./service-tokens"
 import { MemoryStore, seedDemo, type Store } from "./store"
 
 // DRAFT dev server: in-memory store, dev auth, demo data. Not a production entry point.
@@ -25,7 +26,15 @@ const main = Effect.scoped(Effect.gen(function*() {
   const authSecret = yield* Config.Redacted("DEV_AUTH_SECRET").pipe(
     Config.withDefault(Redacted.make("dev-only-secret"))
   )
-  const ingestToken = yield* Config.Redacted("INGEST_TOKEN").pipe(Config.withDefault(Redacted.make("dev-ingest")))
+  // OIDC when OIDC_ISSUER is set (then dev login is not mounted at all); otherwise dev auth.
+  const issuer = yield* Config.option(Config.String("OIDC_ISSUER"))
+  // With OIDC the service tokens must be set, and the server refuses to start without them: the dev defaults are public.
+  const tokens = resolveServiceTokens({
+    oidc: Option.isSome(issuer),
+    ingest: Option.map(yield* Config.option(Config.Redacted("INGEST_TOKEN")), Redacted.value),
+    installer: Option.map(yield* Config.option(Config.Redacted("INSTALLER_TOKEN")), Redacted.value)
+  })
+  if (tokens instanceof MissingServiceTokens) return yield* Effect.fail(tokens)
   const temporal = yield* Config.option(Config.String("TEMPORAL_ADDRESS"))
   // Where the console sends a reader for a run's trace, for example http://localhost:16686 (Jaeger).
   const traceUi = yield* Config.option(Config.URL("TRACE_UI_URL"))
@@ -37,22 +46,20 @@ const main = Effect.scoped(Effect.gen(function*() {
       Effect.sync(() => {
         const m = new MemoryStore()
         seedDemo(m)
-        return m as Store
+        return m
       }),
     onSome: (url) => Effect.gen(function*() {
       const pool = yield* Effect.acquireRelease(
         Effect.sync(() =>
           new pg.Pool({ connectionString: Redacted.value(url), max: 10, connectionTimeoutMillis: 5_000 })
         ),
-        (p) => Effect.promise(() => p.end())
+        (p) => Effect.promise(() => p.end().catch(() => {})) // a finalizer never fails
       )
       const pgStore = new PostgresStore(poolQueryable(pool))
       yield* pgStore.ensureSchema()
-      return pgStore as Store
+      return pgStore
     })
   })
-  // OIDC when OIDC_ISSUER is set (then dev login is not mounted at all); otherwise dev auth.
-  const issuer = yield* Config.option(Config.String("OIDC_ISSUER"))
   const auth: Pick<Deps, "auth" | "devAuth" | "oidc"> = yield* Option.match(issuer, {
     onNone: () => {
       const devAuth = new DevAuthenticator(Redacted.value(authSecret), demoUsers)
@@ -107,9 +114,6 @@ const main = Effect.scoped(Effect.gen(function*() {
     return yield* Effect.fail(new Unavailable({ cause: `job ${unknownTeam.id}: unknown team ${unknownTeam.team}` }))
   }
 
-  const installerToken = yield* Config.Redacted("INSTALLER_TOKEN").pipe(
-    Config.withDefault(Redacted.make("dev-installer"))
-  )
   const catalogDir = yield* Config.String("CATALOG_DIR").pipe(
     Config.withDefault(new URL("../../../mcp-catalog", import.meta.url).pathname)
   )
@@ -124,17 +128,17 @@ const main = Effect.scoped(Effect.gen(function*() {
         jobs,
         scopes,
         plugins,
-        installerToken: Redacted.value(installerToken),
-        ingestToken: Redacted.value(ingestToken),
+        installerToken: tokens.installer,
+        ingestToken: tokens.ingest,
         ...(Option.isSome(traceUi) && ["http:", "https:"].includes(traceUi.value.protocol)
           ? { traceUiUrl: traceUi.value.href }
           : {}),
         telemetry: TelemetryLive("agent-control-api")
       })
     ),
-    (a) => Effect.promise(() => a.dispose())
+    (a) => Effect.promise(() => a.dispose().catch(() => {}))
   )
-  yield* Effect.promise(() => app.ready()) // a bad policy or config fails here, before we accept traffic
+  yield* Effect.tryPromise({ try: () => app.ready(), catch: (cause) => new Unavailable({ cause }) }) // a bad policy or config fails here, before we accept traffic
 
   yield* Effect.acquireRelease(
     Effect.sync(() => serve({ fetch: app.fetch, port })),

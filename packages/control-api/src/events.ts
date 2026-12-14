@@ -1,4 +1,5 @@
-import { Effect } from "effect"
+import { RunIdSchema, type TenantId } from "@agent-platform/contracts"
+import { Effect, Option, Schema } from "effect"
 import type { Store } from "./store"
 import type { Agent, Approval, AuditEntry, JobAdmission, Run, TenantSettings } from "./types"
 
@@ -9,9 +10,9 @@ export type Topic = "runs" | "approvals" | "agents" | "settings" | "jobs" | "con
 
 /** In-process fan-out per tenant. [Unverified for several API instances: that needs Postgres LISTEN/NOTIFY or similar behind this class.] */
 export class ChangeHub {
-  private readonly listeners = new Map<string, Set<(t: Topic) => void>>()
+  private readonly listeners = new Map<TenantId, Set<(t: Topic) => void>>()
 
-  subscribe(tenant: string, listener: (t: Topic) => void): () => void {
+  subscribe(tenant: TenantId, listener: (t: Topic) => void): () => void {
     const set = this.listeners.get(tenant) ?? new Set()
     set.add(listener)
     this.listeners.set(tenant, set)
@@ -21,7 +22,7 @@ export class ChangeHub {
     }
   }
 
-  publish(tenant: string, topic: Topic): void {
+  publish(tenant: TenantId, topic: Topic): void {
     for (const l of [...(this.listeners.get(tenant) ?? [])]) {
       try {
         l(topic)
@@ -29,6 +30,13 @@ export class ChangeHub {
     }
   }
 }
+
+/** The run an audit entry or a record names; an id that cannot be a run id names none. */
+const runOf = (inner: Store, raw: string) =>
+  Option.match(Schema.decodeUnknownOption(RunIdSchema)(raw), {
+    onNone: () => Effect.succeed(undefined),
+    onSome: (id) => inner.getRun(id)
+  })
 
 /** Store decorator: publishes after a write succeeded (and, for compare-and-set, only when it took effect). */
 export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
@@ -44,7 +52,7 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
     appendAudit: (e: AuditEntry) =>
       after(inner.appendAudit(e), () => {}).pipe(
         Effect.tap(() =>
-          Effect.flatMap(inner.getRun(e.runId), (run) =>
+          Effect.flatMap(runOf(inner, e.runId), (run) =>
             Effect.sync(() => {
               if (run) hub.publish(run.tenant, "runs")
             })).pipe(Effect.ignore)
@@ -54,7 +62,7 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
     appendRunEvent: (e) =>
       inner.appendRunEvent(e).pipe(
         Effect.tap(() =>
-          Effect.flatMap(inner.getRun(e.runId), (run) =>
+          Effect.flatMap(runOf(inner, e.runId), (run) =>
             Effect.sync(() => {
               if (run) hub.publish(run.tenant, "runs")
             })).pipe(Effect.ignore)

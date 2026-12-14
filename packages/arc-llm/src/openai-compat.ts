@@ -68,7 +68,8 @@ export const openAICompatGateway = (cfg: OpenAICompatConfig): ModelGatewayServic
       const body = yield* Schema.decodeUnknownEffect(ResponseSchema)(json).pipe(
         Effect.mapError((e) => fail(`unexpected response shape: ${e.message}`, false))
       )
-      const choice = body.choices[0]!
+      const choice = body.choices[0]
+      if (!choice) return yield* Effect.fail(fail("model endpoint returned no choices", false))
       const first = choice.message.tool_calls?.[0]
       let call: ModelResponse["call"]
       if (first) {

@@ -28,7 +28,6 @@ import type {
   Proposal,
   RunInput,
   RunUpdate,
-  StepRecord,
   ToolDescriptor
 } from "./types"
 
@@ -67,9 +66,6 @@ export const checkArgs = (descriptor: ToolDescriptor, args: Args): Effect.Effect
   return Effect.void
 }
 
-// Registry lookups throw; surface them as typed failures instead of defects.
-const lookup = <A>(f: () => A) =>
-  Effect.try({ try: f, catch: (e) => e instanceof RegistryError ? e : new RegistryError({ reason: String(e) }) })
 const summaryOf = (args: Args, fields: readonly string[] = []): Record<string, string | number> => {
   const out: Record<string, string | number> = {}
   for (const f of fields) {
@@ -84,7 +80,7 @@ const holdTo = (agentId: string, pinned: Pinned | undefined) =>
   pinned === undefined ? Effect.void : Effect.gen(function*() {
     const registry = yield* Registry
     const changed = () => new DefinitionChanged({ agentId })
-    const agent = yield* Effect.try({ try: () => registry.agent(agentId), catch: changed })
+    const agent = yield* registry.agent(agentId).pipe(Effect.mapError(changed))
     const same = agent.specHash === pinned.spec &&
       canonicalHash(agent.integrations ?? {}) === canonicalHash(pinned.integrations ?? {})
     if (!same) return yield* Effect.fail(changed())
@@ -93,8 +89,8 @@ const holdTo = (agentId: string, pinned: Pinned | undefined) =>
 const policyRequest = (agentId: string, tool: string, args: Args, budgetRemainingPct: number) =>
   Effect.gen(function*() {
     const registry = yield* Registry
-    const { descriptor } = yield* lookup(() => registry.tool(agentId, tool))
-    const agent = yield* lookup(() => registry.agent(agentId))
+    const { descriptor } = yield* registry.tool(agentId, tool)
+    const agent = yield* registry.agent(agentId)
     yield* checkArgs(descriptor, args)
     const amount = yield* amountOf(tool, args, descriptor.amountField)
     return {
@@ -113,10 +109,9 @@ export const startRun = Effect.fn("arc.startRun")(
       Effect.mapError((e) => new InvalidRun({ reason: `invalid run input: ${e.message}` }))
     )
     const registry = yield* Registry
-    const agent = yield* Effect.try({
-      try: () => registry.agent(input.agentId),
-      catch: () => new InvalidRun({ reason: `unknown agent ${input.agentId}` })
-    })
+    const agent = yield* registry.agent(input.agentId).pipe(
+      Effect.mapError(() => new InvalidRun({ reason: `unknown agent ${input.agentId}` }))
+    )
     yield* Effect.annotateCurrentSpan({
       agentId: agent.id,
       tenant: input.tenant,
@@ -259,7 +254,7 @@ export const requestApproval = Effect.fn("arc.requestApproval")(
     const registry = yield* Registry
     const reporter = yield* Reporter
     const notifier = yield* Notifier
-    const { descriptor } = yield* lookup(() => registry.tool(r.agentId, r.tool))
+    const { descriptor } = yield* registry.tool(r.agentId, r.tool)
     yield* checkArgs(descriptor, r.args)
     const amount = yield* amountOf(r.tool, r.args, descriptor.amountField)
     yield* captureContent({ "arc.content.tool.arguments": r.args })
@@ -325,7 +320,7 @@ export const callTool = Effect.fn("arc.callTool")(
     yield* holdTo(r.agentId, r.pinned)
     const registry = yield* Registry
     const policy = yield* Policy
-    const { impl } = yield* lookup(() => registry.tool(r.agentId, r.tool))
+    const { impl } = yield* registry.tool(r.agentId, r.tool)
     const req = yield* policyRequest(r.agentId, r.tool, r.args, r.budgetRemainingPct)
     const allowed = yield* policy.isAllowed(req, r.approved)
     const at = optional("step", r.step)
@@ -373,7 +368,7 @@ export const describeTool = Effect.fn("arc.describeTool")(
   function*(r: { agentId: string; tool: string; args: Args; pinned?: Pinned | undefined }) {
     yield* holdTo(r.agentId, r.pinned)
     const registry = yield* Registry
-    const { descriptor } = yield* lookup(() => registry.tool(r.agentId, r.tool))
+    const { descriptor } = yield* registry.tool(r.agentId, r.tool)
     yield* checkArgs(descriptor, r.args)
     return { sideEffect: descriptor.sideEffect, summary: summaryOf(r.args, descriptor.summaryFields) }
   }

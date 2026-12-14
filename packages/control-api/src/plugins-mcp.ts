@@ -44,7 +44,8 @@ export const loadPluginCatalog = (root: string, secrets: SecretStore) =>
       list: () => [...loaded.values()].map(info),
       call: (q) =>
         Effect.scoped(Effect.gen(function*() {
-          const found = loaded.get(q.serverId)!
+          const found = loaded.get(q.serverId)
+          if (!found) return yield* Effect.fail(new BadRequest({ reason: "no such server" }))
           const connection = yield* connectionFor(found, q.tenant, { url: q.url }).pipe(
             Effect.mapError((cause) => new Unavailable({ cause }))
           )

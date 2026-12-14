@@ -99,13 +99,22 @@ export const compileSpec = (
   catalog: ToolCatalog
 ): Effect.Effect<{ declaration: AgentDeclaration; impls: Record<string, ToolImpl> }, InvalidSpec> =>
   Effect.gen(function*() {
-    const problem = specProblem(
-      spec,
-      (name) => Object.hasOwn(catalog, name) ? Object.keys(catalog[name]!.descriptor.parameters) : undefined
-    )
+    const entryOf = (name: string) => Object.hasOwn(catalog, name) ? catalog[name] : undefined
+    const problem = specProblem(spec, (name) => {
+      const entry = entryOf(name)
+      return entry ? Object.keys(entry.descriptor.parameters) : undefined
+    })
     if (problem) return yield* Effect.fail(new InvalidSpec({ spec: spec.id, reason: problem }))
-    const tools: ToolDescriptor[] = spec.tools.map((name) => catalog[name]!.descriptor)
-    const impls: Record<string, ToolImpl> = Object.fromEntries(spec.tools.map((name) => [name, catalog[name]!.impl]))
+    const tools: ToolDescriptor[] = []
+    const impls: Record<string, ToolImpl> = {}
+    for (const name of spec.tools) {
+      const entry = entryOf(name)
+      if (!entry) {
+        return yield* Effect.fail(new InvalidSpec({ spec: spec.id, reason: `tool ${name} is not in the catalog` }))
+      }
+      tools.push(entry.descriptor)
+      impls[name] = entry.impl
+    }
     const declaration: AgentDeclaration = {
       id: spec.id,
       name: spec.name,

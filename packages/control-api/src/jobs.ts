@@ -1,4 +1,5 @@
 import { type ConfigSource, SecretName } from "@agent-platform/arc-config"
+import { JobIdSchema, TenantIdSchema } from "@agent-platform/contracts"
 import { Effect, Option, Schema } from "effect"
 import { createHash } from "node:crypto"
 import { Unavailable } from "./errors"
@@ -8,7 +9,7 @@ import { roleNames } from "./types"
 // Triggers: `manual` (a human starts it from the console or API) and/or `schedule` (recurring, backed by a Temporal Schedule).
 // Every fired run is an ordinary run: same Cedar checks, same human approvals, spec hash recorded. A schedule never approves anything.
 
-const Name = Schema.NonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,62}$/))
+const Name = JobIdSchema.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,62}$/))
 const Every = Schema.String.check(Schema.isPattern(/^[1-9][0-9]*(s|m|h|d)$/))
 // Five fields (minute hour day-of-month month day-of-week), Temporal syntax; Temporal validates the expression itself when the schedule is created.
 const Cron = Schema.String.check(Schema.isPattern(/^\S+( \S+){4}$/))
@@ -69,7 +70,7 @@ export const JobTestSchema = Schema.Struct({
 
 export const JobSchema = Schema.Struct({
   id: Name,
-  tenant: Schema.NonEmptyString,
+  tenant: TenantIdSchema,
   name: Schema.NonEmptyString,
   description: Schema.optional(Schema.String),
   agentId: Schema.NonEmptyString,
@@ -142,7 +143,7 @@ export const canonical = (v: unknown): string =>
     : JSON.stringify(v)
 
 /** Identity of a definition: what a manager approves. Key order does not matter; any real change does. */
-export const jobHash = (job: Job): string => `sha256:${createHash("sha256").update(canonical(job)).digest("hex")}`
+export const jobHash = (job: unknown): string => `sha256:${createHash("sha256").update(canonical(job)).digest("hex")}`
 
 export const AdmitBodySchema = Schema.Struct({
   /** The release the manager looked at. Required: without it, what is admitted might not be what was read. */

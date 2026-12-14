@@ -1,6 +1,7 @@
 import { Clock, Effect } from "effect"
 import { createHmac, timingSafeEqual } from "node:crypto"
 import { Unauthenticated, type Unavailable } from "./errors"
+import { tenantId } from "./ids"
 import type { User } from "./types"
 
 // Authentication port. The dev authenticator (below) and the OIDC one (oidc.ts: Dex locally, the cloud
@@ -59,15 +60,20 @@ export class DevAuthenticator implements Authenticator {
 }
 
 export const demoUsers: User[] = [
-  { id: "alice", tenant: "acme", roles: ["approver"], displayName: "Alice (approver)" },
-  { id: "bob", tenant: "acme", roles: ["operator"], displayName: "Bob (operator)" },
-  { id: "mia", tenant: "acme", roles: ["manager"], displayName: "Mia (manager)" },
-  { id: "carol", tenant: "acme", roles: ["tenant_admin"], displayName: "Carol (tenant admin)" },
+  { id: "alice", tenant: tenantId("acme"), roles: ["approver"], displayName: "Alice (approver)" },
+  { id: "bob", tenant: tenantId("acme"), roles: ["operator"], displayName: "Bob (operator)" },
+  { id: "mia", tenant: tenantId("acme"), roles: ["manager"], displayName: "Mia (manager)" },
+  { id: "carol", tenant: tenantId("acme"), roles: ["tenant_admin"], displayName: "Carol (tenant admin)" },
   {
     id: "dave",
-    tenant: "acme",
+    tenant: tenantId("acme"),
     roles: ["approver", "operator"],
     displayName: "Dave (approver and operator, also a requester)"
   },
-  { id: "zed", tenant: "globex", roles: ["approver", "operator", "tenant_admin"], displayName: "Zed (other tenant)" }
+  {
+    id: "zed",
+    tenant: tenantId("globex"),
+    roles: ["approver", "operator", "tenant_admin"],
+    displayName: "Zed (other tenant)"
+  }
 ]

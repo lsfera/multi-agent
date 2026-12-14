@@ -4,7 +4,14 @@ import { fileConfig, staticConfig, staticSecrets } from "@agent-platform/arc-con
 import { decodeSpec, ModelGateway, openAICompatGateway, routingGateway } from "@agent-platform/arc-llm"
 import { boxServer } from "@agent-platform/box/server"
 import { reply } from "@agent-platform/box/step"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController } from "@agent-platform/control-api"
+import {
+  createApp,
+  demoUsers,
+  DevAuthenticator,
+  MemoryStore,
+  RecordingController,
+  runId
+} from "@agent-platform/control-api"
 import { startTemporal, type Temporal } from "@agent-platform/testing"
 import { serve } from "@hono/node-server"
 import { Client, Connection } from "@temporalio/client"
@@ -259,7 +266,7 @@ describe("the worker", () => {
       expect(result).toMatchObject({ status: "succeeded", output: { answer: "I-1 is out of stock" } })
       expect(received).toEqual([{ url: "/items", key: KEY }])
       // The run says which versions it used, and the agent's can be read back.
-      const summary = store.runs.get("generic-worker-run")!.summary
+      const summary = store.runs.get(runId("generic-worker-run"))!.summary
       expect(summary).toMatchObject({
         spec: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
         release: "sha256:the-release",

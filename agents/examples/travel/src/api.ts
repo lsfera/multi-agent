@@ -47,7 +47,8 @@ const flight = (from: string, to: string, date: string, n: number) => {
 
 const flightById = (id: string) => {
   const found = /^FL-([a-z_]+)-([a-z_]+)-(\d{4}-\d{2}-\d{2})-(\d)$/.exec(id)
-  return found ? flight(found[1]!, found[2]!, found[3]!, Number(found[4])) : undefined
+  const [, from, to, date, n] = found ?? []
+  return from && to && date && n ? flight(from, to, date, Number(n)) : undefined
 }
 
 export interface Invoice {
@@ -59,8 +60,14 @@ export interface Invoice {
   url: string
 }
 
-const escape = (s: string) =>
-  s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[c]!)
+const ESCAPES: Readonly<Record<string, string>> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  "\"": "&quot;",
+  "'": "&#39;"
+}
+const escape = (s: string) => s.replace(/[&<>"']/g, (c) => ESCAPES[c] ?? c)
 
 const send = (response: ServerResponse, status: number, body: unknown) =>
   void response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body))
@@ -168,9 +175,9 @@ export const travelApi = () => {
       if (made.status !== 201) byKey.delete(key)
       return send(response, made.status, made.body)
     }
-    const shown = request.method === "GET" && /^\/invoices\/(INV-\d+)$/.exec(url.pathname)
-    if (shown) {
-      const found = invoices.get(shown[1]!)
+    const shown = request.method === "GET" ? /^\/invoices\/(INV-\d+)$/.exec(url.pathname) : null
+    if (shown?.[1]) {
+      const found = invoices.get(shown[1])
       if (!found) return send(response, 404, { error: "no such invoice" })
       const rows = Object.entries(found).filter(([k]) => k !== "url")
         .map(([k, v]) => `<tr><th>${escape(k)}</th><td>${escape(String(v))}</td></tr>`).join("")
