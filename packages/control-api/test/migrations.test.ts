@@ -1,7 +1,7 @@
 import { startPostgres } from "@agent-platform/testing"
 import pg from "pg"
-import { afterAll, describe, expect, it } from "vitest"
-import { migrate, type Migration, migrations, poolQueryable, type Queryable } from "../src/index"
+import { afterAll, describe, expect, it, vi } from "vitest"
+import { migrate, type Migration, migrations, poolQueryable, type Queryable, storePool } from "../src/index"
 
 const postgres = await startPostgres()
 const pools: pg.Pool[] = []
@@ -12,6 +12,8 @@ afterAll(async () => {
 /** An empty database of its own. */
 const fresh = async (): Promise<Queryable> => {
   const pool = new pg.Pool({ connectionString: await postgres.database() })
+  // pool.end() returns before its connections have closed, so the server stopping at teardown ends them.
+  pool.on("error", () => {})
   pools.push(pool)
   return poolQueryable(pool)
 }
@@ -77,5 +79,21 @@ describe("migrations", () => {
     await db.query("DROP TABLE schema_migrations") // same tables as before the tool existed, no bookkeeping
     await migrate(db)
     expect(await applied(db)).toEqual(migrations.map((m) => m.version))
+  })
+})
+
+describe("the store's pool", () => {
+  it("survives the server ending an idle connection, and opens another for the next query", async () => {
+    const url = await postgres.database()
+    const pool = storePool(url)
+    pools.push(pool)
+    const pidOf = async () => (await pool.query("SELECT pg_backend_pid() AS pid")).rows[0].pid as number
+    const before = await pidOf() // its connection is idle in the pool now
+    const admin = new pg.Client({ connectionString: url })
+    await admin.connect()
+    await admin.query("SELECT pg_terminate_backend($1)", [before])
+    await admin.end()
+    await vi.waitFor(() => expect(pool.totalCount).toBe(0)) // the pool saw it go; without a listener this throws
+    expect(await pidOf()).not.toBe(before)
   })
 })

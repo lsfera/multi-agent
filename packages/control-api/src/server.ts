@@ -3,14 +3,13 @@ import { TelemetryLive } from "@agent-platform/telemetry"
 import { serve } from "@hono/node-server"
 import { Cause, Config, Effect, Exit, Fiber, Option, Redacted } from "effect"
 import { readFile } from "node:fs/promises"
-import pg from "pg"
 import { createApp, type Deps } from "./app"
 import { demoUsers, DevAuthenticator } from "./auth"
 import { RecordingController, type RunController, temporalControllerScoped } from "./controller"
 import { Unavailable } from "./errors"
 import { createHookApp } from "./hooks"
 import { type Job, loadJobs } from "./jobs"
-import { poolQueryable } from "./migrations"
+import { poolQueryable, storePool } from "./migrations"
 import { directoryMapping, discover, groupsMapping, OidcAuthenticator } from "./oidc"
 import { loadPluginCatalog } from "./plugins-mcp"
 import { PostgresStore } from "./postgres"
@@ -50,9 +49,7 @@ const main = Effect.scoped(Effect.gen(function*() {
       }),
     onSome: (url) => Effect.gen(function*() {
       const pool = yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          new pg.Pool({ connectionString: Redacted.value(url), max: 10, connectionTimeoutMillis: 5_000 })
-        ),
+        Effect.sync(() => storePool(Redacted.value(url))),
         (p) => Effect.promise(() => p.end().catch(() => {})) // a finalizer never fails
       )
       const pgStore = new PostgresStore(poolQueryable(pool))

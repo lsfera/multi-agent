@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import pg from "pg"
 
 /**
  * What the adapter needs from a driver: queries, and a transaction (DDL is transactional in Postgres, so a migration is all-or-nothing).
@@ -190,8 +191,18 @@ export async function migrate(db: Queryable, list: readonly Migration[] = migrat
   }
 }
 
+/**
+ * The store's pool. Without a listener a lost idle connection (a database restart) would crash the process; it shows
+ * up as a failed query on the next call instead, and the call after that opens a new connection.
+ */
+export function storePool(connectionString: string): pg.Pool {
+  const pool = new pg.Pool({ connectionString, max: 10, connectionTimeoutMillis: 5_000 })
+  pool.on("error", () => {})
+  return pool
+}
+
 /** Adapts a node-postgres pool: one dedicated client per transaction. */
-export function poolQueryable(pool: import("pg").Pool): Queryable {
+export function poolQueryable(pool: pg.Pool): Queryable {
   return {
     query: (text, params) => pool.query(text, params as unknown[]),
     transaction: async (fn) => {

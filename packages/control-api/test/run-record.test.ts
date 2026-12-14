@@ -60,6 +60,8 @@ const said = (runId: string, from: "user" | "agent", step: number, text: string)
 beforeAll(async () => {
   postgres = await startPostgres()
   pool = new pg.Pool({ connectionString: await postgres.database(), max: 3 })
+  // pool.end() returns before its connections have closed, so the server stopping at teardown ends them.
+  pool.on("error", () => {})
   const store = new PostgresStore(poolQueryable(pool))
   await Effect.runPromise(store.ensureSchema())
   app = createApp({ store, auth, devAuth: auth, controller, ingestToken: "ingest" })

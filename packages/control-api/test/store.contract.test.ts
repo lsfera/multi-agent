@@ -42,6 +42,8 @@ const adapters: Array<[string, () => Promise<{ store: Store; sql?: (q: string) =
   ["postgres", async () => {
     // A database of its own, so no test sees another's rows.
     const pool = new pg.Pool({ connectionString: await postgres.database() })
+    // pool.end() returns before its connections have closed, so the server stopping at teardown ends them.
+    pool.on("error", () => {})
     pools.push(pool)
     const store = new PostgresStore(poolQueryable(pool))
     await run(store.ensureSchema())

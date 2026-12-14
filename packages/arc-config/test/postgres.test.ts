@@ -30,6 +30,8 @@ afterAll(async () => {
 /** An empty database of its own, over one connection so that `SET ROLE` holds for what follows. */
 const fresh = async () => {
   const pool = new pg.Pool({ connectionString: await postgres.database(), max: 1 })
+  // pool.end() returns before its connections have closed, so the server stopping at teardown ends them.
+  pool.on("error", () => {})
   pools.push(pool)
   return pool
 }

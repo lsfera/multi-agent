@@ -162,6 +162,8 @@ const startDirect = (workflowId: string, extra: Record<string, unknown> = {}) =>
 beforeAll(async () => {
   ;[postgres, temporal] = await Promise.all([startPostgres(), startTemporal()])
   pool = new pg.Pool({ connectionString: await postgres.database(), max: 5 })
+  // pool.end() returns before its connections have closed, so the server stopping at teardown ends them.
+  pool.on("error", () => {})
   store = new PostgresStore(poolQueryable(pool))
   await Effect.runPromise(store.ensureSchema())
   const upstreamUrl = await listen(upstream)
