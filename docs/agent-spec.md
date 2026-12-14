@@ -5,12 +5,24 @@ LLM agent a spec. No per-use-case code beyond connectors. Items marked [Unverifi
 
 ## The shape
 
-```
- spec (JSON data)                    catalog (connectors)             platform (unchanged)
- goal + instructions   ─┐            tool descriptor + impl           Cedar, approvals, idempotency,
- tools: names           ├─ compile ─► AgentDeclaration + impls ─────►  audit, kill, step budget
- output fields          │                                              agentRun workflow (generic)
- limits, model          ┘            Brain = LlmBrain ── ModelGateway port ── Anthropic | record | replay
+```mermaid
+flowchart LR
+  subgraph spec["Spec (JSON data)"]
+    S["goal and instructions<br/>tool names<br/>output fields<br/>limits, model"]
+  end
+  subgraph catalog["Catalog (connectors)"]
+    C["tool descriptor + impl"]
+  end
+  S --> compile(["compileSpec"])
+  C --> compile
+  compile --> D["AgentDeclaration + impls"]
+  subgraph platform["Platform (unchanged)"]
+    W["agentRun workflow (generic)<br/>Cedar, approvals, idempotency,<br/>audit, kill, step budget"]
+  end
+  D --> W
+  W --> B["Brain = LlmBrain"]
+  B --> G["ModelGateway port"]
+  G --> A["Anthropic | record | replay"]
 ```
 
 - **Spec** (`packages/arc-llm/src/spec.ts`, decoded with Effect Schema): id, instructions, tool names, output fields,

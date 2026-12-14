@@ -5,16 +5,21 @@ Items marked [Unverified] are not confirmed.
 A catalog entry turns an existing MCP server into tools a spec can list. Specs, the workflow and the tool policies do
 not change.
 
-```
- mcp-catalog/<id>/ (reviewed in git)      console: review, connect, tools, grant
-   entry.json     what to run                          |
-   tools.yaml     server configuration                 v
-   manifest.json  what agents may see            control API (stores the grant)
-   seed.sql       optional database setup              ^  polled
-                                                       |
-                                                 installer (Docker) --> one container per tenant, verified
-                                                                              ^
-                                                 worker: mcpCatalog ----------+--> ToolCatalog --> agentRun
+```mermaid
+flowchart LR
+  entry["mcp-catalog/#lt;id#gt;/ (reviewed in git)<br/>entry.json: what to run<br/>tools.yaml: server configuration<br/>manifest.json: what agents may see<br/>seed.sql: optional database setup"]
+  console["Console<br/>review, connect, tools, grant"]
+  api["Control API<br/>stores the grant"]
+  installer["Installer (Docker)"]
+  container["One container per tenant, verified"]
+  worker["Worker: mcpCatalog"]
+  entry -. reviewed in .-> console
+  entry -. what to run .-> installer
+  console --> api
+  installer -- polls --> api
+  installer --> container
+  worker --> container
+  worker --> tools["ToolCatalog"] --> run["agentRun"]
 ```
 
 ## The first entry: `postgres-kb`
