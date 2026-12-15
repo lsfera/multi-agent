@@ -124,6 +124,8 @@ From the assessment of 2026-12-15 (items 2 and 3 of its ten; the rest are listed
 10. Per-tenant job ids; separation of duties between writing and admitting a job; remove "DRAFT, untested" from the
     policy and add `cedar authorize` cases.
 
+11. WhatsApp through Linq: designed in [whatsapp-channel-plan.md](whatsapp-channel-plan.md) (2026-12-15), not started.
+
 ## How to resume
 
 1. Read this page, then `CLAUDE.md`, [run-record.md](run-record.md) and [jobs.md](jobs.md).
