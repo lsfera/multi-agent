@@ -22,6 +22,7 @@ use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
 | 4 | APIs as they are | merged 2026-12-14 (`a4d7009`, cap `e01d997`, CI green); a live run with a Stripe test key still to do |
 | 5 | Start runs where users are | merged 2026-12-14 (`f3c64fb`, CI green); a real Stripe event still to do |
 | 6 | Console UX (below) | built on `feat/console-ux`, not merged |
+| 7 | Console on `effect/ui` (below) | built on `feat/console-ux`, after 6, not merged |
 
 Update this table at the end of each iteration.
 
@@ -46,7 +47,7 @@ Update this table at the end of each iteration.
 
 Asked by Luca after the plan was done: "an iteration over the app to improve UX". Built on `feat/console-ux`:
 
-- **Addresses.** Every page has one after `#` (`#/runs/<id>`, `#/chat?job=<id>`, `route.ts`): a reload stays on the
+- **Addresses.** Every page has one after `#` (`#/runs/<id>`, `#/chat?job=<id>`, `routes.ts`): a reload stays on the
   page, Back and Forward work, and a run can be sent as a link. Every run id in the console is a link to its page. The
   browser tab is named after the page. Signing in with OIDC comes back to the page asked for.
 - **Start page** for tenant administrators and managers: the way from no tools to an agent that runs for others
@@ -65,6 +66,29 @@ Asked by Luca after the plan was done: "an iteration over the app to improve UX"
   `apps/console/e2e/browser-server.sh` runs only the browser in Playwright's image, on this container's network.
   Checked with an older image than the script names (v1.65.1, the one on this machine, pointed at its browser build);
   the script's default, v1.66.0, matches `@playwright/test`.
+
+## 7. Console on `effect/ui` (2026-12-15)
+
+Asked by Luca after 6: "Move to effect-ui". The console is rewritten on `effect/ui`, the Elm-style UI framework in
+effect 4.2.1 (experimental; its guide is `node_modules/effect/ai-docs/src/90_ui`). React is gone. Everything 6 built
+is kept, and every browser test of 6 passes unchanged, but for one address the router writes (`#/` after OIDC
+sign-in).
+
+- **Reads** are `Query` services (`src/api/queries.ts`), one per answer, shared by a cache per signed-in session (a
+  new sign-in starts an empty one). Each follows the topics the server announces (`src/api/live.ts`) and is read again
+  every 30 seconds as a safety net; a run under way every 2 seconds.
+- **Changes** are `Command` services (`src/api/commands.ts`). A change that took effect makes the queries of its
+  topics stale at once. Every answer, of a read or a change, is decoded against the contracts' schemas; one that does
+  not fit is an error the page shows, and its issue is logged to the browser's console.
+- **Pages** are components in `src/pages/` and `src/run/`: their state is a Schema model changed only by messages, so
+  what a page does is in its `update`. Forms keep what is typed in their model; they emit an event when they are done.
+- **Addresses** are a `Route.union` (`src/routes.ts`) on the hash; pages that move on by themselves (Run now, Start
+  trial, Start chat) push the run's address with `openRun`, so Back returns.
+- **Tests:** unit tests for addresses and pages, live updates and the API client (a stand-in HTTP client, no server);
+  a new browser test for a chat (whoever started it answers the agent's question beside its run). The contracts now
+  name `SavedAgentSchema`, `ToolChoiceSchema` and `ApiIntegrationViewSchema`, which the pages take as props.
+- **Cost:** the console's JavaScript is 552 kB (182 kB gzipped), one chunk; Vite warns above 500 kB.
+- **Risk:** `effect/ui` is marked experimental, so a minor release of effect may change it.
 
 ## How to resume
 

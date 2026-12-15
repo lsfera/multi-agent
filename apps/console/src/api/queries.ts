@@ -1,0 +1,204 @@
+import {
+  AgentsSchema,
+  AgentTestsViewSchema,
+  ApprovalSchema,
+  AuthConfigSchema,
+  ConfigViewSchema,
+  DefinitionsViewSchema,
+  DevUsersSchema,
+  IntegrationsViewSchema,
+  JobsSchema,
+  MeSchema,
+  PluginsSchema,
+  RunDetailSchema,
+  RunSchema,
+  TenantSettingsSchema
+} from "@agent-platform/contracts"
+import { Effect, Layer, Schema } from "effect"
+import { Query } from "effect/ui"
+import { isActive } from "../run/model"
+import { Api, ApiFailure } from "./Api"
+
+/**
+ * What the console reads, one query per answer. The cache shares an answer between the components that show it.
+ * Each query follows the topics the server announces (see `live.ts`): a change there reads it again at once. They
+ * are also read every 30 seconds, a safety net for a missed announcement, and again when a page that shows them opens.
+ */
+
+/** The server's change topics; an event carries only one of these, never data. */
+export const TOPICS = ["runs", "approvals", "agents", "settings", "jobs", "config", "plugins", "integrations"] as const
+export type Topic = (typeof TOPICS)[number]
+
+const seg = encodeURIComponent
+const SAFETY_NET = "30 seconds"
+const get = <S extends Schema.Decoder<unknown>>(path: string, schema: S) =>
+  Effect.map(Effect.service(Api), (api) => api.call("GET", path, schema))
+
+export const RunsSchema = Schema.Array(RunSchema)
+export const ApprovalsSchema = Schema.Array(ApprovalSchema)
+
+export class GetAuthConfig extends Query.Service<GetAuthConfig>()("console/GetAuthConfig", {
+  success: AuthConfigSchema,
+  error: ApiFailure,
+  staleTime: "Infinity"
+}) {
+  static readonly layer = this.toLayer(Effect.map(get("/auth/config", AuthConfigSchema), (f) => () => f))
+}
+
+export class GetDevUsers extends Query.Service<GetDevUsers>()("console/GetDevUsers", {
+  success: DevUsersSchema,
+  error: ApiFailure,
+  staleTime: "Infinity"
+}) {
+  static readonly layer = this.toLayer(Effect.map(get("/auth/dev-users", DevUsersSchema), (f) => () => f))
+}
+
+export class GetRuns extends Query.Service<GetRuns>()("console/GetRuns", {
+  success: RunsSchema,
+  error: ApiFailure,
+  staleTime: 0,
+  refetchInterval: SAFETY_NET,
+  reactivityKeys: () => ["runs"]
+}) {
+  static readonly layer = this.toLayer(Effect.map(get("/api/runs", RunsSchema), (f) => () => f))
+}
+
+export class GetRun extends Query.Service<GetRun>()("console/GetRun", {
+  args: { id: Schema.String },
+  success: RunDetailSchema,
+  error: ApiFailure,
+  staleTime: 0,
+  // A run under way is read every two seconds, so a clock that is running is seen to run.
+  refetchInterval: (result) => result._tag === "Success" && !isActive(result.value.run) ? SAFETY_NET : "2 seconds",
+  reactivityKeys: () => ["runs", "approvals"]
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Effect.service(Api),
+      (api) => ({ id }: { readonly id: string }) => api.call("GET", `/api/runs/${seg(id)}`, RunDetailSchema)
+    )
+  )
+}
+
+export class GetApprovals extends Query.Service<GetApprovals>()("console/GetApprovals", {
+  args: { status: Schema.optional(Schema.Literal("pending")) },
+  success: ApprovalsSchema,
+  error: ApiFailure,
+  staleTime: 0,
+  refetchInterval: SAFETY_NET,
+  reactivityKeys: () => ["approvals"]
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Effect.service(Api),
+      (api) => ({ status }: { readonly status?: "pending" | undefined }) =>
+        api.call("GET", `/api/approvals${status ? `?status=${seg(status)}` : ""}`, ApprovalsSchema)
+    )
+  )
+}
+
+export class GetJobs extends Query.Service<GetJobs>()("console/GetJobs", {
+  success: JobsSchema,
+  error: ApiFailure,
+  staleTime: 0,
+  refetchInterval: SAFETY_NET,
+  reactivityKeys: () => ["jobs", "integrations", "agents"]
+}) {
+  static readonly layer = this.toLayer(Effect.map(get("/api/jobs", JobsSchema), (f) => () => f))
+}
+
+export class GetDefinitions extends Query.Service<GetDefinitions>()("console/GetDefinitions", {
+  success: DefinitionsViewSchema,
+  error: ApiFailure,
+  staleTime: 0,
+  refetchInterval: SAFETY_NET,
+  reactivityKeys: () => ["agents", "integrations"]
+}) {
+  static readonly layer = this.toLayer(Effect.map(get("/api/definitions", DefinitionsViewSchema), (f) => () => f))
+}
+
+export class GetAgentTests extends Query.Service<GetAgentTests>()("console/GetAgentTests", {
+  args: { agentId: Schema.String },
+  success: AgentTestsViewSchema,
+  error: ApiFailure,
+  staleTime: 0,
+  refetchInterval: SAFETY_NET,
+  reactivityKeys: () => ["agents", "runs"]
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Effect.service(Api),
+      (api) => ({ agentId }: { readonly agentId: string }) =>
+        api.call("GET", `/api/agents/${seg(agentId)}/tests`, AgentTestsViewSchema)
+    )
+  )
+}
+
+export class GetPlugins extends Query.Service<GetPlugins>()("console/GetPlugins", {
+  success: PluginsSchema,
+  error: ApiFailure,
+  staleTime: 0,
+  refetchInterval: SAFETY_NET,
+  reactivityKeys: () => ["plugins", "agents"]
+}) {
+  static readonly layer = this.toLayer(Effect.map(get("/api/plugins", PluginsSchema), (f) => () => f))
+}
+
+export class GetIntegrations extends Query.Service<GetIntegrations>()("console/GetIntegrations", {
+  success: IntegrationsViewSchema,
+  error: ApiFailure,
+  staleTime: 0,
+  refetchInterval: SAFETY_NET,
+  reactivityKeys: () => ["integrations"]
+}) {
+  static readonly layer = this.toLayer(Effect.map(get("/api/integrations", IntegrationsViewSchema), (f) => () => f))
+}
+
+export class GetConfig extends Query.Service<GetConfig>()("console/GetConfig", {
+  success: ConfigViewSchema,
+  error: ApiFailure,
+  staleTime: 0,
+  refetchInterval: SAFETY_NET,
+  reactivityKeys: () => ["config"]
+}) {
+  static readonly layer = this.toLayer(Effect.map(get("/api/config", ConfigViewSchema), (f) => () => f))
+}
+
+export class GetAgents extends Query.Service<GetAgents>()("console/GetAgents", {
+  success: AgentsSchema,
+  error: ApiFailure,
+  staleTime: 0,
+  refetchInterval: SAFETY_NET,
+  reactivityKeys: () => ["agents"]
+}) {
+  static readonly layer = this.toLayer(Effect.map(get("/api/agents", AgentsSchema), (f) => () => f))
+}
+
+export class GetSettings extends Query.Service<GetSettings>()("console/GetSettings", {
+  success: TenantSettingsSchema,
+  error: ApiFailure,
+  staleTime: 0,
+  refetchInterval: SAFETY_NET,
+  reactivityKeys: () => ["settings"]
+}) {
+  static readonly layer = this.toLayer(Effect.map(get("/api/settings", TenantSettingsSchema), (f) => () => f))
+}
+
+export { MeSchema }
+
+/** Every read the console makes, for the root to provide once. */
+export const queriesLayer = Layer.mergeAll(
+  GetAuthConfig.layer,
+  GetDevUsers.layer,
+  GetRuns.layer,
+  GetRun.layer,
+  GetApprovals.layer,
+  GetJobs.layer,
+  GetDefinitions.layer,
+  GetAgentTests.layer,
+  GetPlugins.layer,
+  GetIntegrations.layer,
+  GetConfig.layer,
+  GetAgents.layer,
+  GetSettings.layer
+)

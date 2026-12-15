@@ -556,3 +556,57 @@ test("a tenant admin changes an agent and tries it: the trial stops before its f
   await card.getByRole("button", { name: "Click again to delete this agent" }).click()
   await expect(card).toHaveCount(0)
 })
+
+test("chat: whoever started a chat sees it beside its run and answers the agent's question", async ({ page, request }) => {
+  const api = "http://localhost:8787"
+  const headers = { "x-ingest-token": "dev-ingest" }
+  const runId = "run-chat-answer"
+  const at = (s: number) => new Date(Date.now() - 60_000 + s * 1000).toISOString()
+  const report = async (path: string, data: unknown) =>
+    expect((await request.post(`${api}/internal/${path}`, { headers, data })).status()).toBe(200)
+  // What a worker reports of a chat that waits for its person.
+  await report("runs", {
+    id: runId,
+    tenant: "acme",
+    agentId: "travel",
+    requester: "bob",
+    status: "waiting_input",
+    startedAt: at(0),
+    summary: {}
+  })
+  await report("events", {
+    id: `${runId}:in`,
+    runId,
+    ts: at(0),
+    attempt: 1,
+    kind: "input",
+    agentId: "travel",
+    requester: "bob",
+    input: { message: "A trip to **Rome**, as on https://example.com/rome." }
+  })
+  await report("events", {
+    id: `${runId}:m1`,
+    runId,
+    ts: at(1),
+    attempt: 1,
+    step: 1,
+    kind: "message",
+    from: "agent",
+    text: "Which dates suit you?"
+  })
+  await signIn(page, "Bob (operator)")
+  await page.goto(`/#/chat/${runId}`)
+  await expect(page.getByText("Which dates suit you?")).toBeVisible()
+  // Addresses become links and bold stays bold; nothing else of the text becomes markup.
+  await expect(page.getByRole("link", { name: "https://example.com/rome" })).toBeVisible()
+  await expect(page.locator(".transcript strong", { hasText: "Rome" })).toBeVisible()
+  await expect(page.getByRole("heading", { name: runId })).toBeVisible() // the run's record, beside the chat
+  const box = page.getByLabel("Your message")
+  await box.fill("Next week")
+  await page.getByRole("button", { name: "Send" }).click()
+  // Answered: nothing more can be said to that question.
+  await expect(box).toBeDisabled()
+  await expect(box).toHaveValue("")
+  await page.getByRole("link", { name: "← Chats" }).click()
+  await expect(page.getByRole("heading", { name: "Chat" })).toBeVisible()
+})

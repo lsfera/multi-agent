@@ -145,7 +145,7 @@ export interface Span {
   label: string
   start: number
   end: number
-  failed?: boolean
+  failed?: boolean | undefined
   /** Still going. */
   open?: boolean
 }
@@ -255,7 +255,15 @@ export const ticks = (total: number) => {
 
 export type Group = "model" | "tools" | "governance" | "conversation" | "audit"
 export type Entry =
-  | { id: string; ts: string; group: Group; title: string; failed?: boolean; event: RunEvent; audit?: undefined }
+  | {
+    id: string
+    ts: string
+    group: Group
+    title: string
+    failed?: boolean | undefined
+    event: RunEvent
+    audit?: undefined
+  }
   | { id: string; ts: string; group: "audit"; title: string; failed?: undefined; audit: AuditEntry; event?: undefined }
 
 const describe = (e: RunEvent): Pick<Entry, "title" | "failed"> & { group: Group } => {

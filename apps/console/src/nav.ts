@@ -1,34 +1,79 @@
 import type { Role, User } from "@agent-platform/control-api/types"
+import { AppRoute } from "./routes"
 
-export type ViewId =
-  | "home"
-  | "approver"
-  | "operator"
-  | "jobs"
-  | "chat"
-  | "agents"
-  | "catalog"
-  | "integrations"
-  | "keys"
-  | "admin"
+/** The console's pages, by the tag of their route. */
+export type PageId =
+  | "Home"
+  | "Approvals"
+  | "Runs"
+  | "Chat"
+  | "Apis"
+  | "Catalog"
+  | "Agents"
+  | "Jobs"
+  | "Keys"
+  | "Settings"
 
 /** Pages are grouped in the menu: the work that comes in, building agents and jobs, and governing the tenant. */
 export type NavGroup = "work" | "build" | "govern"
 
-export const views: ReadonlyArray<{ id: ViewId; label: string; group: NavGroup; roles: ReadonlyArray<Role> }> = [
-  { id: "home", label: "Start", group: "work", roles: ["tenant_admin", "manager"] },
-  { id: "approver", label: "Approvals", group: "work", roles: ["approver"] },
-  { id: "operator", label: "Runs", group: "work", roles: ["operator", "approver", "tenant_admin"] },
-  { id: "chat", label: "Chat", group: "work", roles: ["operator", "tenant_admin", "manager", "approver"] },
-  { id: "integrations", label: "APIs", group: "build", roles: ["tenant_admin", "operator", "manager"] },
-  { id: "catalog", label: "Catalog", group: "build", roles: ["tenant_admin", "operator", "manager"] },
-  { id: "agents", label: "Agents", group: "build", roles: ["tenant_admin", "operator", "manager"] },
-  { id: "jobs", label: "Jobs", group: "build", roles: ["operator", "tenant_admin", "manager", "approver"] },
-  { id: "keys", label: "Keys", group: "govern", roles: ["tenant_admin", "manager"] },
-  { id: "admin", label: "Tenant settings", group: "govern", roles: ["tenant_admin"] }
+export interface Page {
+  readonly id: PageId
+  readonly label: string
+  readonly group: NavGroup
+  readonly roles: ReadonlyArray<Role>
+}
+
+export const pages: ReadonlyArray<Page> = [
+  { id: "Home", label: "Start", group: "work", roles: ["tenant_admin", "manager"] },
+  { id: "Approvals", label: "Approvals", group: "work", roles: ["approver"] },
+  { id: "Runs", label: "Runs", group: "work", roles: ["operator", "approver", "tenant_admin"] },
+  { id: "Chat", label: "Chat", group: "work", roles: ["operator", "tenant_admin", "manager", "approver"] },
+  { id: "Apis", label: "APIs", group: "build", roles: ["tenant_admin", "operator", "manager"] },
+  { id: "Catalog", label: "Catalog", group: "build", roles: ["tenant_admin", "operator", "manager"] },
+  { id: "Agents", label: "Agents", group: "build", roles: ["tenant_admin", "operator", "manager"] },
+  { id: "Jobs", label: "Jobs", group: "build", roles: ["operator", "tenant_admin", "manager", "approver"] },
+  { id: "Keys", label: "Keys", group: "govern", roles: ["tenant_admin", "manager"] },
+  { id: "Settings", label: "Tenant settings", group: "govern", roles: ["tenant_admin"] }
 ]
 
-/** Which views a user sees. The API still authorizes every call with Cedar; this only shapes the menu. */
-export function visibleViews(user: User) {
-  return views.filter((v) => v.roles.some((r) => user.roles.includes(r)))
+/** Which pages a user sees. The API still authorizes every call with Cedar; this only shapes the menu. */
+export const visiblePages = (user: User): ReadonlyArray<Page> =>
+  pages.filter((p) => p.roles.some((r) => user.roles.includes(r)))
+
+/** A page's address. */
+export const pageHref = (id: PageId): string => AppRoute[id].href()
+
+/**
+ * The page to show this person for a route. A page they do not have is replaced by their first page, except a run's
+ * page: the API decides who may read a run, and a manager opens test runs without having the Runs page. `undefined`:
+ * they have no page at all.
+ */
+export const pageFor = (user: User, route: AppRoute): AppRoute | undefined => {
+  const visible = visiblePages(user)
+  const first = visible[0]
+  const fallback = first === undefined ? undefined : AppRoute[first.id]()
+  if (route._tag === "Run") return route
+  const page: PageId | undefined = route._tag === "ChatRun"
+    ? "Chat"
+    : route._tag === "Root" || route._tag === "NotFound"
+    ? undefined
+    : route._tag
+  return page !== undefined && visible.some((p) => p.id === page) ? route : fallback
+}
+
+/** The menu entry a route belongs to. */
+export const pageOf = (route: AppRoute): PageId | undefined =>
+  route._tag === "Run" ? "Runs" : route._tag === "ChatRun" ? "Chat" : route._tag === "Root" || route._tag === "NotFound"
+    ? undefined
+    : route._tag
+
+/** The browser tab's title for a route. */
+export const titleOf = (route: AppRoute | undefined): string => {
+  if (route === undefined) return "Agent platform"
+  if (route._tag === "Run") return `Run ${route.params.id} · Agent platform`
+  if (route._tag === "ChatRun") return `Chat ${route.params.id} · Agent platform`
+  const id = pageOf(route)
+  const page = pages.find((p) => p.id === id)
+  return page === undefined ? "Agent platform" : `${page.label} · Agent platform`
 }

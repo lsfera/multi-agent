@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "description": "Web console: approver, operator and tenant admin views. DRAFT foundation.",
+  "description": "Web console: approver, operator, manager and tenant admin pages, built with effect/ui.",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
@@ -13,16 +13,11 @@
   },
   "dependencies": {
     "@agent-platform/contracts": "workspace:*",
-    "effect": "4.2.1",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "effect": "4.2.1"
   },
   "devDependencies": {
     "@agent-platform/control-api": "workspace:*",
     "@playwright/test": "1.66.0",
-    "@types/react": "^19.3.3",
-    "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.1",
     "jose": "6.3.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",

@@ -1,0 +1,256 @@
+import { MeSchema } from "@agent-platform/contracts"
+import type { User } from "@agent-platform/control-api/types"
+import { Schema } from "effect"
+import { AsyncResult } from "effect/reactivity"
+import { Command, Component, Head, Query, Router, UiSchema } from "effect/ui"
+import { Html, HtmlHead } from "effect/ui/html"
+import { GetApprovals, GetAuthConfig, GetDevUsers } from "./api/queries"
+import { ResumeSession, SignInAsDevUser, SignOut, StartOidcSignIn } from "./api/session"
+import { pageFor, pageHref, pageOf, titleOf, visiblePages } from "./nav"
+import { AgentsPage } from "./pages/AgentsPage"
+import { ApprovalsPage } from "./pages/ApprovalsPage"
+import { CatalogPage } from "./pages/CatalogPage"
+import { ChatPage } from "./pages/ChatPage"
+import { HomePage } from "./pages/HomePage"
+import { IntegrationsPage } from "./pages/IntegrationsPage"
+import { JobsPage } from "./pages/JobsPage"
+import { KeysPage } from "./pages/KeysPage"
+import { RunsPage } from "./pages/RunsPage"
+import { SettingsPage } from "./pages/SettingsPage"
+import { AppRoute } from "./routes"
+import { RunView } from "./run/RunView"
+import { Now, Problem } from "./ui"
+
+// ---- Signing in ----
+
+const LoginMessage = UiSchema.TaggedEnum({
+  ClickedDevUser: { userId: Schema.String },
+  ClickedOrganizationSignIn: {},
+  SucceededSignIn: { me: MeSchema },
+  FailedSignIn: { reason: Schema.String },
+  LeftForSignIn: {}
+})
+const LoginEvents = UiSchema.TaggedEnum({ SignedIn: { me: MeSchema } })
+
+/** Demo accounts when the API runs without OpenID Connect; otherwise the organization's sign-in. */
+const Login = Html.component({
+  name: "Login",
+  props: Schema.Struct({ error: Schema.NullOr(Schema.String), returnTo: Schema.String }),
+  model: Schema.Struct({ error: Schema.NullOr(Schema.String) }),
+  message: LoginMessage,
+  events: LoginEvents,
+  queries: {
+    config: { query: GetAuthConfig, args: () => ({}) },
+    users: {
+      query: GetDevUsers,
+      args: ($) => AsyncResult.isSuccess($.queries.config) && $.queries.config.value.mode === "dev" ? {} : undefined
+    }
+  }
+}).make({
+  init: ($) => ({ error: $.props.error }),
+  update: {
+    ClickedDevUser: ($, { userId }) =>
+      $.evolve({ error: null }).run(
+        SignInAsDevUser.make({ userId }).pipe(Command.match({
+          onSuccess: (me) => LoginMessage.SucceededSignIn({ me }),
+          onFailure: (e) => LoginMessage.FailedSignIn({ reason: e.message })
+        }))
+      ),
+    ClickedOrganizationSignIn: ($) => {
+      const config = $.queries.config
+      if (!AsyncResult.isSuccess(config) || config.value.mode !== "oidc") return $.model
+      const { authorizationEndpoint, clientId, tokenEndpoint } = config.value
+      return $.evolve({ error: null }).run(
+        StartOidcSignIn.make({ authorizationEndpoint, clientId, tokenEndpoint, returnTo: $.props.returnTo }).pipe(
+          Command.match({
+            onSuccess: () => LoginMessage.LeftForSignIn(),
+            onFailure: (e) => LoginMessage.FailedSignIn({ reason: e.message })
+          })
+        )
+      )
+    },
+    SucceededSignIn: ($, { me }) => $.emit(LoginEvents.SignedIn({ me })),
+    FailedSignIn: ($, { reason }) => $.evolve({ error: reason }),
+    LeftForSignIn: ($) => $.model
+  },
+  view: (h, model) =>
+    AsyncResult.match(h.queries.config, {
+      onInitial: () => h.p.class("muted", "pad").attr("role", "status").children("Loading…"),
+      onFailure: (f) =>
+        h.div.class("login", "card").children(
+          h.h2("Sign in"),
+          Problem(h, AsyncResult.isFailure(f) ? "The control API cannot be reached." : "")
+        ),
+      onSuccess: ({ value: config }) =>
+        config.mode === "oidc"
+          ? h.div.class("login", "card").children(
+            h.h2("Sign in"),
+            model.error !== null && Problem(h, model.error),
+            h.button.class("primary")
+              .disabled(h.isRunning(StartOidcSignIn))
+              .on("click", LoginMessage.ClickedOrganizationSignIn())
+              .children("Sign in with your organization account")
+          )
+          : h.div.class("login", "card").children(
+            h.h2("Sign in (dev only)"),
+            h.p.class("muted").children("Demo accounts. Real sign-in (OpenID Connect) replaces this."),
+            model.error !== null && Problem(h, model.error),
+            AsyncResult.isSuccess(h.queries.users)
+              ? h.queries.users.value.map((u) =>
+                h.button.key(u.id)
+                  .disabled(h.isRunning(SignInAsDevUser))
+                  .on("click", LoginMessage.ClickedDevUser({ userId: u.id }))
+                  .children(`${u.displayName} · ${u.tenant}`)
+              )
+              : null
+          )
+    })
+})
+
+// ---- Signed in ----
+
+const ShellMessage = UiSchema.TaggedEnum({ ClickedSignOut: {} })
+const ShellEvents = UiSchema.TaggedEnum({ SignedOut: {} })
+
+const canApprove = (user: User) => visiblePages(user).some((p) => p.id === "Approvals")
+
+/** The menu and the page. Each signed-in session has its own query cache, so nothing read for one is shown to another. */
+const Shell = Html.component({
+  name: "Shell",
+  props: Schema.Struct({ me: MeSchema, route: AppRoute }),
+  model: Schema.Null,
+  message: ShellMessage,
+  events: ShellEvents,
+  queries: {
+    // How many approvals wait for this person, shown on the menu so they are seen from any page.
+    pending: {
+      query: GetApprovals,
+      args: ($) => canApprove($.props.me.user) ? { status: "pending" as const } : undefined
+    }
+  }
+}).make({
+  init: () => null,
+  update: { ClickedSignOut: ($) => $.emit(ShellEvents.SignedOut()) },
+  head: ({ props }) => [Head.title(titleOf(pageFor(props.me.user, props.route)))],
+  view: (h) => {
+    const { user } = h.props.me
+    const route = pageFor(user, h.props.route)
+    const tabs = visiblePages(user)
+    const current = route === undefined ? undefined : pageOf(route)
+    const waiting = AsyncResult.isSuccess(h.queries.pending) ? h.queries.pending.value.length : 0
+    const wide = route?._tag === "ChatRun"
+    return h.div(
+      h.header(
+        h.strong("Agent platform"),
+        h.nav.attr("aria-label", "Pages").children(
+          tabs.flatMap((t, i) => [
+            i > 0 && tabs[i - 1]?.group !== t.group
+              ? h.span.key(`gap-${t.id}`).class("nav-gap").attr("aria-hidden", "true")
+              : null,
+            h.a.key(t.id)
+              .attr("href", pageHref(t.id))
+              .class("tab", t.id === current && "active")
+              .attr("aria-current", t.id === current ? "page" : undefined)
+              .children(
+                t.label,
+                t.id === "Approvals" && waiting > 0 &&
+                  h.span.class("count").children(String(waiting), h.span.class("sr-only").children(" waiting"))
+              )
+          ])
+        ),
+        h.span.class("muted").children(`${user.displayName} · ${user.tenant}`),
+        h.button.on("click", ShellMessage.ClickedSignOut()).children("Sign out")
+      ),
+      h.main.class(wide && "wide").children(
+        tabs.length === 0 && h.p("Your account has no console role."),
+        route === undefined ? null : AppRoute.match(route, {
+          Root: () => null,
+          NotFound: () => null,
+          Home: () => HomePage(h, { key: "home", props: { user } }),
+          Approvals: () => ApprovalsPage(h, { key: "approvals" }),
+          Runs: () => RunsPage(h, { key: "runs" }),
+          Run: (r) => RunView(h, { key: `run:${r.params.id}`, props: { id: r.params.id } }),
+          Chat: (r) =>
+            ChatPage(h, { key: `chat?${r.search.job ?? ""}`, props: { user, job: r.search.job ?? null, run: null } }),
+          ChatRun: (r) => ChatPage(h, { key: `chat:${r.params.id}`, props: { user, job: null, run: r.params.id } }),
+          Apis: () => IntegrationsPage(h, { key: "apis" }),
+          Catalog: () => CatalogPage(h, { key: "catalog" }),
+          Agents: () => AgentsPage(h, { key: "agents" }),
+          Jobs: () => JobsPage(h, { key: "jobs", props: { user } }),
+          Keys: () => KeysPage(h, { key: "keys" }),
+          Settings: () => SettingsPage(h, { key: "settings" })
+        })
+      )
+    )
+  }
+}).pipe(Component.provide(Query.layer(), { local: true }))
+
+// ---- The root ----
+
+export const AppMessage = UiSchema.TaggedEnum({
+  ChangedRoute: { route: AppRoute },
+  SucceededResumeSession: { me: MeSchema },
+  FailedResumeSession: {},
+  SignedIn: { me: MeSchema },
+  SignedOut: {}
+})
+
+/**
+ * The console. It holds the route, which the Router delivers, and who is signed in. `resume`: a token was kept for
+ * this tab, so who it belongs to is asked first. `signInError`: why the organization's sign-in did not finish.
+ */
+export const App = Html.component({
+  name: "App",
+  props: Schema.Struct({ route: AppRoute, resume: Schema.Boolean, signInError: Schema.NullOr(Schema.String) }),
+  model: Schema.Struct({
+    route: AppRoute,
+    me: Schema.NullOr(MeSchema),
+    checking: Schema.Boolean,
+    error: Schema.NullOr(Schema.String),
+    sessions: Schema.Number
+  }),
+  message: AppMessage
+}).make({
+  init: ($) => {
+    const first = $.set({
+      route: $.props.route,
+      me: null,
+      checking: $.props.resume,
+      error: $.props.signInError,
+      sessions: 0
+    })
+    return $.props.resume
+      ? first.run(
+        ResumeSession.make().pipe(Command.match({
+          onSuccess: (me) => AppMessage.SucceededResumeSession({ me }),
+          onFailure: () => AppMessage.FailedResumeSession()
+        }))
+      )
+      : first
+  },
+  update: {
+    ChangedRoute: ($, { route }) => $.evolve({ route }),
+    SucceededResumeSession: ($, { me }) => $.evolve({ me, checking: false, sessions: (n) => n + 1 }),
+    FailedResumeSession: ($) => $.evolve({ checking: false }),
+    SignedIn: ($, { me }) => $.evolve({ me, error: null, sessions: (n) => n + 1 }),
+    SignedOut: ($) => $.evolve({ me: null }).run(SignOut.make())
+  },
+  subscriptions: ({ model }) => [
+    Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route }))
+  ],
+  head: () => [HtmlHead.lang("en"), Head.title("Agent platform")],
+  view: (h, model) =>
+    model.checking
+      ? h.p.class("muted", "pad").attr("role", "status").children("Loading…")
+      : model.me === null
+      ? Login(h, {
+        key: "login",
+        props: { error: model.error, returnTo: AppRoute.print(model.route) },
+        onEmit: { SignedIn: ({ me }) => AppMessage.SignedIn({ me }) }
+      })
+      : Shell(h, {
+        key: `${model.me.user.id}:${model.sessions}`,
+        props: { me: model.me, route: model.route },
+        onEmit: { SignedOut: () => AppMessage.SignedOut() }
+      })
+}).pipe(Component.provide([Now]))

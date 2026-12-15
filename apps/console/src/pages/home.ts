@@ -1,5 +1,5 @@
 import type { JobView, Run } from "@agent-platform/control-api/types"
-import type { ViewId } from "../nav"
+import type { PageId } from "../nav"
 
 /** What the platform holds that tells how far a tenant administrator has come in building an agent. */
 export interface BuildFacts {
@@ -18,7 +18,7 @@ export interface BuildStep {
   readonly done: boolean
   /** What makes it done, in a few words. */
   readonly status: string
-  readonly links: ReadonlyArray<{ readonly view: ViewId; readonly label: string }>
+  readonly links: ReadonlyArray<{ readonly page: PageId; readonly label: string }>
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
@@ -38,7 +38,7 @@ export function buildSteps(f: BuildFacts): BuildStep[] {
         + "use offers its queries as tools too.",
       done: f.tools > 0,
       status: count(f.tools, "tool", "tools"),
-      links: [{ view: "integrations", label: "Add an API" }, { view: "catalog", label: "Open the catalog" }]
+      links: [{ page: "Apis", label: "Add an API" }, { page: "Catalog", label: "Open the catalog" }]
     },
     {
       id: "agent",
@@ -46,7 +46,7 @@ export function buildSteps(f: BuildFacts): BuildStep[] {
       how: "Write its instructions, choose its tools and say what it must answer.",
       done: mine.size > 0,
       status: count(mine.size, "agent", "agents"),
-      links: [{ view: "agents", label: "Make an agent" }]
+      links: [{ page: "Agents", label: "Make an agent" }]
     },
     {
       id: "try",
@@ -55,7 +55,7 @@ export function buildSteps(f: BuildFacts): BuildStep[] {
         + "would have sent.",
       done: trials.length > 0,
       status: count(trials.length, "trial", "trials"),
-      links: [{ view: "agents", label: "Try an agent" }]
+      links: [{ page: "Agents", label: "Try an agent" }]
     },
     {
       id: "test",
@@ -64,7 +64,7 @@ export function buildSteps(f: BuildFacts): BuildStep[] {
         + "next change to the agent is checked before anyone admits it.",
       done: f.keptTests > 0,
       status: count(f.keptTests, "test", "tests"),
-      links: [{ view: "operator", label: "Open a run" }]
+      links: [{ page: "Runs", label: "Open a run" }]
     },
     {
       id: "job",
@@ -73,7 +73,7 @@ export function buildSteps(f: BuildFacts): BuildStep[] {
         "A job says how the agent starts (by hand, in a chat, on a schedule or from a webhook) and what it is given.",
       done: jobs.length > 0,
       status: count(jobs.length, "job", "jobs"),
-      links: [{ view: "jobs", label: "Make a job" }]
+      links: [{ page: "Jobs", label: "Make a job" }]
     },
     {
       id: "admit",
@@ -82,7 +82,7 @@ export function buildSteps(f: BuildFacts): BuildStep[] {
         + "for nobody.",
       done: admitted.length > 0,
       status: count(admitted.length, "job admitted", "jobs admitted"),
-      links: [{ view: "jobs", label: "Open Jobs" }]
+      links: [{ page: "Jobs", label: "Open Jobs" }]
     },
     {
       id: "run",
@@ -90,7 +90,7 @@ export function buildSteps(f: BuildFacts): BuildStep[] {
       how: "Whoever the manager let run it starts it from Jobs or Chat; a schedule or a webhook starts it by itself.",
       done: runs.length > 0,
       status: count(runs.length, "run", "runs"),
-      links: [{ view: "jobs", label: "Open Jobs" }, { view: "chat", label: "Open Chat" }]
+      links: [{ page: "Jobs", label: "Open Jobs" }, { page: "Chat", label: "Open Chat" }]
     }
   ]
 }

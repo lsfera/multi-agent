@@ -9,7 +9,8 @@ test("sign in through OpenID Connect, then see the views the groups allow", asyn
   await expect(page.getByRole("heading", { name: "Fake identity provider" })).toBeVisible()
   await page.getByRole("link", { name: "Log in as alice" }).click()
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible()
-  await expect(page).toHaveURL("http://localhost:5173/")
+  // The code and state are gone from the address; the router keeps its page after `#`.
+  await expect(page).toHaveURL(/^http:\/\/localhost:5173\/(#\/)?$/)
   await expect(page.getByText("alice · acme")).toBeVisible()
   await expect(page.getByRole("navigation").getByRole("link", { name: "Approvals" })).toBeVisible()
   await expect(page.getByRole("navigation").getByRole("link", { name: "Tenant settings" })).toHaveCount(0)

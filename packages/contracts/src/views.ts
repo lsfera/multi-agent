@@ -123,34 +123,39 @@ export const AgentSpecDataSchema = Schema.Struct({
   })
 })
 
+/** An agent made in the console. `ready`: a worker has picked up this version. */
+export const SavedAgentSchema = Schema.Struct({
+  id: Schema.String,
+  spec: AgentSpecDataSchema,
+  version: Schema.String,
+  createdBy: Schema.String,
+  createdAt: Schema.String,
+  /** The last time it was saved again. */
+  updatedBy: Schema.optional(Schema.String),
+  updatedAt: Schema.optional(Schema.String),
+  ready: Schema.Boolean
+})
+
+/**
+ * A tool an agent may be given: an operation of a saved API integration, a query of one of the tenant's data sources
+ * or a tool granted of a catalog server. `writes`: it changes something. `source` and `sourceId`: where it comes from.
+ */
+export const ToolChoiceSchema = Schema.Struct({
+  name: Schema.String,
+  description: Schema.String,
+  classification: Schema.String,
+  writes: Schema.optional(Schema.Boolean),
+  source: Schema.Literals(["api", "database", "catalog"]),
+  sourceId: Schema.String
+})
+
 /** What the console's forms start from (see definitions.ts). */
 export const DefinitionsViewSchema = Schema.Struct({
-  /** `ready`: a worker has picked up this version. */
-  agents: list(Schema.Struct({
-    id: Schema.String,
-    spec: AgentSpecDataSchema,
-    version: Schema.String,
-    createdBy: Schema.String,
-    createdAt: Schema.String,
-    /** The last time it was saved again. */
-    updatedBy: Schema.optional(Schema.String),
-    updatedAt: Schema.optional(Schema.String),
-    ready: Schema.Boolean
-  })),
+  agents: list(SavedAgentSchema),
   /** Every agent a job may name. */
   agentIds: list(Schema.String),
-  /**
-   * What an agent may be given: the operations of the saved API integrations, the queries of the tenant's data sources
-   * and the tools granted of catalog servers. `writes`: it changes something. `source` and `sourceId`: where it comes from.
-   */
-  tools: list(Schema.Struct({
-    name: Schema.String,
-    description: Schema.String,
-    classification: Schema.String,
-    writes: Schema.optional(Schema.Boolean),
-    source: Schema.Literals(["api", "database", "catalog"]),
-    sourceId: Schema.String
-  })),
+  /** What an agent may be given. */
+  tools: list(ToolChoiceSchema),
   canCreate: Schema.Boolean,
   /** The secrets a webhook of a job made here may be checked with (scopes.json `hookSecrets`). */
   hookSecrets: list(Schema.String),
@@ -475,11 +480,14 @@ export const ApiIntegrationSchema = Schema.Struct({
   createdBy: Schema.String,
   createdAt: Schema.String
 })
+/** A saved integration as the console shows it. `keyPermitted` is false when the key may no longer be sent to this host. */
+export const ApiIntegrationViewSchema = Schema.Struct({
+  ...ApiIntegrationSchema.fields,
+  keyPermitted: Schema.Boolean,
+  version: Schema.String
+})
 export const IntegrationsViewSchema = Schema.Struct({
-  /** `keyPermitted` is false when the key may no longer be sent to this host. */
-  integrations: list(
-    Schema.Struct({ ...ApiIntegrationSchema.fields, keyPermitted: Schema.Boolean, version: Schema.String })
-  ),
+  integrations: list(ApiIntegrationViewSchema),
   canCreate: Schema.Boolean,
   /** Secrets that may be used as an API key, each with the only hosts it may be sent to. Never values. */
   keys: list(Schema.Struct({ secret: Schema.String, hosts: Schema.Array(Schema.String) }))

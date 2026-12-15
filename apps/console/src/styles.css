@@ -131,3 +131,6 @@ button.tl-row:hover, button.tl-row:focus-visible { background: #f4f7fd; }
 .said-user .bubble a { color: #fff; }
 .confirm { margin: 0; align-self: stretch; }
 @media (max-width: 900px) { .chat-split { grid-template-columns: 1fr; } .chat { position: static; max-height: none; } }
+/* A link that covers its table row, so the whole row opens it. */
+table.clickable tbody tr { position: relative; }
+a.row-link::after { content: ""; position: absolute; inset: 0; }

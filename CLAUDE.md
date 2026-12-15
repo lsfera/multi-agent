@@ -3,12 +3,12 @@
 Portable multi-agent platform (TypeScript only: no Python binding or uv tooling) with enterprise governance (AWS/Azure/GCP via native primitives). Design docs live outside the repo (architecture doc "Multi agent platform: architecture and decisions" is the source of truth). Items marked [Unverified] or "lean" are not decisions.
 
 ## Versions
-- Everything is on latest as of 2026-12-12 (TypeScript 7, Vite 8, Vitest 5, React 19, Hono 5, Temporal SDK 1.28, Effect 4.2.1). `pnpm -r update --latest` respects the release-age gate.
+- Everything is on latest as of 2026-12-12 (TypeScript 7, Vite 8, Vitest 5, Hono 5, Temporal SDK 1.28, Effect 4.2.1). `pnpm -r update --latest` respects the release-age gate.
 
 ## Layout
 - `packages/arc-runtime`: reusable agent runtime (generic `agentRun` Temporal workflow, registry, Effect core, Cedar policy layer).
 - `packages/control-api`: Hono API for the console; every route authorized by Cedar with the human as principal.
-- `apps/console`: React/Vite console (approver, operator, tenant admin views). Mandatory in v1.
+- `apps/console`: the console (approver, operator, manager, tenant admin pages), built with `effect/ui` (experimental, in effect 4.2.1; guide in `node_modules/effect/ai-docs/src/90_ui`) on Vite; no React. Reads are `Query` services (`src/api/queries.ts`), changes `Command` services (`src/api/commands.ts`), each decoded against the contracts' schemas. Mandatory in v1.
 - `packages/arc-llm`: spec-driven LLM agents (agent spec, tool catalog, `ModelGateway` port with Anthropic/record/replay adapters, `LlmBrain`). See `docs/agent-spec.md`.
 - `packages/arc-config`: `SecretStore` and `ConfigSource` ports; `SECRETS_PROVIDER` (env|file|postgres) and `CONFIG_PROVIDER` (file|env|postgres) pick the provider; postgres writes go through `pnpm --filter @agent-platform/arc-config platform-config` (secrets encrypted with `SECRETS_KEY`). Read secrets, `scopes.json` and jobs only through them.
 - `packages/arc-mcp`: MCP servers as catalog connectors (manifest, adapter, install logic), installed (an image) or hosted by their publisher (an address and a bound key). Only it imports `@modelcontextprotocol/*`; other packages' tests get its test server from `@agent-platform/arc-mcp/testing`. See `docs/mcp.md`.
@@ -63,7 +63,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 - With OIDC on, `INGEST_TOKEN` and `INSTALLER_TOKEN` are required and must not be empty or the dev values (`dev-ingest`, `dev-installer`); the API refuses to start otherwise.
 - Tenant and roles: cloud = `groups` claim `<tenant>:<role>` (one tenant per user). Local Dex has no groups for static users, so `OIDC_DIRECTORY_FILE` (`deploy/compose/dev-directory.json`, keyed by `OIDC_USER_CLAIM`, `name` for Dex) is the stand-in. Anything unmapped is rejected.
 - Console e2e: `pnpm --filter @agent-platform/console e2e` runs dev login, then `E2E_MODE=oidc` against a fake provider (`e2e/fake-idp.ts`). Real Dex is covered by `dex.integration.test.ts` (a Dex container). In the devcontainer, whose Chromium cannot start, `eval "$(apps/console/e2e/browser-server.sh)"` first runs the browser in Playwright's image (`PW_TEST_CONNECT_WS_ENDPOINT`).
-- Console pages have addresses (`#/runs/<id>`, `apps/console/src/route.ts`); link a run with `RunLink`, confirm what cannot be undone with `ConfirmButton` (`src/ui.tsx`).
+- Console pages have addresses (`#/runs/<id>`, `apps/console/src/routes.ts`; open one from code with `openRun`); link a run with `RunLink`, confirm what cannot be undone with `ConfirmButton` (`src/ui.ts`). Keys of child components are unique within their parent component, not only within their element.
 
 ## Storage
 - `Store` port adapters: `MemoryStore` (dev, default; sample data only with `SAMPLE_DATA=on`) and `PostgresStore` (`DATABASE_URL`; numbered migrations in `migrations.ts` run at startup, and a released one is never edited). The same contract test (`store.contract.test.ts`) runs on memory and on a real Postgres in a container. Audit and the run record are append-only in the database (triggers), amounts are `numeric`.

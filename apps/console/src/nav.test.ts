@@ -1,40 +1,85 @@
 import { TenantIdSchema } from "@agent-platform/contracts"
 import type { Role } from "@agent-platform/control-api/types"
+import { Option } from "effect"
 import { describe, expect, it } from "vitest"
-import { visibleViews } from "./nav"
+import { pageFor, titleOf, visiblePages } from "./nav"
+import { AppRoute, runHref } from "./routes"
 
-const user = (roles: Role[]) => ({ id: "u", tenant: TenantIdSchema.make("t"), roles, displayName: "U" })
-const ids = (roles: Role[]) => visibleViews(user(roles)).map((v) => v.id)
+const user = (roles: Array<Role>) => ({ id: "u", tenant: TenantIdSchema.make("t"), roles, displayName: "U" })
+const ids = (roles: Array<Role>) => visiblePages(user(roles)).map((p) => p.id)
+const parse = (hash: string) => Option.getOrUndefined(AppRoute.parse(hash))
 
-describe("visibleViews", () => {
-  it("shows one view per role, each role's work first", () => {
-    expect(ids(["approver"])).toEqual(["approver", "operator", "chat", "jobs"])
-    expect(ids(["operator"])).toEqual(["operator", "chat", "integrations", "catalog", "agents", "jobs"])
+describe("visiblePages", () => {
+  it("shows each role its pages, the work that comes in first", () => {
+    expect(ids(["approver"])).toEqual(["Approvals", "Runs", "Chat", "Jobs"])
+    expect(ids(["operator"])).toEqual(["Runs", "Chat", "Apis", "Catalog", "Agents", "Jobs"])
     expect(ids(["tenant_admin"])).toEqual([
-      "home",
-      "operator",
-      "chat",
-      "integrations",
-      "catalog",
-      "agents",
-      "jobs",
-      "keys",
-      "admin"
+      "Home",
+      "Runs",
+      "Chat",
+      "Apis",
+      "Catalog",
+      "Agents",
+      "Jobs",
+      "Keys",
+      "Settings"
     ])
-    expect(ids(["manager"])).toEqual(["home", "chat", "integrations", "catalog", "agents", "jobs", "keys"])
+    expect(ids(["manager"])).toEqual(["Home", "Chat", "Apis", "Catalog", "Agents", "Jobs", "Keys"])
   })
-  it("combines views for multi-role users", () => {
-    expect(ids(["approver", "operator"])).toEqual([
-      "approver",
-      "operator",
-      "chat",
-      "integrations",
-      "catalog",
-      "agents",
-      "jobs"
-    ])
+  it("combines the pages of several roles", () => {
+    expect(ids(["approver", "operator"])).toEqual(["Approvals", "Runs", "Chat", "Apis", "Catalog", "Agents", "Jobs"])
   })
   it("shows nothing without roles", () => {
-    expect(visibleViews(user([]))).toEqual([])
+    expect(visiblePages(user([]))).toEqual([])
+  })
+})
+
+describe("addresses", () => {
+  it("prints and reads every page's address", () => {
+    expect(AppRoute.Runs.href()).toBe("/runs")
+    expect(runHref("run-1")).toBe("/runs/run-1")
+    expect(runHref("run-1", true)).toBe("/chat/run-1")
+    expect(AppRoute.Chat.href({ search: { job: "travel-chat" } })).toBe("/chat?job=travel-chat")
+    expect(parse("/runs/run-1")).toEqual(AppRoute.Run({ params: { id: "run-1" } }))
+    expect(parse("/settings")).toEqual(AppRoute.Settings())
+    expect(parse("/chat?job=travel-chat")).toEqual(AppRoute.Chat({ search: { job: "travel-chat" } }))
+  })
+  it("keeps an id with any character in one piece", () => {
+    const href = runHref("run 1/x")
+    expect(href).toBe("/runs/run%201%2Fx")
+    expect(parse(href)).toEqual(AppRoute.Run({ params: { id: "run 1/x" } }))
+  })
+  it("reads what is not a page as not found, so it is never mistaken for one", () => {
+    for (const path of ["/nowhere", "/jobs/x", "/runs/a/b", "/admin"]) expect(parse(path)?._tag).toBe("NotFound")
+  })
+})
+
+describe("pageFor", () => {
+  it("sends a person to their first page when the address is not theirs", () => {
+    expect(pageFor(user(["operator"]), AppRoute.Root())).toEqual(AppRoute.Runs())
+    expect(pageFor(user(["operator"]), AppRoute.Settings())).toEqual(AppRoute.Runs())
+    expect(pageFor(user(["operator"]), AppRoute.NotFound({ params: { "*": "nowhere" } }))).toEqual(AppRoute.Runs())
+    expect(pageFor(user(["tenant_admin"]), AppRoute.Settings())).toEqual(AppRoute.Settings())
+    expect(pageFor(user([]), AppRoute.Root())).toBeUndefined()
+  })
+  it("opens a run's page for whoever may read the run, which the API decides", () => {
+    // A manager opens test runs without having the Runs page.
+    const run = AppRoute.Run({ params: { id: "r" } })
+    expect(pageFor(user(["manager"]), run)).toEqual(run)
+    expect(pageFor(user(["manager"]), AppRoute.Runs())).toEqual(AppRoute.Home())
+  })
+  it("opens a chat only for whoever has Chat", () => {
+    const chat = AppRoute.ChatRun({ params: { id: "r" } })
+    expect(pageFor(user(["operator"]), chat)).toEqual(chat)
+  })
+})
+
+describe("titleOf", () => {
+  it("names the browser tab after the page", () => {
+    expect(titleOf(AppRoute.Jobs())).toBe("Jobs · Agent platform")
+    expect(titleOf(AppRoute.Settings())).toBe("Tenant settings · Agent platform")
+    expect(titleOf(AppRoute.Run({ params: { id: "run-1" } }))).toBe("Run run-1 · Agent platform")
+    expect(titleOf(AppRoute.ChatRun({ params: { id: "run-1" } }))).toBe("Chat run-1 · Agent platform")
+    expect(titleOf(undefined)).toBe("Agent platform")
   })
 })
