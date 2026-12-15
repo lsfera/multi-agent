@@ -22,16 +22,65 @@ Cons of B to keep in mind:
 - Search returns titles, links and snippets, not pages. Often enough; when not, phase 2.
 - The provider's terms of use for feeding results to a model [Unverified] must be read before real use.
 
-## Recommended provider for phase 1
+## Search providers
 
-A search API whose search is a **GET with the key in a header**, because today anything that is not a GET is a write
-and needs a person's approval on every call (`docs/agent-spec.md`). Brave Search API fits that shape
-(`GET /res/v1/web/search?q=…`, key in `X-Subscription-Token`) [Unverified: current plan, price, terms, field names].
-Tavily and Exa search with a POST: they would need approval each time, or a way to mark a POST as a read. That is a
-change to the wizard, so it is left for later (open decision 3).
+Prices below come from vendors' pages and from third-party comparison articles that **disagree with each other**;
+every number is [Unverified] until read on the vendor's own page on the day we start W1. Sources are listed at the end.
 
-The wizard needs an OpenAPI document. Like the Stripe demo, ship a **hand-cut one operation document**
-(`brave-openapi.json`) so the whole thing is reproducible and under the 1 MiB upload limit.
+What the platform needs from a provider: a search that is a **GET** (today anything that is not a GET is a write and
+needs a person's approval on every call, `docs/agent-spec.md`), a key we can bind to one host, and JSON we can cut down
+with `keep` (the integration keeps named fields; it cannot rename them, so the agent sees each provider's own field
+names).
+
+| Provider | Search call | Rough price [Unverified] | Fits phase 1? | Notes and cons |
+|---|---|---|---|---|
+| **Brave Search API** | GET, key in the `X-Subscription-Token` header | $5 per 1,000 requests, with $5 of credit each month, card required; sources disagree on whether a free plan still exists | **Yes** | Its own index (not a reseller). Terms for feeding results to a model are priced and worded separately [Unverified]: read them first. |
+| **SearXNG, self-hosted (DIY)** | GET `/search?q=…&format=json`, no key | Infrastructure only | **Yes** | See the next section. |
+| Kagi Search API | Not checked | $12 per 1,000 on Kagi's page (third parties quote other numbers); prepaid credits | Unknown | High quality, but a small ecosystem and a paid account. |
+| Tavily | POST, bearer key | About $8 per 1,000 pay-as-you-go (third-party) | Only with open decision 3 | Built for agents (cleaned snippets). A POST means approval on every call today. |
+| Exa | POST, key | $4 to $12 per 1,000 depending on endpoint (third-party) | Only with open decision 3 | Meaning-based search, good for research; same POST problem. |
+| Perplexity Search API | Not checked | $5 per 1,000, a cheaper "fast" mode at $1 (third-party) | Unknown | Vendor lock to a product that also sells answers; check the call shape first. |
+| Serper | Not checked | About $1 per 1,000 on the smallest pack (third-party, paid price hard to verify) | Unknown | Returns Google results through a third party: its terms, and Google's, are a risk to look at before use. |
+| Mojeek | Not checked | Price on request | Unknown | Independent index, bespoke terms. |
+| Google Programmable Search (Custom Search JSON API) | GET | n/a | **No** | Closed to new customers and **ends 2027-01-01**; new engines can only search listed sites. |
+| Bing Search API | n/a | n/a | **No** | Reported retired in August 2025, with Azure's "Grounding with Bing" as the replacement [Unverified: secondary sources]; not a plain API. |
+
+**Choosing:** use **Brave** as the managed provider in W1 (GET, own index, simple key) and **SearXNG** as the DIY one
+(W1b). The tool the agent sees is the same either way, so a tenant can pick by cost, privacy or terms.
+
+### The DIY option: SearXNG, self-hosted
+
+SearXNG is an open-source meta-search engine: it forwards a query to many upstream engines and merges the answers. It
+fits our integration without platform code.
+
+- **Call:** `GET /search?q=…&format=json`. The JSON format is off unless `json` is added to `search.formats` in
+  `settings.yml`, otherwise the answer is 403. We ship that setting.
+- **No key.** The integration is declared without a subscription key, so protection comes from the network instead of
+  a bound secret: the instance sits on an internal address that is **not public**, and the REST server must be told it
+  may call it (`REST_INTERNAL_HOSTS`; an address that is not public https is refused otherwise; redirects are never
+  followed).
+- **Limiter:** SearXNG's bot limiter throttles API-style requests per client address (one guide reports a default of
+  4 per hour [Unverified]) and needs Valkey or Redis to work. For a private instance with one trusted client, turn the
+  limiter off or allow-list the worker's address; never on a public instance.
+- **Where it runs:** one more service in `deploy/compose` for local use, and a small deployment later. Nothing
+  else to build for W1b: an integration document, a `keep` list and a demo.
+- **Pros:** no vendor account, no per-query price, no per-tenant key to bind, and the provider cannot see which
+  tenant asked; works offline from any paid service; the only option we fully control.
+- **Cons, plainly:**
+  - It **scrapes upstream engines**. Their terms of use and the legal position of doing so for a business are not
+    ours to settle: this needs a decision before production use.
+  - Upstream engines block or slow an address that sends many queries: results can be empty, captcha pages, or
+    different from day to day. Quality varies with the engines enabled.
+  - Queries still reach those engines, from our address. The privacy gain is "not tied to a tenant account", not "never
+    leaves the building".
+  - We run and update it. There is no SLA.
+  - The field names differ from Brave's (`content` rather than `description`, the exact names are [Unverified]).
+    The agent copes, but a kept test recorded with one provider does not carry over to the other.
+- **Not an option: our own index.** Crawling the web ourselves is far outside what this platform is for.
+
+A stable tool in front of both (our own reviewed `arc-web` server, section 5, normalizing the fields and adding a
+cache and per-tenant limits) would let a tenant swap providers without touching agents. It is not worth building for
+one search tool alone, so the plan builds it only when W3 needs the server anyway (open decision 7).
 
 ## Design
 
@@ -105,16 +154,17 @@ A `web.fetch` tool opens its own can of worms, so it is not part of phase 1:
 | # | Scope | Done when |
 |---|---|---|
 | W1 | The `web` integration and demo: hand-cut OpenAPI, `agents/examples/websearch/` (demo.json, README, a research spec), `pnpm demo search`, `scopes.json` entry, the save-time rule (item 2), stand-in server | A chat agent searches, answers with its sources, and a kept test of the run replays offline. The rule refuses an agent that has both a web tool and a confidential tool. All checks pass; CI green. |
+| W1b | The DIY provider: SearXNG in `deploy/compose` with JSON on and the limiter off, a second integration document, `pnpm demo search` working with no paid key | The same research spec answers through SearXNG with no key set; a `REST_INTERNAL_HOSTS` test shows a public address is refused; a note in the plan on what the live results looked like. |
 | W2 | Injection and cost: the conformance case, `maxCallsPerRun`, the daily count, run-level classification in Cedar | An injected snippet cannot move the agent off its task in the conformance test; a search after reading `confidential` data is denied by Cedar; allow and deny tests; Cedar CLI validation green. |
 | W3 | `web.fetch` (`arc-web`) with SSRF protections and the "seen in this run" rule | SSRF tests (private IPs, redirects to private hosts, DNS rebinding case, oversize body) fail closed against a real HTTP server; the injection case passes with page text. |
 | W4 (needs you) | Live check with a real key | A real chat answers a current-events question with links; recorded in the plan. |
 
-W1 is small (no platform code except the save-time rule), so it can be merged on its own.
+W1 and W1b are small (no platform code except the save-time rule), so each can be merged on its own.
 
 ## Open decisions (leans in parentheses)
 
-1. Which provider first? (Brave Search API, because its search is a GET; to be confirmed against current terms and
-   pricing before W1 starts.)
+1. Which provider first? (Brave for the managed one, SearXNG as the DIY one; both are GETs. Brave's price and terms
+   are confirmed on its own page before W1 starts.)
 2. Require `low_trust` for any agent with a web tool? (Yes at admission, as for the WhatsApp channel; allow a tenant
    admin to relax it.)
 3. Let the wizard mark a POST as a read, so POST-only search APIs (Tavily, Exa) work? (Not now. It weakens the "not a
@@ -124,11 +174,27 @@ W1 is small (no platform code except the save-time rule), so it can be merged on
 5. Show sources? (Yes: the example spec's output has a `sources` field; the console already shows the answer, and the
    record keeps every result.)
 6. Which `country` and `safesearch` defaults? (Fixed in the integration, per tenant later.)
+7. Put a stable `web.search` in front of every provider (`arc-web`), or one integration per provider? (One per
+   provider until W3; revisit when `arc-web` exists.)
+8. Is SearXNG acceptable for production, given it scrapes upstream engines? (Local and development use only until
+   you have decided on the terms question; production tenants use a paid provider.)
 
 ## Risks
 
 - **Leaking data by query** (section 2): the rule in W1 is blunt, the run-level rule in W2 is the real fix.
 - **Hostile page text** (sections 3 and 5): contained, not removed.
-- **Provider terms and price** [Unverified]: read before real use; a dependency we do not control.
+- **Provider terms and price** [Unverified]: read before real use; a dependency we do not control. Google's own search
+  API and Bing's are gone for new users, so the choice is narrower than it was.
+- **SearXNG upstream blocking and terms:** results can be empty or blocked at any time, and the legal position of
+  scraping is open decision 8.
 - **A search is not a source of truth.** The agent can be wrong or cite a bad page; the record shows what it saw.
 - **Replay and freshness:** a test passes on yesterday's results by design; it checks the agent's behaviour, not the web.
+
+## Sources (read 2026-12-15)
+
+- [Brave Search API pricing](https://api-dashboard.search.brave.com/documentation/pricing) and [Brave's launch post](https://brave.com/blog/most-powerful-search-api-for-ai/)
+- [Firecrawl: Brave Search API alternatives](https://www.firecrawl.dev/blog/brave-search-api-alternatives) (reports no free plan is listed)
+- [SearXNG search API](https://docs.searxng.org/dev/search_api.html), [limiter](https://docs.searxng.org/admin/searx.limiter.html) and [bot detection](https://docs.searxng.org/src/searx.botdetection.html)
+- [Kagi API pricing](https://kagi.com/api/pricing) and [Mojeek's API page](https://www.mojeek.com/services/api.html)
+- [Tavily vs Exa vs Perplexity](https://resources.rework.com/tools/ai-data-infra/tavily-vs-exa-vs-perplexity-api) and [a price-per-1,000 comparison](https://dupple.com/learn/best-search-apis-for-ai-agents) (third-party, figures disagree)
+- [Google's Custom Search JSON API overview](https://developers.google.com/custom-search/v1/overview) and [Brave on the 2027 shutdown](https://brave.com/learn/google-api-shutdown/)
