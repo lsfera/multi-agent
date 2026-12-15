@@ -89,7 +89,11 @@ console ([jobs.md](jobs.md)): no TypeScript.
 
 An agent with `"conversation": true` is offered one more tool, `ask_user`: it says something to the person who started
 the run and waits for the answer. Each exchange is a step like a tool call, so the next prompt is built from them as
-from any other result, with what the person said in `<user_message>` tags. Who may answer, what is recorded and the
+from any other result, with what the person said in `<user_message>` tags.
+The prompt tells the agent to say its answer with `ask_user` and wait, and to call `finish_run` only when the person
+says they need nothing more, so a spec made in the console needs no instruction about it: tick *It talks with a person* and
+the first answer is followed by the person's next question. (Checked with `qwen3.8:27b-mlx`: three of three answers were
+said, not finished with. [Unverified] for other models.) Who may answer, what is recorded and the
 limits are in [run-record.md](run-record.md#chat). `agents/specs/travel-assistant.spec.json` is one.
 
 ## Decisions in this slice (reading, easy to change)
