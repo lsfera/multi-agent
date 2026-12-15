@@ -23,7 +23,7 @@ use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
 | 5 | Start runs where users are | merged 2026-12-14 (`f3c64fb`, CI green); a real Stripe event still to do |
 | 6 | Console UX (below) | merged 2026-12-15 (`1ab32f3`, CI green) |
 | 7 | Console on `effect/ui` (below) | merged 2026-12-15 (`3ef0285`, CI green, run 49506274647) |
-| 8 | Tenant isolation (below) | built on `feat/tenant-isolation`, not merged |
+| 8 | Tenant isolation (below) | merged 2026-12-15 (`cb12b75`, CI green, run 49546216729) |
 
 Update this table at the end of each iteration.
 
