@@ -125,6 +125,7 @@ From the assessment of 2026-12-15 (items 2 and 3 of its ten; the rest are listed
     policy and add `cedar authorize` cases.
 
 11. WhatsApp through Linq: designed in [whatsapp-channel-plan.md](whatsapp-channel-plan.md) (2026-12-15), not started.
+12. Web search for agents: designed in [web-search-plan.md](web-search-plan.md) (2026-12-15), not started.
 
 ## How to resume
 
