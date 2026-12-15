@@ -21,16 +21,16 @@ use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
 | 3 | The customer's data without code | merged 2026-12-15 (`f9b1645`, CI green); a live run with Ollama still to do |
 | 4 | APIs as they are | merged 2026-12-14 (`a4d7009`, cap `e01d997`, CI green); a live run with a Stripe test key still to do |
 | 5 | Start runs where users are | merged 2026-12-14 (`f3c64fb`, CI green); a real Stripe event still to do |
-| 6 | Console UX (below) | built on `feat/console-ux`, not merged |
-| 7 | Console on `effect/ui` (below) | built on `feat/console-ux`, after 6, not merged |
+| 6 | Console UX (below) | merged 2026-12-15 (`1ab32f3`, CI green) |
+| 7 | Console on `effect/ui` (below) | merged 2026-12-15 (`3ef0285`, CI green, run 49506274647) |
 
 Update this table at the end of each iteration.
 
 ## Where it stands (2026-12-15)
 
-- On `main`, pushed, CI green: every iteration of this plan (last `f9b1645`, iteration 3, run 49491002249), after the
-  box contract, the run record and chat, the travel demo, tests in containers and a review of the whole solution
-  (`67f703c`).
+- On `main`, pushed, CI green: every iteration of this plan (iterations 1–5, last `f9b1645`), the console UX pass
+  (`1ab32f3`) and the console on `effect/ui` with no React (`3ef0285`, run 49506274647), after the box contract, the
+  run record and chat, the travel demo, tests in containers and a review of the whole solution (`67f703c`).
 - What is left is running each demo live: Ollama reachable from the devcontainer (trials, kept tests, the staff agent),
   a Stripe test key (`SECRET_STRIPE_ACME`) and a real Stripe event through `stripe listen`.
 - Behaviour that review changed: a development database holding agents, grants or integrations in an older shape
