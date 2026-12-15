@@ -1,4 +1,5 @@
 import { configProvider, secretsProvider } from "@agent-platform/arc-config"
+import { dbCatalogRoot } from "@agent-platform/arc-db"
 import { TelemetryLive } from "@agent-platform/telemetry"
 import { serve } from "@hono/node-server"
 import { Cause, Config, Effect, Exit, Fiber, Option, Redacted } from "effect"
@@ -6,6 +7,7 @@ import { readFile } from "node:fs/promises"
 import { createApp, type Deps } from "./app"
 import { demoUsers, DevAuthenticator } from "./auth"
 import { RecordingController, type RunController, temporalControllerScoped } from "./controller"
+import { loadDataSources } from "./data-sources"
 import { Unavailable } from "./errors"
 import { createHookApp } from "./hooks"
 import { type Job, loadJobs } from "./jobs"
@@ -117,6 +119,14 @@ const main = Effect.scoped(Effect.gen(function*() {
     Config.withDefault(new URL("../../../mcp-catalog", import.meta.url).pathname)
   )
   const plugins = yield* loadPluginCatalog(catalogDir, secrets)
+  const dataSources = yield* loadDataSources(
+    yield* Config.String("DB_CATALOG_DIR").pipe(Config.withDefault(dbCatalogRoot))
+  )
+  // A release holds each source of tools under its id: a data source and a catalog server cannot share one.
+  const shared = dataSources.list().find((d) => plugins.list().some((p) => p.id === d.id))
+  if (shared) {
+    return yield* Effect.fail(new Unavailable({ cause: `${shared.id} is both a data source and a catalog server` }))
+  }
 
   const app = yield* Effect.acquireRelease(
     Effect.sync(() =>
@@ -127,6 +137,7 @@ const main = Effect.scoped(Effect.gen(function*() {
         jobs,
         scopes,
         plugins,
+        dataSources,
         installerToken: tokens.installer,
         ingestToken: tokens.ingest,
         ...(Option.isSome(traceUi) && ["http:", "https:"].includes(traceUi.value.protocol)
@@ -151,7 +162,16 @@ const main = Effect.scoped(Effect.gen(function*() {
   // console may get a hook at any time; a hook of a job that is not admitted answers 404.
   {
     const hookPort = yield* Config.Number("HOOK_PORT").pipe(Config.withDefault(8788))
-    const hooks = createHookApp({ jobs, scopes, store: app.store, controller, secrets, run: app.run })
+    const hooks = createHookApp({
+      jobs,
+      scopes,
+      dataSources,
+      plugins,
+      store: app.store,
+      controller,
+      secrets,
+      run: app.run
+    })
     yield* Effect.acquireRelease(
       Effect.sync(() => serve({ fetch: hooks.fetch, port: hookPort })),
       (server) =>

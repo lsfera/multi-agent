@@ -11,15 +11,8 @@ import { runId as makeRunId } from "../ids"
 import { AdmitBodySchema, canonical, type Job, jobHash } from "../jobs"
 import { testResult } from "../release-test"
 import { isDbSlot, isLlmSlot, resolve, type Scopes } from "../scopes"
-import type { AdmissionStatus, Agent, ApiIntegration, Binding, JobAdmission, JobGrants, JobView, User } from "../types"
-import {
-  agentVersion,
-  integrationVersion,
-  jobVersion,
-  type ReleaseVersion,
-  releaseVersion,
-  type Version
-} from "../versions"
+import type { AdmissionStatus, Agent, Binding, JobAdmission, JobGrants, JobView, User } from "../types"
+import { agentVersion, jobVersion, type ReleaseVersion, releaseVersion, type Version } from "../versions"
 import {
   allowed,
   ControllerTag,
@@ -33,31 +26,30 @@ import {
   ScopesTag,
   store
 } from "./core"
+import { sourcesRead, tenantSources, type ToolSource } from "./sources"
 import { keptTestsFor } from "./tests"
 
 // ---- Jobs (catalog): definitions in git, admitted by a manager with role assignments, then started by a human or a schedule ----
 
 const NO_GRANTS: JobGrants = { view: [], edit: [], run: [] }
 
-/** The saved integrations an agent's tools come from: a tool named `<integration>.<operation>`. */
-const readBy = (agent: Agent | undefined, integrations: readonly ApiIntegration[]) => {
-  const read = new Set((agent?.tools ?? []).map((t) => t.name.split(".")[0]))
-  return integrations.filter((i) => read.has(i.id)).sort((a, b) => a.id.localeCompare(b.id))
-}
+/** The sources an agent's tools come from: saved API integrations, data sources and catalog servers. */
+const readBy = (agent: Agent | undefined, sources: readonly ToolSource[]) =>
+  sourcesRead((agent?.tools ?? []).map((t) => t.name), sources)
 
 const versionsBy = (versions: readonly Version[]) => Object.fromEntries(versions.map((v) => [v.name, v.hash]))
 
 /**
- * The release in force for a job: the exact versions of the job, of its agent and of the APIs the agent reads. A tool
- * named `<integration>.<operation>` comes from the saved integration of that id: where it calls, with which key, and
- * every operation as the administrator described it.
+ * The release in force for a job: the exact versions of the job, of its agent and of every source its tools come from:
+ * a saved API integration (where it calls, with which key, every operation as described), a data source (its queries)
+ * or a catalog server (its reviewed entry, manifest and configuration).
  */
 export const releaseOf = (
   job: Job,
   agent: Agent | undefined,
-  integrations: readonly ApiIntegration[]
+  sources: readonly ToolSource[]
 ): ReleaseVersion => {
-  const read = readBy(agent, integrations).map(integrationVersion)
+  const read = readBy(agent, sources).map((s) => s.version)
   return releaseVersion(job.id, {
     job: jobHash(job),
     ...(agent?.specHash ? { agent: agent.specHash } : {}),
@@ -79,22 +71,29 @@ export const admissionStatus = (
   job: Job,
   admission: JobAdmission | undefined,
   agent: Agent | undefined,
-  integrations: readonly ApiIntegration[],
+  sources: readonly ToolSource[],
   currentBindings?: string
 ): AdmissionStatus => {
   if (!admission) return "not_admitted"
-  if (admission.release !== releaseOf(job, agent, integrations).hash) return "stale"
+  if (admission.release !== releaseOf(job, agent, sources).hash) return "stale"
   if (admission.bindingsHash && currentBindings && admission.bindingsHash !== currentBindings) return "stale"
   return "admitted"
 }
 
 /**
- * What a manager approves about keys: for every model key and database slot, the name in force for this job and where it
- * is set.
+ * What a manager approves about keys: for every model key and database slot, and the key of each hosted server its agent
+ * reads, the name in force for this job and where it is set.
  */
-export const jobBindingsHash = (scopes: Scopes, bindings: readonly Binding[], job: Job): string => {
+export const jobBindingsHash = (
+  scopes: Scopes,
+  bindings: readonly Binding[],
+  job: Job,
+  agent: Agent | undefined,
+  sources: readonly ToolSource[]
+): string => {
+  const keys = new Set(readBy(agent, sources).flatMap((s) => s.keySlots))
   const slots = [...new Set([...Object.keys(scopes.organization), ...bindings.map((b) => b.slot)])]
-    .filter((slot) => isLlmSlot(slot) || isDbSlot(slot)).sort()
+    .filter((slot) => isLlmSlot(slot) || isDbSlot(slot) || keys.has(slot)).sort()
   const target = { tenant: job.tenant, team: job.team, jobId: job.id }
   const inForce = slots.flatMap((slot) => {
     const e = resolve(scopes, bindings, target, slot).effective
@@ -107,10 +106,10 @@ export const jobBindingsHash = (scopes: Scopes, bindings: readonly Binding[], jo
  * Does a worker serve the release as it is now: a console agent as it was written, the APIs as they are saved? Also
  * what that release is made of, for keeping its versions.
  */
-const workerServes = (tenant: TenantId, job: Job, agent: Agent | undefined, integrations: readonly ApiIntegration[]) =>
+const workerServes = (tenant: TenantId, job: Job, agent: Agent | undefined, sources: readonly ToolSource[]) =>
   Effect.map(store((s) => s.listAgentDefinitions(tenant)), (all) => {
     const made = all.find((d) => d.id === job.agentId)
-    const read = readBy(agent, integrations).map(integrationVersion)
+    const read = readBy(agent, sources).map((s) => s.version)
     const serves = !(made && agent?.specHash !== specHash(made.spec)) &&
       canonicalHash(agent?.integrations ?? {}) === canonicalHash(versionsBy(read))
     return { serves, made, read }
@@ -138,12 +137,12 @@ const jobContext = (
   job: Job,
   admissions: readonly JobAdmission[],
   agents: readonly Agent[],
-  integrations: readonly ApiIntegration[],
+  sources: readonly ToolSource[],
   currentBindings: string
 ) => {
   const admission = admissions.find((a) => a.jobId === job.id && a.tenant === job.tenant)
   const agent = agents.find((a) => a.id === job.agentId)
-  const status = admissionStatus(job, admission, agent, integrations, currentBindings)
+  const status = admissionStatus(job, admission, agent, sources, currentBindings)
   const grants = status === "admitted" && admission ? admission.grants : NO_GRANTS
   const ref: ResourceRef = {
     type: "Job",
@@ -151,7 +150,7 @@ const jobContext = (
     tenant: job.tenant,
     job: { admitted: status === "admitted", ...grants }
   }
-  return { admission, status, grants, ref, release: releaseOf(job, agent, integrations) }
+  return { admission, status, grants, ref, release: releaseOf(job, agent, sources) }
 }
 
 /** A tenant's jobs: those in git and those made in the console. A job in git wins its id. */
@@ -165,12 +164,18 @@ const tenantJobContexts = (user: User) => Effect.gen(function*() {
   const mine = yield* tenantJobs(user.tenant)
   const admissions = yield* store((s) => s.listAdmissions(user.tenant))
   const agents = yield* store((s) => s.listAgents(user.tenant))
-  const integrations = yield* store((s) => s.listIntegrations(user.tenant))
+  const sources = yield* tenantSources(user.tenant)
   const bindings = yield* store((s) => s.listBindings(user.tenant))
   const scopes = yield* ScopesTag
   return mine.map((job) => ({
     job,
-    ...jobContext(job, admissions, agents, integrations, jobBindingsHash(scopes, bindings, job))
+    ...jobContext(
+      job,
+      admissions,
+      agents,
+      sources,
+      jobBindingsHash(scopes, bindings, job, agents.find((a) => a.id === job.agentId), sources)
+    )
   }))
 })
 
@@ -265,11 +270,12 @@ const activeJobs = Effect.gen(function*() {
   for (const tenant of new Set([...git.map((j) => j.tenant), ...made.map((d) => d.tenant)])) {
     const admissions = yield* store((s) => s.listAdmissions(tenant))
     const agents = yield* store((s) => s.listAgents(tenant))
-    const integrations = yield* store((s) => s.listIntegrations(tenant))
+    const sources = yield* tenantSources(tenant)
     const bindings = yield* store((s) => s.listBindings(tenant))
     const scopes = yield* ScopesTag
     for (const j of yield* tenantJobs(tenant)) {
-      const c = jobContext(j, admissions, agents, integrations, jobBindingsHash(scopes, bindings, j))
+      const agent = agents.find((a) => a.id === j.agentId)
+      const c = jobContext(j, admissions, agents, sources, jobBindingsHash(scopes, bindings, j, agent, sources))
       if (c.status === "admitted" && c.admission) {
         out.push({ job: j, approvalWaivers: c.admission.waivedTools, release: runRelease(c.release) })
       }
@@ -344,8 +350,8 @@ export const testRelease = Effect.fn("api.testRelease")(function*(user: User, id
   if (agent.conversation) {
     return yield* Effect.fail(new Conflict({ reason: "this agent talks with a person: try it in Chat instead" }))
   }
-  const integrations = yield* store((s) => s.listIntegrations(job.tenant))
-  if (!(yield* workerServes(user.tenant, job, agent, integrations)).serves) return yield* Effect.fail(notServed)
+  const sources = yield* tenantSources(job.tenant)
+  if (!(yield* workerServes(user.tenant, job, agent, sources)).serves) return yield* Effect.fail(notServed)
   const runId = makeRunId(`test-${job.id}-${yield* Effect.sync(() => randomUUID())}`)
   const controller = yield* ControllerTag
   yield* controller.start(runId, {
@@ -396,21 +402,21 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: JobI
   yield* require_(user, "jobs/admit", ref)
   const { waiveApproval = [], release: seen, ...grants } = yield* parse(AdmitBodySchema, body)
   const agent = (yield* store((s) => s.listAgents(user.tenant))).find((a) => a.id === job.agentId)
-  const integrations = yield* store((s) => s.listIntegrations(job.tenant))
+  const sources = yield* tenantSources(job.tenant)
   // Only the person who starts a run may answer in it, so one nobody starts would wait for nobody.
   if (agent?.conversation && (job.schedule || job.push)) {
     return yield* Effect.fail(
       new Conflict({ reason: "this agent talks with a person, so its job cannot have a schedule or a webhook" })
     )
   }
-  const release = releaseOf(job, agent, integrations)
+  const release = releaseOf(job, agent, sources)
   if (seen !== release.hash) {
     return yield* Effect.fail(
       new Conflict({ reason: "this job, its agent or an API it reads changed since you looked: read it again" })
     )
   }
   // Admitted only once a worker serves the release: a console agent as it was written, the APIs as they are saved.
-  const { serves, made, read } = yield* workerServes(user.tenant, job, agent, integrations)
+  const { serves, made, read } = yield* workerServes(user.tenant, job, agent, sources)
   if (!serves) return yield* Effect.fail(notServed)
   const waived = [...new Set(waiveApproval)]
   if (waived.length > 0) {
@@ -440,7 +446,13 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: JobI
     waivedTools: waived,
     approvedBy: user.id,
     approvedAt,
-    bindingsHash: jobBindingsHash(yield* ScopesTag, yield* store((s) => s.listBindings(job.tenant)), job),
+    bindingsHash: jobBindingsHash(
+      yield* ScopesTag,
+      yield* store((s) => s.listBindings(job.tenant)),
+      job,
+      agent,
+      sources
+    ),
     release: release.hash,
     ...(read.length > 0 ? { integrationVersions: versionsBy(read) } : {})
   }

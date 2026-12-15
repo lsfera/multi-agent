@@ -11,15 +11,15 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 - `apps/console`: React/Vite console (approver, operator, tenant admin views). Mandatory in v1.
 - `packages/arc-llm`: spec-driven LLM agents (agent spec, tool catalog, `ModelGateway` port with Anthropic/record/replay adapters, `LlmBrain`). See `docs/agent-spec.md`.
 - `packages/arc-config`: `SecretStore` and `ConfigSource` ports; `SECRETS_PROVIDER` (env|file|postgres) and `CONFIG_PROVIDER` (file|env|postgres) pick the provider; postgres writes go through `pnpm --filter @agent-platform/arc-config platform-config` (secrets encrypted with `SECRETS_KEY`). Read secrets, `scopes.json` and jobs only through them.
-- `packages/arc-mcp`: MCP servers as catalog connectors (manifest, adapter, install logic). Only it imports `@modelcontextprotocol/*`. See `docs/mcp.md`.
+- `packages/arc-mcp`: MCP servers as catalog connectors (manifest, adapter, install logic), installed (an image) or hosted by their publisher (an address and a bound key). Only it imports `@modelcontextprotocol/*`; other packages' tests get its test server from `@agent-platform/arc-mcp/testing`. See `docs/mcp.md`.
 - `packages/arc-db`: PostgreSQL queries as catalog connectors (`db-catalog/<id>/`), login resolved per job. See `docs/database.md`.
-- `apps/worker`: generic worker for every spec in `agents/specs` and every agent made in the console, with tools from console API integrations (no code per scenario; `docs/agent-spec.md`). It re-reads spec files every few seconds, keeping the last good set while one is broken.
+- `apps/worker`: generic worker for every spec in `agents/specs` and every agent made in the console, with tools from console API integrations, the tenant's data sources (`db-catalog`) and its granted catalog servers (no code per scenario; `docs/agent-spec.md`). Catalog servers are connected at their first call, so one that is down fails its own calls only. It re-reads spec files every few seconds, keeping the last good set while one is broken.
 - `apps/installer`: installs granted servers with Docker, apart from the web API (own token, `INSTALLER_TOKEN`); also the `mcp-catalog` command.
 - `apps/box`: one stateless LLM step over HTTP, in a `FROM scratch` image (`docs/box.md`); the generic worker uses it when `BOX_URL` is set. It holds no tools, policy or keys; its contract and client are `arc-llm/src/box.ts`.
 - `mcp-catalog/<id>/`: reviewed server entries. `config/scopes.json`: levels, teams and permitted secret names (`docs/config-scopes.md`).
 - `agents/examples/triage`: use case 02 = LLM-driven ticket triage: a JSON spec plus catalog connectors, no workflow or brain code.
 - `agents/examples/holidays`: use case 04 = a job over a real public API on the generic worker: runbook and `demo.json` (spec in `agents/specs`); the "Demo: holidays test" launch runs and checks it.
-- `agents/examples/staff`: use case 03 = staff questions over a private database (`arc-db`), login per job.
+- `agents/examples/staff`: use case 03 = staff questions over a private database (`arc-db`), login per job: a spec in `agents/specs` on the generic worker, no code (the package only tests the spec).
 - `agents/examples/refund`: use case 01 = declaration + domain tools + brain + mocks + scenario tests.
 - `agents/examples/travel`: use case 05 = a chat that plans a trip over a made-up API with one write (`demo.json`, spec in `agents/specs`); the "Demo: travel chat" launch sets it up. `demo-stripe.json` pays through Stripe's own API in test mode instead (`SECRET_STRIPE_ACME` in `.env`, "Demo: travel chat with Stripe").
 - `packages/testing`: the real services tests start in containers (`startPostgres`, `startTemporal`, `startDex`).
@@ -67,7 +67,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 ## Storage
 - `Store` port adapters: `MemoryStore` (dev, default; sample data only with `SAMPLE_DATA=on`) and `PostgresStore` (`DATABASE_URL`; numbered migrations in `migrations.ts` run at startup, and a released one is never edited). The same contract test (`store.contract.test.ts`) runs on memory and on a real Postgres in a container. Audit and the run record are append-only in the database (triggers), amounts are `numeric`.
 
-- Definitions are versioned: `definition_versions` keeps every agent spec, job and integration under the SHA-256 of its content, append-only (trigger). Write the version before anything points at it. Admissions and runs record versions, and a run is held to the ones it started with (`docs/jobs.md`).
+- Definitions are versioned: `definition_versions` keeps every agent spec, job, integration, data source (`data_source`) and catalog server (`catalog_entry`) under the SHA-256 of its content, append-only (trigger). Write the version before anything points at it. Admissions and runs record versions, and a run is held to the ones it started with (`docs/jobs.md`).
 
 ## Run record and chat (see docs/run-record.md)
 - The record (`RunEventSchema`, table `run_events`) is written by the activity that does the thing, the tool call before it is made; a write that cannot be recorded does not happen (`record` in audit, run parked or escalated). It holds content and is readable by whoever may read the run.

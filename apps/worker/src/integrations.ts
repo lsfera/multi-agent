@@ -1,7 +1,7 @@
 import { requireSecret, type SecretStore, staticSecrets } from "@agent-platform/arc-config"
-import { type AgentSpec, specHash, type ToolCatalog } from "@agent-platform/arc-llm"
+import type { ToolCatalog } from "@agent-platform/arc-llm"
 import { decodeIntegration, type Integration, manifestOf, mcpCatalog, serveRest } from "@agent-platform/arc-mcp"
-import { canonicalHash, ToolFailed } from "@agent-platform/arc-runtime"
+import { ToolFailed } from "@agent-platform/arc-runtime"
 import { fetchIntegrations } from "@agent-platform/control-api"
 import { Data, Effect, Redacted } from "effect"
 import { randomBytes } from "node:crypto"
@@ -35,10 +35,10 @@ export const savedIntegrations = (api: ControlApi) =>
     fetchIntegrations(api.apiUrl, api.ingestToken, api.tenant),
     (all) => new Map(all.map((i) => [i.id, i]))
   )
-type Saved = Effect.Success<ReturnType<typeof fetchIntegrations>>[number]
+export type Saved = Effect.Success<ReturnType<typeof fetchIntegrations>>[number]
 
 /** What the server is built from. Its hash tells whether the saved integration is still the one being served. */
-const definitionOf = (i: Saved) => ({
+export const definitionOf = (i: Saved) => ({
   id: i.id,
   baseUrl: i.baseUrl,
   ...(i.subscription
@@ -51,46 +51,6 @@ const definitionOf = (i: Saved) => ({
     : {}),
   tools: i.tools
 })
-
-/** Which agents can be served with what is saved now, why the others cannot, and the integrations those need. */
-export const plan = (specs: ReadonlyArray<AgentSpec>, saved: ReadonlyMap<string, Saved>) =>
-  Effect.gen(function*() {
-    const ready: AgentSpec[] = []
-    const skipped: Array<{ agent: string; reason: string }> = []
-    const needed = new Map<string, Saved>()
-    for (const spec of specs) {
-      const uses: Saved[] = []
-      let reason: string | undefined
-      for (const tool of spec.tools) {
-        const id = integrationOf(tool)
-        const found = saved.get(id)
-        if (!found) {
-          reason = `no API integration "${id}" is saved: add it in the console under APIs`
-          break
-        }
-        const definition = yield* decodeIntegration(definitionOf(found)).pipe(Effect.option)
-        if (definition._tag === "None") reason = `the saved integration "${id}" cannot be served`
-        else if (!definition.value.tools.some((t) => t.name === tool)) {
-          reason = `the integration "${id}" does not offer ${tool}`
-        } else uses.push(found)
-        if (reason) break
-      }
-      if (reason) {
-        skipped.push({ agent: spec.id, reason })
-        continue
-      }
-      ready.push(spec)
-      for (const i of uses) needed.set(i.id, i)
-    }
-    return { ready, skipped, needed: [...needed.values()] }
-  })
-
-/** Changes exactly when what is served would: the agents that can be served and the integrations behind them. */
-export const versionOf = (p: { ready: ReadonlyArray<AgentSpec>; needed: ReadonlyArray<Saved> }) =>
-  canonicalHash({
-    agents: p.ready.map(specHash).sort(),
-    integrations: p.needed.map((i) => i.version).sort()
-  })
 
 const TOKEN_NAME = "rest-server-token"
 

@@ -139,12 +139,17 @@ export const DefinitionsViewSchema = Schema.Struct({
   })),
   /** Every agent a job may name. */
   agentIds: list(Schema.String),
-  /** What an agent may be given: the operations of the saved API integrations. `writes`: it changes something. */
+  /**
+   * What an agent may be given: the operations of the saved API integrations, the queries of the tenant's data sources
+   * and the tools granted of catalog servers. `writes`: it changes something. `source` and `sourceId`: where it comes from.
+   */
   tools: list(Schema.Struct({
     name: Schema.String,
     description: Schema.String,
     classification: Schema.String,
-    writes: Schema.optional(Schema.Boolean)
+    writes: Schema.optional(Schema.Boolean),
+    source: Schema.Literals(["api", "database", "catalog"]),
+    sourceId: Schema.String
   })),
   canCreate: Schema.Boolean,
   /** The secrets a webhook of a job made here may be checked with (scopes.json `hookSecrets`). */
@@ -336,6 +341,8 @@ export const GrantSchema = Schema.Struct({
   detail: Schema.optional(Schema.String),
   url: Schema.optional(Schema.String),
   healthy: Schema.optional(Schema.Boolean),
+  /** Granted as a hosted server: nothing was installed for it, so the installer never sees it. */
+  hosted: Schema.optional(Schema.Literal(true)),
   updatedAt: Schema.String
 })
 export const PluginToolInfoSchema = Schema.Struct({
@@ -361,7 +368,10 @@ export const PluginInfoSchema = Schema.Struct({
   description: Schema.String,
   license: Schema.String,
   version: Schema.String,
-  image: Schema.String,
+  /** What is installed, by digest. Absent for a hosted server. */
+  image: Schema.optional(Schema.String),
+  /** A server someone else runs: nothing is installed, and agents reach it at this address. */
+  hosted: Schema.optional(Schema.Struct({ url: Schema.String })),
   source: Schema.String,
   hash: Schema.String,
   assessment: list(Schema.String),

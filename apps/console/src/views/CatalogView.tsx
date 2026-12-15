@@ -19,8 +19,8 @@ export function CatalogView() {
     <section>
       <h2>Catalog</h2>
       <p className="muted">
-        MCP servers this platform can run. Nothing runs until a tenant administrator has reviewed an entry and granted
-        it.
+        MCP servers this platform can run or reach. Nothing is installed or called until a tenant administrator has
+        reviewed an entry and granted it.
       </p>
       {plugins.error && <p className="error">{plugins.error}</p>}
       {plugins.data?.length === 0 && <p className="muted">The catalog is empty.</p>}
@@ -62,7 +62,7 @@ function PluginCard({ plugin, onChanged }: { plugin: PluginView; onChanged: () =
         <ul className="checks" aria-label="install steps">{grant.steps.map((s) => <li key={s}>{s}</li>)}</ul>
       )}
       {grant?.detail && <p className="error">{grant.detail}</p>}
-      {installed && grant.phase === "pending" && (
+      {installed && grant.phase === "pending" && !plugin.hosted && (
         <p className="muted">Waiting for the installer (pnpm --filter @agent-platform/installer serve).</p>
       )}
       <div className="row">
@@ -125,10 +125,19 @@ function InstallSteps({ plugin, onClose }: { plugin: PluginView; onClose: () => 
       </ol>
       {step === 0 && (
         <dl>
-          <div>
-            <dt>Image</dt>
-            <dd>{plugin.image}</dd>
-          </div>
+          {plugin.hosted
+            ? (
+              <div>
+                <dt>Address</dt>
+                <dd>{plugin.hosted.url} (run by its publisher: nothing is installed)</dd>
+              </div>
+            )
+            : (
+              <div>
+                <dt>Image</dt>
+                <dd>{plugin.image}</dd>
+              </div>
+            )}
           <div>
             <dt>Source</dt>
             <dd>{plugin.source} · {plugin.license}</dd>
@@ -145,7 +154,10 @@ function InstallSteps({ plugin, onClose }: { plugin: PluginView; onClose: () => 
       )}
       {step === 1 && (
         <>
-          <p className="muted">Pick each secret by name. Values are never shown; the installer reads them.</p>
+          <p className="muted">
+            Pick each secret by name. Values are never shown;{" "}
+            {plugin.hosted ? "the worker sends the key when it connects." : "the installer reads them."}
+          </p>
           {slots.map((s) => (
             <label key={s.slot}>
               {s.slot}{" "}

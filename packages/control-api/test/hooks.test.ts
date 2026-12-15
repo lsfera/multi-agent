@@ -104,7 +104,15 @@ describe("hook ingress: what was admitted", () => {
       id: "parcels",
       title: "Parcels",
       baseUrl: "https://api.parcels.example",
-      tools: [],
+      tools: [{
+        name: "parcels.getParcel",
+        operationId: "getParcel",
+        path: "/parcels/{id}",
+        description: "A parcel",
+        classification: "internal",
+        capability: "parcels.read",
+        parameters: []
+      }],
       createdBy: "carol",
       createdAt: "2026-12-13T10:00:00.000Z"
     }))

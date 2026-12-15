@@ -176,8 +176,11 @@ export const decodeResult = (
   })
 }
 
-/** One tenant's connection. A dropped one is opened and verified again on the next call. */
-const session = (manifest: ServedManifest, connection: Connection, secrets: SecretStore) =>
+/**
+ * One tenant's connection. A dropped one is opened and verified again on the next call. Opened at once unless `lazy`:
+ * then at the first call, which fails like any call while the server cannot be reached or verified.
+ */
+const session = (manifest: ServedManifest, connection: Connection, secrets: SecretStore, lazy: boolean) =>
   Effect.gen(function*() {
     const cell = yield* connectionCell({
       open: (hungUp) =>
@@ -189,7 +192,7 @@ const session = (manifest: ServedManifest, connection: Connection, secrets: Secr
         }),
       close
     })
-    yield* cell.get
+    if (!lazy) yield* cell.get
     return cell
   })
 
@@ -220,6 +223,11 @@ export const mcpCatalog = (options: {
    * is not made.
    */
   callKey?: (ctx: { tenant: string; jobId?: string | undefined }) => Effect.Effect<string | undefined, unknown>
+  /**
+   * Connect at the first call rather than now. A server that is down then fails its calls, not the catalog: for a
+   * server run by someone else, which may be down when a worker starts. The same checks run when it connects.
+   */
+  lazy?: boolean
 }) =>
   Effect.gen(function*() {
     const { manifest, secrets } = options
@@ -227,7 +235,8 @@ export const mcpCatalog = (options: {
     const sessions = new Map(
       yield* Effect.forEach(
         Object.entries(options.connections),
-        ([tenant, connection]) => Effect.map(session(manifest, connection, secrets), (s) => [tenant, s] as const),
+        ([tenant, connection]) =>
+          Effect.map(session(manifest, connection, secrets, options.lazy ?? false), (s) => [tenant, s] as const),
         { concurrency: "unbounded" }
       )
     )

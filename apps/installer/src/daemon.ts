@@ -5,7 +5,7 @@ import {
   type Docker,
   dockerCli,
   install,
-  loadEntry,
+  loadInstalledEntry,
   mcpCatalog,
   uninstall
 } from "@agent-platform/arc-mcp"
@@ -13,6 +13,7 @@ import { Data, Effect, Schema } from "effect"
 
 // Turns grants into running servers. It takes no instructions about WHAT to run from the API: an image, its arguments and
 // its configuration come from this process's own catalog checkout, and only when that entry's hash is the granted one.
+// Grants of hosted entries never reach it: nothing is installed for them.
 
 export class ApiFailed extends Data.TaggedError("ApiFailed")<{ readonly reason: string }> {
   override get message() {
@@ -70,7 +71,7 @@ const installGrant = (o: DaemonOptions, g: Grant) => {
   const steps: string[] = []
   return Effect.gen(function*() {
     yield* report(o, g, { phase: "installing", steps })
-    const loaded = yield* loadEntry(o.root ?? catalogRoot, g.serverId)
+    const loaded = yield* loadInstalledEntry(o.root ?? catalogRoot, g.serverId)
     if (loaded.hash !== g.entryHash) {
       return yield* Effect.fail(new ApiFailed({ reason: "this installer's catalog differs from what was granted" }))
     }
@@ -105,7 +106,7 @@ const installGrant = (o: DaemonOptions, g: Grant) => {
 
 const checkHealth = (o: DaemonOptions, g: Grant) =>
   Effect.gen(function*() {
-    const loaded = yield* loadEntry(o.root ?? catalogRoot, g.serverId)
+    const loaded = yield* loadInstalledEntry(o.root ?? catalogRoot, g.serverId)
     const connection = yield* connectionFor(loaded, g.tenant, { url: g.url, publish: o.publish })
     const healthy = yield* Effect.scoped(
       mcpCatalog({ manifest: loaded.manifest, connections: { [g.tenant]: connection }, secrets: o.secrets })

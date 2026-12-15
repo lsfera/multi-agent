@@ -3,10 +3,12 @@ import { Clock, Effect, Redacted, Schema } from "effect"
 import { Hono } from "hono"
 import { createHash, createHmac, timingSafeEqual } from "node:crypto"
 import type { RunController } from "./controller"
+import { type DataSourceCatalog, noDataSources } from "./data-sources"
 import { runId as makeRunId } from "./ids"
 import { type Job, jobHash, type JobPush } from "./jobs"
+import { noPlugins, type PluginCatalog } from "./plugins"
 import { noScopes, type Scopes } from "./scopes"
-import { admissionStatus, jobBindingsHash, releaseOf, runRelease } from "./service"
+import { admissionStatus, jobBindingsHash, releaseOf, runRelease, sourcesOf } from "./service"
 import type { Store } from "./store"
 import { TokenBuckets } from "./throttle"
 
@@ -31,6 +33,9 @@ export interface HookDeps {
   controller: RunController
   secrets: SecretStore
   scopes?: Scopes
+  /** Where agents' tools come from besides saved integrations: a release holds their versions too. */
+  dataSources?: DataSourceCatalog
+  plugins?: PluginCatalog
   buckets?: TokenBuckets
   /** How to run a request's program. The server passes the API app's runner so hooks are traced too. */
   run?: <A>(program: Effect.Effect<A>) => Promise<A>
@@ -177,13 +182,19 @@ const handle = (
     const admissions = yield* d.store.listAdmissions(job.tenant)
     const agents = yield* d.store.listAgents(job.tenant)
     const agent = agents.find((a) => a.id === job.agentId)
-    const integrations = yield* d.store.listIntegrations(job.tenant)
+    const sources = sourcesOf(job.tenant, {
+      integrations: yield* d.store.listIntegrations(job.tenant),
+      scopes: d.scopes ?? noScopes,
+      dataSources: d.dataSources ?? noDataSources,
+      plugins: d.plugins ?? noPlugins,
+      grants: yield* d.store.listGrants()
+    })
     const status = admissionStatus(
       job,
       admissions.find((a) => a.jobId === job.id),
       agent,
-      integrations,
-      jobBindingsHash(d.scopes ?? noScopes, yield* d.store.listBindings(job.tenant), job)
+      sources,
+      jobBindingsHash(d.scopes ?? noScopes, yield* d.store.listBindings(job.tenant), job, agent, sources)
     )
     if (status !== "admitted") return reject(404, "not found")
 
@@ -241,7 +252,7 @@ const handle = (
       input: { ...job.input, ...input },
       jobId: job.id,
       jobVersion: jobHash(job),
-      release: runRelease(releaseOf(job, agent, integrations))
+      release: runRelease(releaseOf(job, agent, sources))
     })
     if (started) {
       yield* d.store.appendAudit({

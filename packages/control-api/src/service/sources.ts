@@ -1,0 +1,146 @@
+import type { TenantId } from "@agent-platform/contracts"
+import { Effect } from "effect"
+import type { DataSourceCatalog } from "../data-sources"
+import type { PluginCatalog } from "../plugins"
+import type { Scopes } from "../scopes"
+import type { ApiIntegration, Grant } from "../types"
+import { catalogEntryVersion, dataSourceVersion, integrationVersion, type Version } from "../versions"
+import { DataSourcesTag, PluginsTag, ScopesTag, store } from "./core"
+
+// Where an agent's tools come from, for one tenant: the API integrations saved in the console, the data sources of
+// db-catalog/ the tenant has (scopes.json `databases`), and the catalog servers granted to it. Each is a source with an
+// id and a version; a release holds the version of every source its agent reads, so a change to any of them is another
+// release. Ids are unique across the three: an integration cannot take the id of a data source or catalog server, one
+// saved before a source with its id was added to git is not offered, and the API refuses to start when a data source
+// and a catalog server share one.
+
+export type SourceKind = "api" | "database" | "catalog"
+
+/** A tool as the console offers it, and what checking a spec needs of it. */
+export interface OfferedTool {
+  readonly name: string
+  readonly description: string
+  readonly classification: string
+  readonly parameters: readonly string[]
+  readonly writes: boolean
+}
+
+export interface ToolSource {
+  readonly kind: SourceKind
+  readonly id: string
+  readonly version: Version
+  readonly tools: readonly OfferedTool[]
+  /**
+   * Slots whose bound secret the worker sends with each call: a hosted server's key. Which name is bound is part of
+   * what a manager admits, as a model key or database login is.
+   */
+  readonly keySlots: readonly string[]
+}
+
+const apiSource = (i: ApiIntegration): ToolSource => ({
+  kind: "api",
+  id: i.id,
+  version: integrationVersion(i),
+  // Its key is saved with it, so it is in its version.
+  keySlots: [],
+  tools: i.tools.map((t) => ({
+    name: t.name,
+    description: t.description,
+    classification: t.classification,
+    parameters: t.parameters.map((p) => p.name),
+    writes: t.method !== undefined && t.method !== "GET"
+  }))
+})
+
+/** What the sources of a tenant are made from, read from wherever the caller reads them. */
+export interface SourceInputs {
+  readonly integrations: readonly ApiIntegration[]
+  readonly scopes: Scopes
+  readonly dataSources: DataSourceCatalog
+  readonly plugins: PluginCatalog
+  readonly grants: readonly Grant[]
+}
+
+/**
+ * Every source of tools the tenant has now. A catalog server counts while it is granted as reviewed and has not failed
+ * to install: not only once ready, so installing it again (to grant another tool) does not make releases stale.
+ */
+export const sourcesOf = (tenant: TenantId, i: SourceInputs): readonly ToolSource[] => {
+  // Reviewed in git, a data source or catalog server wins its id over an integration saved before it came.
+  const reviewed = new Set([...i.dataSources.list().map((d) => d.id), ...i.plugins.list().map((p) => p.id)])
+  const apis = i.integrations.filter((x) => !reviewed.has(x.id)).map(apiSource)
+  const has = new Set(i.scopes.tenants[tenant]?.databases ?? [])
+  const databases = i.dataSources.list().filter((d) => has.has(d.id)).map((source): ToolSource => ({
+    kind: "database",
+    id: source.id,
+    version: dataSourceVersion(source),
+    // Its login slot (`db.<id>.url`) is admitted with the model keys already.
+    keySlots: [],
+    tools: source.queries.map((q) => ({
+      name: q.name,
+      description: q.description,
+      classification: q.classification,
+      parameters: Object.keys(q.parameters),
+      writes: false
+    }))
+  }))
+  const grants = i.grants.filter((g) => g.tenant === tenant && g.desired === "installed" && g.phase !== "failed")
+  const catalog = grants.flatMap((g): ToolSource[] => {
+    const info = i.plugins.list().find((p) => p.id === g.serverId)
+    const content = i.plugins.content(g.serverId)
+    // A grant of an entry that has since changed is not used until it is granted again.
+    if (!info || !content || info.hash !== g.entryHash) return []
+    return [{
+      kind: "catalog",
+      id: info.id,
+      version: catalogEntryVersion(content),
+      // An installed server is given its secrets by the installer, never by a worker.
+      keySlots: info.hosted ? info.secrets.map((x) => x.slot) : [],
+      tools: info.tools.filter((t) => g.tools.includes(t.name)).map((t) => ({
+        name: t.name,
+        description: t.description,
+        classification: t.classification,
+        parameters: Object.keys(t.parameters),
+        // A catalog tool cannot write: an entry with one is refused when loaded, and its type has no "write".
+        writes: false
+      }))
+    }]
+  })
+  return [...apis, ...databases, ...catalog]
+}
+
+/** The tenant's sources, read through the API's services. */
+export const tenantSources = Effect.fn("api.tenantSources")(function*(tenant: TenantId) {
+  return sourcesOf(tenant, {
+    integrations: yield* store((s) => s.listIntegrations(tenant)),
+    scopes: yield* ScopesTag,
+    dataSources: yield* DataSourcesTag,
+    plugins: yield* PluginsTag,
+    grants: yield* store((s) => s.listGrants())
+  })
+})
+
+/**
+ * The sources that offer any of these tools, sorted by id: the rule the worker uses for the versions it serves, so the
+ * two agree. A tool two sources offer reads both, and is served by neither (`ambiguousTools`).
+ */
+export const sourcesRead = (tools: Iterable<string>, sources: readonly ToolSource[]): readonly ToolSource[] => {
+  const names = new Set(tools)
+  return sources.filter((s) => s.tools.some((t) => names.has(t.name))).sort((a, b) => a.id.localeCompare(b.id))
+}
+
+/** Tool names more than one source offers: no agent may name them, as no worker serves them. */
+export const ambiguousTools = (sources: readonly ToolSource[]): ReadonlyMap<string, readonly ToolSource[]> => {
+  const by = new Map<string, ToolSource[]>()
+  for (const s of sources) for (const t of s.tools) by.set(t.name, [...(by.get(t.name) ?? []), s])
+  return new Map([...by].filter(([, offering]) => offering.length > 1))
+}
+
+/** For a worker: the tenant's data sources and their versions, which it compares with its own copy of db-catalog. */
+export const workerDatabases = Effect.fn("api.workerDatabases")(function*(tenant: TenantId) {
+  const has = new Set((yield* ScopesTag).tenants[tenant]?.databases ?? [])
+  return (yield* DataSourcesTag).list().filter((d) => has.has(d.id)).map((d) => ({
+    id: d.id,
+    version: dataSourceVersion(d).hash
+  }))
+})

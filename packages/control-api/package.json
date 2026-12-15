@@ -18,6 +18,7 @@
     "@agent-platform/arc-mcp": "workspace:*",
     "@agent-platform/arc-runtime": "workspace:*",
     "@agent-platform/arc-config": "workspace:*",
+    "@agent-platform/arc-db": "workspace:*",
     "@agent-platform/cedar": "workspace:*",
     "@agent-platform/contracts": "workspace:*",
     "@agent-platform/telemetry": "workspace:*",

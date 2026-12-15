@@ -12,15 +12,21 @@ flowchart LR
   api["Control API<br/>stores the grant"]
   installer["Installer (Docker)"]
   container["One container per tenant, verified"]
-  worker["Worker: mcpCatalog"]
+  hosted["Server hosted by its publisher"]
+  worker["Generic worker: mcpCatalog"]
   entry -. reviewed in .-> console
   entry -. what to run .-> installer
   console --> api
   installer -- polls --> api
   installer --> container
+  worker -- reads grants --> api
   worker --> container
+  worker -- bound key --> hosted
   worker --> tools["ToolCatalog"] --> run["agentRun"]
 ```
+
+An entry is either **installed** (an image the installer runs, one container per tenant) or **hosted**: a server its
+publisher runs, at an address the entry gives, so nothing is installed.
 
 ## Entries
 
@@ -43,8 +49,41 @@ MCP_CATALOG=<id> pnpm --filter @agent-platform/triage-example worker
 ```
 
 Or from the console: run the control API and `pnpm --filter @agent-platform/installer serve`, sign in as a tenant
-administrator, open **Catalog**, and grant the server. Start the worker with `MCP_CATALOG=granted`. A worker reads grants
-at startup: restart it after a new grant.
+administrator, open **Catalog**, and grant the server. The generic worker (`apps/worker`) serves every server granted to
+its tenant, ready and as reviewed: a new grant, or a removed one, is picked up within seconds, and an agent made in the
+console can list its tools. Before every call it checks that the grant still stands as it was. The example workers take
+`MCP_CATALOG=granted` instead, read at startup.
+
+The control API and the worker each read the catalog folder (`CATALOG_DIR`, default `mcp-catalog/`). A worker whose
+copy of an entry differs from the granted one does not serve it, and says so in its log. The generic worker
+connects to a catalog server at its first call, and checks it then: while it cannot be reached, its calls fail (a read
+is reported to the model, and the run parks once out of repairs) and the other agents are not affected; once it
+answers, it is used again. One that cannot be served at all (a hosted server with no key bound) leaves out only the
+agents that need it, and is tried again every 30 seconds. The data sources and catalog servers must not share an id:
+the API and the worker refuse to start. A tool name another source of the tenant offers is refused when granting, and
+an API integration that would offer a granted tool's name is refused when saved.
+
+## Hosted servers
+
+A hosted entry has `hosted` instead of `image`, `config` and `auth`:
+
+```json
+"hosted": {
+  "url": "https://mcp.example.com/mcp",
+  "key": { "slot": "mcp.<id>.key", "defaultName": "<id>-acme", "description": "Its API key" }
+}
+```
+
+- The address must be https, or plain http to this machine only (`localhost`, `127.0.0.1`, `[::1]`), with no user,
+  password or fragment. The reviewed address is the one used: a grant cannot point elsewhere.
+- `key` is optional. When given, a tenant administrator binds a secret name to its slot (**Keys**, tenant level)
+  before granting, and the worker sends its value as a bearer token. Without a bound name nothing connects. Which name
+  is bound is part of what a manager admits for a job whose agent reads the server: binding another makes the admission
+  stale, and the worker connects with the new one within seconds.
+- A grant is ready at once, and removing it takes it away at once: the installer never sees hosted grants.
+- Connecting checks what it checks for an installed server: name, version, tools and their input schema digests.
+- [Unverified] No hosted server outside the tests has been connected yet. Servers that sign in with OAuth rather than a
+  key (Stripe's, among others) are not covered.
 
 A worker or control API that is not on the Compose network needs a published port:
 `mcp-catalog install <id> --publish 5055` (bound to 127.0.0.1), then `MCP_URL=http://localhost:5055/mcp`.
@@ -72,9 +111,10 @@ platform gets them with the client credentials grant and renews them before they
 
 | When | Check |
 | --- | --- |
-| Loading an entry | Strict decoding, image has a digest, no write tools |
+| Loading an entry | Strict decoding, image has a digest or the hosted address is allowed, no write tools |
 | Granting | The reviewed entry is still the current one, tools are its own, secrets are bound, Cedar `plugins/grant` |
-| Installing | The installer's own catalog has the granted hash; containers it did not create are never touched |
+| Installing | The installer's own catalog has the granted hash; containers it did not create are never touched (installed entries only) |
+| Admitting a job | Its release holds the version of each catalog server its agent reads (kind `catalog_entry`: the entry, manifest, configuration and seed as hashed); a change to any of them, a removed grant or a failed install makes the admission stale, and its schedule is removed at once. Installing again (to grant another tool) does not |
 | Connecting | Server name and version, tool present, input schema digest, parameters compatible |
 | Calling | Tenant has an installation, 4 s timeout, only declared result fields, 32 KB cap, errors carry a code only |
 
@@ -158,6 +198,6 @@ files and network, so use it for reviewed servers only.
 - Catalog servers have no write tools: MCP has no standard way to pass an idempotency key. Our own REST server takes it
   in a header.
 - `INSTALLER_TOKEN` has a development default, like `INGEST_TOKEN`, but only with dev login. With OIDC on, both are required and must not be empty or the dev values (`dev-installer`, `dev-ingest`): the API refuses to start.
-- A manifest change does not make job admissions stale (`specHash` covers the spec only).
-- A server can change behaviour without changing its schema or version.
-- A running worker does not pick up new grants.
+- A server can change behaviour without changing its schema or version. For a hosted server this is up to its
+  publisher, at any time.
+- The generic worker serves catalog servers for its own tenant only (`TENANT`), like everything else it serves.

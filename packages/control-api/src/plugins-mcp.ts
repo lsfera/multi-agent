@@ -1,5 +1,12 @@
 import type { SecretStore } from "@agent-platform/arc-config"
-import { connectionFor, entryIds, type LoadedEntry, loadEntry, mcpCatalog } from "@agent-platform/arc-mcp"
+import {
+  connectionFor,
+  entryIds,
+  type LoadedEntry,
+  loadEntry,
+  mcpCatalog,
+  secretSlotsOf
+} from "@agent-platform/arc-mcp"
 import { core } from "@agent-platform/arc-runtime"
 import { Effect } from "effect"
 import { BadRequest, Unavailable } from "./errors"
@@ -7,17 +14,17 @@ import type { PluginCatalog } from "./plugins"
 import type { PluginInfo } from "./types"
 
 const info = ({ entry, manifest, hash }: LoadedEntry): PluginInfo => ({
+  ...("hosted" in entry ? { hosted: { url: entry.hosted.url } } : { image: entry.image }),
   id: entry.id,
   title: entry.title,
   publisher: entry.publisher,
   description: entry.description,
   license: entry.license,
   version: entry.version,
-  image: entry.image,
   source: entry.source.url ?? entry.source.name ?? entry.source.kind,
   hash,
   assessment: [...entry.assessment],
-  secrets: Object.values(entry.secrets).map((s) => ({ slot: s.slot, description: s.description })),
+  secrets: [...secretSlotsOf(entry)],
   tools: manifest.tools.map((t) => ({
     name: t.name,
     description: t.description,
@@ -38,11 +45,12 @@ export const loadPluginCatalog = (root: string, secrets: SecretStore) =>
     }
     const catalog: PluginCatalog = {
       list: () => [...loaded.values()].map(info),
+      content: (id) => loaded.get(id)?.content,
       call: (q) =>
         Effect.scoped(Effect.gen(function*() {
           const found = loaded.get(q.serverId)
           if (!found) return yield* Effect.fail(new BadRequest({ reason: "no such server" }))
-          const connection = yield* connectionFor(found, q.tenant, { url: q.url }).pipe(
+          const connection = yield* connectionFor(found, q.tenant, { url: q.url, keySecret: q.keySecret }).pipe(
             Effect.mapError((cause) => new Unavailable({ cause }))
           )
           const served = yield* mcpCatalog({

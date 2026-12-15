@@ -1,4 +1,5 @@
 import { configProvider, secretsProvider } from "@agent-platform/arc-config"
+import { dbCatalogRoot, loadSource, sourceIds } from "@agent-platform/arc-db"
 import {
   type AgentSpec,
   BoxBrain,
@@ -11,7 +12,7 @@ import {
   type ToolCatalog
 } from "@agent-platform/arc-llm"
 import { anthropicGateway } from "@agent-platform/arc-llm/anthropic"
-import { mergeCatalogs } from "@agent-platform/arc-mcp"
+import { catalogRoot, entryIds, loadEntry, mergeCatalogs } from "@agent-platform/arc-mcp"
 import {
   AgentRegistry,
   CedarPolicyLive,
@@ -29,24 +30,23 @@ import {
 } from "@agent-platform/control-api"
 import { TelemetryLive } from "@agent-platform/telemetry"
 import { Config, Data, Effect, Layer, Option, Redacted, Ref } from "effect"
-import { type ControlApi, integrationOf, plan, savedIntegrations, serveIntegration, versionOf } from "./integrations"
+import type { ControlApi } from "./integrations"
+import { type LocalCatalogs, type Offer, offersNow, plan, serveOffer, versionOf, versionsFor } from "./sources"
 import { loadSpecs } from "./specs"
 
 // One worker for every agent, whether a spec file in a folder or one made in the console: adding a scenario needs no
-// code, only an agent, an API integration saved in the console and, to run it, a job. When agents or integrations
-// change, the worker stops and starts again with the new set; runs wait in Temporal meanwhile. Spec files are read
-// again every few seconds too, so an edited file needs no restart; one that cannot be read keeps the last good set. Configuration:
+// code, only an agent, its tools and, to run it, a job. Tools come from the API integrations saved in the console, the
+// data sources of db-catalog/ the tenant has (a login per job) and the catalog servers granted to the tenant. When
+// any of these change, the worker stops and starts again with the new set; runs wait in Temporal meanwhile. Spec files
+// are read again every few seconds too, so an edited file needs no restart; one that cannot be read keeps the last
+// good set. db-catalog and mcp-catalog are read at startup. Configuration:
 // TEMPORAL_ADDRESS, TASK_QUEUE, CONTROL_API_URL, INGEST_TOKEN, TENANT, AGENTS_DIR (default agents/specs),
-// REST_INTERNAL_HOSTS (none). A spec picks its model with model.provider: `ollama` (OLLAMA_URL), `anthropic`
+// DB_CATALOG_DIR (default db-catalog), CATALOG_DIR (default mcp-catalog), DB_ALLOW_PLAINTEXT (off: verified TLS to
+// databases only), REST_INTERNAL_HOSTS (none). A spec picks its model with model.provider: `ollama` (OLLAMA_URL), `anthropic`
 // (ANTHROPIC_API_KEY) or `openai` (OPENAI_BASE_URL, OPENAI_API_KEY); without one, MODEL_PROVIDER (default anthropic).
 // BOX_URL (none): every model step is run by the box there (docs/box.md), and the model settings above are not used.
 
 class BadSetting extends Data.TaggedError("BadSetting")<{ readonly message: string }> {}
-
-/** An agent's tool belongs to an integration that is not being served: it must not be registered without its version. */
-export class IntegrationUnresolved
-  extends Data.TaggedError("IntegrationUnresolved")<{ readonly agent: string; readonly integration: string }>
-{}
 
 /** The agents made in the console. One that cannot be read is left out: it must not stop the others. */
 const consoleSpecs = (api: ControlApi) =>
@@ -62,15 +62,32 @@ const consoleSpecs = (api: ControlApi) =>
   )
 
 /** What could be served right now. An agent file wins over a console agent with its id. */
-const lookNow = (api: ControlApi, files: ReadonlyArray<AgentSpec>) =>
+const lookNow = (api: ControlApi, files: ReadonlyArray<AgentSpec>, local: LocalCatalogs) =>
   Effect.gen(function*() {
     const made = (yield* consoleSpecs(api)).filter((m) => !files.some((f) => f.id === m.id))
-    const planned = yield* plan([...files, ...made], yield* savedIntegrations(api))
-    return { ...planned, fromConsole: new Set(made.map((m) => m.id)), version: versionOf(planned) }
+    const { offers, notes, differs } = yield* offersNow(api, local)
+    const planned = plan([...files, ...made], offers, local, differs)
+    return { ...planned, notes, fromConsole: new Set(made.map((m) => m.id)), version: versionOf(planned) }
   })
 type Look = Effect.Success<ReturnType<typeof lookNow>>
 
-const notServed = (l: Look) => l.skipped.map((s) => `not serving ${s.agent}: ${s.reason}`).join("; ")
+const notServed = (l: Look) => [...l.notes, ...l.skipped.map((s) => `not serving ${s.agent}: ${s.reason}`)].join("; ")
+
+/** The repository's data sources and catalog entries: a bad one stops the worker at startup, as a bad spec file does. */
+const localCatalogs = Effect.gen(function*() {
+  const dbRoot = yield* Config.String("DB_CATALOG_DIR").pipe(Config.withDefault(dbCatalogRoot))
+  const mcpRoot = yield* Config.String("CATALOG_DIR").pipe(Config.withDefault(catalogRoot))
+  const local: LocalCatalogs = {
+    databases: yield* Effect.forEach(yield* sourceIds(dbRoot), (id) => loadSource(dbRoot, id)),
+    catalog: yield* Effect.forEach(yield* entryIds(mcpRoot), (id) => loadEntry(mcpRoot, id))
+  }
+  // Runs hold each source of tools under its id: a data source and a catalog server cannot share one.
+  const shared = local.databases.find((d) => local.catalog.some((e) => e.entry.id === d.id))
+  if (shared) {
+    return yield* Effect.fail(new BadSetting({ message: `${shared.id} is both a data source and a catalog server` }))
+  }
+  return local
+})
 
 export const program = Effect.scoped(Effect.gen(function*() {
   const address = yield* Config.String("TEMPORAL_ADDRESS").pipe(Config.withDefault("localhost:7233"))
@@ -87,6 +104,10 @@ export const program = Effect.scoped(Effect.gen(function*() {
   )
   const internal = yield* Config.String("REST_INTERNAL_HOSTS").pipe(Config.withDefault(""))
   const internalHosts = new Set(internal.split(",").map((h) => h.trim()).filter(Boolean))
+  const allowPlaintext = (yield* Config.Literals(["on", "off"], "DB_ALLOW_PLAINTEXT").pipe(
+    Config.withDefault("off")
+  )) === "on"
+  const local = yield* localCatalogs
 
   const folder = yield* configProvider({ documents: {}, folders: { agents: agentsDir } })
   // A bad file at startup stops the worker; later, while someone edits one, the last good set is served.
@@ -134,7 +155,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
       })
     )
   )
-  const look = Effect.flatMap(files, (now) => lookNow(api, now)).pipe(Effect.option)
+  const look = Effect.flatMap(files, (now) => lookNow(api, now, local)).pipe(Effect.option)
 
   /** Waits until at least one agent can be served: the worker may start before the API or its integrations exist. */
   const untilServable = Effect.gen(function*() {
@@ -165,31 +186,49 @@ export const program = Effect.scoped(Effect.gen(function*() {
 
   const serve = (now: Look) =>
     Effect.scoped(Effect.gen(function*() {
-      const catalog = yield* Effect.reduce(
-        now.needed,
-        () => ({}) as ToolCatalog,
-        (soFar, saved) =>
-          Effect.flatMap(
-            serveIntegration(saved, { ...api, secrets, internalHosts }),
-            (served) => mergeCatalogs(soFar, served)
-          )
-      )
+      // Each source on its own: one that cannot be served (a hosted server whose key is not bound) leaves out only
+      // the agents that need it, and is tried again shortly. The others are served meanwhile. A catalog server that
+      // is merely down is served: it connects at its first call, and its calls fail until it answers.
+      const options = { ...api, secrets, internalHosts, allowPlaintext }
+      // Only the tools agents name: two sources may offer one no agent uses, and only one offers each that is named.
+      const named = new Set(now.ready.flatMap((s) => s.tools))
+      const unreachable: Offer[] = []
+      let catalog: ToolCatalog = {}
+      for (const offer of now.needed) {
+        const served = yield* serveOffer(offer, options).pipe(
+          Effect.tapError((e) => Effect.logWarning(`${offer.kind} ${offer.id} cannot be served now: ${e._tag}`)),
+          Effect.option
+        )
+        if (Option.isNone(served)) unreachable.push(offer)
+        else {
+          const used = Object.entries(served.value).filter(([name]) => named.has(name))
+          catalog = yield* mergeCatalogs(catalog, Object.fromEntries(used))
+        }
+      }
+      const ready: AgentSpec[] = []
+      for (const spec of now.ready) {
+        const missing = Object.keys(versionsFor(spec, now.needed)).filter((id) => unreachable.some((o) => o.id === id))
+        if (missing.length === 0) ready.push(spec)
+        else yield* Effect.logWarning(`not serving ${spec.id} for now: ${missing.join(", ")} cannot be served`)
+      }
+      // What could not be served is tried again every 30 s, on its own: serving starts again only once one of them can
+      // be, so the agents being served are not restarted meanwhile.
+      const reachable = Effect.gen(function*() {
+        while (true) {
+          yield* Effect.sleep("30 seconds")
+          for (const offer of unreachable) {
+            if (Option.isSome(yield* Effect.option(Effect.scoped(serveOffer(offer, options))))) return
+          }
+        }
+      })
+      const retry = unreachable.length > 0 ? reachable : Effect.never
+      if (ready.length === 0) return yield* retry
       const registry = new AgentRegistry()
       const registrations = []
-      const versions = new Map(now.needed.map((i) => [i.id, i.version]))
-      for (const spec of now.ready) {
+      for (const spec of ready) {
         const { declaration, impls } = yield* compileSpec(spec, catalog)
-        // The versions of the APIs it reads: every run records them and is held to them.
-        const integrations: Record<string, string> = {}
-        for (const tool of spec.tools) {
-          const id = integrationOf(tool)
-          const version = versions.get(id)
-          if (version === undefined) {
-            return yield* Effect.fail(new IntegrationUnresolved({ agent: spec.id, integration: id }))
-          }
-          integrations[id] = version
-        }
-        const served = { ...declaration, integrations }
+        // The versions of the sources its tools come from: every run records them and is held to them.
+        const served = { ...declaration, integrations: versionsFor(spec, now.needed) }
         yield* Effect.try({
           try: () => registry.register(served, impls),
           catch: (e) => e instanceof RegistryError ? e : new RegistryError({ reason: `cannot register ${spec.id}` })
@@ -202,8 +241,8 @@ export const program = Effect.scoped(Effect.gen(function*() {
         policy: CedarPolicyLive,
         limits: controlApiLimits(api.apiUrl, api.ingestToken),
         brain: Option.isSome(boxUrl)
-          ? BoxBrain(now.ready, catalog, { url: boxUrl.value, defaultProvider })
-          : LlmBrain(now.ready, catalog).pipe(Layer.provide(Layer.succeed(ModelGateway, gateway))),
+          ? BoxBrain(ready, catalog, { url: boxUrl.value, defaultProvider })
+          : LlmBrain(ready, catalog).pipe(Layer.provide(Layer.succeed(ModelGateway, gateway))),
         reporter: reporterLayerFromPromises(httpReporter(api.apiUrl, api.ingestToken))
       })
       for (const registration of registrations) {
@@ -215,19 +254,23 @@ export const program = Effect.scoped(Effect.gen(function*() {
       }
       const where = Option.isSome(boxUrl) ? `, model steps in the box at ${boxUrl.value.origin}` : ""
       yield* Effect.logInfo(`serving ${registrations.map((r) => r.id).join(", ")} for ${api.tenant}${where}`)
-      return yield* runWorker({
-        layer: Layer.merge(services, TelemetryLive("agent-worker")),
-        taskQueue,
-        address,
-        // Starting again for a new agent must not cancel a call under way for another. As long as a model call may take.
-        drainTime: "2 minutes"
-      })
+      return yield* Effect.raceFirst(
+        runWorker({
+          layer: Layer.merge(services, TelemetryLive("agent-worker")),
+          taskQueue,
+          address,
+          // Starting again for a new agent must not cancel a call under way for another. As long as a model call may
+          // take.
+          drainTime: "2 minutes"
+        }),
+        retry
+      )
     }))
 
   while (true) {
     const now = yield* untilServable
     yield* tell(notServed(now))
     yield* Effect.raceFirst(serve(now), untilChanged(now.version))
-    yield* Effect.logInfo("agents or integrations changed: starting again")
+    yield* Effect.logInfo("agents or the sources of their tools changed, or one is tried again: starting again")
   }
 }))

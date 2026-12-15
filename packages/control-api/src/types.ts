@@ -62,7 +62,16 @@ export type Agent = typeof AgentSchema.Type
 
 export type AgentSpecData = typeof AgentSpecDataSchema.Type
 
-export type DefinitionKind = "agent" | "job" | "integration" | "release" | "test"
+export type DefinitionKind =
+  | "agent"
+  | "job"
+  | "integration"
+  | "release"
+  | "test"
+  /** A data source of db-catalog/, as it was when a release first read it. */
+  | "data_source"
+  /** A catalog server's reviewed entry, manifest and configuration, as it was when a release first read it. */
+  | "catalog_entry"
 
 export type VersionInfo = typeof VersionInfoSchema.Type
 export type DefinitionsView = typeof DefinitionsViewSchema.Type

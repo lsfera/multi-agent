@@ -13,7 +13,18 @@ import { Effect, Schema } from "effect"
 import type { ResourceRef } from "./authz"
 import { nowIso } from "./clock"
 import { BadRequest, Conflict, NotFound } from "./errors"
-import { allowed, keepVersion, parse, PluginsTag, reconcileSchedules, require_, ScopesTag, store } from "./service"
+import {
+  allowed,
+  DataSourcesTag,
+  keepVersion,
+  parse,
+  PluginsTag,
+  reconcileSchedules,
+  require_,
+  ScopesTag,
+  store,
+  tenantSources
+} from "./service"
 import type { ApiIntegration, ApiPreview, IntegrationsView, User } from "./types"
 import { integrationVersion } from "./versions"
 
@@ -122,9 +133,13 @@ const audit = (user: User, what: string, ts: string) =>
 export const createIntegration = Effect.fn("api.createIntegration")(function*(user: User, body: unknown) {
   yield* require_(user, "integrations/write", ref(user, "-"))
   const q = yield* parse(CreateBody, body)
-  // A catalog server's tools are named after it, so the two must not share an id.
+  // A release holds each source of an agent's tools under its id, so an integration cannot take the id of a catalog
+  // server or a data source.
   if ((yield* PluginsTag).list().some((p) => p.id === q.id)) {
     return yield* Effect.fail(new Conflict({ reason: "a catalog server already has this id" }))
+  }
+  if ((yield* DataSourcesTag).list().some((d) => d.id === q.id)) {
+    return yield* Effect.fail(new Conflict({ reason: "a data source already has this id" }))
   }
   const address = addressOf(q.baseUrl)
   if (!address) {
@@ -171,6 +186,14 @@ export const createIntegration = Effect.fn("api.createIntegration")(function*(us
     tools: definition.tools,
     createdBy: user.id,
     createdAt: at
+  }
+  // A name another source offers would be offered twice, and no agent could use it.
+  const offered = (yield* tenantSources(user.tenant)).flatMap((s) => s.tools.map((t) => ({ name: t.name, by: s })))
+  const twice = offered.find((o) => o.by.id !== saved.id && saved.tools.some((t) => t.name === o.name))
+  if (twice) {
+    return yield* Effect.fail(
+      new Conflict({ reason: `${twice.name} is offered by ${twice.by.kind} ${twice.by.id} already` })
+    )
   }
   const taken = new Conflict({ reason: "an integration with this id already exists" })
   // Looked up first, so the history of a name holds only what was saved under it.

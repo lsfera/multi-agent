@@ -1,7 +1,9 @@
 // The generic worker against the real control API, REST server, workflow and policy. The API behind the integration and
 // the model are local stand-ins, so nothing outside this process is called.
 import { fileConfig, staticConfig, staticSecrets } from "@agent-platform/arc-config"
+import { dbCatalogRoot, loadSource } from "@agent-platform/arc-db"
 import { decodeSpec, ModelGateway, openAICompatGateway, routingGateway } from "@agent-platform/arc-llm"
+import { loadEntry } from "@agent-platform/arc-mcp"
 import { boxServer } from "@agent-platform/box/server"
 import { reply } from "@agent-platform/box/step"
 import {
@@ -12,7 +14,7 @@ import {
   RecordingController,
   runId
 } from "@agent-platform/control-api"
-import { startTemporal, type Temporal } from "@agent-platform/testing"
+import { startTemporal, type Temporal, testCatalogRoot } from "@agent-platform/testing"
 import { serve } from "@hono/node-server"
 import { Client, Connection } from "@temporalio/client"
 import { ConfigProvider, Effect, Fiber } from "effect"
@@ -21,8 +23,9 @@ import { createServer, type Server } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { plan, savedIntegrations, serveIntegration } from "../src/integrations"
+import { savedIntegrations, serveIntegration } from "../src/integrations"
 import { program } from "../src/program"
+import { apiOffers, type Offer, plan, versionOf } from "../src/sources"
 import { loadSpecs } from "../src/specs"
 
 const KEY = "stock-subscription-key"
@@ -162,13 +165,75 @@ describe("agent specs", () => {
   })
 })
 
+describe("where an agent's tools come from", () => {
+  const local = Effect.runPromise(Effect.gen(function*() {
+    return {
+      databases: [yield* loadSource(dbCatalogRoot, "shop")],
+      catalog: [yield* loadEntry(testCatalogRoot, "fake-kb")]
+    }
+  }))
+  const agent = (tools: string[]) => Effect.runPromise(decodeSpec({ ...spec, id: "a", tools }))
+
+  it("says what to do when nothing offers a tool", async () => {
+    const reasons = async (tool: string) => plan([await agent([tool])], [], await local).skipped.map((s) => s.reason)
+    expect(await reasons("shop.refunds")).toEqual([
+      `the tenant has no data source "shop": add it to the tenant's databases in scopes.json`
+    ])
+    expect(await reasons("kb.search")).toEqual([
+      `kb.search of the catalog server "fake-kb" is not granted: grant it under Catalog`
+    ])
+    expect(await reasons("crm.find")).toEqual([`no API integration "crm" is saved: add it in the console under APIs`])
+    expect(plan([await agent(["shop.refunds"])], [], await local, new Set(["shop"])).skipped).toEqual([{
+      agent: "a",
+      reason: `this worker's copy of "shop" differs from the control API's: run both from the same commit`
+    }])
+  })
+
+  it("serves a tool only from the one source that offers it, and needs only the sources its agents use", async () => {
+    const { databases: [shop] } = await local
+    const offer = (kind: "database", id: string, tools: string[]): Offer => ({
+      kind,
+      id,
+      version: `v-${id}`,
+      tools: new Set(tools),
+      source: shop!
+    })
+    const offers = [offer("database", "shop", ["shop.refunds"]), offer("database", "other", ["other.x"])]
+    const served = plan([await agent(["shop.refunds"])], offers)
+    expect(served.needed.map((o) => o.id)).toEqual(["shop"])
+    const twice = plan([await agent(["shop.refunds"])], [...offers, offer("database", "copy", ["shop.refunds"])])
+    expect(twice.skipped).toEqual([{
+      agent: "a",
+      reason: "shop.refunds is offered by both database shop and database copy"
+    }])
+  })
+
+  it("serves again when another key is bound to a hosted server", async () => {
+    const { catalog: [loaded] } = await local
+    const ready = [await agent(["kb.search"])]
+    const hosted = (keySecret: string): Offer => ({
+      kind: "catalog",
+      id: "fake-kb",
+      version: loaded!.hash,
+      tools: new Set(["kb.search"]),
+      loaded: loaded!,
+      url: "http://127.0.0.1:1/mcp",
+      keySecret
+    })
+    expect(versionOf({ ready, needed: [hosted("kb-acme")] })).toBe(versionOf({ ready, needed: [hosted("kb-acme")] }))
+    expect(versionOf({ ready, needed: [hosted("kb-acme")] })).not.toBe(
+      versionOf({ ready, needed: [hosted("kb-acme-next")] })
+    )
+  })
+})
+
 describe("saved integrations", () => {
   it("serves an agent only when everything it names is there", async () => {
     const planned = () =>
       Effect.runPromise(Effect.gen(function*() {
         const stock = yield* decodeSpec(spec)
         const other = yield* decodeSpec({ ...spec, id: "other", tools: ["stock.deleteItem"] })
-        return yield* plan([stock, other], yield* savedIntegrations(control()))
+        return plan([stock, other], yield* apiOffers(yield* savedIntegrations(control())))
       }))
     expect((await planned()).skipped.map((s) => s.reason)).toEqual([
       `no API integration "stock" is saved: add it in the console under APIs`,

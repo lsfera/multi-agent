@@ -18,17 +18,18 @@ use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
 | 0 | Push `feat/box-contract`, run CI, merge to `main` | done 2026-12-14 |
 | 1 | Try before admitting | merged 2026-12-14 (`8a73d78`, CI green); a live run with Ollama still to do |
 | 2 | Runs become tests | merged 2026-12-14 (`8d7e3b1`, CI green); a live run with Ollama still to do |
-| 3 | The customer's data without code | not started |
+| 3 | The customer's data without code | built on `feat/customer-data-without-code`, not merged; a live run with Ollama still to do |
 | 4 | APIs as they are | merged 2026-12-14 (`a4d7009`, cap `e01d997`, CI green); a live run with a Stripe test key still to do |
-| 5 | Start runs where users are | built on `feat/start-runs-where-users-are`, not merged; a real Stripe event still to do |
+| 5 | Start runs where users are | merged 2026-12-14 (`f3c64fb`, CI green); a real Stripe event still to do |
 
 Update this table at the end of each iteration.
 
-## Where it stands (2026-12-14)
+## Where it stands (2026-12-15)
 
-- Everything is on `main` and pushed, with CI green (run 49329053581): the box contract, the run record and chat, the
-  travel demo, tests in containers, then a review of the whole solution (`67f703c`: Effect 4, branded ids, every
-  edge decoded, `service/` split by area) and `67aa7fa` (a dropped idle Postgres connection no longer crashes the API).
+- On `main`, pushed, CI green: iterations 1, 2, 4 and 5 (last `f3c64fb`, run 49403305400), after the box contract, the
+  run record and chat, the travel demo, tests in containers and a review of the whole solution (`67f703c`).
+- Iteration 3 is built on `feat/customer-data-without-code`, not committed yet. With it every iteration of this plan is
+  built; what is left is running each demo live (Ollama, a Stripe test key, a real Stripe event).
 - Behaviour that review changed: a development database holding agents, grants or integrations in an older shape
   answers 503 for them; internal endpoints answer 400 without `?tenant=`; with OIDC on the API refuses to start without
   real `INGEST_TOKEN` and `INSTALLER_TOKEN`.
@@ -151,6 +152,36 @@ upstream (integration); e2e: keep a run as a test and run it.
 - The staff example runs on the generic worker; its own worker program goes.
 
 Open: the tools of Stripe's hosted server take a nested `parameters` object, which needs the mapping of iteration 4.
+
+Built (2026-12-15), and what was decided on the way:
+
+- Sources: an agent's tools come from saved API integrations, the data sources its tenant has in `scopes.json` and the
+  catalog servers granted to it, each with an id and a version. A tool is served when exactly one source offers it; ids
+  are unique across the three (an integration cannot take a data source's or catalog server's id).
+- Releases hold the version of every source the agent reads, under the field that held integrations
+  (`integrations`), so runs under way and stored admissions read as before. New version kinds: `data_source` (the
+  source as read) and `catalog_entry` (entry, manifest, configuration and seed, hashed as a grant is).
+- The control API and the worker each read `db-catalog/` and the catalog folder; a worker whose copy differs does not
+  serve that source. Both must come from the same commit [Unverified: no deployment yet does that for us].
+- Hosted entries: `hosted.url` (https, or http to this machine) and an optional `hosted.key` slot; granting needs the
+  key bound, the grant is ready at once and removed at once; the installer never sees them. Only bearer keys: servers
+  that sign in with OAuth (Stripe's) are not covered.
+- The generic worker connects to catalog servers at their first call (`mcpCatalog`'s `lazy`): one that is down fails
+  its calls, not the other agents, and needs no restart once it answers. A source that cannot be served at all (a
+  hosted key not bound) leaves out only the agents that need it, and is tried again every 30 s.
+- A hosted server's key binding is part of what a manager admits for jobs that read it (`jobBindingsHash`), so
+  binding another key makes those admissions stale.
+- A tool name is offered by one source only: granting a tool another source offers, or saving an integration that
+  would offer a granted tool's name, is refused (409).
+- A source counts toward a release when it offers a tool the agent names, the same rule on the API and the worker
+  (before, an API integration also counted by the tool's prefix). A tool two sources offer is not offered in the
+  console, an agent naming it is refused, and no worker serves it.
+- A grant records that it was made for a hosted server (`hosted`), and that decides how it is removed: an entry that
+  turned from installed to hosted has its container removed by the installer first.
+- Admissions made before this, of jobs whose agent reads a data source or catalog server, are stale once deployed: a
+  manager admits them again. Accepted: the staff and catalog agents ran only on the example workers until now.
+- The staff example is now a spec in `agents/specs` and a test; its worker, `ask` command and launch are gone (the launch
+  is now "Worker: generic (shop database)").
 
 ## 4. APIs as they are
 

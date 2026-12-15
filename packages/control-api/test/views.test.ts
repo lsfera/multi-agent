@@ -89,7 +89,7 @@ describe("what the console reads", () => {
           acme: { teams: ["ops"], secrets: ["kb-acme", "api-key"], apiKeys: { "api-key": ["api.parcels.example"] } }
         }
       },
-      plugins: { list: () => [entry], call: () => Effect.succeed({}) },
+      plugins: { list: () => [entry], content: () => undefined, call: () => Effect.succeed({}) },
       ingestToken: "ingest",
       installerToken: "installer"
     })

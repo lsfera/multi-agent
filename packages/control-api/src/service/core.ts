@@ -5,6 +5,7 @@ import type { Authenticator } from "../auth"
 import { type ConsoleAction, isAllowed, type ResourceRef } from "../authz"
 import { nowIso } from "../clock"
 import type { RunController } from "../controller"
+import { type DataSourceCatalog, noDataSources } from "../data-sources"
 import { BadRequest, Forbidden, type Unavailable } from "../errors"
 import type { Job } from "../jobs"
 import { noPlugins, type PluginCatalog } from "../plugins"
@@ -23,6 +24,7 @@ export class ControllerTag extends Context.Service<ControllerTag, RunController>
 export class JobsTag extends Context.Service<JobsTag, readonly Job[]>()("api/Jobs") {}
 export class ScopesTag extends Context.Service<ScopesTag, Scopes>()("api/Scopes") {}
 export class PluginsTag extends Context.Service<PluginsTag, PluginCatalog>()("api/Plugins") {}
+export class DataSourcesTag extends Context.Service<DataSourcesTag, DataSourceCatalog>()("api/DataSources") {}
 /**
  * One schedule reconcile at a time, so the last to run has read the latest state. `owed` stays set while schedules may
  * not match what is admitted. Per process [Unverified for several API instances].
@@ -31,7 +33,16 @@ export class SchedulesTag extends Context.Service<SchedulesTag, {
   readonly lock: Semaphore.Semaphore
   readonly owed: Ref.Ref<boolean>
 }>()("api/Schedules") {}
-export type ApiServices = StoreTag | AuthTag | ControllerTag | JobsTag | ScopesTag | PluginsTag | SchedulesTag | Cedar
+export type ApiServices =
+  | StoreTag
+  | AuthTag
+  | ControllerTag
+  | JobsTag
+  | ScopesTag
+  | PluginsTag
+  | DataSourcesTag
+  | SchedulesTag
+  | Cedar
 
 export const apiLayer = <E>(
   d: {
@@ -41,6 +52,7 @@ export const apiLayer = <E>(
     jobs?: readonly Job[]
     scopes?: Scopes
     plugins?: PluginCatalog
+    dataSources?: DataSourceCatalog
     cedar: Layer.Layer<Cedar, E>
   }
 ) =>
@@ -51,6 +63,7 @@ export const apiLayer = <E>(
     Layer.succeed(JobsTag, d.jobs ?? []),
     Layer.succeed(ScopesTag, d.scopes ?? noScopes),
     Layer.succeed(PluginsTag, d.plugins ?? noPlugins),
+    Layer.succeed(DataSourcesTag, d.dataSources ?? noDataSources),
     Layer.effect(SchedulesTag, Effect.all({ lock: Semaphore.make(1), owed: Ref.make(false) })),
     d.cedar
   )

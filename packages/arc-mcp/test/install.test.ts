@@ -2,9 +2,18 @@ import { staticSecrets } from "@agent-platform/arc-config"
 import { testCatalogRoot } from "@agent-platform/testing"
 import { ConfigProvider, Effect, Exit, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { catalogRoot, type Command, entryIds, EntrySchema, install, loadEntry, uninstall } from "../src"
+import {
+  catalogRoot,
+  type Command,
+  entryIds,
+  install,
+  InstalledEntrySchema,
+  loadEntry,
+  loadInstalledEntry,
+  uninstall
+} from "../src"
 
-const load = () => Effect.runPromise(loadEntry(testCatalogRoot, "fake-kb"))
+const load = () => Effect.runPromise(loadInstalledEntry(testCatalogRoot, "fake-kb"))
 const failureOf = async <A, E>(effect: Effect.Effect<A, E>) => {
   const exit = await Effect.runPromiseExit(effect)
   return Exit.isFailure(exit) ? String(exit.cause) : "succeeded"
@@ -33,7 +42,7 @@ describe("a catalog entry", () => {
 
   it("refuses an image without a digest", async () => {
     const { entry } = await load()
-    const decode = Schema.decodeUnknownExit(EntrySchema)
+    const decode = Schema.decodeUnknownExit(InstalledEntrySchema)
     expect(Exit.isFailure(decode({ ...entry, image: "example/server:latest" }))).toBe(true)
   })
 

@@ -1,6 +1,6 @@
 import { ClassificationSchema, ParamSpecSchema, ResultFieldSchema } from "@agent-platform/arc-runtime"
 import { Data, Effect, Schema } from "effect"
-import { readFile } from "node:fs/promises"
+import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 // A data source is a folder in db-catalog/. source.json holds every query an agent can run against it, with the policy
@@ -73,4 +73,12 @@ export const loadSource = (root: string, id: string) =>
     )
     const problem = source.id !== id ? "id differs from the folder name" : problemIn(source)
     return problem ? yield* Effect.fail(bad(problem)) : source
+  })
+
+/** The ids of the sources under a root: its folders. A file beside them, such as a README, is not one. */
+export const sourceIds = (root: string) =>
+  Effect.tryPromise({
+    try: async () =>
+      (await readdir(root, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name).sort(),
+    catch: () => new InvalidSource({ source: root, reason: "cannot read the folder of data sources (DB_CATALOG_DIR)" })
   })

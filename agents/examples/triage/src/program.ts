@@ -40,7 +40,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
   const builtIn = triageCatalog(demoServices())
   const mcpMode = yield* Config.option(Config.String("MCP_CATALOG"))
   const mcpUrl = yield* Config.option(Config.String("MCP_URL"))
-  const catalog = Option.isSome(mcpMode)
+  const { catalog, versions } = Option.isSome(mcpMode)
     ? yield* withMcpTools(builtIn, {
       mode: mcpMode.value,
       tenant,
@@ -48,8 +48,14 @@ export const program = Effect.scoped(Effect.gen(function*() {
       apiUrl,
       ingestToken: Redacted.value(ingestToken)
     })
-    : builtIn
-  const { declaration, impls } = yield* compileSpec(spec, catalog)
+    : { catalog: builtIn, versions: new Map<string, { hash: string; tools: ReadonlySet<string> }>() }
+  const compiled = yield* compileSpec(spec, catalog)
+  // The granted catalog servers its tools come from: every run records their versions and is held to them.
+  const integrations = Object.fromEntries(
+    [...versions].filter(([, v]) => spec.tools.some((t) => v.tools.has(t))).map(([id, v]) => [id, v.hash])
+  )
+  const declaration = { ...compiled.declaration, integrations }
+  const { impls } = compiled
 
   // Providers are registered here, at deployment; a spec picks one with model.provider or gets MODEL_PROVIDER.
   const defaultProvider = yield* Config.String("MODEL_PROVIDER").pipe(Config.withDefault("anthropic"))

@@ -1,15 +1,16 @@
-// The staff agent without Temporal or a database: the spec against the shipped source, on a scripted model.
+// The staff agent as the generic worker serves it, without Temporal or a database: its spec file against the
+// shipped source. The worker serving it for real is in apps/worker (a real Postgres, a login per job).
 import { staticSecrets } from "@agent-platform/arc-config"
 import { dbCatalog, dbCatalogRoot, loadSource } from "@agent-platform/arc-db"
-import { compileSpec } from "@agent-platform/arc-llm"
+import { compileSpec, decodeSpec } from "@agent-platform/arc-llm"
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { staffSpec } from "../src/spec"
+import raw from "../../../specs/staff-assistant.spec.json" with { type: "json" }
 
 const compiled = Effect.gen(function*() {
   const source = yield* loadSource(dbCatalogRoot, "shop")
   const catalog = dbCatalog({ source, secrets: staticSecrets({}), loginFor: () => Effect.succeed(undefined) })
-  return yield* compileSpec(yield* staffSpec, catalog)
+  return yield* compileSpec(yield* decodeSpec(raw), catalog)
 })
 
 describe("the staff assistant", () => {

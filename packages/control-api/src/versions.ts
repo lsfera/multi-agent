@@ -1,4 +1,6 @@
+import { type Source, SourceSchema } from "@agent-platform/arc-db"
 import { type AgentSpec, AgentSpecSchema, specHash } from "@agent-platform/arc-llm"
+import { type CatalogContent, CatalogContentSchema } from "@agent-platform/arc-mcp"
 import { canonicalHash, ClassificationSchema } from "@agent-platform/arc-runtime"
 import {
   type AgentTest,
@@ -14,13 +16,18 @@ import type { DefinitionVersion, StoredVersion } from "./store"
 import type { ApiIntegration, DefinitionKind } from "./types"
 
 // Every agent, job and integration the platform is given is kept under the hash of its content: written once, never
-// changed or removed. The tables that name them only point at the current one, so what ran or was admitted can be read
+// changed or removed. So are the data sources and catalog servers a release reads: they live in git, and a copy here
+// keeps what an admitted release read readable after the repository has moved on. The tables that name them only point at the current one, so what ran or was admitted can be read
 // again after the name has gone or come back with something else.
 
 /** What decides how an integration behaves (see `integrationVersion`). */
 export type IntegrationContent = Pick<ApiIntegration, "id" | "baseUrl" | "subscription" | "tools">
 
-/** What a manager admits and every run of the job must use. The job's version holds its input and its test. */
+/**
+ * What a manager admits and every run of the job must use. The job's version holds its input and its test.
+ * `integrations` holds the version of every source of the agent's tools, by id: saved API integrations, data sources
+ * and catalog servers (the name is older than the last two, and runs under way carry it).
+ */
 export interface Release {
   job: string
   agent?: string
@@ -34,6 +41,8 @@ export type Version =
   | { kind: "integration"; hash: string; name: string; content: IntegrationContent }
   | { kind: "release"; hash: string; name: string; content: Release }
   | { kind: "test"; hash: string; name: string; content: AgentTest }
+  | { kind: "data_source"; hash: string; name: string; content: Source }
+  | { kind: "catalog_entry"; hash: string; name: string; content: CatalogContent }
 export type ReleaseVersion = Extract<Version, { kind: "release" }>
 
 // The saved integration's own schemas, so a stored version reads back with every field it was saved with.
@@ -62,7 +71,9 @@ export const StoredVersionSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("job"), content: JobSchema, ...stored }),
   Schema.Struct({ kind: Schema.Literal("integration"), content: IntegrationContentSchema, ...stored }),
   Schema.Struct({ kind: Schema.Literal("release"), content: ReleaseSchema, ...stored }),
-  Schema.Struct({ kind: Schema.Literal("test"), content: AgentTestSchema, ...stored })
+  Schema.Struct({ kind: Schema.Literal("test"), content: AgentTestSchema, ...stored }),
+  Schema.Struct({ kind: Schema.Literal("data_source"), content: SourceSchema, ...stored }),
+  Schema.Struct({ kind: Schema.Literal("catalog_entry"), content: CatalogContentSchema, ...stored })
 ])
 
 export const agentVersion = (spec: AgentSpec): Version => ({
@@ -85,6 +96,22 @@ export const releaseVersion = (jobId: string, release: Release): ReleaseVersion 
   hash: canonicalHash(release),
   name: jobId,
   content: release
+})
+
+/** A data source as reviewed in db-catalog/: its queries are what its tools run. */
+export const dataSourceVersion = (source: Source): Version => ({
+  kind: "data_source",
+  hash: canonicalHash(source),
+  name: source.id,
+  content: source
+})
+
+/** A catalog server as reviewed: its hash is the one grants are bound to. */
+export const catalogEntryVersion = (content: CatalogContent): Version => ({
+  kind: "catalog_entry",
+  hash: canonicalHash(content),
+  name: content.entry.id,
+  content
 })
 
 /** A test of an agent, named `<agent>/<test>` among versions. */

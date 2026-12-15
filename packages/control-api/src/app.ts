@@ -17,6 +17,7 @@ import { createHash, timingSafeEqual } from "node:crypto"
 import { withAuditLog } from "./audit-log"
 import type { Authenticator, DevAuthenticator } from "./auth"
 import type { RunController } from "./controller"
+import type { DataSourceCatalog } from "./data-sources"
 import * as definitions from "./definitions"
 import { type ApiError, BadRequest, NotFound, statusOf } from "./errors"
 import { ChangeHub, withChangeEvents } from "./events"
@@ -42,6 +43,8 @@ export interface Deps {
   scopes?: Scopes
   /** The MCP server catalog, when this deployment has one. */
   plugins?: PluginCatalog
+  /** The data sources in git (db-catalog). Without it no tenant has one. */
+  dataSources?: DataSourceCatalog
   /** Shared secret of the installer, the only process that reads and reports installs. */
   installerToken?: string
   /** Shared secret for the internal ingest endpoints used by the platform's own services. */
@@ -134,6 +137,7 @@ export function createApp(rawDeps: Deps) {
   ingest.get("/plugins/grants", (c) => respond(c, Effect.flatMap(tenantQuery(c), svc.workerGrants)))
   ingest.get("/limits", (c) => respond(c, Effect.flatMap(tenantQuery(c), svc.workerLimits)))
   ingest.get("/integrations", (c) => respond(c, Effect.flatMap(tenantQuery(c), integrations.workerIntegrations)))
+  ingest.get("/databases", (c) => respond(c, Effect.flatMap(tenantQuery(c), svc.workerDatabases)))
   ingest.get(
     "/definitions/agents",
     (c) => respond(c, Effect.flatMap(tenantQuery(c), definitions.workerAgentDefinitions))

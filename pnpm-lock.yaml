@@ -76,18 +76,6 @@ importers:
       '@agent-platform/arc-llm':
         specifier: workspace:*
         version: link:../../../packages/arc-llm
-      '@agent-platform/arc-runtime':
-        specifier: workspace:*
-        version: link:../../../packages/arc-runtime
-      '@agent-platform/control-api':
-        specifier: workspace:*
-        version: link:../../../packages/control-api
-      '@agent-platform/telemetry':
-        specifier: workspace:*
-        version: link:../../../packages/telemetry
-      '@temporalio/client':
-        specifier: ^1.28.0
-        version: 1.28.0(long@5.3.2)(protobufjs@8.8.1)
       effect:
         specifier: 4.2.1
         version: 4.2.1
@@ -95,9 +83,6 @@ importers:
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
-      tsx:
-        specifier: ^4.23.15
-        version: 4.23.15
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
@@ -276,6 +261,9 @@ importers:
       '@agent-platform/arc-config':
         specifier: workspace:*
         version: link:../../packages/arc-config
+      '@agent-platform/arc-db':
+        specifier: workspace:*
+        version: link:../../packages/arc-db
       '@agent-platform/arc-llm':
         specifier: workspace:*
         version: link:../../packages/arc-llm
@@ -533,6 +521,9 @@ importers:
       '@agent-platform/arc-config':
         specifier: workspace:*
         version: link:../arc-config
+      '@agent-platform/arc-db':
+        specifier: workspace:*
+        version: link:../arc-db
       '@agent-platform/arc-llm':
         specifier: workspace:*
         version: link:../arc-llm

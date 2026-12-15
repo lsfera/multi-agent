@@ -9,6 +9,7 @@ import {
   inspectServer,
   install,
   loadEntry,
+  loadInstalledEntry,
   template,
   uninstall
 } from "@agent-platform/arc-mcp"
@@ -72,7 +73,7 @@ const run = Effect.gen(function*() {
     }
     case "install": {
       const secretNames = Object.fromEntries(values.secret.map((s) => s.split("=", 2) as [string, string]))
-      const loaded = yield* loadEntry(catalogRoot, id)
+      const loaded = yield* loadInstalledEntry(catalogRoot, id)
       yield* say(`${loaded.entry.title} ${loaded.entry.version} for ${values.tenant}`)
       const done = yield* install({
         loaded,
@@ -88,7 +89,10 @@ const run = Effect.gen(function*() {
     }
     case "inspect": {
       const loaded = yield* loadEntry(catalogRoot, id)
-      const out = yield* inspectServer(id, yield* connectionFor(loaded, values.tenant), yield* secretsProvider())
+      // A hosted server is asked with the key under its default secret name.
+      const keySecret = loaded.kind === "hosted" ? loaded.entry.hosted.key?.defaultName : undefined
+      const connection = yield* connectionFor(loaded, values.tenant, { keySecret })
+      const out = yield* inspectServer(id, connection, yield* secretsProvider())
       return yield* say(JSON.stringify(out, undefined, 2))
     }
     case "uninstall": {

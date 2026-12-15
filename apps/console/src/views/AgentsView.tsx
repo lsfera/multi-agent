@@ -213,6 +213,13 @@ interface Field {
 
 const ONE_HOUR = 3_600_000
 
+/** Where a tool comes from, in the words of the console's pages. */
+const SOURCE: Record<DefinitionsView["tools"][number]["source"], string> = {
+  api: "API",
+  database: "database",
+  catalog: "catalog server"
+}
+
 const fieldsOf = (spec: AgentSpecData): Field[] =>
   Object.entries(spec.output).map(([name, f]) => ({ name, type: f.type, description: f.description }))
 
@@ -308,7 +315,11 @@ function Form(
       </label>
       <fieldset className="choices">
         <legend>Tools</legend>
-        {tools.length === 0 && <p className="muted">Add an API under APIs first: an agent needs at least one tool.</p>}
+        {tools.length === 0 && (
+          <p className="muted">
+            Add an API under APIs, or install a server from the Catalog, first: an agent needs at least one tool.
+          </p>
+        )}
         {tools.map((t) => (
           <label key={t.name}>
             <input
@@ -319,7 +330,7 @@ function Form(
             />{" "}
             {t.name}{" "}
             <span className="muted">
-              {t.description} ({t.classification}
+              {t.description} ({SOURCE[t.source]} {t.sourceId}, {t.classification}
               {t.writes ? ", changes something" : ""})
             </span>
           </label>

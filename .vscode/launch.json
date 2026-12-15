@@ -174,13 +174,14 @@
       "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
     },
     {
-      // Needs Temporal, the stand-ins API and the shop database (docs/database.md). Model key in .env, like triage.
-      "name": "Worker: staff",
+      // The generic worker with the shop database's logins (docs/database.md). Needs Temporal and the stand-ins API.
+      // The staff agent's model key goes in .env.
+      "name": "Worker: generic (shop database)",
       "type": "node",
       "request": "launch",
-      "cwd": "${workspaceFolder}/agents/examples/staff",
+      "cwd": "${workspaceFolder}/apps/worker",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["run", "worker"],
+      "runtimeArgs": ["run", "start"],
       "envFile": "${workspaceFolder}/.env",
       "env": {
         "SECRET_DB_ACME_STAFF": "postgres://shop_staff:dev-shop-staff@postgres:5432/shop",
@@ -218,8 +219,8 @@
   ],
   "compounds": [
     {
-      "name": "Stand-ins: API + Console + staff worker",
-      "configurations": ["Control API (stand-ins)", "Console", "Worker: staff"],
+      "name": "Stand-ins: API + Console + generic worker (shop database)",
+      "configurations": ["Control API (stand-ins)", "Console", "Worker: generic (shop database)"],
       "stopAll": true
     },
     {

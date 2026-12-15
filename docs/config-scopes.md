@@ -16,7 +16,8 @@ the secret store (below).
 - Server passwords bind at organization or tenant level only.
 - Database logins (`db.<source>.url`) bind at tenant, team or job level, never organization (`docs/database.md`).
 - Nothing bound means the step fails. A binding whose name is no longer permitted fails too; it does not fall back.
-- A job admission records which keys applied. Changing them makes it stale until a manager admits the job again.
+- A job admission records which keys applied: model keys, database logins and the key of each hosted catalog server
+  its agent reads. Changing them makes it stale until a manager admits the job again.
 
 ## API integration keys
 

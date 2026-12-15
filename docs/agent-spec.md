@@ -44,26 +44,46 @@ A catalog entry can also come from an MCP server: see [mcp.md](mcp.md).
 ## Running a spec without code
 
 `apps/worker` serves every `*.spec.json` in `agents/specs` (`AGENTS_DIR`; read through the configuration port), and every
-agent made in the console under **Agents**, whose tools all come from API integrations saved there:
+agent made in the console under **Agents**. Their tools come from three sources, each with an id, a version and its
+tools:
+
+- the API integrations saved in the console (`<integration>.<operation>`);
+- the data sources of `db-catalog/` its tenant has in `scopes.json` (`databases`), with a login per job
+  ([database.md](database.md));
+- the catalog servers granted to its tenant, installed or hosted ([mcp.md](mcp.md)).
+
+A tool is served when exactly one source offers it; one that two sources offer is not offered in the console either.
+Ids are unique across the three: an integration cannot take the id of a data source or catalog server (one saved before
+a source with its id came to git is not used), and a data source and a catalog server sharing an id stop the API and
+the worker at startup. Both folders must be there: a missing or bad one stops the worker at startup, as a bad spec
+file does.
 
 ```sh
 pnpm --filter @agent-platform/worker start
 ```
 
-A new scenario is then an integration, an agent and a job, as files (the spec, and a job in `jobs/`) or all in the
+A new scenario is then a source, an agent and a job, as files (the spec, and a job in `jobs/`) or all in the
 console ([jobs.md](jobs.md)): no TypeScript.
 
-- A tool is named `<integration>.<operation>`, as the wizard shows it.
+- A tool is named as its source offers it: `<integration>.<operation>` as the wizard shows it, a query's name in
+  `source.json`, a tool's name in a catalog manifest. The console's agent form says where each comes from.
+- Settings: `DB_CATALOG_DIR` and `CATALOG_DIR` (default `db-catalog/` and `mcp-catalog/`, read at startup; they must be
+  what the control API reads), `DB_ALLOW_PLAINTEXT=on` for a local database without TLS, and the secrets behind the
+  names bound in the console (`SECRET_<NAME>` by default).
 - The spec picks its model: `"model": { "provider": "ollama" | "anthropic" | "openai", "id": "..." }`.
-- The worker serves one tenant (`TENANT`). An agent whose integration or operation is missing is left out, with a
-  warning; while no agent can be served, the worker waits.
-- It looks for changes to spec files, console agents and integrations every 5 s, and starts its Temporal worker again
-  when what it serves changes. Calls under way are finished first (up to 2 minutes, also when the process is stopped);
-  new work waits until then. A run whose agent or integration changed then stops ([jobs.md](jobs.md#versions)).
+- The worker serves one tenant (`TENANT`). An agent with a tool nothing offers is left out, with a warning that says
+  where it would come from; while no agent can be served, the worker waits. A catalog server is connected at its first call,
+  so one that is down fails its calls, not the other agents. A source that cannot be served at all (a hosted server
+  with no key bound) leaves out only the agents that need it; it is tried again every 30 s, and serving starts again
+  only once it can be served. Of each source the worker serves only the tools its agents name.
+- It looks for changes to spec files, console agents, integrations, the tenant's data sources and its grants every 5 s,
+  and starts its Temporal worker again when what it serves changes. Calls under way are finished first (up to 2 minutes,
+  also when the process is stopped); new work waits until then. A run whose agent or a source it reads changed then
+  stops ([jobs.md](jobs.md#versions)).
 - A spec file that cannot be read or is not a valid spec is reported once, and the worker keeps serving the last set of
   files that was good until it is fixed.
-- Database queries, catalog MCP servers, keys per job and recorded model runs are not served by this worker; the example
-  workers still cover those.
+- Model keys per job (`LLM_KEY_SCOPES`) and recorded model runs are not served by this worker; the example workers still
+  cover those.
 
 ## Talking with a person
 

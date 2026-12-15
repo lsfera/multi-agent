@@ -11,6 +11,7 @@ import { runId as makeRunId } from "./ids"
 import { everyMs, jobHash, JobSchema, JobTestSchema } from "./jobs"
 import {
   allowed,
+  ambiguousTools,
   ControllerTag,
   JobsTag,
   keepVersion,
@@ -20,7 +21,8 @@ import {
   require_,
   ScopesTag,
   store,
-  tenantJobs
+  tenantJobs,
+  tenantSources
 } from "./service"
 import type { AgentDefinition, JobDefinition } from "./store"
 import type { DefinitionKind, DefinitionsView, User, VersionInfo } from "./types"
@@ -39,15 +41,24 @@ const audit = (user: User, what: string, ts: string) =>
 
 const bad = (reason: string) => Effect.fail(new BadRequest({ reason }))
 
-/** Every tool the tenant's saved API integrations offer. */
+/**
+ * Every tool the tenant may give an agent: from its API integrations, data sources and granted catalog servers. A name
+ * two sources offer is left out, and named in `ambiguous`: no worker would serve an agent that used it.
+ */
 const offeredTools = (tenant: TenantId) =>
-  Effect.map(store((s) => s.listIntegrations(tenant)), (all) => all.flatMap((i) => [...i.tools]))
+  Effect.map(tenantSources(tenant), (all) => {
+    const ambiguous = ambiguousTools(all)
+    return {
+      tools: all.flatMap((s) => s.tools.filter((t) => !ambiguous.has(t.name)).map((t) => ({ ...t, source: s }))),
+      ambiguous
+    }
+  })
 
 export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: User) {
   yield* require_(user, "definitions/read", ref(user, "-"))
   const made = yield* store((s) => s.listAgentDefinitions(user.tenant))
   const registered = yield* store((s) => s.listAgents(user.tenant))
-  const tools = yield* offeredTools(user.tenant)
+  const { tools } = yield* offeredTools(user.tenant)
   return {
     agents: made.map((d) => ({
       id: d.id,
@@ -64,7 +75,9 @@ export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: 
       name: t.name,
       description: t.description,
       classification: t.classification,
-      ...(t.method !== undefined && t.method !== "GET" ? { writes: true } : {})
+      ...(t.writes ? { writes: true } : {}),
+      source: t.source.kind,
+      sourceId: t.source.id
     })),
     canCreate: yield* allowed(user, "definitions/write", ref(user, "-")),
     canTry: yield* allowed(user, "agents/try", ref(user, "-")),
@@ -90,13 +103,17 @@ const agentLimits = (s: AgentDefinition["spec"]): string | undefined => {
   return undefined
 }
 
-/** A spec as the form sent it: decoded, within limits, and using only tools the tenant's integrations offer. */
+/** A spec as the form sent it: decoded, within limits, and using only tools one of the tenant's sources offers. */
 const checkedSpec = (tenant: TenantId, body: unknown) =>
   Effect.gen(function*() {
     const spec = yield* Effect.mapError(decodeSpec(body), (e) => new BadRequest({ reason: e.reason }))
-    const tools = yield* offeredTools(tenant)
-    const problem = agentLimits(spec) ??
-      specProblem(spec, (name) => tools.find((t) => t.name === name)?.parameters.map((p) => p.name))
+    const { tools, ambiguous } = yield* offeredTools(tenant)
+    const twice = spec.tools.flatMap((t) => {
+      const by = ambiguous.get(t)
+      return by ? [`${t} is offered by both ${by.map((s) => `${s.kind} ${s.id}`).join(" and ")}`] : []
+    })[0]
+    const problem = agentLimits(spec) ?? twice ??
+      specProblem(spec, (name) => tools.find((t) => t.name === name)?.parameters)
     return problem ? yield* bad(problem) : spec
   })
 
@@ -375,7 +392,15 @@ export const workerAgentDefinitions = Effect.fn("api.workerAgentDefinitions")((t
 
 // ---- Reading versions back ----
 
-const KindSchema = Schema.Literals(["agent", "job", "integration", "release", "test"])
+const KindSchema = Schema.Literals([
+  "agent",
+  "job",
+  "integration",
+  "release",
+  "test",
+  "data_source",
+  "catalog_entry"
+])
 
 /** Whoever may read the thing may read its versions. */
 const mayReadVersions = (user: User, kind: DefinitionKind) =>

@@ -39,6 +39,7 @@ const setup = () => {
   const calls: unknown[] = []
   const plugins: PluginCatalog = {
     list: () => [entry],
+    content: () => undefined,
     call: (q) => Effect.sync(() => (calls.push(q), { articles: [] }))
   }
   const devAuth = new DevAuthenticator("test-secret", demoUsers)

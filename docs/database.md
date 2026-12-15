@@ -5,6 +5,10 @@ Items marked [Unverified] are not confirmed.
 `packages/arc-db` turns the reviewed queries of a data source into catalog tools. It opens the connection itself, so each
 job can log in as itself or share a login. It is apart from the MCP catalog (`docs/mcp.md`).
 
+The generic worker (`apps/worker`) serves every data source its tenant has, so an agent that names a query needs no
+code: a spec file in `agents/specs`, or an agent made in the console, where the queries are offered as tools of the
+"database" they come from.
+
 ```
 db-catalog/<id>/source.json (reviewed in git)      which queries exist, and their policy attributes
 config/scopes.json        (reviewed in git)        which tenant has the source, which secret names it may bind
@@ -35,6 +39,13 @@ control on who can use a powerful login.
 - Verified TLS: the connection string needs `sslmode=verify-full`. `DB_ALLOW_PLAINTEXT=on` turns that off for a local
   stand-in [Unverified: no run against a TLS server yet].
 
+## Versions
+
+A data source is a version of its own (kind `data_source`, the hash of its `source.json` as read): a job's release holds
+the version of every source its agent reads, so a change to the queries makes admissions stale until a manager admits
+again (`docs/jobs.md`). The control API and the worker each read `db-catalog/` (`DB_CATALOG_DIR`); a worker whose copy
+of a source differs from the control API's does not serve it, and says so in its log.
+
 Rows go to the model provider and, by default, into traces (`TELEMETRY_CONTENT=off` stops the latter). The name of the
 login used is on the tool span and in the log, not in the audit trail; admissions record which name a job had.
 
@@ -53,23 +64,21 @@ pnpm --filter @agent-platform/arc-db test
 
 ## The staff agent
 
-`agents/examples/staff` is a spec that lists the four shop queries, and a worker.
+`agents/specs/staff-assistant.spec.json` lists the four shop queries; the generic worker serves it. There is no code for
+it: `agents/examples/staff` only tests the spec against the shipped source.
 
 1. Seed the database (above) and put `ANTHROPIC_API_KEY` in `.env`.
-2. Start **Stand-ins: API + Console + staff worker** in VS Code. The demo control API only records runs.
+2. Start **Stand-ins: API + Console + generic worker (shop database)** in VS Code.
 3. In **Keys**, as Carol (tenant admin), bind `db.shop.url` at tenant level to `db-acme-staff`. As Mia (manager), bind it
    on the job `staff-refund-review` to `db-acme-billing`.
 4. In **Jobs**, as Mia, admit the two staff jobs, then run them.
-5. For your own questions: `pnpm --filter @agent-platform/staff-example ask "What did Ben Okafor order?"`, with
-   `--job staff-refund-review` to use that job's login. It talks to Temporal directly, past the control API's
-   authorization: development only.
+5. For your own questions, as Carol in **Agents**, make an agent with the shop queries and try it, or make a job for it.
 
 ## Gaps
 
 - **The run record holds the rows a tool returned** ([run-record.md](run-record.md)), and approvers, operators and
   administrators of the tenant can read it in the console, whatever login the job used and whoever holds its grants.
-- The staff worker shares the task queue with the other examples: run one at a time.
-- The staff worker takes its model key from the environment only (no `LLM_KEY_SCOPES`).
+- The generic worker takes its model key from the environment only (no `LLM_KEY_SCOPES`).
 - No browsing or free-form SQL.
 - The console cannot try a query by hand.
 - Data sources are listed per tenant in `scopes.json`; an unknown id there is not reported.

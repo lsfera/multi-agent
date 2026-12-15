@@ -5,7 +5,11 @@
   "type": "module",
   "description": "MCP servers as catalog connectors: reviewed catalog entries, client adapter and installer. DRAFT.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": {
+      "types": "./test/fake-server.d.mts",
+      "default": "./test/fake-server.mjs"
+    }
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

@@ -16,7 +16,7 @@ with `JOBS_DIR`) or written in the console (below). It reaches people in three s
 3. **Use.** Runs are authorized by those grants through Cedar. There is no per-run approval. Writes inside a run still need a
    human approval wherever policy says so (unchanged, separation of duties included).
 
-Another release (the definition, the agent spec or an API integration the agent reads changed) makes the admission
+Another release (the definition, the agent spec or a source of tools the agent reads changed) makes the admission
 **stale**: the job leaves the catalog and its schedule is removed until a manager admits it again. Staleness is checked when the API starts and after each admit, revoke, key
 binding, integration change, and new or changed agent registration. If the check fails when an agent registers (Temporal
 unreachable), the next registration retries it; workers repeat theirs every 15 s. Removing a schedule does not stop a run
@@ -24,6 +24,10 @@ already under way. [Unverified for several API instances: each checks only after
 
 For an **API integration** (a tool named `<integration>.<operation>`) a change means deleting it, or saving it again with
 another address, key or operation, description and sensitivity included. Saving the same definition again changes nothing.
+For a **data source** of `db-catalog/` it means another `source.json`, or the tenant losing it in `scopes.json`; for a
+**catalog server**, another reviewed entry, manifest or configuration, its grant removed, or its install failed (a grant
+being installed again still counts). Those change with a
+deployment, not in the console: the check runs when the API starts, and the job list shows them as they are when read.
 Admit after the agent is registered: until then the API does not know what it reads, so the job turns stale when it
 registers.
 
@@ -32,18 +36,20 @@ another one makes it stale (see [config-scopes.md](config-scopes.md)).
 
 ## Releases
 
-A **release** is the short list of exact versions a job runs as: the job's, its agent's and one per API integration the
-agent reads. It is kept under the hash of that list, like any version (below).
+A **release** is the short list of exact versions a job runs as: the job's, its agent's and one per source of tools
+the agent reads (an API integration, a data source or a catalog server, by id). It is kept under the hash of that list, like any version (below).
 
 - The job list shows the release in force. A manager sends it back to admit it, so what is admitted is what was looked
   at: if something changed meanwhile, admission is refused (409) and nothing is recorded.
-- Admission is also refused until a worker serves exactly the release: a console agent as written, each API as saved.
+- Admission is also refused until a worker serves exactly the release: a console agent as written, each API as saved,
+  each data source and catalog server as the control API has it.
   An agent written in git that no worker has registered yet is unknown to the API: its release holds the job alone, and
   turns stale when the agent registers.
 - Every run of the job is given the admitted release: started by hand, by a schedule or by a webhook. A worker serving
   anything else does not carry it out: the run is `parked` with a `release` audit entry, before any model or tool call.
   The release hash is on the run and in its `versions` entry.
-- An admission made before releases existed is stale: a manager admits once more.
+- An admission made before releases existed is stale: a manager admits once more. So is one made before releases
+  held data sources and catalog servers (2026-12-15), when its agent reads one.
 - A release does **not** hold the keys and database logins in force (a change of those still makes the admission stale),
   the grants, the waivers, or anything listed as not versioned below. The worker's own code and image are not in it, so
   two workers with the same release may still behave differently.
@@ -78,8 +84,9 @@ before saving: the manager's admission is the check, and the admission screen sh
 input. Operators and managers can read these definitions; only the administrator writes them (Cedar
 `definitions/read|write`).
 
-- An agent may call only tools of the tenant's saved API integrations, which read (`GET`) or change something (`POST`;
-  policy asks a person before each call, [mcp.md](mcp.md)). It has bounds: 20 tools, 25 steps, 8000 characters of
+- An agent may call only tools the tenant has: of its saved API integrations, which read (`GET`) or change something
+  (anything else; policy asks a person before each call, [mcp.md](mcp.md)), the queries of its data sources and the
+  tools granted of catalog servers, which only read. It has bounds: 20 tools, 25 steps, 8000 characters of
   instructions, an approval wait of 7 days.
 - A job starts by hand, on a schedule, by a webhook, or a mix. A schedule repeats on an interval (`1m` to `365d`) or
   at set times: a cron line with a timezone. The line is checked before saving against a strict subset (five numeric
@@ -147,21 +154,23 @@ answer, or when it was a trial that stopped at a write.
 
 ## Versions
 
-Every agent spec, job and API integration the platform is given is also kept under the SHA-256 of its content. A version
+Every agent spec, job, API integration, data source and catalog server the platform is given is also kept under the
+SHA-256 of its content. A version
 is written once: the database refuses to change or delete it. An id only points at the current one, so deleting it, or
 saving something else under it, leaves the earlier versions readable.
 
 - A version is kept when something is saved in the console, when a worker registers an agent with its spec, and when a
-  manager admits a job (which is how a job from git gets one).
-- An admission records its release and the job, agent and integration versions in it. Each run records them too, on the
+  manager admits a job (which is how a job from git, a data source and a catalog server get one).
+- An admission records its release and the job, agent and source versions in it. Each run records them too, on the
   run and in a `versions` audit entry.
-- A run is held to the agent and integration versions it started with. If the worker has others at a later step, the run
+- A run is held to the agent and source versions it started with. If the worker has others at a later step, the run
   stops with `definitions_changed`: `parked`, or `escalated` when a write may already have happened. Start a new one.
   Runs that began before this existed are not held.
-- To read one: `GET /api/definitions/versions/<agent|job|integration|release|test>/<hash>`, and for every version of a name
+- To read one: `GET /api/definitions/versions/<agent|job|integration|data_source|catalog_entry|release|test>/<hash>`, and for every version of a name
   `/api/definitions/versions/<kind>?name=<id>` (a release is listed under its job's id). Content that no longer matches its hash is not returned.
-- Not versioned: agents written as code (the refund example has no spec), policies, keys and bindings, scopes, catalog
-  servers, database queries and the worker's own code.
+- Not versioned: agents written as code (the refund example has no spec), policies, keys and bindings, scopes and the
+  worker's own code. A catalog server's container image is pinned by digest in its versioned entry; what a hosted server
+  runs is not versioned at all.
 - Nothing can be removed, so a secret or personal data typed into instructions or a job input stays.
 
 ## Triggers
@@ -201,6 +210,5 @@ unassigned ticket); **push** = a producer hands the run its input (an event, a q
 - Admission is per definition, not a staged review: there is no draft/diff view for the manager yet.
 - A person with both `tenant_admin` and `manager` can write a job in the console and admit it: no separation of duties
   is enforced between the two.
-- The platform does not run a job's test, so a release that fails it can be admitted and run.
 - The console shows the release in force and the admitted versions, not a name's history or what changed between them.
 - "This job id is already taken" tells a tenant administrator that another tenant uses the id.

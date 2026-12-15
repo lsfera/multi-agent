@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mcpCatalog, McpSetupError } from "./catalog"
-import type { LoadedEntry } from "./entry"
+import type { InstalledLoadedEntry, LoadedEntry } from "./entry"
 import { type Connection, Slug } from "./manifest"
 import { clientCredentials } from "./oauth"
 
@@ -53,19 +53,31 @@ export const dockerCli: Docker = ({ step, args, env, stdin }) =>
 export const containerName = (id: string, tenant: string) => `mcp-${id}-${tenant}`
 
 /** By default the server is reachable only by name on the platform network; a published port is loopback only. */
-export const hostFor = (loaded: LoadedEntry, tenant: string, publish?: number) =>
+export const hostFor = (loaded: InstalledLoadedEntry, tenant: string, publish?: number) =>
   publish ? `localhost:${publish}` : `${containerName(loaded.entry.id, tenant)}:${loaded.entry.port}`
 
 /**
  * How to reach a tenant's installation. An entry that wants OIDC cannot be reached without an issuer. Its client is
  * named after the container, so each installation has its own audience and refuses another tenant's tokens.
+ * A hosted server is reached at the address its reviewed entry gives, never another; its key is the secret NAME bound
+ * to its slot for the tenant (`keySecret`), read from the SecretStore on connecting.
  */
 export const connectionFor = (
   loaded: LoadedEntry,
   tenant: string,
-  at: { url?: string | undefined; publish?: number | undefined } = {}
+  at: { url?: string | undefined; publish?: number | undefined; keySecret?: string | undefined } = {}
 ) =>
   Effect.gen(function*() {
+    if (loaded.kind === "hosted") {
+      const { url, key } = loaded.entry.hosted
+      if (!key) return { transport: "http", url } satisfies Connection
+      if (!at.keySecret) {
+        return yield* Effect.fail(
+          new McpSetupError({ server: loaded.entry.id, reason: `no secret is bound to ${key.slot}` })
+        )
+      }
+      return { transport: "http", url, tokenSecret: at.keySecret } satisfies Connection
+    }
     const url = at.url ?? `http://${hostFor(loaded, tenant, at.publish)}/mcp`
     if (!loaded.entry.auth) return { transport: "http", url } satisfies Connection
     const server = loaded.entry.id
@@ -81,7 +93,7 @@ export const connectionFor = (
   })
 
 export interface InstallOptions {
-  loaded: LoadedEntry
+  loaded: InstalledLoadedEntry
   tenant: string
   /** Secret name per slot. A slot not given uses the entry's default name. */
   secretNames?: Record<string, string>

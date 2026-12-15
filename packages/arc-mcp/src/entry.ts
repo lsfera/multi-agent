@@ -3,17 +3,19 @@ import { canonicalHash } from "@agent-platform/arc-runtime"
 import { Data, Effect, Schema } from "effect"
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
-import { ManifestSchema, Slug } from "./manifest"
+import { type Manifest, ManifestSchema, Slug } from "./manifest"
 
 // A catalog entry is a folder in mcp-catalog/: what gets installed (entry.json), how the server is configured, what
 // agents may see of it (manifest.json) and an optional database seed. Reviewing that folder is the sign-off.
+// A hosted entry is a server someone else runs: entry.json gives its address and the key it takes, and nothing is
+// installed. The same manifest and the same checks on connecting apply.
 
 const Pinned = Schema.String.check(Schema.isPattern(/^[a-z0-9./_:-]+@sha256:[a-f0-9]{64}$/i))
 const Variable = Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9_]*$/))
 const FileName = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]*$/))
 const Port = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0), Schema.isLessThan(65536))
 
-export const EntrySchema = Schema.Struct({
+const common = {
   id: Slug,
   title: Schema.NonEmptyString,
   publisher: Schema.NonEmptyString,
@@ -25,6 +27,44 @@ export const EntrySchema = Schema.Struct({
     url: Schema.optional(Schema.String)
   }),
   version: Schema.NonEmptyString,
+  assessment: Schema.Array(Schema.String)
+}
+
+/** Plain http only to this machine: a key is never sent in the clear across a network. */
+export const hostedUrlProblem = (url: string): string | undefined => {
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return "not a URL"
+  }
+  if (u.username || u.password || u.hash) return "no user, password or fragment in the address"
+  if (u.protocol === "https:") return undefined
+  return u.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)
+    ? undefined
+    : "https only (plain http to localhost for development)"
+}
+
+export const HostedEntrySchema = Schema.Struct({
+  ...common,
+  hosted: Schema.Struct({
+    /** The server's MCP endpoint. */
+    url: Schema.String.check(Schema.makeFilter(hostedUrlProblem)),
+    /**
+     * The key it takes, sent as a bearer token: a slot bound in the console like any other secret, read from the
+     * SecretStore on every connection. Absent: the server takes no key.
+     */
+    key: Schema.optional(Schema.Struct({
+      slot: Schema.String.check(Schema.isPattern(/^mcp\.[a-z0-9-]+\.[a-z0-9-]+$/)),
+      defaultName: SecretName,
+      description: Schema.String
+    }))
+  })
+})
+export type HostedEntry = typeof HostedEntrySchema.Type
+
+export const InstalledEntrySchema = Schema.Struct({
+  ...common,
   /** Always by digest: a tag can be moved after the review. */
   image: Pinned,
   port: Port,
@@ -43,10 +83,18 @@ export const EntrySchema = Schema.Struct({
     Schema.Struct({ slot: Schema.NonEmptyString, defaultName: SecretName, description: Schema.String })
   ),
   /** SQL applied with psql before the server starts. Variables are read with `\getenv`. */
-  seed: Schema.optional(Schema.Struct({ file: FileName, variables: Schema.Record(Variable, Schema.NonEmptyString) })),
-  assessment: Schema.Array(Schema.String)
+  seed: Schema.optional(Schema.Struct({ file: FileName, variables: Schema.Record(Variable, Schema.NonEmptyString) }))
 })
+export type InstalledEntry = typeof InstalledEntrySchema.Type
+
+export const EntrySchema = Schema.Union([InstalledEntrySchema, HostedEntrySchema])
 export type Entry = typeof EntrySchema.Type
+
+/** The slots of the secrets an entry needs bound before it is granted: the installed server's, or the hosted key. */
+export const secretSlotsOf = (entry: Entry): ReadonlyArray<{ slot: string; description: string }> =>
+  "hosted" in entry
+    ? entry.hosted.key ? [{ slot: entry.hosted.key.slot, description: entry.hosted.key.description }] : []
+    : Object.values(entry.secrets).map((x) => ({ slot: x.slot, description: x.description }))
 
 export class InvalidEntry extends Data.TaggedError("InvalidEntry")<{
   readonly entry: string
@@ -86,17 +134,64 @@ export const loadEntry = (root: string, id: string) =>
         read(file),
         (text) => Effect.try({ try: () => JSON.parse(text) as unknown, catch: () => bad(`${file} is not JSON`) })
       )
-    const entry = yield* Schema.decodeUnknownEffect(EntrySchema)(yield* json("entry.json"), strict).pipe(
-      Effect.mapError((e) => bad(`entry.json: ${e.message}`))
-    )
+    const raw = yield* json("entry.json")
+    // Which kind it is decides the schema, so a mistake is named against the right one.
+    const hosted = typeof raw === "object" && raw !== null && "hosted" in raw
+    const entry = yield* Schema.decodeUnknownEffect(hosted ? HostedEntrySchema : InstalledEntrySchema)(raw, strict)
+      .pipe(Effect.mapError((e) => bad(`entry.json: ${e.message}`)))
     const manifest = yield* Schema.decodeUnknownEffect(ManifestSchema)(yield* json("manifest.json"), strict).pipe(
       Effect.mapError((e) => bad(`manifest.json: ${e.message}`))
     )
     if (entry.id !== id || manifest.server.id !== id) return yield* Effect.fail(bad("ids differ from the folder name"))
+    if ("hosted" in entry) {
+      const content: CatalogContent = { entry, manifest, config: null, seed: null }
+      return { kind: "hosted", entry, manifest, content, hash: canonicalHash(content) } satisfies LoadedEntry
+    }
     const config = yield* read(entry.config.file)
     const seed = entry.seed ? yield* read(entry.seed.file) : undefined
     /** Everything a review covers. A grant is bound to it. */
-    const hash = canonicalHash({ entry, manifest, config, seed: seed ?? null })
-    return { entry, manifest, config, seed, hash }
+    const content: CatalogContent = { entry, manifest, config, seed: seed ?? null }
+    return {
+      kind: "installed",
+      entry,
+      manifest,
+      config,
+      seed,
+      content,
+      hash: canonicalHash(content)
+    } satisfies LoadedEntry
   })
-export type LoadedEntry = Effect.Success<ReturnType<typeof loadEntry>>
+
+/** Everything a review of an entry covers, as hashed: what a grant and a release are bound to. */
+export interface CatalogContent {
+  entry: Entry
+  manifest: Manifest
+  config: string | null
+  seed: string | null
+}
+export const CatalogContentSchema = Schema.Struct({
+  entry: EntrySchema,
+  manifest: ManifestSchema,
+  config: Schema.NullOr(Schema.String),
+  seed: Schema.NullOr(Schema.String)
+})
+
+export type LoadedEntry =
+  | {
+    kind: "installed"
+    entry: InstalledEntry
+    manifest: Manifest
+    config: string
+    seed: string | undefined
+    content: CatalogContent
+    hash: string
+  }
+  | { kind: "hosted"; entry: HostedEntry; manifest: Manifest; content: CatalogContent; hash: string }
+export type InstalledLoadedEntry = Extract<LoadedEntry, { kind: "installed" }>
+
+/** An entry the installer runs. A hosted one has nothing to install. */
+export const loadInstalledEntry = (root: string, id: string) =>
+  Effect.flatMap(loadEntry(root, id), (loaded) =>
+    loaded.kind === "installed"
+      ? Effect.succeed(loaded)
+      : Effect.fail(new InvalidEntry({ entry: id, reason: "it is hosted elsewhere: there is nothing to install" })))
