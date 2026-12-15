@@ -2,6 +2,7 @@ import type { ApiPreview, Classification, IntegrationsView as View } from "@agen
 import { useState } from "react"
 import { api } from "../api"
 import { short } from "../short"
+import { ConfirmButton, Loading } from "../ui"
 import { usePoll } from "../usePoll"
 import { type BodyField, defaultChoices, type FieldChoice, keepOf, payloadOf, type Scale } from "./bodyChoices"
 
@@ -17,7 +18,13 @@ export function IntegrationsView() {
         every call.
       </p>
       {view.error && <p className="error">{view.error}</p>}
-      {view.data?.integrations.length === 0 && <p className="muted">No API integrations yet.</p>}
+      {!view.data && !view.error && <Loading />}
+      {view.data?.integrations.length === 0 && (
+        <p className="muted">
+          No API integrations yet.
+          {view.data.canCreate ? " Start with its OpenAPI 3 document in JSON: paste it or choose the file." : ""}
+        </p>
+      )}
       {view.data?.integrations.map((i) => (
         <Saved key={i.id} integration={i} canDelete={view.data!.canCreate} onChanged={() => void view.refresh()} />
       ))}
@@ -44,11 +51,8 @@ function Saved(
     onChanged: () => void
   }
 ) {
-  const [confirm, setConfirm] = useState(false)
   const [error, setError] = useState<string>()
   const remove = async () => {
-    if (!confirm) return setConfirm(true)
-    setConfirm(false)
     try {
       await api.deleteIntegration(i.id)
       onChanged()
@@ -99,9 +103,7 @@ function Saved(
       </ul>
       {canDelete && (
         <div className="row">
-          <button className="danger" onClick={() => void remove()}>
-            {confirm ? "Click again to delete this integration" : "Delete"}
-          </button>
+          <ConfirmButton label="Delete" confirm="Click again to delete this integration" onConfirm={remove} />
         </div>
       )}
       {error && <p className="error">{error}</p>}

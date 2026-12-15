@@ -1,6 +1,7 @@
 import type { JobView, NewJob } from "@agent-platform/control-api/types"
 import { useState } from "react"
 import { api } from "../api"
+import { Missing } from "../ui"
 import { usePoll } from "../usePoll"
 
 type Overlap = NonNullable<NewJob["schedule"]>["overlap"]
@@ -301,12 +302,28 @@ export function NewJobForm({ initial, onClose }: { initial?: JobView; onClose: (
           </div>
         </fieldset>
       )}
-      {error && <p className="error">{error}</p>}
-      <div className="row">
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="row wrapping">
         <button className="primary" disabled={!complete} onClick={() => void save()}>
           {initial ? "Save changes" : "Save job"}
         </button>
         <button onClick={onClose}>Cancel</button>
+        <Missing
+          items={[
+            !id && "an id",
+            !name && "a name",
+            !agentId && "an agent",
+            !manual && repeat === "none" && !hook && "a way to start it (by hand, a schedule or a webhook)",
+            repeat === "every" && every === "" && "how often it repeats",
+            repeat === "cron" && cron === "" && "a cron line",
+            repeat === "cron" && timezone === "" && "a timezone",
+            hook && eventType === "" && "the event type",
+            hook && secret === "" && "the webhook's secret",
+            hook && !unique(fields) && "a different name for each event field",
+            !unique(inputs) && "a different name for each input",
+            !unique(expected) && "a different name for each expected field"
+          ]}
+        />
       </div>
     </div>
   )

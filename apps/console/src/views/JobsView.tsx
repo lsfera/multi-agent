@@ -1,13 +1,16 @@
 import type { JobGrants, JobView, Role, User } from "@agent-platform/control-api/types"
 import { roleNames } from "@agent-platform/control-api/types"
-import { useState } from "react"
+import { type ReactNode, useState } from "react"
 import { api } from "../api"
+import { formatRoute, openRun } from "../route"
 import { short } from "../short"
+import { exact } from "../time"
+import { ConfirmButton, Loading, RunLink } from "../ui"
 import { usePoll } from "../usePoll"
 import { Badge } from "./ApproverView"
 import { NewJobForm } from "./NewJobForm"
 
-const when = (iso?: string) => (iso ? new Date(iso).toLocaleString() : "none")
+const when = (iso?: string) => (iso ? exact(iso) : "none")
 const trigger = (j: JobView) =>
   [
     j.manual ? "manual" : undefined,
@@ -22,8 +25,6 @@ const trigger = (j: JobView) =>
   ].filter(Boolean).join(" + ")
 const STATUS_TEXT = { admitted: "admitted", not_admitted: "not admitted", stale: "changed since admitted" } as const
 
-type OpenRun = (runId: string, chat: boolean) => void
-
 const TEST_TEXT = {
   running: "running",
   pass: "passed",
@@ -31,9 +32,7 @@ const TEST_TEXT = {
   would_write: "stopped before a change"
 } as const
 
-export function JobsView(
-  { user, onChat, onOpenRun }: { user: User; onChat: (jobId: string) => void; onOpenRun: OpenRun }
-) {
+export function JobsView({ user }: { user: User }) {
   const jobs = usePoll(api.jobs, ["jobs", "integrations", "agents"])
   const [adding, setAdding] = useState(false)
   return (
@@ -45,14 +44,19 @@ export function JobsView(
         inside a run still need a human approval wherever policy says so.
       </p>
       {jobs.error && <p className="error">{jobs.error}</p>}
-      {jobs.data?.length === 0 && <p className="muted">No jobs are visible to you.</p>}
+      {!jobs.data && !jobs.error && <Loading />}
+      {jobs.data?.length === 0 && (
+        <p className="muted">
+          No jobs are visible to you. {user.roles.includes("tenant_admin")
+            ? "Make one for an agent below."
+            : "A job appears here once a manager has admitted it and let one of your roles view it."}
+        </p>
+      )}
       {jobs.data?.map((j) => (
         <JobCard
           key={j.id}
           job={j}
           user={user}
-          onChat={onChat}
-          onOpenRun={onOpenRun}
           onChanged={() => void jobs.refresh()}
         />
       ))}
@@ -71,25 +75,23 @@ export function JobsView(
   )
 }
 
-function JobCard(
-  { job, user, onChat, onOpenRun, onChanged }: {
-    job: JobView
-    user: User
-    onChat: (jobId: string) => void
-    onOpenRun: OpenRun
-    onChanged: () => void
-  }
-) {
-  const [message, setMessage] = useState<string>()
+function JobCard({ job, user, onChanged }: { job: JobView; user: User; onChanged: () => void }) {
+  const [message, setMessage] = useState<ReactNode>()
+  const [failed, setFailed] = useState(false)
+  const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState(false)
   const [changing, setChanging] = useState(false)
-  const [confirmDelete, setConfirmDelete] = useState(false)
-  const act = async (f: () => Promise<string>) => {
+  const act = async (f: () => Promise<ReactNode>) => {
+    setBusy(true)
     try {
       setMessage(await f())
+      setFailed(false)
       onChanged()
     } catch (e) {
       setMessage((e as Error).message)
+      setFailed(true)
+    } finally {
+      setBusy(false)
     }
   }
   const s = job.schedule
@@ -151,7 +153,7 @@ function JobCard(
                 ? (
                   <>
                     <Badge text={tested.result} /> {TEST_TEXT[tested.result]} · by {tested.by} {when(tested.at)} ·{" "}
-                    <button className="link" onClick={() => onOpenRun(tested.runId, false)}>open the run</button>
+                    <RunLink id={tested.runId}>open the run</RunLink>
                     {(tested.problems ?? []).map((p) => <div key={p} className="muted">{p}</div>)}
                   </>
                 )
@@ -238,11 +240,17 @@ function JobCard(
       <div className="row">
         {admitted && job.manual && has(...(grants?.run ?? [])) && (
           job.chat
-            ? <button className="primary" onClick={() => onChat(job.id)}>Open in chat</button>
+            ? <a className="button primary" href={formatRoute({ view: "chat", job: job.id })}>Open in chat</a>
             : (
               <button
                 className="primary"
-                onClick={() => void act(async () => `Started ${(await api.runJob(job.id)).runId}`)}
+                disabled={busy}
+                onClick={() =>
+                  void act(async () => {
+                    // The run's page is where to watch it; Back returns here.
+                    openRun((await api.runJob(job.id)).runId)
+                    return undefined
+                  })}
               >
                 Run now
               </button>
@@ -250,6 +258,7 @@ function JobCard(
         )}
         {admitted && s && has(...(grants?.edit ?? [])) && (
           <button
+            disabled={busy}
             onClick={() =>
               void act(async () => {
                 await api.pauseJob(job.id, !s.paused)
@@ -261,15 +270,23 @@ function JobCard(
         )}
         {job.canTest && (
           <button
-            disabled={tested?.result === "running"}
-            onClick={() => void act(async () => `Testing this release in ${(await api.testRelease(job.id)).runId}`)}
+            disabled={busy || tested?.result === "running"}
+            onClick={() =>
+              void act(async () => {
+                const { runId } = await api.testRelease(job.id)
+                return (
+                  <>
+                    Testing this release in <RunLink id={runId} />.
+                  </>
+                )
+              })}
           >
             {tested ? "Test again" : "Test this release"}
           </button>
         )}
         {job.keptTests?.canRun && (
           <button
-            disabled={job.keptTests.tests.some((t) => t.running > 0)}
+            disabled={busy || job.keptTests.tests.some((t) => t.running > 0)}
             onClick={() =>
               void act(async () =>
                 `Started ${(await api.runTests(job.agentId, { times: 3 })).runIds.length} test runs.`
@@ -283,31 +300,26 @@ function JobCard(
         )}
         {job.canEdit && <button onClick={() => setChanging(true)}>Edit job</button>}
         {isManager && status !== "not_admitted" && (
-          <button
-            className="danger"
-            onClick={() =>
-              void act(async () => {
+          <ConfirmButton
+            label="Remove from catalog"
+            confirm="Click again to remove it from the catalog"
+            onConfirm={() =>
+              act(async () => {
                 await api.revokeJob(job.id)
                 return "Removed from the catalog."
               })}
-          >
-            Remove from catalog
-          </button>
+          />
         )}
         {job.origin === "console" && has("tenant_admin") && (
-          <button
-            className="danger"
-            onClick={() => {
-              if (!confirmDelete) return setConfirmDelete(true)
-              setConfirmDelete(false)
-              void act(async () => {
+          <ConfirmButton
+            label="Delete job"
+            confirm="Click again to delete this job"
+            onConfirm={() =>
+              act(async () => {
                 await api.deleteJob(job.id)
                 return "Deleted."
-              })
-            }}
-          >
-            {confirmDelete ? "Click again to delete this job" : "Delete job"}
-          </button>
+              })}
+          />
         )}
       </div>
       {editing && isManager && job.test && tested?.result !== "pass" && (
@@ -335,7 +347,7 @@ function JobCard(
             })}
         />
       )}
-      {message && <p className="muted">{message}</p>}
+      {message && <p className={failed ? "error" : "muted"} role={failed ? "alert" : "status"}>{message}</p>}
     </div>
   )
 }

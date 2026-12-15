@@ -1,21 +1,24 @@
 import type { JobView, RunDetail, User } from "@agent-platform/control-api/types"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { api, ApiError } from "../api"
+import { formatRoute, go } from "../route"
 import { isActive, type Item, linked, transcriptOf } from "../run/model"
 import { RunPage } from "../run/RunPage"
 import { useRun } from "../run/useRun"
+import { Loading, When } from "../ui"
 import { usePoll } from "../usePoll"
 import { Badge } from "./ApproverView"
 
 /** Talking with an agent on the left, what the run is doing on the right. */
-export function ChatView({ user, job, run }: { user: User; job?: string; run?: string | undefined }) {
-  const [runId, setRunId] = useState(run)
-  if (!runId) return <Start user={user} job={job} onOpen={setRunId} />
-  return <Chat key={runId} id={runId} onLeave={() => setRunId(undefined)} />
+export function ChatView(
+  { user, job, run }: { user: User; job?: string | undefined; run?: string | undefined }
+) {
+  if (run === undefined) return <Start user={user} job={job} onOpen={(id) => go({ view: "chat", run: id })} />
+  return <Chat key={run} id={run} onLeave={() => go({ view: "chat" })} />
 }
 
 /** The jobs this person may talk to, and the chats they had. */
-function Start({ user, job, onOpen }: { user: User; job?: string; onOpen: (runId: string) => void }) {
+function Start({ user, job, onOpen }: { user: User; job?: string | undefined; onOpen: (runId: string) => void }) {
   const jobs = usePoll(api.jobs, ["jobs", "agents"])
   const runs = usePoll(api.runs, ["runs"])
   const chats = (jobs.data ?? []).filter((j) => j.chat)
@@ -32,6 +35,7 @@ function Start({ user, job, onOpen }: { user: User; job?: string; onOpen: (runId
     <section>
       <h2>Chat</h2>
       {jobs.error && <p className="error">{jobs.error}</p>}
+      {!jobs.data && !jobs.error && <Loading />}
       {jobs.data && mayStart.length === 0 && (
         <p className="muted">
           There is no agent you may talk to yet. A job whose agent holds a conversation appears here once a manager has
@@ -47,7 +51,9 @@ function Start({ user, job, onOpen }: { user: User; job?: string; onOpen: (runId
               {mine.map((r) => (
                 <tr key={r.id} onClick={() => onOpen(r.id)}>
                   <td>
-                    <button className="link">{new Date(r.startedAt).toLocaleString()}</button>
+                    <a href={formatRoute({ view: "chat", run: r.id })}>
+                      <When iso={r.startedAt} />
+                    </a>
                   </td>
                   <td>{r.agentId}</td>
                   <td>
@@ -116,7 +122,7 @@ function Chat({ id, onLeave }: { id: string; onLeave: () => void }) {
   return (
     <section className="chat-split">
       <div className="chat">
-        <button onClick={onLeave}>← Chats</button>
+        <a className="button" href={formatRoute({ view: "chat" })}>← Chats</a>
         {detail
           ? <Conversation detail={detail} onChanged={changed} onNew={onLeave} />
           : <p className="muted">Starting the chat… {late && error}</p>}

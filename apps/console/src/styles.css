@@ -1,7 +1,12 @@
 :root { font-family: system-ui, sans-serif; color: #1c2430; background: #f6f7f9; }
 body { margin: 0; }
-header { display: flex; gap: 1rem; align-items: center; padding: .6rem 1.2rem; background: #fff; border-bottom: 1px solid #dde1e7; }
-header nav { display: flex; gap: .4rem; flex: 1; }
+header { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: center; padding: .6rem 1.2rem; background: #fff; border-bottom: 1px solid #dde1e7; }
+header nav { display: flex; flex-wrap: wrap; gap: .4rem; flex: 1; align-items: center; }
+/* Pages are grouped: the work that comes in, building, governing. */
+.nav-gap { width: 1px; height: 1.4rem; background: #dde1e7; margin: 0 .3rem; }
+/* How many approvals wait, on the menu. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.count { display: inline-block; min-width: 1.1rem; margin-left: .35rem; padding: 0 .3rem; border-radius: 999px; background: #b3261e; color: #fff; font-size: .75rem; line-height: 1.1rem; text-align: center; }
 main { padding: 1.2rem; max-width: 1100px; margin: 0 auto; }
 .pad { padding: 1.2rem; }
 .muted { color: #64707f; font-size: .9rem; }
@@ -14,11 +19,34 @@ main { padding: 1.2rem; max-width: 1100px; margin: 0 auto; }
 table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #dde1e7; border-radius: 8px; }
 th, td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid #eef0f3; font-size: .92rem; }
 tbody tr { cursor: default; } .split tbody tr { cursor: pointer; } tr.selected { background: #eef4ff; }
-button { padding: .4rem .8rem; border: 1px solid #c3cad4; border-radius: 6px; background: #fff; cursor: pointer; }
-button.primary { background: #1f5eff; color: #fff; border-color: #1f5eff; }
+/* A link that moves somewhere looks like a button when it sits among buttons; it is still a link (new tab, copy). */
+button, a.button, a.tab { padding: .4rem .8rem; border: 1px solid #c3cad4; border-radius: 6px; background: #fff; cursor: pointer; font: inherit; font-size: .88rem; color: #1c2430; text-decoration: none; display: inline-block; }
+button.primary, a.button.primary { background: #1f5eff; color: #fff; border-color: #1f5eff; }
 button.danger { background: #b3261e; color: #fff; border-color: #b3261e; }
+/* Something that cannot be undone, before its first click: red words, no red block, so it does not shout. */
+button.danger-quiet { color: #b3261e; border-color: #e3a29d; }
 .tab.active { background: #eef4ff; border-color: #1f5eff; }
-input[type=text], input:not([type]) { padding: .4rem .6rem; border: 1px solid #c3cad4; border-radius: 6px; }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid #1f5eff; outline-offset: 2px; }
+a { color: #1f5eff; }
+/* What just happened, or what a page is waiting for. */
+.notice { background: #eef4ff; border: 1px solid #c9d8ff; border-radius: 6px; padding: .5rem .8rem; margin: .6rem 0; }
+.filters { justify-content: space-between; margin: .4rem 0 .8rem; }
+.filters .tab { padding: .3rem .7rem; }
+input[type=search] { padding: .4rem .6rem; border: 1px solid #c3cad4; border-radius: 6px; min-width: 16rem; }
+a.latest + a.latest { margin-left: .5rem; }
+ul.plain { list-style: none; padding: 0; margin: 0; display: grid; gap: .4rem; }
+/* The way to an agent that runs for others: done steps quiet, the next one marked. */
+.checklist { list-style: none; padding: 0; margin: 0; display: grid; gap: .2rem; }
+.checklist li { display: grid; grid-template-columns: 1.6rem 1fr; gap: .4rem; padding: .5rem .4rem; border-radius: 6px; }
+.checklist li > div { display: grid; gap: .3rem; justify-items: start; }
+.checklist .check { width: 1.2rem; height: 1.2rem; border: 1.5px solid #c3cad4; border-radius: 50%; display: grid; place-items: center; font-size: .75rem; color: #fff; margin-top: .1rem; }
+.checklist li.done .check { background: #1f7a3d; border-color: #1f7a3d; }
+.checklist li.done strong { color: #64707f; font-weight: 500; }
+.checklist li.next { background: #f4f7fd; }
+.checklist li.next .check { border-color: #1f5eff; }
+.badge.badge-next { background: #1f5eff; color: #fff; margin-left: .4rem; }
+.card h3 { margin: 0; }
+input[type=text], input[type=number], input:not([type]) { padding: .4rem .6rem; border: 1px solid #c3cad4; border-radius: 6px; }
 .badge { padding: .1rem .5rem; border-radius: 999px; font-size: .8rem; background: #eceff3; }
 .badge-waiting_approval, .badge-pending { background: #fff1d6; } .badge-succeeded, .badge-approved { background: #d9f2e0; }
 .badge-failed, .badge-rejected, .badge-cancelled { background: #fbdcd9; }
@@ -92,7 +120,7 @@ button.tl-row:hover, button.tl-row:focus-visible { background: #f4f7fd; }
 .chat-split { display: grid; grid-template-columns: minmax(20rem, 2fr) 3fr; gap: 1.2rem; align-items: start; }
 .chat-split > div { min-width: 0; }
 .chat { display: flex; flex-direction: column; gap: .6rem; position: sticky; top: 1rem; max-height: calc(100vh - 6rem); }
-.chat > button { align-self: flex-start; }
+.chat > .button { align-self: flex-start; }
 .transcript { list-style: none; padding: .8rem; margin: 0; overflow: auto; display: flex; flex-direction: column; gap: .5rem; background: #fff; border: 1px solid #dde1e7; border-radius: 8px; flex: 1; min-height: 12rem; }
 .said { display: flex; flex-direction: column; align-items: flex-start; }
 .said-user { align-items: flex-end; }

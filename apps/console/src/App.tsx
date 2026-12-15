@@ -1,29 +1,38 @@
 import type { Me, User } from "@agent-platform/control-api/types"
-import { useEffect, useState } from "react"
+import { Fragment, useEffect, useState } from "react"
 import { api, type AuthConfig, hasToken, setToken } from "./api"
-import { type ViewId, visibleViews } from "./nav"
+import { visibleViews } from "./nav"
 import { finishLogin, isCallback, startLogin } from "./oidc"
+import { formatRoute, parseRoute, type Route, routeFor, titleOf } from "./route"
+import { usePoll } from "./usePoll"
 import { AdminView } from "./views/AdminView"
 import { AgentsView } from "./views/AgentsView"
 import { ApproverView } from "./views/ApproverView"
 import { CatalogView } from "./views/CatalogView"
 import { ChatView } from "./views/ChatView"
+import { HomeView } from "./views/HomeView"
 import { IntegrationsView } from "./views/IntegrationsView"
 import { JobsView } from "./views/JobsView"
 import { KeysView } from "./views/KeysView"
 import { RunsView } from "./views/RunsView"
 
+/** Where to go back to after signing in with the organization's account, which leaves the console for a while. */
+const RETURN_TO = "returnTo"
+
+/** The page in the address bar, kept current as it changes. */
+function useAddress() {
+  const [route, setRoute] = useState(() => parseRoute(location.hash))
+  useEffect(() => {
+    const changed = () => setRoute(parseRoute(location.hash))
+    addEventListener("hashchange", changed)
+    return () => removeEventListener("hashchange", changed)
+  }, [])
+  return route
+}
+
 export function App() {
   const [me, setMe] = useState<Me>()
-  const [view, setView] = useState<ViewId>()
-  // The job someone asked to talk to from the jobs page.
-  const [chatJob, setChatJob] = useState<string>()
-  // A run someone just started elsewhere, such as a trial: shown in Runs, or in Chat when it talks.
-  const [openRun, setOpenRun] = useState<string>()
-  const showRun = (runId: string, chat: boolean) => {
-    setOpenRun(runId)
-    setView(chat ? "chat" : "operator")
-  }
+  const address = useAddress()
   const [checking, setChecking] = useState(hasToken())
 
   const [callbackError, setCallbackError] = useState<string>()
@@ -40,8 +49,10 @@ export function App() {
           return api.me()
         })
         .then((m) => {
+          const back = sessionStorage.getItem(RETURN_TO)
+          sessionStorage.removeItem(RETURN_TO)
+          if (back && parseRoute(back)) location.hash = back
           setMe(m)
-          setView(visibleViews(m.user)[0]?.id)
         })
         .catch((e: Error) => {
           setToken(undefined)
@@ -51,71 +62,79 @@ export function App() {
       return
     }
     if (!hasToken()) return
-    api.me().then((m) => {
-      setMe(m)
-      setView(visibleViews(m.user)[0]?.id)
-    }).catch(() => setToken(undefined)).finally(() => setChecking(false))
+    api.me().then(setMe).catch(() => setToken(undefined)).finally(() => setChecking(false))
   }, [])
 
-  if (checking) return <p className="muted pad">Loading</p>
-  if (!me) {
-    return (
-      <Login
-        error={callbackError}
-        onLoggedIn={(m) => {
-          setMe(m)
-          setView(visibleViews(m.user)[0]?.id)
-        }}
-      />
-    )
-  }
+  const route = me && routeFor(me.user, address)
+  useEffect(() => {
+    document.title = titleOf(route)
+  }, [route?.view, route?.run, route?.job])
 
+  if (checking) return <p className="muted pad" role="status">Loading…</p>
+  if (!me) return <Login error={callbackError} onLoggedIn={setMe} />
+  return (
+    <Shell
+      me={me}
+      route={route}
+      onSignOut={() => {
+        setToken(undefined)
+        setMe(undefined)
+      }}
+    />
+  )
+}
+
+const loadPending = () => api.approvals("pending")
+
+/** How many approvals wait for this person, shown on the menu so they are seen from any page. */
+function Waiting() {
+  const pending = usePoll(loadPending, ["approvals"])
+  const n = pending.data?.length ?? 0
+  if (n === 0) return null
+  return (
+    <span className="count">
+      {n}
+      <span className="sr-only">{" waiting"}</span>
+    </span>
+  )
+}
+
+function Shell({ me, route, onSignOut }: { me: Me; route: Route | undefined; onSignOut: () => void }) {
   const tabs = visibleViews(me.user)
+  const view = route?.view
+  const wide = view === "chat" && route?.run !== undefined
   return (
     <div>
       <header>
         <strong>Agent platform</strong>
-        <nav>
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              className={t.id === view ? "tab active" : "tab"}
-              onClick={() => {
-                setChatJob(undefined)
-                setOpenRun(undefined)
-                setView(t.id)
-              }}
-            >
-              {t.label}
-            </button>
+        <nav aria-label="Pages">
+          {tabs.map((t, i) => (
+            <Fragment key={t.id}>
+              {i > 0 && tabs[i - 1]!.group !== t.group && <span className="nav-gap" aria-hidden="true" />}
+              <a
+                href={formatRoute({ view: t.id })}
+                className={t.id === view ? "tab active" : "tab"}
+                aria-current={t.id === view ? "page" : undefined}
+              >
+                {t.label}
+                {t.id === "approver" && <Waiting />}
+              </a>
+            </Fragment>
           ))}
         </nav>
         <span className="muted">{me.user.displayName} · {me.user.tenant}</span>
-        <button
-          onClick={() => {
-            setToken(undefined)
-            setMe(undefined)
-          }}
-        >
-          Sign out
-        </button>
+        <button onClick={onSignOut}>Sign out</button>
       </header>
-      <main className={view === "chat" ? "wide" : undefined}>
+      <main className={wide ? "wide" : undefined}>
         {tabs.length === 0 && <p>Your account has no console role.</p>}
+        {view === "home" && <HomeView user={me.user} />}
         {view === "approver" && <ApproverView />}
-        {view === "operator" && <RunsView key={openRun} run={openRun} />}
-        {view === "jobs" && (
-          <JobsView
-            user={me.user}
-            onChat={(id) => {
-              setChatJob(id)
-              setView("chat")
-            }}
-            onOpenRun={showRun}
-          />
+        {view === "operator" && <RunsView key={route?.run} run={route?.run} />}
+        {view === "jobs" && <JobsView user={me.user} />}
+        {view === "chat" && (
+          <ChatView key={route?.run ?? route?.job} user={me.user} job={route?.job} run={route?.run} />
         )}
-        {view === "chat" && <ChatView key={openRun} user={me.user} job={chatJob} run={openRun} />}
-        {view === "agents" && <AgentsView onOpenRun={showRun} />}
+        {view === "agents" && <AgentsView />}
         {view === "catalog" && <CatalogView />}
         {view === "integrations" && <IntegrationsView />}
         {view === "keys" && <KeysView />}
@@ -140,7 +159,14 @@ function Login({ onLoggedIn, error: initialError }: { onLoggedIn: (m: Me) => voi
       <div className="login card">
         <h2>Sign in</h2>
         {error && <p className="error">{error}</p>}
-        <button className="primary" onClick={() => void startLogin(config)}>
+        <button
+          className="primary"
+          onClick={() => {
+            // The organization's sign-in leaves the console: the page asked for is opened again on the way back.
+            if (location.hash) sessionStorage.setItem(RETURN_TO, location.hash)
+            void startLogin(config)
+          }}
+        >
           Sign in with your organization account
         </button>
       </div>

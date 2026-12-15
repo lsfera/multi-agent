@@ -1,7 +1,9 @@
 import type { AgentTestsView } from "@agent-platform/control-api/types"
 import { useCallback, useState } from "react"
 import { api } from "../api"
+import { runHref } from "../route"
 import { short } from "../short"
+import { ConfirmButton, RunLink } from "../ui"
 import { usePoll } from "../usePoll"
 import { Badge } from "./ApproverView"
 
@@ -16,9 +18,7 @@ const checks = (t: Test) =>
   Object.entries(t.expect).map(([field, { match, value }]) => `${field} ${MATCH_TEXT[match]} ${value}`).join("; ")
 
 /** An agent's tests, kept from its runs, and how they went against the version the worker serves. */
-export function AgentTests(
-  { agentId, onOpenRun }: { agentId: string; onOpenRun: (runId: string, chat: boolean) => void }
-) {
+export function AgentTests({ agentId }: { agentId: string }) {
   const load = useCallback(() => api.agentTests(agentId), [agentId])
   const view = usePoll(load, ["agents", "runs"])
   const [message, setMessage] = useState<string>()
@@ -63,7 +63,6 @@ export function AgentTests(
           canWrite={v.canWrite}
           onRun={() => void run([t.id])}
           onRemoved={() => void view.refresh()}
-          onOpenRun={onOpenRun}
         />
       ))}
       {message && <p className="muted" role="status">{message}</p>}
@@ -78,24 +77,20 @@ export function AgentTests(
 }
 
 function TestRow(
-  { agentId, test: t, canRun, canWrite, onRun, onRemoved, onOpenRun }: {
+  { agentId, test: t, canRun, canWrite, onRun, onRemoved }: {
     agentId: string
     test: Test
     canRun: boolean
     canWrite: boolean
     onRun: () => void
     onRemoved: () => void
-    onOpenRun: (runId: string, chat: boolean) => void
   }
 ) {
-  const [confirm, setConfirm] = useState(false)
   const [error, setError] = useState<string>()
   const r = t.results
   const done = r.passed + r.failed
   const problems = [...new Set(r.latest.flatMap((x) => x.problems ?? []))]
   const remove = async () => {
-    if (!confirm) return setConfirm(true)
-    setConfirm(false)
     try {
       await api.deleteTest(agentId, t.id)
       onRemoved()
@@ -118,26 +113,20 @@ function TestRow(
         · answers from {t.calls} tool {t.calls === 1 ? "call" : "calls"}
         {t.replies > 0 ? ` and ${t.replies} ${t.replies === 1 ? "reply" : "replies"}` : ""} · kept by {t.createdBy} from
         {" "}
-        <button className="link" onClick={() => onOpenRun(t.fromRun, false)}>{t.fromRun}</button>
+        <RunLink id={t.fromRun} />
       </div>
       {problems.map((p) => <div key={p} className="error">{p}</div>)}
       {r.latest.length > 0 && (
         <div className="muted">
           Latest:{" "}
           {r.latest.map((x) => (
-            <button key={x.runId} className="link" title={x.runId} onClick={() => onOpenRun(x.runId, false)}>
-              {x.result}
-            </button>
+            <a key={x.runId} className="latest" href={runHref(x.runId)} title={x.runId}>{x.result}</a>
           ))}
         </div>
       )}
       <div className="row">
         {canRun && <button onClick={onRun}>Run {TIMES} times</button>}
-        {canWrite && (
-          <button className="danger" onClick={() => void remove()}>
-            {confirm ? "Click again to remove this test" : "Remove"}
-          </button>
-        )}
+        {canWrite && <ConfirmButton label="Remove" confirm="Click again to remove this test" onConfirm={remove} />}
       </div>
       {error && <p className="error">{error}</p>}
     </div>

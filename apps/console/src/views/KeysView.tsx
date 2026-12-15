@@ -1,6 +1,7 @@
 import type { ConfigView, ScopeView, SlotView } from "@agent-platform/control-api/types"
 import { useState } from "react"
 import { api } from "../api"
+import { Loading } from "../ui"
 import { usePoll } from "../usePoll"
 
 const title = (
@@ -17,6 +18,7 @@ export function KeysView() {
         Only names are shown; a job whose key changes has to be admitted again.
       </p>
       {config.error && <p className="error">{config.error}</p>}
+      {!config.data && !config.error && <Loading />}
       {config.data?.scopes.map((s) => (
         <Scope
           key={`${s.level}/${s.scopeId}`}

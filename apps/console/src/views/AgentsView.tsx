@@ -1,13 +1,15 @@
 import type { AgentSpecData, DefinitionsView } from "@agent-platform/control-api/types"
 import { useState } from "react"
 import { api } from "../api"
+import { openRun } from "../route"
 import { short } from "../short"
+import { ConfirmButton, Loading, Missing } from "../ui"
 import { usePoll } from "../usePoll"
 import { AgentTests } from "./AgentTests"
 
 type Saved = DefinitionsView["agents"][number]
 
-export function AgentsView({ onOpenRun }: { onOpenRun: (runId: string, chat: boolean) => void }) {
+export function AgentsView() {
   const view = usePoll(api.definitions, ["agents", "integrations"])
   const [adding, setAdding] = useState(false)
   return (
@@ -19,7 +21,15 @@ export function AgentsView({ onOpenRun }: { onOpenRun: (runId: string, chat: boo
         Agents defined in git are changed in git, not here.
       </p>
       {view.error && <p className="error">{view.error}</p>}
-      {view.data?.agents.length === 0 && <p className="muted">No agents have been made here yet.</p>}
+      {!view.data && !view.error && <Loading />}
+      {view.data?.agents.length === 0 && (
+        <p className="muted">
+          No agents have been made here yet.
+          {view.data.canCreate && view.data.tools.length === 0
+            ? " An agent needs tools: add an API under APIs or install a server from the Catalog first."
+            : ""}
+        </p>
+      )}
       {view.data?.agents.map((a) => (
         <SavedAgent
           key={a.id}
@@ -28,7 +38,6 @@ export function AgentsView({ onOpenRun }: { onOpenRun: (runId: string, chat: boo
           canChange={view.data!.canCreate}
           canTry={view.data!.canTry}
           onChanged={() => void view.refresh()}
-          onOpenRun={onOpenRun}
         />
       ))}
       {view.data?.canCreate && !adding && (
@@ -48,16 +57,14 @@ export function AgentsView({ onOpenRun }: { onOpenRun: (runId: string, chat: boo
 }
 
 function SavedAgent(
-  { agent: a, tools, canChange, canTry, onChanged, onOpenRun }: {
+  { agent: a, tools, canChange, canTry, onChanged }: {
     agent: Saved
     tools: DefinitionsView["tools"]
     canChange: boolean
     canTry: boolean
     onChanged: () => void
-    onOpenRun: (runId: string, chat: boolean) => void
   }
 ) {
-  const [confirm, setConfirm] = useState(false)
   const [editing, setEditing] = useState(false)
   const [trying, setTrying] = useState(false)
   const [testing, setTesting] = useState(false)
@@ -75,8 +82,6 @@ function SavedAgent(
     )
   }
   const remove = async () => {
-    if (!confirm) return setConfirm(true)
-    setConfirm(false)
     try {
       await api.deleteAgent(a.id)
       onChanged()
@@ -108,7 +113,7 @@ function SavedAgent(
           <button
             className="primary"
             disabled={!a.ready}
-            title={a.ready ? undefined : "The worker has not picked up this version yet"}
+            aria-expanded={trying && a.ready}
             onClick={() => setTrying(!trying)}
           >
             Try
@@ -116,14 +121,16 @@ function SavedAgent(
         )}
         <button aria-pressed={testing} onClick={() => setTesting(!testing)}>Tests</button>
         {canChange && <button onClick={() => setEditing(true)}>Edit</button>}
-        {canChange && (
-          <button className="danger" onClick={() => void remove()}>
-            {confirm ? "Click again to delete this agent" : "Delete"}
-          </button>
-        )}
+        {canChange && <ConfirmButton label="Delete" confirm="Click again to delete this agent" onConfirm={remove} />}
       </div>
-      {trying && a.ready && <TryForm agent={a} onStarted={(runId) => onOpenRun(runId, a.spec.conversation === true)} />}
-      {testing && <AgentTests agentId={a.id} onOpenRun={onOpenRun} />}
+      {canTry && !a.ready && (
+        <p className="muted">
+          It can be tried once the worker serves this version, a few seconds after it is saved. A worker that does not
+          pick it up is not running, or cannot reach one of the agent's tools.
+        </p>
+      )}
+      {trying && a.ready && <TryForm agent={a} onStarted={(runId) => openRun(runId, a.spec.conversation === true)} />}
+      {testing && <AgentTests agentId={a.id} />}
       {error && <p className="error">{error}</p>}
     </div>
   )
@@ -198,8 +205,18 @@ function TryForm({ agent: a, onStarted }: { agent: Saved; onStarted: (runId: str
           </fieldset>
         )}
       {error && <p className="error">{error}</p>}
-      <div className="row">
-        <button className="primary" disabled={sending || !complete}>Start trial</button>
+      <div className="row wrapping">
+        <button className="primary" disabled={sending || !complete}>{sending ? "Starting…" : "Start trial"}</button>
+        {!complete && (
+          <Missing
+            items={talks
+              ? ["a first message"]
+              : [
+                !names.every(Boolean) && "a name for each input",
+                new Set(names).size !== names.length && "different names"
+              ]}
+          />
+        )}
       </div>
     </form>
   )
@@ -387,12 +404,25 @@ function Form(
           <option value="low_trust">low_trust (never sees restricted data)</option>
         </select>
       </label>
-      {error && <p className="error">{error}</p>}
-      <div className="row">
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="row wrapping">
         <button className="primary" disabled={!complete} onClick={() => void save()}>
           {initial ? "Save changes" : "Save agent"}
         </button>
         <button onClick={onClose}>Cancel</button>
+        <Missing
+          items={[
+            !id && "an id",
+            !name && "a name",
+            !instructions && "instructions",
+            chosen.length === 0 && "at least one tool",
+            !provider && "a model provider",
+            !model && "a model",
+            !(Number(maxSteps) >= 1) && "at least one step",
+            !named.every(Boolean) && "a name for each answer field",
+            named.every(Boolean) && new Set(named).size !== named.length && "different answer field names"
+          ]}
+        />
       </div>
     </div>
   )

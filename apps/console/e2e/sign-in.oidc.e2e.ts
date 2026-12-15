@@ -11,8 +11,8 @@ test("sign in through OpenID Connect, then see the views the groups allow", asyn
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible()
   await expect(page).toHaveURL("http://localhost:5173/")
   await expect(page.getByText("alice · acme")).toBeVisible()
-  await expect(page.getByRole("navigation").getByRole("button", { name: "Approvals" })).toBeVisible()
-  await expect(page.getByRole("navigation").getByRole("button", { name: "Tenant settings" })).toHaveCount(0)
+  await expect(page.getByRole("navigation").getByRole("link", { name: "Approvals" })).toBeVisible()
+  await expect(page.getByRole("navigation").getByRole("link", { name: "Tenant settings" })).toHaveCount(0)
   await expect(page.getByText("order-123")).toBeVisible() // an authorized API call works with the ID token
   await page.reload()
   await expect(page.getByText("alice · acme")).toBeVisible() // the session survives a reload

@@ -2,6 +2,7 @@ import type { RunDetail } from "@agent-platform/control-api/types"
 import { useState } from "react"
 import { api } from "../api"
 import { short } from "../short"
+import { ConfirmButton } from "../ui"
 import { ApprovalCard, Badge } from "../views/ApproverView"
 import { History, Json } from "./History"
 import { KeepTest } from "./KeepTest"
@@ -22,7 +23,6 @@ const download = (detail: RunDetail) => {
 export function RunPage({ detail, onChanged }: { detail: RunDetail; onChanged: () => void }) {
   const [open, setOpen] = useState<string[]>([])
   const [paused, setPaused] = useState<RunDetail>()
-  const [armed, setArmed] = useState(false)
   const [message, setMessage] = useState<string>()
   const shown = paused ?? detail
   const { run } = shown
@@ -30,12 +30,11 @@ export function RunPage({ detail, onChanged }: { detail: RunDetail; onChanged: (
   const end = endOf(shown, Date.now())
   const sum = totals(shown)
   const output = outputOf(shown)
+  const waiting = shown.approvals.filter((a) => a.status === "pending" && a.canDecide !== true)
   const kill = async () => {
-    if (!armed) return setArmed(true) // two clicks, so a kill is never accidental
     try {
       await api.kill(run.id)
       setMessage("Kill requested.")
-      setArmed(false)
       onChanged()
     } catch (e) {
       setMessage((e as Error).message)
@@ -53,12 +52,18 @@ export function RunPage({ detail, onChanged }: { detail: RunDetail; onChanged: (
         </button>
         <button onClick={() => download(shown)}>Download JSON</button>
         {shown.canKill && isActive(run) && (
-          <button className={armed ? "danger" : ""} onClick={() => void kill()}>
-            {armed ? "Click again to kill this run" : "Kill run"}
-          </button>
+          <ConfirmButton label="Kill run" confirm="Click again to kill this run" onConfirm={kill} />
         )}
       </div>
-      {message && <p className="muted">{message}</p>}
+      {message && <p className="muted" role="status">{message}</p>}
+      {paused && <p className="notice">Updates are paused: what you see is the run as it was when you paused.</p>}
+      {waiting.map((a) => (
+        <p key={a.id} className="notice">
+          Waiting for an approver to decide <strong>{a.tool ?? "an action"}</strong>
+          {a.amount > 0 ? ` (amount ${a.amount})` : ""}, asked for by{" "}
+          {a.requester}. An approver decides it under Approvals.
+        </p>
+      ))}
       {run.trial && (
         <p className="muted">
           {run.summary.test !== undefined

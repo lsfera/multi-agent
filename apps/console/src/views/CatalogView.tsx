@@ -1,6 +1,7 @@
 import type { ConfigView, PluginToolInfo, PluginView } from "@agent-platform/control-api/types"
 import { useState } from "react"
 import { api } from "../api"
+import { ConfirmButton, Loading } from "../ui"
 import { usePoll } from "../usePoll"
 
 const statusOf = (p: PluginView): { text: string; badge: string } => {
@@ -23,6 +24,7 @@ export function CatalogView() {
         reviewed an entry and granted it.
       </p>
       {plugins.error && <p className="error">{plugins.error}</p>}
+      {!plugins.data && !plugins.error && <Loading />}
       {plugins.data?.length === 0 && <p className="muted">The catalog is empty.</p>}
       {plugins.data?.map((p) => <PluginCard key={p.id} plugin={p} onChanged={() => void plugins.refresh()} />)}
     </section>
@@ -31,15 +33,12 @@ export function CatalogView() {
 
 function PluginCard({ plugin, onChanged }: { plugin: PluginView; onChanged: () => void }) {
   const [installing, setInstalling] = useState(false)
-  const [confirmRemove, setConfirmRemove] = useState(false)
   const [error, setError] = useState<string>()
   const { grant } = plugin
   const status = statusOf(plugin)
   const installed = grant?.desired === "installed"
   const offerInstall = plugin.canGrant && (!installed || plugin.stale || grant.phase === "failed")
   const remove = async () => {
-    if (!confirmRemove) return setConfirmRemove(true)
-    setConfirmRemove(false)
     try {
       await api.removePlugin(plugin.id)
       onChanged()
@@ -70,9 +69,7 @@ function PluginCard({ plugin, onChanged }: { plugin: PluginView; onChanged: () =
           <button className="primary" onClick={() => setInstalling(true)}>Review and install</button>
         )}
         {plugin.canGrant && grant && (installed || grant.phase === "failed") && (
-          <button className="danger" onClick={() => void remove()}>
-            {confirmRemove ? "Click again to remove this server" : "Remove"}
-          </button>
+          <ConfirmButton label="Remove" confirm="Click again to remove this server" onConfirm={remove} />
         )}
       </div>
       {error && <p className="error">{error}</p>}

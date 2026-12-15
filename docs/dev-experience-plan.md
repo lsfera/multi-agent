@@ -21,6 +21,7 @@ use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
 | 3 | The customer's data without code | merged 2026-12-15 (`f9b1645`, CI green); a live run with Ollama still to do |
 | 4 | APIs as they are | merged 2026-12-14 (`a4d7009`, cap `e01d997`, CI green); a live run with a Stripe test key still to do |
 | 5 | Start runs where users are | merged 2026-12-14 (`f3c64fb`, CI green); a real Stripe event still to do |
+| 6 | Console UX (below) | built on `feat/console-ux`, not merged |
 
 Update this table at the end of each iteration.
 
@@ -40,6 +41,30 @@ Update this table at the end of each iteration.
   - Policy checks the amount the model sends; only an API that refuses a wrong price makes that safe. Stripe does not:
     there the approver is the only check on the price, under the tenant's cap (or none, if the tenant turned it off).
   - The run record cannot be changed through PostgreSQL but is not signed, and the ingest token can add to any run.
+
+## 6. Console UX (2026-12-15)
+
+Asked by Luca after the plan was done: "an iteration over the app to improve UX". Built on `feat/console-ux`:
+
+- **Addresses.** Every page has one after `#` (`#/runs/<id>`, `#/chat?job=<id>`, `route.ts`): a reload stays on the
+  page, Back and Forward work, and a run can be sent as a link. Every run id in the console is a link to its page. The
+  browser tab is named after the page. Signing in with OIDC comes back to the page asked for.
+- **Start page** for tenant administrators and managers: the way from no tools to an agent that runs for others
+  (tools, agent, trial, kept test, job, admission, real run), each step checked from what the platform holds, the next
+  one marked; for managers, the jobs waiting for admission, changed ones first.
+- **The menu** is grouped (work, building, governing), approvers see how many approvals wait, and each role lands on
+  its work: Approvals, Runs, or Start.
+- **Feedback.** "Run now" opens the run (Back returns to Jobs), and its page says it is starting until the worker
+  reports it. Deciding an approval says what was done, with a link to the run. A run waiting for someone else's
+  approval says so. Buttons are disabled while their call is under way. A disabled Save says what is still needed.
+- **One way to confirm** what cannot be undone (`ConfirmButton`): every delete, removal and kill takes two clicks and
+  disarms after five seconds or when focus leaves. "Remove from catalog" took one click before.
+- **Lists.** Runs can be filtered (under way, waiting for approval, failed, trials) and searched; times read "3 min
+  ago" with the exact time on hover. Pages say "Loading…" until their first answer, and empty lists say what fills them.
+- **Browser tests run in the devcontainer.** Its Chromium cannot start (missing system libraries), so
+  `apps/console/e2e/browser-server.sh` runs only the browser in Playwright's image, on this container's network.
+  Checked with an older image than the script names (v1.65.1, the one on this machine, pointed at its browser build);
+  the script's default, v1.66.0, matches `@playwright/test`.
 
 ## How to resume
 

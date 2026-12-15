@@ -9,9 +9,9 @@ async function signIn(page: Page, displayName: string) {
 test("sign-in lists the demo accounts and shows only the tabs the roles allow", async ({ page }) => {
   await signIn(page, "Alice (approver)")
   const nav = page.getByRole("navigation")
-  await expect(nav.getByRole("button", { name: "Approvals" })).toBeVisible()
-  await expect(nav.getByRole("button", { name: "Runs" })).toBeVisible()
-  await expect(nav.getByRole("button", { name: "Tenant settings" })).toHaveCount(0)
+  await expect(nav.getByRole("link", { name: "Approvals" })).toBeVisible()
+  await expect(nav.getByRole("link", { name: "Runs" })).toBeVisible()
+  await expect(nav.getByRole("link", { name: "Tenant settings" })).toHaveCount(0)
   await page.getByRole("button", { name: "Sign out" }).click()
   await expect(page.getByRole("heading", { name: /Sign in/ })).toBeVisible()
 })
@@ -26,16 +26,35 @@ test("separation of duties: a requester cannot approve their own request", async
 test("approver approves a pending request and it moves to history", async ({ page }) => {
   await signIn(page, "Alice (approver)")
   await expect(page.getByText("order-123")).toBeVisible()
+  // How many wait is on the menu, seen from any page.
+  await expect(page.getByRole("navigation").getByRole("link", { name: "Approvals 1 waiting" })).toBeVisible()
   await page.getByPlaceholder("Reason (optional)").fill("checked with customer")
   await page.getByRole("button", { name: "Approve" }).click()
   await expect(page.getByText("Nothing is waiting.")).toBeVisible()
+  await expect(page.getByRole("status").filter({ hasText: "You approved payments.refund for run run-1" })).toBeVisible()
+  await expect(page.getByRole("navigation").getByRole("link", { name: "Approvals", exact: true })).toBeVisible()
   const row = page.getByRole("row", { name: /run-1/ })
   await expect(row).toContainText("approved")
   await expect(row).toContainText("checked with customer")
+  // The run is a link: its page has an address, which a reload keeps and Back leaves.
+  await row.getByRole("link", { name: "run-1" }).click()
+  await expect(page).toHaveURL(/#\/runs\/run-1$/)
+  await expect(page).toHaveTitle("Run run-1 · Agent platform")
+  await page.reload()
+  await expect(page.getByRole("heading", { name: /run-1/ })).toBeVisible()
+  await page.goBack()
+  await expect(page.getByRole("heading", { name: "Approvals waiting for you" })).toBeVisible()
 })
 
 test("operator inspects a run and kills it with two clicks", async ({ page }) => {
   await signIn(page, "Bob (operator)")
+  // The list narrows to what is looked for.
+  await page.getByRole("button", { name: /Trials and tests/ }).click()
+  await expect(page.getByText("No run matches.")).toBeVisible()
+  await page.getByRole("button", { name: /^All/ }).click()
+  await page.getByLabel("Find a run").fill("erin")
+  await expect(page.getByRole("row", { name: /run-1/ })).toHaveCount(0)
+  await page.getByLabel("Find a run").fill("")
   await page.getByRole("row", { name: /run-1/ }).click()
   await expect(page.getByRole("button", { name: /approval\.requested/ })).toBeVisible()
   const kill = page.getByRole("button", { name: "Kill run" })
@@ -47,7 +66,11 @@ test("operator inspects a run and kills it with two clicks", async ({ page }) =>
 
 test("tenant admin changes separation of duties and the amount cap, and sees the agent registry", async ({ page }) => {
   await signIn(page, "Carol (tenant admin)")
-  await page.getByRole("navigation").getByRole("button", { name: "Tenant settings" }).click()
+  // A tenant administrator starts on the way to an agent, each step checked from what the platform holds.
+  await expect(page.getByRole("heading", { name: "Build an agent" })).toBeVisible()
+  await expect(page.getByLabel("build an agent").getByRole("listitem")).toHaveCount(7)
+  await expect(page.getByLabel("build an agent")).toContainText("next")
+  await page.getByRole("navigation").getByRole("link", { name: "Tenant settings" }).click()
   await expect(page.getByRole("heading", { name: "Tenant settings" })).toBeVisible()
   await expect(page.getByText("Refund agent")).toBeVisible()
   await expect(page.getByText("payments.refund").first()).toBeVisible()
@@ -68,7 +91,7 @@ test("tenant admin changes separation of duties and the amount cap, and sees the
   await page.getByRole("button", { name: "Save" }).click()
   await expect(page.getByText("Saved.")).toBeVisible()
   await page.reload()
-  await page.getByRole("navigation").getByRole("button", { name: "Tenant settings" }).click()
+  await page.getByRole("navigation").getByRole("link", { name: "Tenant settings" }).click()
   await expect(page.getByLabel("Most one tool call may move")).toHaveValue("250")
   // Turned off, the number is kept and the input waits for it to be turned back on.
   const capped = page.getByRole("checkbox", { name: "Cap what one tool call may move" })
@@ -78,7 +101,7 @@ test("tenant admin changes separation of duties and the amount cap, and sees the
   await page.getByRole("button", { name: "Save" }).click()
   await expect(page.getByText("Saved.")).toBeVisible()
   await page.reload()
-  await page.getByRole("navigation").getByRole("button", { name: "Tenant settings" }).click()
+  await page.getByRole("navigation").getByRole("link", { name: "Tenant settings" }).click()
   await expect(page.getByRole("checkbox", { name: "Cap what one tool call may move" })).not.toBeChecked()
   await expect(page.getByLabel("Most one tool call may move")).toHaveValue("250")
   // Back to the default, as other tests expect it.
@@ -91,12 +114,16 @@ test("tenant admin changes separation of duties and the amount cap, and sees the
 test("catalog: a manager admits a job with role assignments, then each role can do only what it was given", async ({ page }) => {
   // Before admission nobody but managers and tenant admins can even see the job.
   await signIn(page, "Bob (operator)")
-  await page.getByRole("button", { name: "Jobs" }).click()
+  await page.getByRole("navigation").getByRole("link", { name: "Jobs" }).click()
   await expect(page.getByText("No jobs are visible to you.")).toBeVisible()
   await page.getByRole("button", { name: "Sign out" }).click()
 
   await signIn(page, "Mia (manager)")
-  await page.getByRole("button", { name: "Jobs" }).click()
+  // A manager starts on what waits for a manager.
+  const waiting = page.getByLabel("waiting for a manager")
+  await expect(waiting).toContainText("refund-check")
+  await expect(waiting).toContainText("not admitted yet")
+  await page.getByRole("navigation").getByRole("link", { name: "Jobs" }).click()
   const card = page.getByLabel("job refund-check")
   await expect(card).toContainText("not admitted")
   await expect(card).toContainText("not running until a manager admits this job")
@@ -117,16 +144,21 @@ test("catalog: a manager admits a job with role assignments, then each role can 
   await page.getByRole("button", { name: "Sign out" }).click()
 
   await signIn(page, "Bob (operator)")
-  await page.getByRole("button", { name: "Jobs" }).click()
+  await page.getByRole("navigation").getByRole("link", { name: "Jobs" }).click()
   const bobCard = page.getByLabel("job refund-check")
   await expect(bobCard).toContainText("cron 0 2 * * * (Europe/Rome)")
   await expect(bobCard.getByRole("button", { name: "Pause schedule" })).toHaveCount(0) // edit was not granted to operators
   await bobCard.getByRole("button", { name: "Run now" }).click()
-  await expect(bobCard.getByText(/Started run-refund-check-/)).toBeVisible()
+  // The run's page opens, with its own address; its worker has not reported it yet, as none runs here.
+  await expect(page).toHaveURL(/#\/runs\/run-refund-check-/)
+  await expect(page.getByRole("heading", { name: /run-refund-check-/ })).toBeVisible()
+  await expect(page.getByText("Waiting for the run to start…")).toBeVisible()
+  await page.goBack()
+  await expect(page.getByLabel("job refund-check")).toBeVisible()
   await page.getByRole("button", { name: "Sign out" }).click()
 
   await signIn(page, "Carol (tenant admin)")
-  await page.getByRole("button", { name: "Jobs" }).click()
+  await page.getByRole("navigation").getByRole("link", { name: "Jobs" }).click()
   const carolCard = page.getByLabel("job refund-check")
   await expect(carolCard.getByRole("button", { name: "Run now" })).toHaveCount(0) // run was not granted to tenant admins
   await carolCard.getByRole("button", { name: "Pause schedule" }).click()
@@ -136,13 +168,13 @@ test("catalog: a manager admits a job with role assignments, then each role can 
   await page.getByRole("button", { name: "Sign out" }).click()
 
   await signIn(page, "Alice (approver)")
-  await page.getByRole("button", { name: "Jobs" }).click()
+  await page.getByRole("navigation").getByRole("link", { name: "Jobs" }).click()
   await expect(page.getByText("No jobs are visible to you.")).toBeVisible() // approvers were not given view
 })
 
 test("another tenant sees none of acme's data", async ({ page }) => {
   await signIn(page, "Zed (other tenant)")
-  await page.getByRole("button", { name: "Runs" }).click()
+  await page.getByRole("navigation").getByRole("link", { name: "Runs" }).click()
   await expect(page.getByText("No runs yet.")).toBeVisible()
 })
 
@@ -169,7 +201,7 @@ test("live updates: a new approval appears without waiting for the poll", async 
 
 test("tenant admin reviews, connects and grants a catalog server, and can remove it", async ({ page, request }) => {
   await signIn(page, "Carol (tenant admin)")
-  await page.getByRole("button", { name: "Catalog" }).click()
+  await page.getByRole("navigation").getByRole("link", { name: "Catalog" }).click()
   const card = page.getByLabel("server fake-kb")
   await expect(card).toContainText("not installed")
   await card.getByRole("button", { name: "Review and install" }).click()
@@ -204,7 +236,7 @@ test("tenant admin reviews, connects and grants a catalog server, and can remove
 
 test("a manager binds a key for one job and sees where each key comes from", async ({ page }) => {
   await signIn(page, "Mia (manager)")
-  await page.getByRole("button", { name: "Keys" }).click()
+  await page.getByRole("navigation").getByRole("link", { name: "Keys" }).click()
   const tenant = page.getByLabel("Tenant", { exact: true }).getByRole("row", { name: "llm.anthropic.apiKey" })
   await expect(tenant).toContainText("llm-default from organization")
   await expect(tenant).toContainText("not yours to set")
@@ -259,7 +291,7 @@ test("apis: a tenant admin makes an integration from an OpenAPI document, choosi
     }
   }
   await signIn(page, "Carol (tenant admin)")
-  await page.getByRole("navigation").getByRole("button", { name: "APIs" }).click()
+  await page.getByRole("navigation").getByRole("link", { name: "APIs" }).click()
   await page.getByRole("button", { name: "New API integration" }).click()
   const wizard = page.getByLabel("new integration", { exact: true })
   const next = wizard.getByRole("button", { name: "Next" })
@@ -314,7 +346,7 @@ test("apis: a tenant admin makes an integration from an OpenAPI document, choosi
 test("agents and jobs made in the console: a tenant admin writes them and a manager sees what they do", async ({ page }) => {
   await signIn(page, "Carol (tenant admin)")
   const nav = page.getByRole("navigation")
-  await nav.getByRole("button", { name: "APIs" }).click()
+  await nav.getByRole("link", { name: "APIs" }).click()
   await page.getByRole("button", { name: "New API integration" }).click()
   const wizard = page.getByLabel("new integration", { exact: true })
   const next = wizard.getByRole("button", { name: "Next" })
@@ -334,7 +366,7 @@ test("agents and jobs made in the console: a tenant admin writes them and a mana
   await wizard.getByRole("button", { name: "Save integration" }).click()
   await expect(page.getByLabel("integration stock")).toBeVisible()
 
-  await nav.getByRole("button", { name: "Agents" }).click()
+  await nav.getByRole("link", { name: "Agents" }).click()
   await page.getByRole("button", { name: "New agent" }).click()
   const agent = page.getByLabel("new agent", { exact: true })
   await agent.getByLabel("Id", { exact: true }).fill("stock-helper")
@@ -350,7 +382,7 @@ test("agents and jobs made in the console: a tenant admin writes them and a mana
   await expect(made).toContainText("waiting for the worker")
   await expect(made).toContainText(/version [0-9a-f]{12}/)
 
-  await nav.getByRole("button", { name: "Jobs" }).click()
+  await nav.getByRole("link", { name: "Jobs" }).click()
   await page.getByRole("button", { name: "New job" }).click()
   const job = page.getByLabel("new job", { exact: true })
   await job.getByLabel("Id", { exact: true }).fill("daily-stock")
@@ -384,7 +416,7 @@ test("agents and jobs made in the console: a tenant admin writes them and a mana
   await page.getByRole("button", { name: "Sign out" }).click()
 
   await signIn(page, "Mia (manager)")
-  await nav.getByRole("button", { name: "Jobs" }).click()
+  await nav.getByRole("link", { name: "Jobs" }).click()
   const card = page.getByLabel("job daily-stock")
   await expect(card).toContainText("Say which items are out of stock.")
   await expect(card).toContainText("stock.listItems")
@@ -396,11 +428,11 @@ test("agents and jobs made in the console: a tenant admin writes them and a mana
   await page.getByRole("button", { name: "Sign out" }).click()
 
   await signIn(page, "Carol (tenant admin)")
-  await nav.getByRole("button", { name: "Jobs" }).click()
+  await nav.getByRole("link", { name: "Jobs" }).click()
   await card.getByRole("button", { name: "Delete job" }).click()
   await card.getByRole("button", { name: "Click again to delete this job" }).click()
   await expect(card).toHaveCount(0)
-  await nav.getByRole("button", { name: "Agents" }).click()
+  await nav.getByRole("link", { name: "Agents" }).click()
   await made.getByRole("button", { name: "Delete" }).click()
   await made.getByRole("button", { name: "Click again to delete this agent" }).click()
   await expect(made).toHaveCount(0)
@@ -411,7 +443,7 @@ test("a tenant admin changes an agent and tries it: the trial stops before its f
   const ingest = { "x-ingest-token": "dev-ingest" }
   await signIn(page, "Carol (tenant admin)")
   const nav = page.getByRole("navigation")
-  await nav.getByRole("button", { name: "Agents" }).click()
+  await nav.getByRole("link", { name: "Agents" }).click()
   await page.getByRole("button", { name: "New agent" }).click()
   const form = page.getByLabel("new agent", { exact: true })
   await form.getByLabel("Id", { exact: true }).fill("stock-trial")
@@ -510,7 +542,7 @@ test("a tenant admin changes an agent and tries it: the trial stops before its f
   await keeping.getByRole("button", { name: "Keep test" }).click()
   await expect(page.getByText("Kept as test orders-what-is-out of stock-trial")).toBeVisible()
 
-  await nav.getByRole("button", { name: "Agents" }).click()
+  await nav.getByRole("link", { name: "Agents" }).click()
   await card.getByRole("button", { name: "Tests" }).click()
   const tests = page.getByLabel("tests of stock-trial")
   const kept = tests.getByLabel("test orders-what-is-out")
