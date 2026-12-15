@@ -2,6 +2,7 @@
 // Temporal server, set up through the console's own routes. The travel chat demo runs here as it ships: its API, its
 // agent file and its integration. Only the model is scripted, and nothing outside the machine is called. Needs Docker.
 import { staticSecrets } from "@agent-platform/arc-config"
+import { tenantQueue } from "@agent-platform/arc-runtime"
 import {
   createApp,
   createHookApp,
@@ -175,7 +176,7 @@ const kinds = (d: RunDetail) => d.events.map((e) => e.kind === "message" ? `mess
 /** A run started outside a job, for what a job's routes give no way to set. */
 const startDirect = (workflowId: string, extra: Record<string, unknown> = {}) =>
   client.workflow.start("agentRun", {
-    taskQueue: TASK_QUEUE,
+    taskQueue: tenantQueue(TASK_QUEUE, "acme"),
     workflowId,
     args: [{
       agentId: spec.id,

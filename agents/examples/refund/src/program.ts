@@ -1,4 +1,4 @@
-import { CedarPolicyLive, reporterLayerFromPromises, runtimeLayer } from "@agent-platform/arc-runtime"
+import { CedarPolicyLive, reporterLayerFromPromises, runtimeLayer, tenantQueue } from "@agent-platform/arc-runtime"
 import { runWorker } from "@agent-platform/arc-runtime/worker"
 import { controlApiLimits, httpReporter, keepAgentRegistered, postAgentRegistration } from "@agent-platform/control-api"
 import { TelemetryLive } from "@agent-platform/telemetry"
@@ -19,6 +19,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
   const tenant = yield* Config.String("TENANT").pipe(Config.withDefault("acme"))
 
   const services = runtimeLayer({
+    tenant,
     registry: buildRegistry(demoServices()),
     policy: CedarPolicyLive,
     limits: controlApiLimits(apiUrl, Redacted.value(ingestToken)),
@@ -33,5 +34,5 @@ export const program = Effect.scoped(Effect.gen(function*() {
       postAgentRegistration(apiUrl, Redacted.value(ingestToken), { ...refundAgent, tenant }, fetch, signal)
     )
   )
-  return yield* runWorker({ layer, taskQueue, address })
+  return yield* runWorker({ layer, taskQueue: tenantQueue(taskQueue, tenant), address })
 }))

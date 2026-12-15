@@ -3,18 +3,22 @@ import {
   ApprovalSchema,
   AuditEntrySchema,
   RunEventSchema,
+  RunIdSchema,
   RunSchema,
   TenantIdSchema
 } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
+import { Forbidden } from "../errors"
 import { parse, store } from "./core"
 
 /** A registration as the control API takes it in: the tenant is checked and branded. */
 export const IngestRegistrationSchema = Schema.Struct({ ...AgentRegistrationSchema.fields, tenant: TenantIdSchema })
 
 // Internal ingest (platform services reporting in). Bodies are decoded with the shared contracts, not cast.
+// A report the store refuses (another tenant's run, or a run that has ended and this says otherwise) is dropped, not
+// failed: the worker would only repeat it.
 export const ingestRun = Effect.fn("api.ingestRun")((body: unknown) =>
-  Effect.flatMap(parse(RunSchema, body), (run) => store((s) => s.upsertRun(run)))
+  Effect.flatMap(parse(RunSchema, body), (run) => Effect.asVoid(store((s) => s.upsertRun(run))))
 )
 export const ingestAudit = Effect.fn("api.ingestAudit")((body: unknown) =>
   Effect.flatMap(parse(AuditEntrySchema, body), (e) => store((s) => s.appendAudit(e)))
@@ -25,3 +29,28 @@ export const ingestEvent = Effect.fn("api.ingestEvent")((body: unknown) =>
 export const ingestApproval = Effect.fn("api.ingestApproval")((body: unknown) =>
   Effect.flatMap(parse(ApprovalSchema, body), (a) => Effect.asVoid(store((s) => s.insertApprovalIfAbsent(a)))) // retries must not reopen a decided approval
 )
+
+/**
+ * A worker's credential belongs to one tenant: what it reports or reads is that tenant's. `scope` is that tenant, or
+ * undefined for the one development credential that is not tied to any. Anything else is Forbidden.
+ */
+const TenantOfBody = Schema.Struct({ tenant: Schema.String })
+const RunOfBody = Schema.Struct({ runId: Schema.String })
+
+export const withinTenant = (scope: string | undefined, tenant: string) =>
+  scope === undefined || scope === tenant ? Effect.void : Effect.fail(new Forbidden())
+
+/** The body names a tenant, and it is the credential's. */
+export const bodyWithinTenant = Effect.fn("api.bodyWithinTenant")(function*(scope: string | undefined, body: unknown) {
+  if (scope === undefined) return
+  const { tenant } = yield* parse(TenantOfBody, body)
+  yield* withinTenant(scope, tenant)
+})
+
+/** The body names a run, and that run is the credential's tenant's. A run no one has reported is nobody's. */
+export const bodyWithinRun = Effect.fn("api.bodyWithinRun")(function*(scope: string | undefined, body: unknown) {
+  if (scope === undefined) return
+  const { runId } = yield* parse(RunOfBody, body)
+  const run = yield* store((s) => s.getRun(RunIdSchema.make(runId)))
+  if (run === undefined || run.tenant !== scope) return yield* Effect.fail(new Forbidden())
+})

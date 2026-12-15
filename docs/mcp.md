@@ -197,7 +197,7 @@ files and network, so use it for reviewed servers only.
 - Local Docker only; no cloud deployment.
 - Catalog servers have no write tools: MCP has no standard way to pass an idempotency key. Our own REST server takes it
   in a header.
-- `INSTALLER_TOKEN` has a development default, like `INGEST_TOKEN`, but only with dev login. With OIDC on, both are required and must not be empty or the dev values (`dev-installer`, `dev-ingest`): the API refuses to start.
+- `INSTALLER_TOKEN` has a development default, like `INGEST_TOKEN`, but only with dev login. With OIDC on, it and `INGEST_TOKENS` (one credential per tenant) are required and must not be empty or the dev values (`dev-installer`, `dev-ingest`): the API refuses to start.
 - A server can change behaviour without changing its schema or version. For a hosted server this is up to its
   publisher, at any time.
 - The generic worker serves catalog servers for its own tenant only (`TENANT`), like everything else it serves.

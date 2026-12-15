@@ -1,4 +1,4 @@
-import type { RunInput } from "@agent-platform/arc-runtime"
+import { type RunInput, tenantQueue } from "@agent-platform/arc-runtime"
 import type { ApprovalId, JobId, Recording, RunId, TenantId } from "@agent-platform/contracts"
 import {
   Client,
@@ -88,7 +88,7 @@ export const scheduleRequester = (jobId: JobId) => `schedule:${jobId}`
 const scheduleDefinition = (
   { job, approvalWaivers, release }: ScheduledJob,
   s: NonNullable<ScheduledJob["job"]["schedule"]>,
-  taskQueue: string
+  queueBase: string
 ) => {
   // A job is validated to have exactly one of cron or every; none is a fault here, not a schedule that never fires.
   const spec = s.cron !== undefined
@@ -101,7 +101,7 @@ const scheduleDefinition = (
     action: {
       type: "startWorkflow" as const,
       workflowType: "agentRun",
-      taskQueue,
+      taskQueue: tenantQueue(queueBase, job.tenant),
       workflowId: `${SCHEDULE_PREFIX}${job.id}`,
       args: [{
         agentId: job.agentId,
@@ -118,7 +118,8 @@ const scheduleDefinition = (
   }
 }
 
-const fromClient = (client: Client, taskQueue: string): RunController => ({
+/** `queueBase`: each tenant's runs go on `<queueBase>.<tenant>`, which only that tenant's workers poll. */
+const fromClient = (client: Client, queueBase: string): RunController => ({
   deliverApproval: (runId, d) => attempt(() => client.workflow.getHandle(runId).signal("approval", d)),
   kill: (runId) => attempt(() => client.workflow.getHandle(runId).signal("kill")),
   deliverMessage: (runId, m) => attempt(() => client.workflow.getHandle(runId).signal("message", m)),
@@ -127,7 +128,7 @@ const fromClient = (client: Client, taskQueue: string): RunController => ({
     Effect.tryPromise({
       try: () =>
         client.workflow.start("agentRun", {
-          taskQueue,
+          taskQueue: tenantQueue(queueBase, input.tenant),
           workflowId: runId,
           args: [input],
           workflowIdReusePolicy: WorkflowIdReusePolicy.REJECT_DUPLICATE
@@ -149,7 +150,7 @@ const fromClient = (client: Client, taskQueue: string): RunController => ({
       // all are done (the caller tries again later).
       const failed: string[] = []
       yield* Effect.forEach(wanted, ([id, { scheduled, schedule }]) => {
-        const def = scheduleDefinition(scheduled, schedule, taskQueue)
+        const def = scheduleDefinition(scheduled, schedule, queueBase)
         if (!def) {
           failed.push(scheduled.job.id)
           return Effect.logError(`job ${scheduled.job.id}: schedule has no cron or every`)
@@ -210,22 +211,22 @@ const fromClient = (client: Client, taskQueue: string): RunController => ({
 /** Scoped Temporal adapter: the connection is closed when the scope ends (graceful shutdown). */
 export const temporalControllerScoped = (
   address = process.env.TEMPORAL_ADDRESS ?? "localhost:7233",
-  taskQueue = process.env.TASK_QUEUE ?? "agent-runs"
+  queueBase = process.env.TASK_QUEUE ?? "agent-runs"
 ): Effect.Effect<RunController, Unavailable, Scope.Scope> =>
   Effect.gen(function*() {
     const connection = yield* Effect.acquireRelease(
       Effect.tryPromise({ try: () => Connection.connect({ address }), catch: (cause) => new Unavailable({ cause }) }),
       (c) => Effect.promise(() => c.close().catch(() => {})) // a finalizer never fails
     )
-    return fromClient(new Client({ connection }), taskQueue)
+    return fromClient(new Client({ connection }), queueBase)
   })
 
 /** Temporal adapter, unscoped (tests): run id == workflow id; signals match the refund workflow ("approval", "kill"). */
 export async function createTemporalController(
   address = process.env.TEMPORAL_ADDRESS ?? "localhost:7233",
-  taskQueue = process.env.TASK_QUEUE ?? "agent-runs"
+  queueBase = process.env.TASK_QUEUE ?? "agent-runs"
 ): Promise<RunController> {
-  return fromClient(new Client({ connection: await Connection.connect({ address }) }), taskQueue)
+  return fromClient(new Client({ connection: await Connection.connect({ address }) }), queueBase)
 }
 
 export class RecordingController implements RunController {

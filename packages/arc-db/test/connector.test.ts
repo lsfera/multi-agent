@@ -8,7 +8,8 @@ import {
   type Policy,
   type Recorder,
   RecordNone,
-  Registry
+  Registry,
+  ServedTenant
 } from "@agent-platform/arc-runtime"
 import { startPostgres } from "@agent-platform/testing"
 import { Effect, Layer, Schema } from "effect"
@@ -152,7 +153,11 @@ describe("the seeded shop database", () => {
       },
       { "shop.refunds": tool.impl }
     )
-    const attempt: Effect.Effect<Record<string, unknown>, unknown, Registry | Policy | Limits | Recorder> = core
+    const attempt: Effect.Effect<
+      Record<string, unknown>,
+      unknown,
+      Registry | Policy | Limits | ServedTenant | Recorder
+    > = core
       .callTool({
         agentId: "staff-agent",
         tool: "shop.refunds",
@@ -167,7 +172,13 @@ describe("the seeded shop database", () => {
     const out = await Effect.runPromise(
       attempt.pipe(
         Effect.provide(
-          Layer.mergeAll(Layer.succeed(Registry, registry), CedarPolicyLive, fixedLimits(1000), RecordNone)
+          Layer.mergeAll(
+            Layer.succeed(Registry, registry),
+            Layer.succeed(ServedTenant, { id: "acme" }),
+            CedarPolicyLive,
+            fixedLimits(1000),
+            RecordNone
+          )
         )
       )
     )

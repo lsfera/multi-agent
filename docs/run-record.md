@@ -82,8 +82,9 @@ The travel demo shows all of it: [`agents/examples/travel`](../agents/examples/t
 
 - **Not tamper-evident.** Entries cannot be changed through PostgreSQL's triggers, but they are not signed or chained,
   and a database administrator can drop the triggers.
-- Workers send the record with the ingest token, which is not tied to a tenant ([jobs.md](jobs.md#known-gaps)): whoever
-  holds it can **add** entries to a run.
+- Workers send the record with their tenant's ingest credential, which may add entries only to runs that tenant
+  reported. Whoever holds it can still **add** entries to those runs, and the development credential is tied to no
+  tenant.
 - No retention, export schedule or search across runs. Retention was left open for the prototype (Luca).
 - A run's whole record is sent to the page at once. Long runs with large results will make it slow. [Unverified]
 - Temporal history and traces hold much of the same content, each with its own access rules.

@@ -38,6 +38,7 @@ async function withRun<T>(
 ): Promise<T> {
   const mocks = createMocks(env.client, { ...defaultFaults(), approval: "never", ...overrides })
   const { activities, dispose, ready } = createRuntimeActivities(runtimeLayer({
+    tenant: "acme",
     registry: buildRegistry(mocks.services),
     policy: mocks.policy,
     limits: fixedLimits(1000),

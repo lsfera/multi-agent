@@ -18,7 +18,8 @@ import {
   CedarPolicyLive,
   RegistryError,
   reporterLayerFromPromises,
-  runtimeLayer
+  runtimeLayer,
+  tenantQueue
 } from "@agent-platform/arc-runtime"
 import { runWorker } from "@agent-platform/arc-runtime/worker"
 import {
@@ -237,6 +238,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
         registrations.push({ ...served, ...source, spec, tenant: api.tenant })
       }
       const services = runtimeLayer({
+        tenant: api.tenant,
         registry,
         policy: CedarPolicyLive,
         limits: controlApiLimits(api.apiUrl, api.ingestToken),
@@ -257,7 +259,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
       return yield* Effect.raceFirst(
         runWorker({
           layer: Layer.merge(services, TelemetryLive("agent-worker")),
-          taskQueue,
+          taskQueue: tenantQueue(taskQueue, api.tenant),
           address,
           // Starting again for a new agent must not cancel a call under way for another. As long as a model call may
           // take.

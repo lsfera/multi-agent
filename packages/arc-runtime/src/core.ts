@@ -10,7 +10,9 @@ import {
   PolicyViolation,
   RecordFailed,
   RegistryError,
-  ToolFailed
+  ReportFailed,
+  ToolFailed,
+  WrongTenant
 } from "./errors"
 import { record, recordedCall, recordedObject } from "./record"
 import { canonicalHash, descriptorHash } from "./registry"
@@ -18,13 +20,15 @@ import { ProposalSchema, RunInputSchema } from "./schemas"
 import {
   Brain,
   type BrainContext,
+  CurrentRun,
   Limits,
   ModelCalls,
   Notifier,
   Policy,
   Recorder,
   Registry,
-  Reporter
+  Reporter,
+  ServedTenant
 } from "./services"
 import { optional } from "./text"
 import type {
@@ -98,6 +102,12 @@ const holdTo = (agentId: string, pinned: Pinned | undefined) =>
     if (!same) return yield* Effect.fail(changed())
   })
 
+/** A run of another tenant is refused before anything is read or called for it. */
+const ownTenant = Effect.fn(function*(tenant: string) {
+  const served = yield* ServedTenant
+  if (tenant !== served.id) return yield* Effect.fail(new WrongTenant({ run: tenant, served: served.id }))
+})
+
 const policyRequest = (agentId: string, tool: string, args: Args, budgetRemainingPct: number, tenant: string) =>
   Effect.gen(function*() {
     const registry = yield* Registry
@@ -106,6 +116,7 @@ const policyRequest = (agentId: string, tool: string, args: Args, budgetRemainin
     yield* checkArgs(descriptor, args)
     const amount = yield* amountOf(tool, args, descriptor.amountField)
     if (!tenant) return yield* Effect.fail(new PolicyUnavailable({ cause: "no tenant to read the limits of" }))
+    yield* ownTenant(tenant)
     // Read now, not when the run started: a limit lowered during a run holds at its next call. A call that moves
     // nothing is under every cap, so it is not read: a cap of 0, the strictest, stands in and changes no decision.
     const amountCap: AmountCap = amount === 0 ? { capped: true, cap: 0 } : yield* (yield* Limits).amountCap(tenant)
@@ -120,16 +131,39 @@ const policyRequest = (agentId: string, tool: string, args: Args, budgetRemainin
     } satisfies PolicyRequest
   })
 
-/** Validates the run input and returns the agent declaration the workflow will follow. */
+/**
+ * Validates the run input and returns the agent declaration the workflow will follow. The run is reported before
+ * anything is recorded, so every entry of its record belongs to a run the control API knows, of the worker's tenant.
+ */
 export const startRun = Effect.fn("arc.startRun")(
-  function*(raw: unknown): Effect.fn.Return<AgentDeclaration, InvalidRun | RecordFailed, Registry | Recorder> {
+  function*(
+    raw: unknown
+  ): Effect.fn.Return<
+    AgentDeclaration,
+    InvalidRun | WrongTenant | ReportFailed | RecordFailed,
+    Registry | Reporter | ServedTenant | Recorder
+  > {
     const input = yield* Schema.decodeUnknownEffect(RunInputSchema)(raw).pipe(
       Effect.mapError((e) => new InvalidRun({ reason: `invalid run input: ${e.message}` }))
     )
+    yield* ownTenant(input.tenant)
     const registry = yield* Registry
     const agent = yield* registry.agent(input.agentId).pipe(
       Effect.mapError(() => new InvalidRun({ reason: `unknown agent ${input.agentId}` }))
     )
+    const current = yield* CurrentRun
+    if (current) {
+      yield* (yield* Reporter).run({
+        runId: current.runId,
+        tenant: input.tenant,
+        agentId: agent.id,
+        requester: input.requester,
+        status: "running",
+        startedAt: current.scheduledAt,
+        summary: agent.specHash ? { spec: agent.specHash } : {},
+        ...(input.trial !== undefined || input.replay !== undefined ? { trial: true } : {})
+      })
+    }
     yield* Effect.annotateCurrentSpan({
       agentId: agent.id,
       tenant: input.tenant,
@@ -203,8 +237,9 @@ export const nextStep = Effect.fn("arc.nextStep")(
 )
 
 /** Why policy gave no answer, in our own words apart from what our own argument check says. */
-const noDecision = (e: InvalidArgs | PolicyUnavailable | RegistryError | DefinitionChanged) =>
+const noDecision = (e: InvalidArgs | PolicyUnavailable | RegistryError | DefinitionChanged | WrongTenant) =>
   Match.valueTags(e, {
+    WrongTenant: () => "the run is not this worker's tenant's",
     InvalidArgs: (e) => e.message,
     PolicyUnavailable: () => "policy could not be evaluated",
     RegistryError: () => "policy could not be checked",
@@ -331,8 +366,15 @@ export const callTool = Effect.fn("arc.callTool")(
     replaying?: boolean | undefined
   }): Effect.fn.Return<
     Record<string, unknown>,
-    PolicyViolation | ToolFailed | InvalidArgs | RegistryError | DefinitionChanged | PolicyUnavailable | RecordFailed,
-    Registry | Policy | Limits | Recorder
+    | PolicyViolation
+    | ToolFailed
+    | InvalidArgs
+    | RegistryError
+    | DefinitionChanged
+    | PolicyUnavailable
+    | RecordFailed
+    | WrongTenant,
+    Registry | Policy | Limits | ServedTenant | Recorder
   > {
     // Audit entries carry ids only. Spans also carry the content, unless TELEMETRY_CONTENT=off.
     yield* Effect.annotateCurrentSpan({

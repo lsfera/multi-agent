@@ -4,6 +4,7 @@ import { fileConfig, staticConfig, staticSecrets } from "@agent-platform/arc-con
 import { dbCatalogRoot, loadSource } from "@agent-platform/arc-db"
 import { decodeSpec, ModelGateway, openAICompatGateway, routingGateway } from "@agent-platform/arc-llm"
 import { loadEntry } from "@agent-platform/arc-mcp"
+import { tenantQueue } from "@agent-platform/arc-runtime"
 import { boxServer } from "@agent-platform/box/server"
 import { reply } from "@agent-platform/box/step"
 import {
@@ -317,7 +318,7 @@ describe("the worker", () => {
       const { specHash, integrations } = store.agents[0]!
 
       const result = await temporal.client.workflow.execute("agentRun", {
-        taskQueue: env.TASK_QUEUE,
+        taskQueue: tenantQueue(env.TASK_QUEUE, "acme"),
         workflowId: "generic-worker-run",
         args: [{
           agentId: "stock-assistant",
@@ -360,7 +361,7 @@ describe("the worker", () => {
       ]
       for (const [n, other] of others.entries()) {
         const refused = await temporal.client.workflow.execute("agentRun", {
-          taskQueue: env.TASK_QUEUE,
+          taskQueue: tenantQueue(env.TASK_QUEUE, "acme"),
           workflowId: `other-release-${n}`,
           args: [{
             agentId: "stock-assistant",
@@ -400,7 +401,7 @@ describe("the worker", () => {
       expect((await asCarol("/api/definitions/agents", "POST", made)).status).toBe(200)
       await expect.poll(ids, { timeout: 30_000 }).toContain("made-here")
       const result = await temporal.client.workflow.execute("agentRun", {
-        taskQueue: env.TASK_QUEUE,
+        taskQueue: tenantQueue(env.TASK_QUEUE, "acme"),
         workflowId: "console-agent-run",
         args: [{ agentId: "made-here", tenant: "acme", requester: "dave", input: { question: "What is out?" } }]
       })
@@ -432,7 +433,7 @@ describe("the worker", () => {
     )
     const ask = (workflowId: string) =>
       temporal.client.workflow.execute("agentRun", {
-        taskQueue: env.TASK_QUEUE,
+        taskQueue: tenantQueue(env.TASK_QUEUE, "acme"),
         workflowId,
         args: [{ agentId: "from-a-file", tenant: "acme", requester: "dave", input: { question: "What is out?" } }]
       })
@@ -467,7 +468,7 @@ describe("the worker", () => {
     try {
       prompts.length = 0
       const run = temporal.client.workflow.execute("agentRun", {
-        taskQueue: env.TASK_QUEUE,
+        taskQueue: tenantQueue(env.TASK_QUEUE, "acme"),
         workflowId: "restart-run",
         args: [{ agentId: "stock-assistant", tenant: "acme", requester: "dave", input: { question: "take your time" } }]
       })
@@ -507,7 +508,7 @@ describe("the worker", () => {
     )
     const ask = (workflowId: string) =>
       temporal.client.workflow.execute("agentRun", {
-        taskQueue: env.TASK_QUEUE,
+        taskQueue: tenantQueue(env.TASK_QUEUE, "acme"),
         workflowId,
         args: [{ agentId: "stock-assistant", tenant: "acme", requester: "dave", input: { question: "What is out?" } }]
       })
@@ -546,7 +547,7 @@ describe("the worker", () => {
       prompts.length = 0
       received.length = 0
       const run = temporal.client.workflow.execute("agentRun", {
-        taskQueue: env.TASK_QUEUE,
+        taskQueue: tenantQueue(env.TASK_QUEUE, "acme"),
         workflowId: "changed-run",
         args: [{ agentId: "stock-assistant", tenant: "acme", requester: "dave", input: { question: "take your time" } }]
       })

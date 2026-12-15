@@ -46,7 +46,7 @@ describe("Temporal schedules and manual starts", () => {
     const client = new Client({ connection: await Connection.connect({ address }) })
     const handle = client.schedule.getHandle(`job-${job.id}`)
     const first = await handle.describe()
-    expect(first.action).toMatchObject({ type: "startWorkflow", workflowType: "agentRun", taskQueue: queue })
+    expect(first.action).toMatchObject({ type: "startWorkflow", workflowType: "agentRun", taskQueue: `${queue}.acme` })
     expect((first.action as { args: unknown[] }).args[0]).toEqual({
       agentId: "a",
       tenant: "acme",
@@ -117,6 +117,19 @@ describe("Temporal schedules and manual starts", () => {
     const d = await handle.describe()
     expect(d.type).toBe("agentRun")
     expect(d.status.name).toBe("RUNNING")
+    expect(d.taskQueue).toBe(`${queue}.acme`)
     await handle.terminate("test done")
+  })
+
+  it("puts each tenant's runs on that tenant's own queue", async () => {
+    const controller = await createTemporalController(address, queue)
+    const client = new Client({ connection: await Connection.connect({ address }) })
+    for (const tenant of ["acme", "globex"]) {
+      const id = `run-${randomUUID()}`
+      await run(controller.start(runIdOf(id), { agentId: "a", tenant: tenantId(tenant), requester: "bob", input: {} }))
+      const handle = client.workflow.getHandle(id)
+      expect((await handle.describe()).taskQueue).toBe(`${queue}.${tenant}`)
+      await handle.terminate("test done")
+    }
   })
 })

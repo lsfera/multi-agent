@@ -129,6 +129,7 @@ async function withRun(
     )))
   )
   const services_ = runtimeLayer({
+    tenant: "acme",
     registry: new AgentRegistry().register(declaration, impls),
     policy: CedarPolicyLive,
     limits: fixedLimits(1000),

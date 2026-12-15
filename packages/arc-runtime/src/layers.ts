@@ -1,7 +1,7 @@
 import { Effect, Layer } from "effect"
 import { ReportFailed, ToolFailed } from "./errors"
 import type { AgentRegistry } from "./registry"
-import { Brain, Limits, Notifier, NotifierNone, Policy, Registry, Reporter } from "./services"
+import { Brain, Limits, Notifier, NotifierNone, Policy, Registry, Reporter, ServedTenant } from "./services"
 import type { ApprovalRecord, Args, AuditRecord, RunEvent, RunUpdate, ToolContext } from "./types"
 
 /** Wires the services for one use case. Anything not supplied (the notifier) gets a no-op default. */
@@ -17,6 +17,8 @@ export function runtimeLayer<
   E5 = never,
   R5 = never
 >(s: {
+  /** Whose runs this worker carries out: it refuses any other tenant's. No default: a worker says whose it is. */
+  tenant: string
   registry: AgentRegistry
   policy: Layer.Layer<Policy, E1, R1>
   /** Where the tenant's limits come from. No default: a worker says whose limits it enforces. */
@@ -27,6 +29,7 @@ export function runtimeLayer<
 }) {
   return Layer.mergeAll(
     Layer.succeed(Registry, s.registry),
+    Layer.succeed(ServedTenant, { id: s.tenant }),
     s.policy,
     s.limits,
     s.brain,

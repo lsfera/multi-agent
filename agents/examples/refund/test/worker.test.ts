@@ -13,6 +13,7 @@ import { address } from "./harness"
 describe("worker entrypoint", () => {
   it("fails startup before polling when the services do not build", async () => {
     const broken = runtimeLayer({
+      tenant: "acme",
       registry: buildRegistry(demoServices()),
       policy: CedarPolicyLive,
       limits: fixedLimits(1000),
@@ -29,6 +30,7 @@ describe("worker entrypoint", () => {
     const taskQueue = `worker-${randomUUID()}`
     const store = new MemoryStore()
     const layer = runtimeLayer({
+      tenant: "acme",
       registry: buildRegistry(demoServices()),
       policy: CedarPolicyLive,
       limits: fixedLimits(1000),

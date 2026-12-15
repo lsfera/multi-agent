@@ -82,6 +82,15 @@ export class Notifier extends Context.Service<Notifier, {
 }>()("arc/Notifier") {}
 export const NotifierNone = Layer.succeed(Notifier, { requested: () => Effect.void })
 
-export type RuntimeServices = Registry | Policy | Limits | Brain | Reporter | Notifier
+/** The tenant whose keys, grants and logins this worker holds. It carries out no other tenant's run. */
+export class ServedTenant extends Context.Service<ServedTenant, { readonly id: string }>()("arc/ServedTenant") {}
+
+/** The run the running activity belongs to, as Temporal names it. Absent outside an activity of a run. */
+export const CurrentRun = Context.Reference<{ readonly runId: string; readonly scheduledAt: string } | undefined>(
+  "arc/CurrentRun",
+  { defaultValue: () => undefined }
+)
+
+export type RuntimeServices = Registry | Policy | Limits | Brain | Reporter | Notifier | ServedTenant
 
 export type { Proposal }

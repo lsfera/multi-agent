@@ -63,7 +63,7 @@ on the host. Then sign in as Dave and open **Chat** ([the demo's page](../agents
   <name>` sets up a real demo instead, kept in its own database (`platform_demo`).
 - **Starting a worker does not create a run.** It registers its agent with the control API (tenant `acme`, or `TENANT`), so admitted jobs for that agent can be run by hand. In demo mode the run is only recorded as requested; to see it execute, use the stand-ins mode with that agent's worker.
 - **Running the daily triage job by hand:** sign in as Mia and admit it, granting run to a role, then run it as a user with that role.
-- **Run one worker at a time.** All of them listen on the same task queue.
+- **Run one worker per tenant at a time.** Each tenant's runs go on the queue `<TASK_QUEUE>.<tenant>` (`agent-runs.acme`), and every worker of that tenant listens on it.
 - **An in-memory API on Temporal removes job schedules** it has not admitted, including ones a stand-ins session left. That
   API creates them again, not paused, when it next starts.
 - **Port already in use:** stop the earlier session first. The console will not move to another port.

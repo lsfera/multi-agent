@@ -7,6 +7,7 @@ import {
   type AuditRecord,
   Brain,
   core,
+  CurrentRun,
   fixedLimits,
   Notifier,
   Policy,
@@ -15,7 +16,6 @@ import {
   Recorder,
   recorderFor,
   RecordFailed,
-  RecordNone,
   Registry,
   Reporter,
   ReportFailed,
@@ -23,7 +23,8 @@ import {
   type RunEventBody,
   runtimeLayer,
   type RunUpdate,
-  type ToolDescriptor
+  type ToolDescriptor,
+  WrongTenant
 } from "../src/index"
 
 // Core programs against in-memory test layers: no Temporal, no Cedar, no timers.
@@ -62,6 +63,9 @@ function harness(
   const calls: string[] = []
   const approvals: ApprovalRecord[] = []
   const notified: ApprovalRecord[] = []
+  /** Reports and record entries, in the order they were sent. */
+  const sent: string[] = []
+  const runs: RunUpdate[] = []
   const registry = new AgentRegistry().register(agent, {
     "t.get": () =>
       Effect.sync(() => {
@@ -76,8 +80,14 @@ function harness(
   })
   const down = Effect.fail(new PolicyUnavailable({ cause: "down" }))
   const layer = Layer.merge(
-    RecordNone,
+    Layer.succeed(Recorder, {
+      write: (e) =>
+        Effect.sync(() => {
+          sent.push(`record:${e.kind}`)
+        })
+    }),
     runtimeLayer({
+      tenant: "t",
       registry,
       limits: fixedLimits(1000),
       policy: Layer.succeed(Policy, {
@@ -86,7 +96,11 @@ function harness(
       }),
       brain: Layer.succeed(Brain, { next: () => Effect.succeed(opts.proposal ?? { type: "finish", output: {} }) }),
       reporter: Layer.succeed(Reporter, {
-        run: (_u: RunUpdate) => Effect.void,
+        run: (u: RunUpdate) =>
+          Effect.sync(() => {
+            sent.push(`run:${u.status}`)
+            runs.push(u)
+          }),
         audit: (_e: AuditRecord) => Effect.void,
         event: () => Effect.void,
         approval: (a: ApprovalRecord) =>
@@ -102,10 +116,69 @@ function harness(
       })
     })
   )
-  return { layer, calls, approvals, notified }
+  return { layer, calls, approvals, notified, sent, runs }
 }
 
 describe("core programs with test layers", () => {
+  describe("a worker carries out only its own tenant's runs", () => {
+    const input = { agentId: "a", tenant: "other", requester: "u", input: {} }
+    it("refuses another tenant's run at its start, before it is reported or recorded", async () => {
+      const h = harness()
+      const e = await Effect.runPromise(
+        Effect.flip(
+          core.startRun(input).pipe(
+            Effect.provideService(CurrentRun, { runId: "r1", scheduledAt: "2026-12-15T10:00:00.000Z" }),
+            Effect.provide(h.layer)
+          )
+        )
+      )
+      expect(e).toBeInstanceOf(WrongTenant)
+      expect(h.sent).toEqual([])
+      expect(toTemporalError(e)).toMatchObject({ type: "WrongTenant", nonRetryable: true })
+    })
+    it("refuses another tenant's policy check and tool call, and calls nothing", async () => {
+      const h = harness()
+      const request = { agentId: "a", tool: "t.get", args: { id: "1" }, budgetRemainingPct: 100, tenant: "other" }
+      const checked = await Effect.runPromise(Effect.flip(core.checkPolicy(request).pipe(Effect.provide(h.layer))))
+      expect(checked._tag).toBe("WrongTenant")
+      const called = await Effect.runPromise(
+        Effect.flip(
+          core.callTool({ ...request, runId: "r", idempotencyKey: "r:0:t.get", approved: false }).pipe(
+            Effect.provide(h.layer)
+          )
+        )
+      )
+      expect(called._tag).toBe("WrongTenant")
+      expect(h.calls).toEqual([])
+    })
+    it("reports its own tenant's run before recording anything for it", async () => {
+      const h = harness()
+      const agent = await Effect.runPromise(
+        core.startRun({ ...input, tenant: "t", trial: {} }).pipe(
+          Effect.provideService(CurrentRun, { runId: "r1", scheduledAt: "2026-12-15T10:00:00.000Z" }),
+          Effect.provide(h.layer)
+        )
+      )
+      expect(agent.id).toBe("a")
+      expect(h.sent).toEqual(["run:running", "record:input"])
+      expect(h.runs[0]).toEqual({
+        runId: "r1",
+        tenant: "t",
+        agentId: "a",
+        requester: "u",
+        status: "running",
+        startedAt: "2026-12-15T10:00:00.000Z",
+        summary: {},
+        trial: true
+      })
+    })
+    it("outside an activity of a run, starts without reporting", async () => {
+      const h = harness()
+      await Effect.runPromise(core.startRun({ ...input, tenant: "t" }).pipe(Effect.provide(h.layer)))
+      expect(h.sent).toEqual(["record:input"])
+    })
+  })
+
   it("callTool runs the tool when the last gate allows it", async () => {
     const h = harness()
     const out = await Effect.runPromise(
@@ -301,7 +374,7 @@ describe("core programs with test layers", () => {
     const h = harness({ policyDown: true })
     const e = await Effect.runPromise(
       Effect.flip(
-        core.checkPolicy({ tenant: "acme", agentId: "a", tool: "t.get", args: { id: "1" }, budgetRemainingPct: 100 })
+        core.checkPolicy({ tenant: "t", agentId: "a", tool: "t.get", args: { id: "1" }, budgetRemainingPct: 100 })
           .pipe(
             Effect.provide(h.layer)
           )
@@ -341,7 +414,7 @@ describe("core programs with test layers", () => {
       const h = harness()
       return Effect.runPromise(
         Effect.flip(
-          core.checkPolicy({ tenant: "acme", agentId: "a", tool, args, budgetRemainingPct: 100 }).pipe(
+          core.checkPolicy({ tenant: "t", agentId: "a", tool, args, budgetRemainingPct: 100 }).pipe(
             Effect.provide(h.layer)
           )
         )
@@ -364,7 +437,7 @@ describe("core programs with test layers", () => {
       const h = harness({ decision: "require_approval" })
       const v = await Effect.runPromise(
         core.checkPolicy({
-          tenant: "acme",
+          tenant: "t",
           agentId: "a",
           tool: "t.put",
           args: { id: "1", amount: 5 },

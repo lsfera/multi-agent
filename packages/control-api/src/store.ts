@@ -107,10 +107,22 @@ export interface StoredVersion extends VersionMeta {
  * Storage port. Effect-native: adapters (in-memory, Postgres) map their own failures to `Unavailable`,
  * so programs never see a Promise or an untyped rejection. Keep it small; add methods per use, not per table.
  */
+/** A run has ended: nothing but the same last report again changes it. */
+export const ENDED_STATUSES: ReadonlyArray<Run["status"]> = ["succeeded", "failed", "cancelled"]
+
+/** Whether a report may be written over a run already known: same tenant, and the run has not ended unless the report repeats its end. */
+export const reportFits = (known: Run, report: Run) =>
+  known.tenant === report.tenant &&
+  (!ENDED_STATUSES.includes(known.status) || (known.status === report.status && known.outcome === report.outcome))
+
 export interface Store {
   listRuns(tenant: TenantId): Effect.Effect<ReadonlyArray<Run>, Unavailable>
   getRun(id: RunId): Effect.Effect<Run | undefined, Unavailable>
-  upsertRun(run: Run): Effect.Effect<void, Unavailable>
+  /**
+   * Writes a run's report. Refused (false) when the run is another tenant's, or has ended and the report says
+   * anything else: a run's status only moves forward, though the same last report sent again is taken.
+   */
+  upsertRun(run: Run): Effect.Effect<boolean, Unavailable>
   listAudit(runId: RunId): Effect.Effect<ReadonlyArray<AuditEntry>, Unavailable>
   appendAudit(entry: AuditEntry): Effect.Effect<void, Unavailable>
   /** The run record, in the order it was written. */
@@ -371,7 +383,16 @@ export class MemoryStore implements Store {
   getRun = (id: RunId) => Effect.sync(() => this.runs.get(id))
   upsertRun = (run: Run) =>
     Effect.sync(() => {
-      this.runs.set(run.id, run)
+      const known = this.runs.get(run.id)
+      if (known && !reportFits(known, run)) return false
+      // As in PostgreSQL: who asked, which agent and whether it is a trial are fixed when the run is first reported.
+      this.runs.set(
+        run.id,
+        known
+          ? { ...known, status: run.status, outcome: run.outcome, summary: run.summary, startedAt: run.startedAt }
+          : run
+      )
+      return true
     })
   listAudit = (runId: RunId) => Effect.sync(() => this.audit.filter((a) => a.runId === runId))
   appendAudit = (entry: AuditEntry) =>

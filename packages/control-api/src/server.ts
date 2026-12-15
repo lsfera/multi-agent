@@ -33,6 +33,7 @@ const main = Effect.scoped(Effect.gen(function*() {
   const tokens = resolveServiceTokens({
     oidc: Option.isSome(issuer),
     ingest: Option.map(yield* Config.option(Config.Redacted("INGEST_TOKEN")), Redacted.value),
+    ingestTokens: Option.map(yield* Config.option(Config.Redacted("INGEST_TOKENS")), Redacted.value),
     installer: Option.map(yield* Config.option(Config.Redacted("INSTALLER_TOKEN")), Redacted.value)
   })
   if (tokens instanceof MissingServiceTokens) return yield* Effect.fail(tokens)
@@ -139,7 +140,8 @@ const main = Effect.scoped(Effect.gen(function*() {
         plugins,
         dataSources,
         installerToken: tokens.installer,
-        ingestToken: tokens.ingest,
+        ...(tokens.ingest === undefined ? {} : { ingestToken: tokens.ingest }),
+        ingestTokens: tokens.ingestTokens,
         ...(Option.isSome(traceUi) && ["http:", "https:"].includes(traceUi.value.protocol)
           ? { traceUiUrl: traceUi.value.href }
           : {}),

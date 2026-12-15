@@ -38,6 +38,7 @@ export async function startRuntime(makeWiring: (client: Client) => Wiring) {
   const nc = await NativeConnection.connect({ address })
   const taskQueue = `runtime-${randomUUID()}`
   const { activities, dispose, ready } = createRuntimeActivities(runtimeLayer({
+    tenant: "acme",
     registry: buildRegistry(wiring.services),
     policy: wiring.policy,
     limits: fixedLimits(1000),

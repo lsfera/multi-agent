@@ -33,6 +33,16 @@ export class InvalidArgs extends Data.TaggedError("InvalidArgs")<{ readonly tool
   }
 }
 
+/**
+ * A run of another tenant reached this worker. The worker holds only its own tenant's keys, grants and logins, so it
+ * neither reads nor calls anything for the run.
+ */
+export class WrongTenant extends Data.TaggedError("WrongTenant")<{ readonly run: string; readonly served: string }> {
+  override get message() {
+    return `a run of tenant ${this.run} reached a worker of tenant ${this.served}`
+  }
+}
+
 /** Every failure a runtime program can end with. The activity edge maps each one, so a new one must be mapped there. */
 export type RuntimeError =
   | PolicyUnavailable
@@ -45,3 +55,4 @@ export type RuntimeError =
   | DefinitionChanged
   | RegistryError
   | InvalidArgs
+  | WrongTenant

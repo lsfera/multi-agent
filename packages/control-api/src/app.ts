@@ -5,6 +5,7 @@ import {
   ApprovalStatusSchema,
   JobIdSchema,
   RunIdSchema,
+  type TenantId,
   TenantIdSchema
 } from "@agent-platform/contracts"
 import { Effect, Layer, ManagedRuntime, Schema } from "effect"
@@ -47,8 +48,10 @@ export interface Deps {
   dataSources?: DataSourceCatalog
   /** Shared secret of the installer, the only process that reads and reports installs. */
   installerToken?: string
-  /** Shared secret for the internal ingest endpoints used by the platform's own services. */
+  /** One credential for every tenant's workers: development only. A deployment gives each tenant its own (below). */
   ingestToken?: string
+  /** A credential per tenant, for that tenant's workers: what one reports or reads is that tenant's, nothing else. */
+  ingestTokens?: Readonly<Record<string, string>>
   /** Where a person opens a trace (a Jaeger address). Absent: the run view shows the trace id only. */
   traceUiUrl?: string
   /** Cedar evaluation. Defaults to the repo policies (POLICY_DIR overrides); tests may supply another. */
@@ -118,30 +121,66 @@ export function createApp(rawDeps: Deps) {
   }
 
   // Internal ingest: the platform's own services report runs, approvals and audit entries. Not for the console.
-  const ingest = new Hono()
+  // The credential says whose worker this is: `scope` is its tenant, or unset for the one development credential.
+  const ingest = new Hono<{ Variables: { scope: string | undefined } }>()
   ingest.use("*", async (c, next) => {
-    if (!deps.ingestToken || !sameSecret(c.req.header("x-ingest-token"), deps.ingestToken)) {
+    const given = c.req.header("x-ingest-token")
+    const tenant = Object.entries(deps.ingestTokens ?? {}).find(([, token]) => sameSecret(given, token))?.[0]
+    if (tenant === undefined && !(deps.ingestToken && sameSecret(given, deps.ingestToken))) {
       return c.json({ error: "forbidden" }, 403)
     }
+    c.set("scope", tenant)
     await next()
   })
-  ingest.post("/agents", async (c) => respond(c, Effect.as(svc.ingestAgent(await json(c)), { ok: true })))
-  ingest.post("/runs", async (c) => respond(c, Effect.as(svc.ingestRun(await json(c)), { ok: true })))
-  ingest.post("/audit", async (c) => respond(c, Effect.as(svc.ingestAudit(await json(c)), { ok: true })))
-  ingest.post("/events", async (c) => respond(c, Effect.as(svc.ingestEvent(await json(c)), { ok: true })))
-  ingest.post("/approvals", async (c) => respond(c, Effect.as(svc.ingestApproval(await json(c)), { ok: true })))
+  // What a worker reports names a tenant or a run; the credential's tenant must be that one.
+  const reportsTenant = <A>(
+    c: Context<{ Variables: { scope: string | undefined } }>,
+    body: unknown,
+    program: Effect.Effect<A, ApiError, svc.ApiServices>
+  ) => respond(c, Effect.andThen(svc.bodyWithinTenant(c.get("scope"), body), Effect.as(program, { ok: true })))
+  const reportsRun = <A>(
+    c: Context<{ Variables: { scope: string | undefined } }>,
+    body: unknown,
+    program: Effect.Effect<A, ApiError, svc.ApiServices>
+  ) => respond(c, Effect.andThen(svc.bodyWithinRun(c.get("scope"), body), Effect.as(program, { ok: true })))
+  // What a worker reads names its tenant in the query, and it is the credential's.
+  const readsTenant = <A>(
+    c: Context<{ Variables: { scope: string | undefined } }>,
+    read: (tenant: TenantId) => Effect.Effect<A, ApiError, svc.ApiServices>
+  ) =>
+    respond(
+      c,
+      Effect.flatMap(tenantQuery(c), (tenant) => Effect.andThen(svc.withinTenant(c.get("scope"), tenant), read(tenant)))
+    )
+  ingest.post("/agents", async (c) => {
+    const body = await json(c)
+    return reportsTenant(c, body, svc.ingestAgent(body))
+  })
+  ingest.post("/runs", async (c) => {
+    const body = await json(c)
+    return reportsTenant(c, body, svc.ingestRun(body))
+  })
+  ingest.post("/approvals", async (c) => {
+    const body = await json(c)
+    return reportsTenant(c, body, svc.ingestApproval(body))
+  })
+  ingest.post("/audit", async (c) => {
+    const body = await json(c)
+    return reportsRun(c, body, svc.ingestAudit(body))
+  })
+  ingest.post("/events", async (c) => {
+    const body = await json(c)
+    return reportsRun(c, body, svc.ingestEvent(body))
+  })
   ingest.post("/bindings/resolve", async (c) => {
     const body = await json(c)
-    return respond(c, svc.resolveBinding(body))
+    return respond(c, Effect.andThen(svc.bodyWithinTenant(c.get("scope"), body), svc.resolveBinding(body)))
   })
-  ingest.get("/plugins/grants", (c) => respond(c, Effect.flatMap(tenantQuery(c), svc.workerGrants)))
-  ingest.get("/limits", (c) => respond(c, Effect.flatMap(tenantQuery(c), svc.workerLimits)))
-  ingest.get("/integrations", (c) => respond(c, Effect.flatMap(tenantQuery(c), integrations.workerIntegrations)))
-  ingest.get("/databases", (c) => respond(c, Effect.flatMap(tenantQuery(c), svc.workerDatabases)))
-  ingest.get(
-    "/definitions/agents",
-    (c) => respond(c, Effect.flatMap(tenantQuery(c), definitions.workerAgentDefinitions))
-  )
+  ingest.get("/plugins/grants", (c) => readsTenant(c, svc.workerGrants))
+  ingest.get("/limits", (c) => readsTenant(c, svc.workerLimits))
+  ingest.get("/integrations", (c) => readsTenant(c, integrations.workerIntegrations))
+  ingest.get("/databases", (c) => readsTenant(c, svc.workerDatabases))
+  ingest.get("/definitions/agents", (c) => readsTenant(c, definitions.workerAgentDefinitions))
   app.route("/internal", ingest)
 
   // The installer has its own secret: what it is told to run is more sensitive than what workers report.

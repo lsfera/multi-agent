@@ -8,7 +8,13 @@ import {
   routingGateway
 } from "@agent-platform/arc-llm"
 import { anthropicGateway } from "@agent-platform/arc-llm/anthropic"
-import { AgentRegistry, CedarPolicyLive, reporterLayerFromPromises, runtimeLayer } from "@agent-platform/arc-runtime"
+import {
+  AgentRegistry,
+  CedarPolicyLive,
+  reporterLayerFromPromises,
+  runtimeLayer,
+  tenantQueue
+} from "@agent-platform/arc-runtime"
 import { runWorker } from "@agent-platform/arc-runtime/worker"
 import { controlApiLimits, httpReporter, keepAgentRegistered, postAgentRegistration } from "@agent-platform/control-api"
 import { TelemetryLive } from "@agent-platform/telemetry"
@@ -94,6 +100,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
       : {}
   ).pipe(Layer.provide(gatewayLayer(mode, fixtures, live)))
   const services = runtimeLayer({
+    tenant,
     registry: new AgentRegistry().register(declaration, impls),
     policy: CedarPolicyLive,
     limits: controlApiLimits(apiUrl, Redacted.value(ingestToken)),
@@ -106,5 +113,9 @@ export const program = Effect.scoped(Effect.gen(function*() {
       postAgentRegistration(apiUrl, Redacted.value(ingestToken), { ...declaration, spec, tenant }, fetch, signal)
     )
   )
-  return yield* runWorker({ layer: Layer.merge(services, TelemetryLive("agent-worker")), taskQueue, address })
+  return yield* runWorker({
+    layer: Layer.merge(services, TelemetryLive("agent-worker")),
+    taskQueue: tenantQueue(taskQueue, tenant),
+    address
+  })
 }))

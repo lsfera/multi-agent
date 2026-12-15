@@ -23,6 +23,7 @@ use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
 | 5 | Start runs where users are | merged 2026-12-14 (`f3c64fb`, CI green); a real Stripe event still to do |
 | 6 | Console UX (below) | merged 2026-12-15 (`1ab32f3`, CI green) |
 | 7 | Console on `effect/ui` (below) | merged 2026-12-15 (`3ef0285`, CI green, run 49506274647) |
+| 8 | Tenant isolation (below) | built on `feat/tenant-isolation`, not merged |
 
 Update this table at the end of each iteration.
 
@@ -89,6 +90,39 @@ sign-in).
   name `SavedAgentSchema`, `ToolChoiceSchema` and `ApiIntegrationViewSchema`, which the pages take as props.
 - **Cost:** the console's JavaScript is 552 kB (182 kB gzipped), one chunk; Vite warns above 500 kB.
 - **Risk:** `effect/ui` is marked experimental, so a minor release of effect may change it.
+
+## 8. Tenant isolation (2026-12-15)
+
+From the assessment of 2026-12-15 (items 2 and 3 of its ten; the rest are listed under "Next" below).
+
+- **A queue per tenant.** Runs and schedules go on `<TASK_QUEUE>.<tenant>` (`tenantQueue`, arc-runtime); a worker
+  polls only its `TENANT`'s. `runtimeLayer` now needs `tenant`, and every core program that reads or calls something
+  for a run (`startRun`, `checkPolicy`, `callTool`) refuses another tenant's with `WrongTenant` (not retried).
+  *Con:* a tenant needs a worker of its own; a deployment that ran one worker for all must start one per tenant. Runs
+  already waiting on the old queue `agent-runs` are not picked up.
+- **A credential per tenant.** `INGEST_TOKENS=acme=..,globex=..` on the API; a worker's `INGEST_TOKEN` is its
+  tenant's. Reports (`runs`, `approvals`, `agents`, bindings) must name that tenant; record and audit entries must
+  belong to a run it reported; every read takes `?tenant=` of its own. With OIDC the single `INGEST_TOKEN` is not
+  mounted. *Con:* one more value per tenant to deploy and rotate.
+- **A run's status moves forward.** The store refuses a report that reopens an ended run or moves a run to another
+  tenant (a late or repeated report is dropped with 200: the worker would only retry it). `startRun` now reports the run
+  first (its start time is the first activity's schedule time, replaced by the workflow's own first report), so
+  every record entry has a run to belong to.
+- *Not done:* the tenant of a run is still taken from its input at start; a caller that can start runs for any tenant
+  (the control API itself) is trusted.
+
+## Next (from the assessment of 2026-12-15, in order)
+
+1. Run the first user's path against real services (Stripe test key, Ollama), and make it one command.
+2. ~~Queue per tenant~~, 3. ~~credential per tenant~~ (iteration 8).
+4. Limit who reads run content by data classification, and log reads of full content.
+5. Erasable, tamper-evident record (a key per run, hash chain, retention).
+6. Spending over time (a daily total per tenant and currency), and a model budget per tenant.
+7. Deployable: images and a Helm chart for API, worker, console, installer; finish the k3d tier.
+8. More than one API instance (live updates, rate limits and schedule setup through Postgres).
+9. Native adapters for the first customer's cloud (secrets, model service, group claims).
+10. Per-tenant job ids; separation of duties between writing and admitting a job; remove "DRAFT, untested" from the
+    policy and add `cedar authorize` cases.
 
 ## How to resume
 

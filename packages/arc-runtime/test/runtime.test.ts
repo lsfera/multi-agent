@@ -154,6 +154,7 @@ describe("amount handling", () => {
     const registry = new AgentRegistry().register(ticketAgent, impls)
     const layer = Layer.mergeAll(
       runtimeLayer({
+        tenant: "acme",
         registry,
         policy: CedarPolicyLive,
         limits: fixedLimits(1000),
@@ -190,6 +191,7 @@ describe("amount handling", () => {
         }).pipe(
           Effect.provide(Layer.mergeAll(
             runtimeLayer({
+              tenant,
               registry,
               policy: CedarPolicyLive,
               limits: fixedLimits(cap, { capped }),

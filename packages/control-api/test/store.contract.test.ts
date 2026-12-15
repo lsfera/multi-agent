@@ -287,6 +287,34 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     })
   })
 
+  it("only moves a run forward, in its own tenant, and says whether it wrote", async () => {
+    const { store } = await make()
+    const t = tenantOf(), other = tenantOf()
+    const first = mkRun(t, { status: "running", startedAt: "2026-12-12T10:00:00.000Z" })
+    expect(await run(store.upsertRun(first))).toBe(true)
+    // the workflow's own first report replaces the start time the first activity guessed
+    const waiting = { ...first, status: "waiting_approval" as const, startedAt: "2026-12-12T10:00:02.000Z" }
+    expect(await run(store.upsertRun(waiting))).toBe(true)
+    expect(await run(store.getRun(first.id))).toMatchObject({
+      status: "waiting_approval",
+      startedAt: waiting.startedAt
+    })
+    // who asked and which agent are fixed by the first report
+    expect(await run(store.upsertRun({ ...waiting, requester: "someone-else", agentId: "other-agent" }))).toBe(true)
+    expect(await run(store.getRun(first.id))).toMatchObject({ requester: first.requester, agentId: first.agentId })
+    // another tenant cannot take the id
+    expect(await run(store.upsertRun({ ...waiting, tenant: other }))).toBe(false)
+    expect((await run(store.getRun(first.id)))?.tenant).toBe(t)
+    // an ended run stays ended: a late report is refused, the same last report again is taken
+    const done = { ...waiting, status: "succeeded" as const, outcome: "succeeded" }
+    expect(await run(store.upsertRun(done))).toBe(true)
+    expect(await run(store.upsertRun({ ...done, status: "running", outcome: undefined }))).toBe(false)
+    expect(await run(store.upsertRun({ ...done, status: "failed", outcome: "denied" }))).toBe(false)
+    expect(await run(store.upsertRun({ ...done, outcome: "rejected" }))).toBe(false)
+    expect(await run(store.upsertRun(done))).toBe(true)
+    expect(await run(store.getRun(first.id))).toMatchObject({ status: "succeeded", outcome: "succeeded" })
+  })
+
   it("keeps whether a run is a trial", async () => {
     const { store } = await make()
     const t = tenantOf()

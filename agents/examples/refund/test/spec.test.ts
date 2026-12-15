@@ -18,7 +18,8 @@ import {
   Policy,
   Recorder,
   RecordNone,
-  Registry
+  Registry,
+  ServedTenant
 } from "@agent-platform/arc-runtime"
 import { Effect, Layer } from "effect"
 import { describe, expect, it } from "vitest"
@@ -58,10 +59,11 @@ describe("use case 01 as a spec", () => {
       Layer.succeed(Registry, new AgentRegistry().register(declaration, compiled)),
       CedarPolicyLive,
       fixedLimits(1000),
+      Layer.succeed(ServedTenant, { id: "acme" }),
       RecordNone,
       LlmBrain([spec], catalog).pipe(Layer.provide(Layer.succeed(ModelGateway, model)))
     )
-    const run = <A, E>(p: Effect.Effect<A, E, Registry | Policy | Limits | Brain | Recorder>) =>
+    const run = <A, E>(p: Effect.Effect<A, E, Registry | Policy | Limits | ServedTenant | Brain | Recorder>) =>
       Effect.runPromise(p.pipe(Effect.provide(layer)))
     const read = await run(
       core.nextStep({ agentId: "refund-agent", input: { orderId: "order-123" }, step: 0, history: [] })

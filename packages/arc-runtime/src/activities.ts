@@ -4,7 +4,7 @@ import { CaptureContentFromEnv } from "./content"
 import * as core from "./core"
 import type { RuntimeError } from "./errors"
 import { recorderFor } from "./record"
-import { type BrainContext, Recorder, RecordNone, Reporter, type RuntimeServices } from "./services"
+import { type BrainContext, CurrentRun, Recorder, RecordNone, Reporter, type RuntimeServices } from "./services"
 import { runTrace } from "./trace"
 import type { AuditRecord, RunUpdate } from "./types"
 
@@ -25,6 +25,8 @@ export const toTemporalError = (e: RuntimeError): Error =>
     RegistryError: fatal,
     DefinitionChanged: fatal,
     InvalidRun: fatal,
+    // Not retried: another attempt reaches the same worker's queue, which is the wrong one.
+    WrongTenant: fatal,
     BrainFailed: (e): Error =>
       e.retryable === false
         ? ApplicationFailure.nonRetryable(`brain failed: ${String(e.cause)}`, "BrainFailedFatal")
@@ -81,7 +83,15 @@ export function createRuntimeActivities<E>(layer: Layer.Layer<RuntimeServices, E
           attempt: info.attempt,
           write: reporter.event
         })
-        return yield* program.pipe(Effect.provideService(Recorder, recorder))
+        return yield* program.pipe(
+          Effect.provideService(Recorder, recorder),
+          // Temporal gives an activity no start time of its run: the first activity's is the nearest, and the
+          // workflow's own first report replaces it.
+          Effect.provideService(CurrentRun, {
+            runId,
+            scheduledAt: new Date(info.scheduledTimestampMs).toISOString()
+          })
+        )
       }).pipe(
         // Every activity joins the run's trace. The first one (startRun) is its root span.
         Effect.withSpan(name === "startRun" ? "agent.run" : `arc.activity.${name}`, {

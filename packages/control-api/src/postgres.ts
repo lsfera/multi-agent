@@ -261,8 +261,12 @@ export class PostgresStore implements Store {
     this.q(
       `INSERT INTO runs (id, tenant, agent_id, status, outcome, started_at, requester, summary, trial)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)
-     ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, outcome = EXCLUDED.outcome, summary = EXCLUDED.summary
-     WHERE runs.tenant = EXCLUDED.tenant`, // a run id never moves between tenants, and is a trial from its start or never
+     ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, outcome = EXCLUDED.outcome, summary = EXCLUDED.summary,
+       started_at = EXCLUDED.started_at
+     WHERE runs.tenant = EXCLUDED.tenant
+       AND (runs.status NOT IN ('succeeded', 'failed', 'cancelled')
+         OR (runs.status = EXCLUDED.status AND runs.outcome IS NOT DISTINCT FROM EXCLUDED.outcome))
+     RETURNING id`, // see reportFits: a run id never moves between tenants, an ended run stays ended, a trial is one from its start
       [
         r.id,
         r.tenant,
@@ -274,7 +278,7 @@ export class PostgresStore implements Store {
         json(r.summary),
         r.trial === true
       ]
-    ).pipe(Effect.asVoid)
+    ).pipe(Effect.map((rows) => rows.length > 0))
 
   listAudit = (runId: RunId) =>
     this.q("SELECT run_id, ts, step, outcome FROM audit WHERE run_id = $1 ORDER BY seq", [runId]).pipe(
