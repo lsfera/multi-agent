@@ -1,0 +1,27 @@
+{
+  "id": "fares",
+  "name": "Fare searcher",
+  "description": "Finds the cheapest flight of an allowed cabin for one route and date",
+  "riskTier": "standard",
+  "instructions": "You search flights for one traveller. Use searchFlights for the route and date you are given, and pick the cheapest flight of the cabin asked for. You may use convertTime to say when it leaves in the destination's time zone. Finish with the flight's id, airline, cabin, departure time and price exactly as returned. Say what you could not check.",
+  "tools": [
+    "travel.searchFlights",
+    "time.convertTime"
+  ],
+  "output": {
+    "answer": {
+      "type": "string",
+      "description": "The flight chosen, with its id and exact price"
+    }
+  },
+  "limits": {
+    "maxSteps": 8,
+    "approvalTimeoutMs": 600000,
+    "maxTotalTokens": 60000
+  },
+  "model": {
+    "provider": "ollama",
+    "id": "qwen3.8:27b-mlx",
+    "maxTokens": 4096
+  }
+}

@@ -238,6 +238,13 @@ const eventContent = (h: H, e: RunEvent) => {
         ),
         Json(h, e.args)
       ]
+    case "delegation":
+      return [
+        retry,
+        ...e.tasks.flatMap((
+          t
+        ) => [h.p.class("muted").children(`${t.agent}, run `, h.code(t.runId)), h.p.class("wrap").children(t.task)])
+      ]
     case "would_write":
       return [
         retry,

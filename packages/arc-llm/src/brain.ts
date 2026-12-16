@@ -6,19 +6,40 @@ import {
   canonicalHash,
   captureContent,
   cutAt,
+  DELEGATE_TOOL,
+  MAX_TASKS,
   type ModelCall,
   ModelCalls,
   type ToolDescriptor
 } from "@agent-platform/arc-runtime"
-import { Clock, Effect, Layer } from "effect"
+import { Clock, Effect, Layer, Option, Schema } from "effect"
 import { type Credential, ModelGateway, type ModelRequest, type ModelResponse, requestKey } from "./model"
-import { buildRequest, wireName } from "./prompt"
+import { buildRequest, type Member, wireName } from "./prompt"
 import { type AgentSpec, FINISH_TOOL, NOTE_PARAM, type ToolCatalog, validateOutput } from "./spec"
 
 const MAX_NOTE_CHARS = 500
 
 const isScalar = (v: unknown): v is string | number | boolean =>
   typeof v === "string" || typeof v === "number" || typeof v === "boolean"
+
+const TasksSchema = Schema.Array(Schema.Struct({ agent: Schema.NonEmptyString, task: Schema.NonEmptyString }))
+  .check(Schema.isMinLength(1), Schema.isMaxLength(MAX_TASKS))
+
+/** The tasks of a delegation, or nothing. Some models write the list as a JSON string: read it. */
+const tasksOf = (written: unknown, team: readonly string[]) => {
+  let value = written
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value)
+    } catch {
+      return undefined
+    }
+  }
+  return Schema.decodeUnknownOption(TasksSchema)(value).pipe(
+    Option.filter((tasks) => tasks.every((t) => team.includes(t.agent))),
+    Option.getOrUndefined
+  )
+}
 
 /** A request and its answer as the run record keeps them. */
 export const modelCall = (
@@ -87,6 +108,8 @@ export const LlmBrain = (
     credential?: (
       scope: { tenant: string; jobId?: string | undefined; provider?: string | undefined }
     ) => Effect.Effect<Credential, BrainFailed>
+    /** Who the members of a team are, when `specs` does not hold them (the box is given one spec and this). */
+    members?: ReadonlyArray<Member>
   } = {}
 ) =>
   Layer.effect(
@@ -103,7 +126,25 @@ export const LlmBrain = (
           const descriptors = spec.tools.map((t) => catalog[t]?.descriptor).filter((d): d is ToolDescriptor =>
             d !== undefined
           )
-          const request = buildRequest({ spec, descriptors, input: ctx.input, step: ctx.step, history: ctx.history })
+          let team: Member[] | undefined
+          if (spec.team) {
+            team = []
+            for (const id of spec.team) {
+              const member = options.members?.find((m) => m.id === id) ?? byId.get(id)
+              // A lead that does not know a member would be told less than it has.
+              if (!member) return yield* Effect.fail(fatal(`no spec for team member ${id}`))
+              team.push({ id, description: member.description })
+            }
+          }
+          const request = buildRequest({
+            spec,
+            descriptors,
+            input: ctx.input,
+            step: ctx.step,
+            history: ctx.history,
+            team,
+            assigned: ctx.assigned
+          })
 
           let credential: Credential | undefined
           if (options.credential) {
@@ -164,6 +205,15 @@ export const LlmBrain = (
             return invalid("you did not call a tool: call exactly one")
           }
           if (spec.conversation && res.call.name === ASK_TOOL) return ask(input.message)
+          if (spec.team && res.call.name === DELEGATE_TOOL) {
+            const tasks = tasksOf(input.tasks, spec.team)
+            return tasks
+              ? { type: "delegate", tasks, ...note, usage }
+              : invalid(
+                `${DELEGATE_TOOL} needs 1 to ${MAX_TASKS} tasks, each with a member of your team`,
+                DELEGATE_TOOL
+              )
+          }
 
           if (res.call.name === FINISH_TOOL) {
             const problem = validateOutput(spec, input)

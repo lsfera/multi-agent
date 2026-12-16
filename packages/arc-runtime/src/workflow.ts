@@ -4,6 +4,7 @@ import {
   CancellationScope,
   condition,
   defineSignal,
+  executeChild,
   isCancellation,
   patched,
   proxyActivities,
@@ -12,7 +13,14 @@ import {
 } from "@temporalio/workflow"
 import type { RuntimeActivities } from "./activities"
 import { recordedAnswer, recordedDecision } from "./replay"
-import { acceptDecision, type ApprovalDecisionSignal, ASK_TOOL, type MessageSignal } from "./signals"
+import {
+  acceptDecision,
+  type ApprovalDecisionSignal,
+  ASK_TOOL,
+  DELEGATE_TOOL,
+  MAX_MEMBER_RUNS,
+  type MessageSignal
+} from "./signals"
 import type { Pinned, RunInput, RunOutcome, RunResult, RunUpdate, StepRecord } from "./types"
 
 export const approvalSignal = defineSignal<[ApprovalDecisionSignal]>("approval")
@@ -63,7 +71,7 @@ function rethrowFinal(e: unknown): void {
 /** Does the worker serve exactly what the release names: the agent's spec and every API version? */
 function serves(
   agent: { specHash?: string | undefined; integrations?: Readonly<Record<string, string>> | undefined },
-  release: NonNullable<RunInput["release"]>
+  release: Pick<NonNullable<RunInput["release"]>, "agent" | "integrations">
 ): boolean {
   const wanted = Object.entries(release.integrations ?? {})
   const found = agent.integrations ?? {}
@@ -99,6 +107,12 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   /** How often each call has been answered from the recording. */
   const seen = new Map<string, number>()
   let replies = 0
+  // Only a member's run has a parent. It is deeper in policy's eyes, and tells its lead what it spent.
+  const parent = input.parent
+  const depth = parent ? { depth: parent.depth } : {}
+  let tokensUsed = 0
+  /** Member runs a lead has started. */
+  let members = 0
 
   const agent = await act.startRun(input) // validates the input with Effect Schema, in an activity
   const tools = new Map(agent.tools.map((t) => [t.name, t]))
@@ -139,7 +153,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
     const stopped = status === "cancelled" || status === "input_timeout"
     const done = status === "succeeded" || status === "would_write"
     await update(done ? "succeeded" : stopped ? "cancelled" : "failed", status)
-    return { status, output }
+    return { status, output, ...(parent ? { tokens: tokensUsed } : {}) }
   }
 
   try {
@@ -151,10 +165,17 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
     if (input.release && !serves(agent, input.release)) return await finish("parked", undefined, "release")
     // A trial tries the version the builder saw. Only trials come this way, so runs under way replay as before.
     if (input.trial?.agent && input.trial.agent !== agent.specHash) return await finish("parked", undefined, "version")
+    // A member is held to the versions its lead started with.
+    if (parent?.expect && !serves(agent, parent.expect)) return await finish("parked", undefined, "version")
+    // One level of delegation: a member that leads a team of its own is not carried out.
+    if (parent && agent.team) return await finish("parked", undefined, "nested")
+    // A job's release does not name a team's members yet, so it cannot hold them to anything.
+    if (input.release && agent.team) return await finish("parked", undefined, "release")
     const history: StepRecord[] = []
     const maxSteps = agent.limits.maxSteps
-    const maxTokens = agent.limits.maxTotalTokens
-    let tokensUsed = 0
+    const maxTokens = input.maxTotalTokens === undefined
+      ? agent.limits.maxTotalTokens
+      : Math.min(input.maxTotalTokens, agent.limits.maxTotalTokens ?? input.maxTotalTokens)
     const maxRepairs = agent.limits.maxRepairs ?? 0
     let repairs = 0
     /** Records a mistake for the brain to fix on a later step. False when the run has no repairs left. */
@@ -185,7 +206,8 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
           input: input.input,
           step,
           history,
-          pinned
+          pinned,
+          ...(parent ? { assigned: true } : {})
         })
       } catch (e) {
         rethrowFinal(e)
@@ -226,6 +248,96 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         history.push({ tool: ASK_TOOL, args: { message: proposal.message }, ...note, result: { reply: reply.text } })
         continue
       }
+      if (proposal.type === "delegate") {
+        // A test answers from its recording, which has no member runs: not supported.
+        if (!agent.team || replay) return await finish("parked", undefined, replay ? "replay:delegate" : "brain")
+        if (members + proposal.tasks.length > MAX_MEMBER_RUNS) {
+          const error = `no more than ${MAX_MEMBER_RUNS} member runs in one run`
+          if (await repair("invalid_args", { tool: DELEGATE_TOOL, args: {}, ...note, error })) continue
+          return await finish("budget_exceeded", undefined, "members")
+        }
+        const tasks = proposal.tasks.map((t, i) => ({ ...t, runId: `${runId}.${step}.${i + 1}` }))
+        let allowed: boolean
+        try {
+          allowed = await act.authorizeDelegation({
+            agentId: agent.id,
+            tenant: input.tenant,
+            tasks,
+            step,
+            budgetRemainingPct,
+            pinned,
+            ...depth
+          }) === "allow"
+        } catch (e) {
+          rethrowFinal(e)
+          if (recordFailed(e)) return await finish("parked", undefined, "record")
+          const failure = failureOf(e)
+          if (failure?.type === "InvalidArgs") {
+            const record = { tool: DELEGATE_TOOL, args: {}, ...note, error: failure.message }
+            if (await repair("invalid_args", record)) continue
+          }
+          allowed = false
+        }
+        await audit(`policy:${DELEGATE_TOOL}`, allowed ? "allow" : "deny")
+        if (!allowed) return await finish("denied", undefined, `policy:${DELEGATE_TOOL}`)
+
+        members += tasks.length
+        const share = maxTokens === undefined ? undefined : Math.floor((maxTokens - tokensUsed) / tasks.length)
+        const scope = new CancellationScope()
+        const running = scope.run(() =>
+          Promise.all(tasks.map(async (t) => {
+            const expect = agent.members?.[t.agent]
+            try {
+              const member = await executeChild(agentRun, {
+                workflowId: t.runId,
+                args: [{
+                  agentId: t.agent,
+                  tenant: input.tenant,
+                  requester: input.requester,
+                  input: { task: t.task },
+                  parent: { runId, step, depth: (parent?.depth ?? 1) + 1, ...(expect ? { expect } : {}) },
+                  ...(input.jobId ? { jobId: input.jobId } : {}),
+                  ...(trial ? { trial: {} } : {}),
+                  ...(input.approvalTimeoutMs ? { approvalTimeoutMs: input.approvalTimeoutMs } : {}),
+                  ...(share === undefined ? {} : { maxTotalTokens: share })
+                }]
+              })
+              return { ...t, status: member.status, output: member.output, tokens: member.tokens ?? 0 }
+            } catch (e) {
+              if (isCancellation(e)) throw e
+              return { ...t, status: "failed" as const, output: undefined, tokens: 0 }
+            }
+          }))
+        )
+        // Stopping the lead stops its members, whichever comes first.
+        await Promise.race([running, condition(() => killed)])
+        if (killed) {
+          scope.cancel()
+          await running.catch(() => undefined)
+          return await finish("cancelled")
+        }
+        const results = await running
+        tokensUsed += results.reduce((sum, r) => sum + r.tokens, 0)
+        history.push({
+          tool: DELEGATE_TOOL,
+          args: {},
+          ...note,
+          result: {
+            results: results.map((r) => ({
+              agent: r.agent,
+              task: r.task,
+              status: r.status,
+              ...(r.output ? { output: r.output } : {})
+            }))
+          }
+        })
+        // A write whose result is unknown is a person's to look at: the lead must not ask for it again.
+        if (results.some((r) => r.status === "escalated")) return await finish("escalated", undefined, "member")
+        if (trial && results.some((r) => r.status === "would_write")) {
+          return await finish("would_write", undefined, `trial:${DELEGATE_TOOL}`)
+        }
+        continue
+      }
       if (proposal.type === "invalid") {
         const record = { tool: proposal.tool, args: {}, ...note, error: proposal.problem }
         if (await repair("invalid_answer", record)) continue
@@ -245,7 +357,8 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
           args: proposal.args,
           budgetRemainingPct,
           step,
-          pinned
+          pinned,
+          ...depth
         })
       } catch (e) {
         rethrowFinal(e)
@@ -374,7 +487,8 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
           step,
           pinned,
           ...(trial ? { trial: true } : {}),
-          ...(replay ? { replaying: true } : {})
+          ...(replay ? { replaying: true } : {}),
+          ...depth
         })
         await audit(`tool:${tool.name}`, "ok")
         history.push({ tool: tool.name, args: proposal.args, ...note, result })
@@ -400,7 +514,11 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
     return await finish("step_limit")
   } catch (e) {
     if (isCancellation(e)) {
-      await CancellationScope.nonCancellable(() => audit("finish", "cancelled"))
+      await CancellationScope.nonCancellable(async () => {
+        await audit("finish", "cancelled")
+        // A member stopped with its lead says so itself: nobody else reports its run.
+        if (parent) await update("cancelled", "cancelled")
+      })
       return { status: "cancelled" }
     }
     // Nothing was done under the new definitions; the run stops where it was.

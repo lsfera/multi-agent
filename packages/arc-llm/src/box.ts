@@ -31,7 +31,11 @@ export const InvocationSchema = Schema.Struct({
   tools: Schema.Array(ToolDescriptorSchema),
   input: ArgsSchema,
   step: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
-  history: Schema.Array(StepSchema)
+  history: Schema.Array(StepSchema),
+  /** For a lead: who its team is. */
+  team: Schema.optional(Schema.Array(Schema.Struct({ id: Schema.String, description: Schema.String }))),
+  /** The run is a member's. */
+  assigned: Schema.optional(Schema.Boolean)
 })
 
 const JsonObject = Schema.Record(Schema.String, Schema.Unknown)
@@ -124,7 +128,11 @@ export const BoxBrain = (
           tools: spec.tools.flatMap((t) => catalog[t] ? [catalog[t].descriptor] : []),
           input: ctx.input,
           step: ctx.step,
-          history: ctx.history
+          history: ctx.history,
+          ...(spec.team
+            ? { team: spec.team.map((id) => ({ id, description: byId.get(id)?.description ?? "" })) }
+            : {}),
+          ...(ctx.assigned ? { assigned: true } : {})
         }
         return Effect.gen(function*() {
           const started = yield* Clock.currentTimeMillis

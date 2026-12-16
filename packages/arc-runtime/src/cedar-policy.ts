@@ -14,7 +14,7 @@ const authRequest = (req: PolicyRequest, approvalGranted: boolean): AuthRequest 
   resource: { type: "Tool", id: req.tool.name },
   context: {
     budget_remaining_pct: req.budgetRemainingPct,
-    run_depth: 1,
+    run_depth: req.depth ?? 1,
     approval_granted: approvalGranted,
     amount: req.amount,
     amount_capped: req.amountCap.capped,

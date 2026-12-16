@@ -91,6 +91,9 @@ const agentLimits = (s: AgentDefinition["spec"]): string | undefined => {
   if (s.name.length > 100 || s.description.length > 500) return "the name or description is too long"
   if (s.instructions.length > 8_000) return "the instructions are longer than 8000 characters"
   if (s.riskTier !== "standard" && s.riskTier !== "low_trust") return "the risk tier is standard or low_trust"
+  // A team's own save-time rules are not written yet: until they are, only spec files make one.
+  if (s.team) return "a team cannot be made in the console yet"
+  if (s.tools.length === 0) return "give the agent at least one tool"
   if (s.tools.length > 20) return "no more than 20 tools"
   if (Object.keys(s.output).length > 20) return "no more than 20 answer fields"
   if (s.limits.maxSteps > 25) return "no more than 25 steps"

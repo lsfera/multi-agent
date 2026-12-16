@@ -3,6 +3,12 @@
 /** The tool a conversational agent asks the person with. Asking is not an action: it needs no policy and runs nothing. */
 export const ASK_TOOL = "ask_user"
 
+/** The tool a lead agent hands work to its team with. What it may do is checked by policy, as a read is. */
+export const DELEGATE_TOOL = "delegate"
+/** Tasks in one call, and member runs in one run of a lead. */
+export const MAX_TASKS = 5
+export const MAX_MEMBER_RUNS = 20
+
 /** What a person answered. The step names the question it answers, so a late or repeated send answers no other. */
 export interface MessageSignal {
   step: number

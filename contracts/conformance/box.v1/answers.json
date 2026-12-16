@@ -1129,5 +1129,170 @@
         }
       }
     }
+  },
+  {
+    "name": "tasks handed to the team",
+    "change": {
+      "spec": {
+        "team": [
+          "clerk"
+        ]
+      },
+      "team": [
+        {
+          "id": "clerk",
+          "description": "Counts stock"
+        }
+      ]
+    },
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "content": "",
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "delegate",
+                    "arguments": "{\"note_to_self\":\"Ask.\",\"tasks\":[{\"agent\":\"clerk\",\"task\":\"Count the north warehouse.\"}]}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "delegate",
+        "tasks": [
+          {
+            "agent": "clerk",
+            "task": "Count the north warehouse."
+          }
+        ],
+        "note": "Ask.",
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "tasks written as a JSON string are read",
+    "change": {
+      "spec": {
+        "team": [
+          "clerk"
+        ]
+      },
+      "team": [
+        {
+          "id": "clerk",
+          "description": "Counts stock"
+        }
+      ]
+    },
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "content": "",
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "delegate",
+                    "arguments": "{\"tasks\":\"[{\\\"agent\\\":\\\"clerk\\\",\\\"task\\\":\\\"Count the north warehouse.\\\"}]\"}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "delegate",
+        "tasks": [
+          {
+            "agent": "clerk",
+            "task": "Count the north warehouse."
+          }
+        ],
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
+  },
+  {
+    "name": "a task for someone outside the team cannot be acted on",
+    "change": {
+      "spec": {
+        "team": [
+          "clerk"
+        ]
+      },
+      "team": [
+        {
+          "id": "clerk",
+          "description": "Counts stock"
+        }
+      ]
+    },
+    "model": {
+      "body": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "message": {
+              "content": "",
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "delegate",
+                    "arguments": "{\"tasks\":[{\"agent\":\"stranger\",\"task\":\"Count.\"}]}"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 20
+        }
+      }
+    },
+    "expect": {
+      "status": 200,
+      "proposal": {
+        "type": "invalid",
+        "problem": "delegate needs 1 to 5 tasks, each with a member of your team",
+        "tool": "delegate",
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 20
+        }
+      }
+    }
   }
 ]

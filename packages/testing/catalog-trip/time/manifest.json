@@ -1,0 +1,35 @@
+{
+  "server": {
+    "id": "time",
+    "name": "mcp-time",
+    "version": "2026.12.5"
+  },
+  "tools": [
+    {
+      "name": "time.convertTime",
+      "remoteName": "convert_time",
+      "inputSchemaDigest": "sha256:d4b3b9657b706c76a75371dccba7d10c119e8000c2edc03068c3676d7dc066cb",
+      "description": "A time of day in one time zone, as it is in another.",
+      "sideEffect": "read",
+      "classification": "public",
+      "capability": "time.read",
+      "parameters": {
+        "source_timezone": {
+          "type": "string",
+          "description": "IANA name of the time zone the time is in"
+        },
+        "time": {
+          "type": "string",
+          "description": "The time, HH:MM"
+        },
+        "target_timezone": {
+          "type": "string",
+          "description": "IANA name of the time zone wanted"
+        }
+      },
+      "result": {
+        "kind": "text"
+      }
+    }
+  ]
+}

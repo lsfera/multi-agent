@@ -1,5 +1,5 @@
 import type { AgentDeclaration, ToolDescriptor, ToolImpl } from "@agent-platform/arc-runtime"
-import { ASK_TOOL, canonicalHash } from "@agent-platform/arc-runtime"
+import { ASK_TOOL, canonicalHash, DELEGATE_TOOL, MAX_TASKS } from "@agent-platform/arc-runtime"
 import { Data, Effect, Schema } from "effect"
 
 // An agent spec is data: what the agent is for, which catalog tools it may use, what it must return, and its budgets.
@@ -30,7 +30,11 @@ export const AgentSpecSchema = Schema.Struct({
   /** The operator's instructions: goal, how to work, when to stop. Written by the tenant admin, not by the model. */
   instructions: Schema.NonEmptyString,
   /** Names from the tool catalog. The agent can call these and nothing else. */
-  tools: Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1)),
+  tools: Schema.Array(Schema.NonEmptyString),
+  /** The ids of the agents this one may hand tasks to. Set: it is a lead. */
+  team: Schema.optional(
+    Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_TASKS))
+  ),
   /** What `finish_run` must contain. Validated before the run succeeds. */
   output: Schema.Record(Schema.String, OutputFieldSchema),
   limits: Schema.Struct({
@@ -77,7 +81,7 @@ export const specProblem = (
 ): string | undefined => {
   const seen = new Set<string>()
   for (const name of spec.tools) {
-    if (name === FINISH_TOOL || name === ASK_TOOL) return `${name} is reserved`
+    if (name === FINISH_TOOL || name === ASK_TOOL || name === DELEGATE_TOOL) return `${name} is reserved`
     if (!NAME.test(name)) return `tool name ${name} is not usable by a model`
     const params = paramsOf(name)
     if (!params) return `tool ${name} is not in the catalog`
@@ -85,6 +89,8 @@ export const specProblem = (
     if (params.includes(NOTE_PARAM)) return `tool ${name} uses the reserved ${NOTE_PARAM}`
     seen.add(name)
   }
+  if (spec.team?.includes(spec.id)) return "an agent cannot be in its own team"
+  if (new Set(spec.team).size !== (spec.team?.length ?? 0)) return "a team member is listed twice"
   for (const [field, f] of Object.entries(spec.output)) {
     if (!NAME.test(field)) return `output field ${field} has an unusable name`
     if (field === NOTE_PARAM) return `output field ${NOTE_PARAM} is reserved`
@@ -121,6 +127,7 @@ export const compileSpec = (
       description: spec.description,
       riskTier: spec.riskTier,
       ...(spec.conversation ? { conversation: true } : {}),
+      ...(spec.team ? { team: spec.team } : {}),
       specHash: specHash(spec),
       tools,
       limits: { ...spec.limits, maxRepairs: spec.limits.maxRepairs ?? DEFAULT_MAX_REPAIRS }

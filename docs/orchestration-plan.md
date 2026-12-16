@@ -132,7 +132,8 @@ The test is written **first**, in T1, and fails until the runtime can pass it. R
 
 **M1. MCP writes** (the section above), its own branch, before the orchestration: it is independent and small.
 
-**T1. Runtime, from spec files.**
+**T1. Runtime, from spec files.** Done 2026-12-16, except that the two MCP servers are started by the tests only;
+`deploy/compose` gets them with the live demo (T2). Member runs are numbered from the lead's step, counted from 0.
 - `packages/arc-llm/src/spec.ts` (team, `specProblem`, `compileSpec`), `prompt.ts`, `brain.ts`, `box.ts` and
   `contracts/schema/box.v1.schema.json` with golden cases (a prompt change is a contract change).
 - `packages/contracts`: proposal, `delegated` record entry, outcomes.

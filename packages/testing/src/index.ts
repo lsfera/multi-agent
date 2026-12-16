@@ -1,4 +1,6 @@
 import { readFile } from "node:fs/promises"
+import { type AddressInfo, connect, createServer, type Socket } from "node:net"
+import { fileURLToPath } from "node:url"
 import { GenericContainer, Network, type StartedTestContainer, Wait } from "testcontainers"
 
 // Real services for tests, one container each, on ports Docker picks. A test starts what it needs and stops it; if the
@@ -91,6 +93,58 @@ const TOOLBOX_IMAGE =
   "us-central1-docker.pkg.dev/database-toolbox/toolbox/toolbox:1.20.0@sha256:f7d821a46ebe5ea5b06c03c1fbb73ea4ad74ec7e8d77d9b9fdd91a84cd752a9f"
 
 /**
+ * A container's port as this machine's own loopback address: what a hosted catalog entry may give without TLS, also
+ * where the tests reach containers by another name (a devcontainer). `cut` makes it stop answering.
+ */
+const onLoopback = async (container: StartedTestContainer, port: number) => {
+  let down = false
+  const open = new Set<Socket>()
+  const server = createServer((from) => {
+    if (down) return void from.destroy()
+    const to = connect(container.getMappedPort(port), container.getHost())
+    for (const socket of [from, to]) {
+      open.add(socket)
+      socket.on("error", () => socket.destroy())
+      socket.on("close", () => open.delete(socket))
+    }
+    from.pipe(to).pipe(from)
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const drop = () => open.forEach((socket) => socket.destroy())
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    cut: (now: boolean) => {
+      down = now
+      if (now) drop()
+    },
+    close: async () => {
+      drop()
+      await new Promise((resolve) => server.close(resolve))
+    }
+  }
+}
+
+/** The MCP reference time server, built from `time-server/`: it speaks stdio, so a proxy serves it over HTTP. */
+export const startTimeServer = async () => {
+  const folder = fileURLToPath(new URL("../time-server", import.meta.url))
+  const image = await GenericContainer.fromDockerfile(folder).build("arc-time-server:test", { deleteOnExit: false })
+  const server = await image
+    .withExposedPorts(5000)
+    // Asked for through this machine's loopback address, which the proxy allows.
+    .withWaitStrategy(Wait.forLogMessage(/Uvicorn running/))
+    .start()
+  const near = await onLoopback(server, 5000)
+  return {
+    url: `${near.url}/mcp`,
+    cut: near.cut,
+    stop: async () => {
+      await near.close()
+      await server.stop()
+    }
+  }
+}
+
+/**
  * The traveller directory as a real third-party MCP server: the Toolbox over its own seeded Postgres, with the tools
  * of `catalog-trip/trip-directory/tools.yaml`. `rows` reads the register back, to check what a test made.
  */
@@ -132,13 +186,16 @@ export const startTripDirectory = async () => {
     // The image has no shell, so the port is asked from outside.
     .withWaitStrategy(Wait.forHttp("/", 5000).forStatusCodeMatching(() => true))
     .start()
+  const near = await onLoopback(toolbox, 5000)
   return {
-    url: `http://${address(toolbox, 5000)}/mcp`,
+    url: `${near.url}/mcp`,
+    cut: near.cut,
     /** One line per registered trip, `traveller|flight|price`, in order of name. */
     trips: async () =>
       (await psql(["-t", "-A", "-c", "SELECT traveller, flight_id, price FROM trips ORDER BY traveller"]))
         .split("\n").map((l) => l.trim()).filter(Boolean),
     stop: async () => {
+      await near.close()
       await toolbox.stop()
       await db.stop()
       await network.stop()

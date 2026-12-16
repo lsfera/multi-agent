@@ -144,6 +144,7 @@ export const plan = (
   const ready: AgentSpec[] = []
   const skipped: Array<{ agent: string; reason: string }> = []
   const needed = new Map<string, Offer>()
+  const usedBy = new Map<string, Offer[]>()
   const reasonFor = (tool: string): string | Offer => {
     const by = offers.filter((o) => o.tools.has(tool))
     if (by.length === 1) return by[0]!
@@ -179,9 +180,21 @@ export const plan = (
       continue
     }
     ready.push(spec)
-    for (const o of uses) needed.set(`${o.kind}:${o.id}`, o)
+    usedBy.set(spec.id, uses)
   }
-  return { ready, skipped, needed: [...needed.values()] }
+  // A lead is served only with its whole team: each member it may hand work to is served here too.
+  const own = new Set(ready.filter((s) => !s.team).map((s) => s.id))
+  const served = ready.filter((spec) => {
+    const missing = spec.team?.find((id) => !own.has(id))
+    if (missing === undefined) return true
+    const why = specs.some((s) => s.id === missing && s.team) ? "leads a team of its own" : "is not served"
+    skipped.push({ agent: spec.id, reason: `its team member ${missing} ${why}` })
+    return false
+  })
+  for (const spec of served) {
+    for (const o of usedBy.get(spec.id)!) needed.set(`${o.kind}:${o.id}`, o)
+  }
+  return { ready: served, skipped, needed: [...needed.values()] }
 }
 
 /** Changes exactly when what is served would: the agents, the sources behind them and the tools granted of each. */

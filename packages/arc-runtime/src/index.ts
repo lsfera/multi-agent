@@ -10,7 +10,14 @@ export { agentCapabilities, AgentRegistry, canonicalHash, descriptorHash } from 
 export * from "./rows"
 export * from "./schemas"
 export * from "./services"
-export { type ApprovalDecisionSignal, ASK_TOOL, type MessageSignal } from "./signals"
+export {
+  type ApprovalDecisionSignal,
+  ASK_TOOL,
+  DELEGATE_TOOL,
+  MAX_MEMBER_RUNS,
+  MAX_TASKS,
+  type MessageSignal
+} from "./signals"
 export { cutAt, optional } from "./text"
 export { runTrace } from "./trace"
 export * from "./types"

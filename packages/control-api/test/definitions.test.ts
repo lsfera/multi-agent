@@ -192,7 +192,10 @@ describe("agents made in the console", () => {
         [{ id: "refund-agent" }, "an agent with this id already exists"]
       ] as const
     ) expect(await t.reason(await t.createAgent(over))).toBe(said)
-    expect((await t.createAgent({ tools: [] })).status).toBe(400)
+    expect(await t.reason(await t.createAgent({ tools: [] }))).toBe("give the agent at least one tool")
+    expect(await t.reason(await t.createAgent({ team: ["refund-agent"] }))).toBe(
+      "a team cannot be made in the console yet"
+    )
     expect((await t.createAgent()).status).toBe(200)
     expect((await t.createAgent()).status).toBe(409)
     expect((await t.view()).agents).toMatchObject([{ id: "stock-helper", createdBy: "carol", ready: false }])

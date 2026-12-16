@@ -61,10 +61,15 @@ const propose = (raw: unknown) =>
         agentId: spec.id,
         input: asked.input,
         step: asked.step,
-        history: [...asked.history]
+        history: [...asked.history],
+        assigned: asked.assigned
       })
     }).pipe(
-      Effect.provide(LlmBrain([spec], catalog).pipe(Layer.provide(Layer.succeed(ModelGateway, recorded)))),
+      Effect.provide(
+        LlmBrain([spec], catalog, { members: asked.team ?? [] }).pipe(
+          Layer.provide(Layer.succeed(ModelGateway, recorded))
+        )
+      ),
       Effect.map((proposal): Reply => ({ status: 200, body: { proposal, call } })),
       Effect.catchTag("BrainFailed", (e) =>
         Effect.succeed<Reply>({

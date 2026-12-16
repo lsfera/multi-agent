@@ -1,0 +1,27 @@
+{
+  "id": "billing",
+  "name": "Trip billing",
+  "description": "Invoices one traveller's flight and records the trip in the register; a person approves each step",
+  "riskTier": "standard",
+  "instructions": "You invoice one traveller's flight. Use createInvoice with the flight id and price exactly as given, then register the trip with register using the same traveller, flight id and price. Each is approved by a person. Finish with the invoice's link. Never change a price and never invoice twice.",
+  "tools": [
+    "travel.createInvoice",
+    "trips.register"
+  ],
+  "output": {
+    "answer": {
+      "type": "string",
+      "description": "The invoice's link, or why there is none"
+    }
+  },
+  "limits": {
+    "maxSteps": 8,
+    "approvalTimeoutMs": 600000,
+    "maxTotalTokens": 60000
+  },
+  "model": {
+    "provider": "ollama",
+    "id": "qwen3.8:27b-mlx",
+    "maxTokens": 4096
+  }
+}

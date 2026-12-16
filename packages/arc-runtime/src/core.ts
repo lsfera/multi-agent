@@ -15,7 +15,7 @@ import {
   WrongTenant
 } from "./errors"
 import { record, recordedCall, recordedObject } from "./record"
-import { canonicalHash, descriptorHash } from "./registry"
+import { agentCapabilities, canonicalHash, descriptorHash } from "./registry"
 import { ProposalSchema, RunInputSchema } from "./schemas"
 import {
   Brain,
@@ -30,6 +30,7 @@ import {
   Reporter,
   ServedTenant
 } from "./services"
+import { DELEGATE_TOOL } from "./signals"
 import { optional } from "./text"
 import type {
   AgentDeclaration,
@@ -108,7 +109,14 @@ const ownTenant = Effect.fn(function*(tenant: string) {
   if (tenant !== served.id) return yield* Effect.fail(new WrongTenant({ run: tenant, served: served.id }))
 })
 
-const policyRequest = (agentId: string, tool: string, args: Args, budgetRemainingPct: number, tenant: string) =>
+const policyRequest = (
+  agentId: string,
+  tool: string,
+  args: Args,
+  budgetRemainingPct: number,
+  tenant: string,
+  depth?: number
+) =>
   Effect.gen(function*() {
     const registry = yield* Registry
     const { descriptor } = yield* registry.tool(agentId, tool)
@@ -127,7 +135,8 @@ const policyRequest = (agentId: string, tool: string, args: Args, budgetRemainin
       // Policy compares whole numbers: rounded up, 1000.40 is over a limit of 1000.
       amount: Math.ceil(amount),
       amountCap,
-      budgetRemainingPct
+      budgetRemainingPct,
+      depth
     } satisfies PolicyRequest
   })
 
@@ -177,7 +186,14 @@ export const startRun = Effect.fn("arc.startRun")(
       requester: input.requester,
       input: recordedObject(input.input)
     })
-    return agent
+    if (!agent.team) return agent
+    // Read once, here, so every member run of this run is held to one version of each member.
+    const members = yield* Effect.forEach(agent.team, (id) =>
+      registry.agent(id).pipe(
+        Effect.mapError(() => new InvalidRun({ reason: `unknown team member ${id}` })),
+        Effect.map((m) => [id, { agent: m.specHash, integrations: m.integrations }] as const)
+      ))
+    return { ...agent, members: Object.fromEntries(members) }
   }
 )
 
@@ -257,6 +273,7 @@ export const checkPolicy = Effect.fn("arc.checkPolicy")(
       tenant: string
       step?: number
       pinned?: Pinned | undefined
+      depth?: number | undefined
     }
   ) {
     yield* Effect.annotateCurrentSpan({ agentId: r.agentId, tool: r.tool })
@@ -271,7 +288,7 @@ export const checkPolicy = Effect.fn("arc.checkPolicy")(
       // Here as well as at the call: a denied call never gets that far.
       yield* captureContent({ "arc.content.tool.arguments": r.args })
       const policy = yield* Policy
-      const req = yield* policyRequest(r.agentId, r.tool, r.args, r.budgetRemainingPct, r.tenant)
+      const req = yield* policyRequest(r.agentId, r.tool, r.args, r.budgetRemainingPct, r.tenant, r.depth)
       const decision: PolicyDecision = yield* policy.decide(req)
       return { decision, req }
     }).pipe(Effect.tapError((e) => record({ ...entry, problem: noDecision(e) })))
@@ -284,6 +301,57 @@ export const checkPolicy = Effect.fn("arc.checkPolicy")(
       "arc.policy.budget_remaining_pct": req.budgetRemainingPct,
       "arc.tool.descriptor_hash": req.descriptorHash
     })
+    return decision
+  }
+)
+
+/** Handing out tasks, as policy sees it: a read any lead may make, within the depth and budget rules. */
+const DELEGATION: ToolDescriptor = {
+  name: DELEGATE_TOOL,
+  description: "Hand tasks to members of the team",
+  sideEffect: "read",
+  classification: "internal",
+  capability: "agents.delegate",
+  parameters: {}
+}
+
+/**
+ * Before a lead's members start: each is in its team, and policy allows it. Recorded with the run ids they will have,
+ * so the lead's record leads to theirs.
+ */
+export const authorizeDelegation = Effect.fn("arc.authorizeDelegation")(
+  function*(r: {
+    agentId: string
+    tenant: string
+    tasks: ReadonlyArray<{ agent: string; task: string; runId: string }>
+    step: number
+    budgetRemainingPct: number
+    depth?: number | undefined
+    pinned?: Pinned | undefined
+  }) {
+    yield* Effect.annotateCurrentSpan({ agentId: r.agentId, tool: DELEGATE_TOOL })
+    yield* holdTo(r.agentId, r.pinned)
+    yield* ownTenant(r.tenant)
+    const registry = yield* Registry
+    const policy = yield* Policy
+    const agent = yield* registry.agent(r.agentId)
+    const stranger = r.tasks.find((t) => !agent.team?.includes(t.agent))
+    if (stranger) {
+      return yield* Effect.fail(
+        new InvalidArgs({ tool: DELEGATE_TOOL, reason: `${stranger.agent} is not in this agent's team` })
+      )
+    }
+    yield* captureContent({ "arc.content.tool.arguments": r.tasks })
+    const decision = yield* policy.decide({
+      agent: { ...agent, capabilities: [...agentCapabilities(agent), DELEGATION.capability] },
+      tool: DELEGATION,
+      descriptorHash: descriptorHash(DELEGATION),
+      amount: 0,
+      amountCap: { capped: true, cap: 0 },
+      budgetRemainingPct: r.budgetRemainingPct,
+      depth: r.depth
+    })
+    yield* record({ kind: "delegation", step: r.step, tasks: r.tasks.map((t) => ({ ...t })), decision })
     return decision
   }
 )
@@ -364,6 +432,7 @@ export const callTool = Effect.fn("arc.callTool")(
     trial?: boolean | undefined
     /** A test calls nothing: the workflow answers its calls from the recording, and this gate refuses any call too. */
     replaying?: boolean | undefined
+    depth?: number | undefined
   }): Effect.fn.Return<
     Record<string, unknown>,
     | PolicyViolation
@@ -389,7 +458,7 @@ export const callTool = Effect.fn("arc.callTool")(
     const registry = yield* Registry
     const policy = yield* Policy
     const { impl } = yield* registry.tool(r.agentId, r.tool)
-    const req = yield* policyRequest(r.agentId, r.tool, r.args, r.budgetRemainingPct, r.tenant)
+    const req = yield* policyRequest(r.agentId, r.tool, r.args, r.budgetRemainingPct, r.tenant, r.depth)
     const allowed = !r.replaying && !(r.trial && req.tool.sideEffect === "write") &&
       (yield* policy.isAllowed(req, r.approved))
     const at = optional("step", r.step)

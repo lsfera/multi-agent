@@ -1,0 +1,28 @@
+{
+  "id": "scout",
+  "name": "Trip scout",
+  "description": "Finds travellers' home cities and cabins, an event's dates, and a travel day that is not a public holiday",
+  "riskTier": "standard",
+  "instructions": "You find the facts a trip needs. Use findTraveller for each traveller you are asked about, listEvents for the event's dates, and the holidays of the event's country and year to check the travel day: the day before the event, or the nearest earlier day that is not a public holiday there. Then finish with every fact: each traveller's name, home city and cabin, the event, the travel date and what you checked it against. Say what you could not find or check.",
+  "tools": [
+    "directory.findTraveller",
+    "travel.listEvents",
+    "holidays.get_api_v4_Holidays_countryCode_year"
+  ],
+  "output": {
+    "answer": {
+      "type": "string",
+      "description": "The facts found, all of them"
+    }
+  },
+  "limits": {
+    "maxSteps": 10,
+    "approvalTimeoutMs": 600000,
+    "maxTotalTokens": 100000
+  },
+  "model": {
+    "provider": "ollama",
+    "id": "qwen3.8:27b-mlx",
+    "maxTokens": 4096
+  }
+}

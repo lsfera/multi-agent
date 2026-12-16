@@ -286,6 +286,13 @@ export const RunEventSchema = Schema.Union([
     ...problem,
     durationMs: Millis
   }),
+  /** A lead hands tasks to its team: what each was asked, and the run it got. */
+  Schema.Struct({
+    ...recorded,
+    kind: Schema.Literal("delegation"),
+    tasks: Schema.Array(Schema.Struct({ agent: Schema.String, task: Schema.String, runId: Schema.String })),
+    decision: Schema.Literals(["allow", "deny", "require_approval"])
+  }),
   /** Something said in a conversation: by the agent to the person, or by the person to the agent. */
   Schema.Struct({
     ...recorded,

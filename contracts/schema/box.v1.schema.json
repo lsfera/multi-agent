@@ -37,10 +37,21 @@
         "instructions": { "type": "string", "minLength": 1 },
         "tools": {
           "type": "array",
-          "minItems": 1,
           "uniqueItems": true,
-          "items": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,60}$", "not": { "enum": ["finish_run", "ask_user"] } },
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.-]{1,60}$",
+            "not": { "enum": ["finish_run", "ask_user", "delegate"] }
+          },
           "description": "Offered to the model in this order. Each needs its ToolDescriptor in the Invocation."
+        },
+        "team": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "The agents it may hand tasks to. Set: the model is also offered delegate, and may answer with a Proposal of type delegate."
         },
         "output": {
           "type": "object",
@@ -127,7 +138,17 @@
         "tools": { "type": "array", "items": { "$ref": "#/$defs/ToolDescriptor" } },
         "input": { "$ref": "#/$defs/Args" },
         "step": { "type": "integer", "minimum": 0 },
-        "history": { "type": "array", "items": { "$ref": "#/$defs/Step" } }
+        "history": { "type": "array", "items": { "$ref": "#/$defs/Step" } },
+        "team": {
+          "type": "array",
+          "description": "For a spec with a team: what each member is, as the model is told. One entry for each id of spec.team.",
+          "items": {
+            "type": "object",
+            "required": ["id", "description"],
+            "properties": { "id": { "type": "string" }, "description": { "type": "string" } }
+          }
+        },
+        "assigned": { "type": "boolean", "description": "A lead started this run: its task input is an assignment." }
       }
     },
     "Usage": {
@@ -167,6 +188,28 @@
           "properties": {
             "type": { "const": "ask" },
             "message": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" },
+            "usage": { "$ref": "#/$defs/Usage" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "tasks"],
+          "properties": {
+            "type": { "const": "delegate" },
+            "tasks": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 5,
+              "items": {
+                "type": "object",
+                "required": ["agent", "task"],
+                "properties": {
+                  "agent": { "type": "string", "minLength": 1 },
+                  "task": { "type": "string", "minLength": 1 }
+                }
+              }
+            },
             "note": { "type": "string" },
             "usage": { "$ref": "#/$defs/Usage" }
           }

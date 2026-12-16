@@ -96,6 +96,24 @@ the first answer is followed by the person's next question. (Checked with `qwen3
 said, not finished with. [Unverified] for other models.) Who may answer, what is recorded and the
 limits are in [run-record.md](run-record.md#chat). `agents/specs/travel-assistant.spec.json` is one.
 
+## A lead and its team
+
+An agent with `"team": ["scout", "fares"]` (at most 5 ids) is offered one more tool, `delegate`: it hands up to 5 tasks
+to members, which work at the same time, and gets back each one's status and output as one step. It may have no tools of
+its own. Design and limits: [orchestration-plan.md](orchestration-plan.md).
+
+- Each task is a run of its own (`<lead run>.<step>.<n>`), with the same requester, trial flag and job. Its tools,
+  policy, approvals and record are its own; its task reaches it in the input, marked in the prompt as its assignment.
+- Cedar checks the delegation as a read at capability `agents.delegate`, and the lead's record names the member runs
+  before they start. Policy sees a member's run at depth 2; a member that has a team of its own does not run.
+- At most 20 member runs in a run. A member's tokens count against the lead's limit.
+- A member that fails or is refused does not fail the lead, which sees its status. One that ends `escalated` ends the
+  lead too. Stopping the lead stops its members.
+- A worker serves a lead only when it serves every member.
+- Not yet: teams in jobs (a job of a lead is parked), tests kept from a lead's run, and teams in the console.
+
+`agents/specs/trip-desk.spec.json` and its three members are one; `apps/worker/test/trip.integration.test.ts` runs them.
+
 ## Decisions in this slice (reading, easy to change)
 
 1. **Each step is a fresh prompt** built from the task input and the runtime's recorded tool calls. No replayed assistant

@@ -16,9 +16,10 @@ It is for any box, in any language: [box.v1.schema.json](../contracts/schema/box
 | Request | Answer |
 | --- | --- |
 | `GET /ping` | `200 {"status": "Healthy"}` |
-| `POST /invocations` with an `Invocation`: `{spec, tools, input, step, history}` | `200` and an `Answer`: `{proposal, call}` |
+| `POST /invocations` with an `Invocation`: `{spec, tools, input, step, history, team?, assigned?}` | `200` and an `Answer`: `{proposal, call}` |
 
-`spec` is the agent spec, `tools` the descriptor of every tool it names, `history` the steps the runtime recorded.
+`spec` is the agent spec, `tools` the descriptor of every tool it names, `history` the steps the runtime recorded. A lead (a spec with
+`team`) is sent `team`, the id and description of each member; a member's run is sent `assigned`.
 `proposal` is a tool call, a result, or an answer it cannot use; `call` is what the model was asked and what it answered.
 A `Refusal` is `{error, retryable, call?}`: `400` bad request, `413` over 4 MiB, `422` will fail again, `503` may work
 later. The paths follow AWS AgentCore Runtime's [Unverified against it]. This repository's box and worker decode the
@@ -34,7 +35,8 @@ own. Only its runtime may be able to reach it.
 The cases pin these, down to the wording of the prompt and of each `problem`. A change to any of them is a change of the
 contract: request hashes, recordings and traces depend on them.
 
-- **Tools** are offered in the spec's order, then `finish_run`, each with `note_to_self` first. A `.` in a name is `__`
+- **Tools** are offered in the spec's order, then `delegate` for a lead, `ask_user` for a conversation and
+  `finish_run`, each with `note_to_self` first. A `.` in a name is `__`
   to the model.
 - **Data in the prompt** is written as ECMAScript's `JSON.stringify` writes it (its spelling of numbers, number-like
   member names first, only the escapes JSON needs), then `<` as `<`. Past 6000 UTF-16 units it is cut, one unit

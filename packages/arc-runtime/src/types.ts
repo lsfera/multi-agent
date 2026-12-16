@@ -52,6 +52,8 @@ export interface PolicyRequest {
   /** The tenant's limit on `amount`: when capped, no call above it, whatever approval it has. */
   amountCap: AmountCap
   budgetRemainingPct: number
+  /** 1 for a run a person or a schedule started, 2 for a member's run. */
+  depth?: number | undefined
 }
 
 /**
@@ -90,4 +92,6 @@ export interface Pinned {
 export interface RunResult {
   status: RunOutcome
   output?: Record<string, unknown>
+  /** Model tokens spent, told to the lead of a member's run so they count against its budget. */
+  tokens?: number
 }

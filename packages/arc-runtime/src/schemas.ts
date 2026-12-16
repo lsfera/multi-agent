@@ -1,5 +1,6 @@
 import { ClassificationSchema, RecordingSchema } from "@agent-platform/contracts"
 import { Schema } from "effect"
+import { MAX_TASKS } from "./signals"
 
 // Effect Schema is the single source of truth for the runtime's data shapes: the types in types.ts are derived
 // from these (`typeof X.Type`), so a declaration, a proposal and a run input cannot drift from their validators.
@@ -38,6 +39,14 @@ export const ProposalSchema = Schema.Union([
     note: Note,
     usage: Schema.optional(UsageSchema)
   }),
+  // A lead agent hands tasks to members of its team, which work at the same time.
+  Schema.Struct({
+    type: Schema.Literal("delegate"),
+    tasks: Schema.Array(Schema.Struct({ agent: Schema.NonEmptyString, task: Schema.NonEmptyString }))
+      .check(Schema.isMinLength(1), Schema.isMaxLength(MAX_TASKS)),
+    note: Note,
+    usage: Schema.optional(UsageSchema)
+  }),
   // The brain got an answer it cannot act on. The workflow may tell it what was wrong and ask again.
   Schema.Struct({
     type: Schema.Literal("invalid"),
@@ -47,6 +56,12 @@ export const ProposalSchema = Schema.Union([
     usage: Schema.optional(UsageSchema)
   })
 ])
+
+/** The versions of an agent: its spec and the APIs it reads. */
+const VersionsSchema = Schema.Struct({
+  agent: Schema.optional(Schema.NonEmptyString),
+  integrations: Schema.optional(Schema.Record(Schema.String, Schema.NonEmptyString))
+})
 
 export const RunInputSchema = Schema.Struct({
   agentId: Schema.NonEmptyString,
@@ -78,6 +93,15 @@ export const RunInputSchema = Schema.Struct({
   replay: Schema.optional(Schema.Struct({ test: Schema.NonEmptyString, recording: RecordingSchema })),
   approvalTimeoutMs: Schema.optional(Positive),
   inputTimeoutMs: Schema.optional(Positive),
+  /** Set on a run a lead agent started for a member of its team. `expect`: the member's versions as the lead saw them. */
+  parent: Schema.optional(Schema.Struct({
+    runId: Schema.NonEmptyString,
+    step: Schema.Number,
+    depth: Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(1)),
+    expect: Schema.optional(VersionsSchema)
+  })),
+  /** A member's share of its lead's token budget. The smaller of this and the agent's own limit holds. */
+  maxTotalTokens: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
   /**
    * Write tools whose human approval a manager waived for this run (scheduled runs of an admitted job only). Policy still
    * decides everything else: hard caps, classification and budget forbids apply, and the last gate checks again.
@@ -132,6 +156,10 @@ export const AgentDeclarationSchema = Schema.Struct({
   /** The version of each API integration the agent reads, by id. Recorded on every run, which is held to them. */
   integrations: Schema.optional(Schema.Record(Schema.String, Schema.NonEmptyString)),
   tools: Schema.Array(ToolDescriptorSchema),
+  /** The agents this one may hand tasks to. Set: it is a lead. */
+  team: Schema.optional(Schema.Array(Schema.NonEmptyString)),
+  /** The versions of those agents, as a run of the lead found them. Its member runs are held to them. */
+  members: Schema.optional(Schema.Record(Schema.String, VersionsSchema)),
   /** Defaults to the capabilities of all declared tools. Declare fewer to enforce least privilege. */
   capabilities: Schema.optional(Schema.Array(Schema.String)),
   limits: Schema.Struct({

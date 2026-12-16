@@ -1,0 +1,19 @@
+{
+  "id": "time",
+  "title": "Time zones",
+  "publisher": "Model Context Protocol (reference server)",
+  "description": "Converts a time between time zones.",
+  "license": "MIT",
+  "source": {
+    "kind": "manual",
+    "url": "https://github.com/modelcontextprotocol/servers"
+  },
+  "version": "2026.12.5",
+  "hosted": {
+    "url": "http://localhost:5092/mcp"
+  },
+  "assessment": [
+    "Computes only: it reads no data and reaches no network.",
+    "No authentication: for tests and local use on one machine only."
+  ]
+}

@@ -35,6 +35,8 @@ export class Limits extends Context.Service<Limits, {
 }>()("arc/Limits") {}
 
 export interface BrainContext {
+  /** The run was started by a lead: its `task` input is an assignment. */
+  assigned?: boolean | undefined
   agentId: string
   /** Whose run it is. The workflow always says; used to choose which key pays for the model. */
   tenant?: string

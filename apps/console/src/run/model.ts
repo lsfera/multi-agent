@@ -212,6 +212,9 @@ export const spansOf = (detail: RunDetail, now: number): Span[] => {
         })
         break
       }
+      case "delegation":
+        spans.push({ eventId: e.id, kind: "mark", label: delegationText(e), start: ts, end: ts })
+        break
       case "would_write":
         spans.push({ eventId: e.id, kind: "mark", label: `Would call ${e.tool}`, start: ts, end: ts })
         break
@@ -235,6 +238,9 @@ export const spansOf = (detail: RunDetail, now: number): Span[] => {
   }
   return spans
 }
+
+export const delegationText = (e: Extract<RunEvent, { kind: "delegation" }>) =>
+  `${e.decision === "allow" ? "Handed to" : "Refused handing to"} ${e.tasks.map((t) => t.agent).join(", ")}`
 
 export const duration = (ms: number) => {
   if (ms < 1000) return `${Math.max(0, Math.round(ms))} ms`
@@ -284,6 +290,8 @@ const describe = (e: RunEvent): Pick<Entry, "title" | "failed"> & { group: Group
       return { group: "tools", title: e.replayed ? `${e.tool}, answered from the recording` : `Calling ${e.tool}` }
     case "tool_result":
       return { group: "tools", title: `${e.tool} ${e.ok ? "answered" : "failed"}`, failed: !e.ok }
+    case "delegation":
+      return { group: "tools", title: delegationText(e), failed: e.decision !== "allow" }
     case "would_write":
       return { group: "tools", title: `Would call ${e.tool}: not called, this is a trial` }
     case "not_recorded":

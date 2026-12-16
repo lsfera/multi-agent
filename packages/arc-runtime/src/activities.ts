@@ -117,6 +117,8 @@ export function createRuntimeActivities<E>(layer: Layer.Layer<RuntimeServices, E
       startRun: (input: unknown) => run("startRun", core.startRun(input)),
       nextStep: (ctx: BrainContext) => run("nextStep", core.nextStep(ctx)),
       checkPolicy: (r: Parameters<typeof core.checkPolicy>[0]) => run("checkPolicy", core.checkPolicy(r)),
+      authorizeDelegation: (r: Parameters<typeof core.authorizeDelegation>[0]) =>
+        run("authorizeDelegation", core.authorizeDelegation(r)),
       requestApproval: (r: Parameters<typeof core.requestApproval>[0]) =>
         run("requestApproval", core.requestApproval(r)),
       callTool: (r: Parameters<typeof core.callTool>[0]) => run("callTool", core.callTool(r)),
