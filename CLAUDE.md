@@ -27,7 +27,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 
 ## Commands
 - `pnpm install`, `pnpm -r typecheck`, `pnpm -r test`, `pnpm --filter @agent-platform/console build`.
-- `pnpm demo <holidays|travel|travel-stripe> [--fresh] [--memory]`: starts the API, worker, console (and the travel API) and sets the demo up; data kept in its own database `platform_demo` on the devcontainer's Postgres (`--fresh` empties it). The F5 launches remain.
+- `pnpm demo <holidays|travel|travel-stripe|trip> [--fresh] [--memory]` (`trip` is a lead agent and its team, and needs Docker): starts the API, worker, console (and the travel API) and sets the demo up; data kept in its own database `platform_demo` on the devcontainer's Postgres (`--fresh` empties it). The F5 launches remain.
 - `pnpm format` / `pnpm format:check` (dprint, Effect-TS style, TS/JS only). `pnpm install` enables `.githooks/pre-commit`, which rejects unformatted staged files; CI checks too.
 - `pnpm lint` (oxlint): only the architecture rules in `.oxlintrc.json` (workflow imports, Anthropic SDK import, `Effect.run*` at edges). A new edge file must be added to its list.
 - `pnpm --filter @agent-platform/refund-example worker` runs the example worker (needs Temporal; reports to the control API at CONTROL_API_URL).

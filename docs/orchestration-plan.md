@@ -156,7 +156,14 @@ job, which needs T3, so the demo comes with T4.
   versions; a member change makes the admission stale; the admission screen lists the team.
 - Schedules and webhooks start teams like any job.
 
-**T4. Live run** of the trip with a local Ollama model; record which facts held, and adjust the lead's prompt.
+**T4. Live run** Done 2026-12-16 with `qwen3.8:27b-mlx` on Ollama: one run, all ten facts held on the first try
+(`pnpm demo trip`, then `pnpm --filter @agent-platform/worker trip-check`): 5 member runs, 160 s, 36078 tokens, no
+change to the lead's prompt. One run is not a rate. Not asked live: rejection, a business fare, a server down (the CI
+test covers them with a scripted model). A repeated delegation is a new write that asks a person again: the platform
+does not stop a second invoice someone approves. Kiwi.com was not added: it reports an empty version, which a manifest
+may not have (its `search-flight` takes plain strings for origin, destination and date; terms [Unverified]).
+
+**T4 as planned: live run** of the trip with a local Ollama model; record which facts held, and adjust the lead's prompt.
 
 ## Risks
 

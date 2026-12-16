@@ -10,7 +10,8 @@
     "start": "tsx src/main.ts",
     "run-job": "tsx src/run-job.ts",
     "demo-test": "tsx src/demo-test.ts",
-    "demo": "tsx src/demo.ts"
+    "demo": "tsx src/demo.ts",
+    "trip-check": "tsx src/trip-check.ts"
   },
   "dependencies": {
     "@agent-platform/arc-config": "workspace:*",

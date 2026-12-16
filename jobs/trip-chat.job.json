@@ -1,0 +1,9 @@
+{
+  "id": "trip-chat",
+  "tenant": "acme",
+  "name": "Arrange a team trip",
+  "description": "Chat with a lead agent whose team finds travellers, dates and fares and makes the invoices. All of the data is made up.",
+  "agentId": "trip-desk",
+  "input": {},
+  "manual": true
+}

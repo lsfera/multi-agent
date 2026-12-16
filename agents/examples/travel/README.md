@@ -114,3 +114,17 @@ What differs from the made-up API, and matters:
 - The amount policy checks is the one the model sent. It means something only because this API refuses a price that is
   not its own. An API that takes the caller's price would let a model understate it.
 - A small local model can get a step wrong. The platform controls what may be called, not whether the answer is good.
+
+## A team: two travellers, one lead
+
+`pnpm demo trip` sets up a lead agent (`trip-desk`) and its team (`scout`, `fares`, `billing`), with a traveller
+directory and a time server as third-party MCP servers in containers, so it needs Docker. It reads the public holidays
+from a real API. Sign in as **Dave**, open **Chat** and write:
+
+> Ana and Ben are going to the Yarra Jazz Week in Melbourne. Pick a travel day that is not a public holiday, find each
+> the cheapest economy flight, and invoice them.
+
+Approve the four requests as **Alice** (an invoice and a register entry for each traveller); each member's run opens from
+the lead's. Or let a script play both people and print which facts held:
+`pnpm --filter @agent-platform/worker trip-check`. The design is in
+[docs/orchestration-plan.md](../../../docs/orchestration-plan.md).

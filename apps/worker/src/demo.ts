@@ -1,12 +1,15 @@
 import { storePool } from "@agent-platform/control-api"
 import { type ChildProcess, spawn } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseEnv } from "node:util"
 
 // One command per demo, instead of five launch configurations: the control API, the generic worker, the console, the
 // demo's own API when it has one, then the demo's setup (demo-test). Ctrl-C stops them all.
-//   pnpm demo <holidays|travel|travel-stripe> [--fresh] [--memory]
+//   pnpm demo <holidays|travel|travel-stripe|trip> [--fresh] [--memory]
 // Data is kept between restarts in a database of its own (platform_demo) next to the devcontainer's, unless --memory.
 // --fresh empties it first. Temporal is the devcontainer's, so schedules of admitted jobs are kept there too.
 
@@ -18,6 +21,8 @@ interface Demo {
   readonly travelApi: boolean
   /** Keys from the gitignored .env at the repository root, for the API and the worker. */
   readonly needs: ReadonlyArray<string>
+  /** Starts the two third-party MCP servers in containers (needs Docker). */
+  readonly servers?: boolean
   readonly then: string
 }
 
@@ -33,6 +38,17 @@ const DEMOS: Readonly<Record<string, Demo>> = {
     travelApi: true,
     needs: [],
     then: "Sign in as Dave and open Chat; approve the invoice as Alice."
+  },
+  trip: {
+    file: "agents/examples/travel/demo-trip.json",
+    travelApi: true,
+    needs: [],
+    servers: true,
+    then: [
+      "Sign in as Dave, open Chat and write: Ana and Ben are going to the Yarra Jazz Week in Melbourne. Pick a travel",
+      "day that is not a public holiday, find each the cheapest economy flight, and invoice them.",
+      "Approve as Alice. Or let a script play both and say what held: pnpm --filter @agent-platform/worker trip-check"
+    ].join("\n")
   },
   "travel-stripe": {
     file: "agents/examples/travel/demo-stripe.json",
@@ -164,16 +180,40 @@ const ready = async (url: string) => {
   throw new Error(`${url} did not come up`)
 }
 
+/**
+ * The MCP servers in containers and a catalog that names where they listen: the reviewed entries as they are, at the
+ * addresses Docker gave. They go when this process does.
+ */
+const mcpServers = async (): Promise<Record<string, string>> => {
+  const { startTimeServer, startTripDirectory, tripCatalogRoot } = await import("@agent-platform/testing")
+  console.log("starting the traveller directory and the time server in containers...")
+  const [directory, time] = await Promise.all([startTripDirectory(), startTimeServer()])
+  const catalog = await mkdtemp(join(tmpdir(), "demo-catalog-"))
+  for (const [id, url] of [["trip-directory", directory.url], ["time", time.url]] as const) {
+    await mkdir(join(catalog, id))
+    const entry = JSON.parse(await readFile(join(tripCatalogRoot, id, "entry.json"), "utf8"))
+    await writeFile(join(catalog, id, "entry.json"), JSON.stringify({ ...entry, hosted: { url } }))
+    await writeFile(join(catalog, id, "manifest.json"), await readFile(join(tripCatalogRoot, id, "manifest.json")))
+  }
+  return { CATALOG_DIR: catalog }
+}
+
 const databaseUrl = await demoDatabase()
+const servers = demo.servers ? await mcpServers() : {}
 const withKeys = { ...secrets }
 void start("api", ["--filter", "@agent-platform/control-api", "dev"], {
   ...withKeys,
   DATABASE_URL: databaseUrl ?? "",
+  ...servers,
   JOBS_DIR: `${root}jobs`,
   OTEL_EXPORTER_OTLP_ENDPOINT: ""
 })
 if (demo.travelApi) void start("travel", ["--filter", "@agent-platform/travel-example", "api"], {})
-void start("worker", ["--filter", "@agent-platform/worker", "start"], { ...withKeys, REST_INTERNAL_HOSTS: "localhost" })
+void start("worker", ["--filter", "@agent-platform/worker", "start"], {
+  ...withKeys,
+  ...servers,
+  REST_INTERNAL_HOSTS: "localhost"
+})
 void start("console", ["--filter", "@agent-platform/console", "dev", "--strictPort"], {})
 
 await ready("http://localhost:8787/auth/config")

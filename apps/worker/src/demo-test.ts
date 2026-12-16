@@ -26,6 +26,8 @@ type Integration = typeof IntegrationSchema.Type
 const DemoSchema = Schema.Struct({
   integration: Schema.optional(IntegrationSchema),
   integrations: Schema.optional(Schema.Array(IntegrationSchema)),
+  /** Catalog servers to grant the tenant, with every tool of each. */
+  grants: Schema.optional(Schema.Array(Schema.NonEmptyString)),
   job: Schema.NonEmptyString,
   /** Jobs started by something else (a webhook): admitted once their agent is served, with no test run. */
   alsoAdmit: Schema.optional(Schema.Array(Schema.NonEmptyString))
@@ -114,8 +116,22 @@ const testRelease = async (manager: Call) => {
   })
 }
 
+const grant = async (admin: Call, id: string) => {
+  type Plugin = { id: string; hash: string; tools: Array<{ name: string }>; stale: boolean; grant?: unknown }
+  const found = (await admin<Plugin[]>("/api/plugins")).find((p) => p.id === id)
+  if (!found) throw new Error(`the control API has no catalog server ${id}: start it with CATALOG_DIR`)
+  if (found.grant && !found.stale) return console.log(`server ${id}: granted`)
+  await admin(`/api/plugins/${id}/grant`, {
+    entryHash: found.hash,
+    tools: found.tools.map((t) => t.name),
+    reason: "the demo uses it"
+  })
+  console.log(`server ${id}: granted`)
+}
+
 const admin = await until("the control API", () => signIn("carol"))
 for (const integration of integrations) await addIntegration(admin, integration)
+for (const id of demo.grants ?? []) await grant(admin, id)
 const manager = await signIn("mia")
 const served = (agentId: string) =>
   until(`the worker to register ${agentId} (is it running?)`, async () => {
