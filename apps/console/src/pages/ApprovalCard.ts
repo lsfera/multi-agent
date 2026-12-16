@@ -1,8 +1,10 @@
 import { ApprovalSchema } from "@agent-platform/contracts"
 import { Schema } from "effect"
+import { AsyncResult } from "effect/reactivity"
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Decide } from "../api/commands"
+import { GetRuns } from "../api/queries"
 import { RunLink } from "../ui"
 
 const ApprovalCardMessage = UiSchema.TaggedEnum({
@@ -19,7 +21,8 @@ export const ApprovalCard = Html.component({
   props: Schema.Struct({ approval: ApprovalSchema }),
   model: Schema.Struct({ reason: Schema.String, error: Schema.NullOr(Schema.String) }),
   message: ApprovalCardMessage,
-  events: ApprovalCardEvents
+  events: ApprovalCardEvents,
+  queries: { runs: { query: GetRuns, args: () => ({}) } }
 }).make({
   init: () => ({ reason: "", error: null }),
   update: {
@@ -46,8 +49,12 @@ export const ApprovalCard = Html.component({
   view: (h, model) => {
     const { approval } = h.props
     const sending = h.isRunning(Decide)
+    // A member's run asks on behalf of a team: say whose.
+    const runs = AsyncResult.isSuccess(h.queries.runs) ? h.queries.runs.value : []
+    const lead = runs.find((r) => r.id === runs.find((m) => m.id === approval.runId)?.parent)
     return h.div.class("card").attr("aria-label", `approval for ${approval.runId}`).children(
       h.div(h.strong(approval.tool ?? "Action"), " for run ", RunLink(h, approval.runId)),
+      lead !== undefined && h.div("Part of the work of ", h.strong(lead.agentId), "'s team, run ", RunLink(h, lead.id)),
       approval.toolDescription !== undefined && h.div.class("muted").children(approval.toolDescription),
       h.dl(
         Object.entries(approval.summary ?? { amount: approval.amount }).map(([k, v]) =>

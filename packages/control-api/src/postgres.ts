@@ -64,7 +64,8 @@ const RunRow = Schema.Struct({
   started_at: Ts,
   requester: Schema.String,
   summary: SummarySchema,
-  trial: Schema.Boolean
+  trial: Schema.Boolean,
+  parent: Schema.NullOr(RunIdSchema)
 })
 const ApprovalRow = Schema.Struct({
   id: ApprovalIdSchema,
@@ -174,7 +175,8 @@ const runFrom = (r: typeof RunRow.Type): Run => ({
   startedAt: iso(r.started_at),
   requester: r.requester,
   summary: r.summary,
-  ...(r.trial ? { trial: true } : {})
+  ...(r.trial ? { trial: true } : {}),
+  ...(r.parent ? { parent: r.parent } : {})
 })
 const approvalFrom = (r: typeof ApprovalRow.Type): Approval => ({
   id: r.id,
@@ -259,8 +261,8 @@ export class PostgresStore implements Store {
     )
   upsertRun = (r: Run) =>
     this.q(
-      `INSERT INTO runs (id, tenant, agent_id, status, outcome, started_at, requester, summary, trial)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)
+      `INSERT INTO runs (id, tenant, agent_id, status, outcome, started_at, requester, summary, trial, parent)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10)
      ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, outcome = EXCLUDED.outcome, summary = EXCLUDED.summary,
        started_at = EXCLUDED.started_at
      WHERE runs.tenant = EXCLUDED.tenant
@@ -276,7 +278,8 @@ export class PostgresStore implements Store {
         r.startedAt,
         r.requester,
         json(r.summary),
-        r.trial === true
+        r.trial === true,
+        r.parent ?? null
       ]
     ).pipe(Effect.map((rows) => rows.length > 0))
 

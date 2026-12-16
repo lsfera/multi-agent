@@ -6,7 +6,7 @@ import { Html, HtmlCommand, HtmlFiles } from "effect/ui/html"
 import { KillRun } from "../api/commands"
 import { ApprovalCard } from "../pages/ApprovalCard"
 import { short } from "../short"
-import { aria, Badge, ConfirmButton, Json } from "../ui"
+import { aria, Badge, ConfirmButton, Json, RunLink } from "../ui"
 import { KeepTestForm } from "./KeepTestForm"
 import {
   duration,
@@ -22,6 +22,7 @@ import {
   ticks,
   totals
 } from "./model"
+import { TeamRuns } from "./TeamRuns"
 
 /** Saves the record as a file, for whoever has to keep or check it. */
 const DownloadRecord = Command.make(
@@ -417,6 +418,7 @@ export const RunRecord = RunRecordDef.make({
       h.div.class("card").children(
         h.dl(
           h.div(h.dt("Agent"), h.dd(run.agentId)),
+          run.parent !== undefined && h.div(h.dt("Part of"), h.dd(RunLink(h, run.parent))),
           h.div(h.dt("Requested by"), h.dd(run.requester)),
           h.div(h.dt("Outcome"), h.dd(run.outcome?.replaceAll("_", " ") ?? "not yet")),
           h.div(h.dt("Started"), h.dd(new Date(start).toLocaleString())),
@@ -452,6 +454,7 @@ export const RunRecord = RunRecordDef.make({
         )
       ),
       shown.canKeepTest === true && !isActive(run) && KeepTestForm(h, { key: run.id, props: { detail: shown } }),
+      TeamRuns(h, { key: `team:${run.id}`, props: { events: shown.events } }),
       h.h4("Timeline"),
       timeline(h, shown, Math.max(model.now, start), model.over),
       h.h4("Event history"),

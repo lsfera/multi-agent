@@ -110,7 +110,10 @@ its own. Design and limits: [orchestration-plan.md](orchestration-plan.md).
 - A member that fails or is refused does not fail the lead, which sees its status. One that ends `escalated` ends the
   lead too. Stopping the lead stops its members.
 - A worker serves a lead only when it serves every member.
-- Not yet: teams in jobs (a job of a lead is parked), tests kept from a lead's run, and teams in the console.
+- In the console, the agent form has a Team picker. A team made there takes agents made there, with no team or chat of
+  their own, and none may hold a restricted tool when any of the team is `low_trust`; a member cannot be changed against
+  this or deleted while a lead names it. A lead's run page shows its members' runs, and the runs list nests them.
+- Not yet: teams in jobs (a job of a lead is parked) and tests kept from a lead's run.
 
 `agents/specs/trip-desk.spec.json` and its three members are one; `apps/worker/test/trip.integration.test.ts` runs them.
 

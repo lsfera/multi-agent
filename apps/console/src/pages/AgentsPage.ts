@@ -296,6 +296,7 @@ const AgentFormModel = Schema.Struct({
   description: Schema.String,
   instructions: Schema.String,
   chosen: Schema.Array(Schema.String),
+  team: Schema.Array(Schema.String),
   fields: Schema.Array(Field),
   provider: Schema.String,
   model: Schema.String,
@@ -313,6 +314,7 @@ const AgentFormMessage = UiSchema.TaggedEnum({
   UpdatedInstructions: { value: Schema.String },
   ToggledConversation: { on: Schema.Boolean },
   ToggledTool: { tool: Schema.String, on: Schema.Boolean },
+  ToggledMember: { agent: Schema.String, on: Schema.Boolean },
   UpdatedFieldName: { index: Schema.Number, value: Schema.String },
   ChoseFieldType: { index: Schema.Number, type: FieldType },
   UpdatedFieldDescription: { index: Schema.Number, value: Schema.String },
@@ -332,13 +334,13 @@ const AgentFormEvents = UiSchema.TaggedEnum({ Closed: {} })
 const namedOf = (m: AgentFormModel) => m.fields.map((f) => f.name.trim())
 const completeOf = (m: AgentFormModel) => {
   const named = namedOf(m)
-  return m.id !== "" && m.name !== "" && m.instructions !== "" && m.chosen.length > 0 && m.provider !== "" &&
+  return m.id !== "" && m.name !== "" && m.instructions !== "" && m.provider !== "" &&
     m.model !== "" && named.every(Boolean) && new Set(named).size === named.length && Number(m.maxSteps) >= 1
 }
 
 /** The spec the form describes. What the form does not show is kept as it was: a token budget, an enum on a field. */
 const specOf = (m: AgentFormModel, initial: AgentSpecData | null): AgentSpecData => {
-  const { conversation: _, ...kept } = initial ?? {}
+  const { conversation: _, team: __, ...kept } = initial ?? {}
   return {
     ...kept,
     id: m.id,
@@ -348,6 +350,7 @@ const specOf = (m: AgentFormModel, initial: AgentSpecData | null): AgentSpecData
     instructions: m.instructions,
     ...(m.conversation ? { conversation: true } : {}),
     tools: m.chosen,
+    ...(m.team.length > 0 ? { team: m.team } : {}),
     output: Object.fromEntries(
       m.fields.map((
         f
@@ -358,10 +361,19 @@ const specOf = (m: AgentFormModel, initial: AgentSpecData | null): AgentSpecData
   }
 }
 
+/** Who could be in a team: not one that leads one, or talks with a person. */
+const membersOf = (agents: ReadonlyArray<{ readonly spec: AgentSpecData }>) =>
+  agents.map((a) => a.spec).filter((s) => !s.team && !s.conversation)
+
 /** A new agent, or `initial` changed: saving that makes a new version, and whatever admitted the old one is stale. */
 const AgentForm = Html.component({
   name: "AgentForm",
-  props: Schema.Struct({ tools: Schema.Array(ToolChoiceSchema), initial: Schema.NullOr(AgentSpecDataSchema) }),
+  props: Schema.Struct({
+    tools: Schema.Array(ToolChoiceSchema),
+    /** The agents made here that could be in this one's team. */
+    members: Schema.Array(AgentSpecDataSchema),
+    initial: Schema.NullOr(AgentSpecDataSchema)
+  }),
   model: AgentFormModel,
   message: AgentFormMessage,
   events: AgentFormEvents
@@ -374,6 +386,7 @@ const AgentForm = Html.component({
       description: s?.description ?? "",
       instructions: s?.instructions ?? "",
       chosen: s ? [...s.tools] : [],
+      team: [...(s?.team ?? [])],
       fields: s ? fieldsOf(s) : [{ name: "answer", type: "string", description: "The answer" }],
       provider: s?.model.provider ?? "",
       model: s?.model.id ?? "",
@@ -392,6 +405,8 @@ const AgentForm = Html.component({
     ToggledConversation: ($, { on }) => $.evolve({ conversation: on, maxSteps: (s) => on && s === "6" ? "20" : s }),
     ToggledTool: ($, { on, tool }) =>
       $.evolve({ chosen: (c) => on ? [...c.filter((x) => x !== tool), tool] : c.filter((x) => x !== tool) }),
+    ToggledMember: ($, { agent, on }) =>
+      $.evolve({ team: (t) => on ? [...t.filter((x) => x !== agent), agent] : t.filter((x) => x !== agent) }),
     UpdatedFieldName: ($, { index, value }) =>
       $.evolve({ fields: (l) => at(l, index, (f) => ({ ...f, name: value })) }),
     ChoseFieldType: ($, { index, type }) => $.evolve({ fields: (l) => at(l, index, (f) => ({ ...f, type })) }),
@@ -417,7 +432,7 @@ const AgentForm = Html.component({
     ClickedCancel: ($) => $.emit(AgentFormEvents.Closed())
   },
   view: (h, m) => {
-    const { initial, tools } = h.props
+    const { initial, members, tools } = h.props
     const named = namedOf(m)
     const option = (value: string, text = value) => h.option.key(value).attr("value", value).children(text)
     return h.div.class("card").attr("aria-label", initial ? `edit agent ${initial.id}` : "new agent").children(
@@ -447,7 +462,7 @@ const AgentForm = Html.component({
       h.fieldset.class("choices").children(
         h.legend("Tools"),
         tools.length === 0 && h.p.class("muted").children(
-          "Add an API under APIs, or install a server from the Catalog, first: an agent needs at least one tool."
+          "No tools yet: add an API under APIs, or install a server from the Catalog."
         ),
         ...tools.map((t) =>
           h.label.key(t.name).children(
@@ -459,6 +474,24 @@ const AgentForm = Html.component({
                 t.writes ? ", changes something" : ""
               })`
             )
+          )
+        )
+      ),
+      h.fieldset.class("choices").children(
+        h.legend("Team"),
+        h.p.class("muted").children(
+          members.length === 0
+            ? "Agents made here that have no team and do not talk with a person can be in a team. There are none yet."
+            : "Choose up to 5 to make this agent their lead: it hands them tasks, several at a time, and they work "
+              + "with their own tools and approvals."
+        ),
+        ...members.map((a) =>
+          h.label.key(a.id).children(
+            h.input.attr("type", "checkbox").checked(m.team.includes(a.id))
+              .disabled(!m.team.includes(a.id) && m.team.length >= 5)
+              .on("change", ({ checked }) => AgentFormMessage.ToggledMember({ agent: a.id, on: checked })),
+            ` ${a.id} `,
+            h.span.class("muted").children(a.description)
           )
         )
       ),
@@ -517,7 +550,6 @@ const AgentForm = Html.component({
           !m.id && "an id",
           !m.name && "a name",
           !m.instructions && "instructions",
-          m.chosen.length === 0 && "at least one tool",
           !m.provider && "a model provider",
           !m.model && "a model",
           !(Number(m.maxSteps) >= 1) && "at least one step",
@@ -546,6 +578,7 @@ const AgentCard = Html.component({
   props: Schema.Struct({
     agent: SavedAgentSchema,
     tools: Schema.Array(ToolChoiceSchema),
+    members: Schema.Array(AgentSpecDataSchema),
     canChange: Schema.Boolean,
     canTry: Schema.Boolean
   }),
@@ -577,7 +610,7 @@ const AgentCard = Html.component({
     if (m.editing) {
       return h.div(AgentForm(h, {
         key: `edit:${a.id}`,
-        props: { tools, initial: a.spec },
+        props: { tools, members: h.props.members.filter((o) => o.id !== a.id), initial: a.spec },
         onEmit: { Closed: () => AgentCardMessage.ClosedEditor() }
       }))
     }
@@ -594,8 +627,10 @@ const AgentCard = Html.component({
         `${
           a.spec.model.provider ?? ""
         } ${a.spec.model.id} · up to ${a.spec.limits.maxSteps} steps · ${a.spec.riskTier}${
-          a.spec.conversation ? " · talks with a person" : ""
-        } · created by ${a.createdBy}${a.updatedBy ? ` · changed by ${a.updatedBy}` : ""} · version ${short(a.version)}`
+          a.spec.team ? ` · leads ${a.spec.team.join(", ")}` : ""
+        }${a.spec.conversation ? " · talks with a person" : ""} · created by ${a.createdBy}${
+          a.updatedBy ? ` · changed by ${a.updatedBy}` : ""
+        } · version ${short(a.version)}`
       ),
       h.div.class("wrap").children(a.spec.instructions),
       h.div.class("muted").children(`Tools: ${a.spec.tools.join(", ")}`),
@@ -655,20 +690,26 @@ export const AgentsPage = Html.component({
             view.agents.length === 0 && h.p.class("muted").children(
               "No agents have been made here yet.",
               view.canCreate && view.tools.length === 0
-                ? " An agent needs tools: add an API under APIs or install a server from the Catalog first."
+                ? " To give one tools, add an API under APIs or install a server from the Catalog first."
                 : ""
             ),
             ...view.agents.map((agent) =>
               AgentCard(h, {
                 key: agent.id,
-                props: { agent, tools: view.tools, canChange: view.canCreate, canTry: view.canTry }
+                props: {
+                  agent,
+                  tools: view.tools,
+                  members: membersOf(view.agents),
+                  canChange: view.canCreate,
+                  canTry: view.canTry
+                }
               })
             ),
             view.canCreate && !m.adding && h.button.class("primary").attr("type", "button")
               .on("click", AgentsPageMessage.ClickedNew()).children("New agent"),
             m.adding && AgentForm(h, {
               key: "new",
-              props: { tools: view.tools, initial: null },
+              props: { tools: view.tools, members: membersOf(view.agents), initial: null },
               onEmit: { Closed: () => AgentsPageMessage.ClosedForm() }
             })
           )

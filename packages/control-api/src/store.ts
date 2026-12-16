@@ -385,7 +385,8 @@ export class MemoryStore implements Store {
     Effect.sync(() => {
       const known = this.runs.get(run.id)
       if (known && !reportFits(known, run)) return false
-      // As in PostgreSQL: who asked, which agent and whether it is a trial are fixed when the run is first reported.
+      // As in PostgreSQL: who asked, which agent, whose member it is and whether it is a trial are fixed when the run is
+      // first reported.
       this.runs.set(
         run.id,
         known

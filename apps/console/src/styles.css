@@ -134,3 +134,5 @@ button.tl-row:hover, button.tl-row:focus-visible { background: #f4f7fd; }
 /* A link that covers its table row, so the whole row opens it. */
 table.clickable tbody tr { position: relative; }
 a.row-link::after { content: ""; position: absolute; inset: 0; }
+
+tr.member td:first-child { padding-left: 1.75rem; }

@@ -52,7 +52,9 @@ export const RunUpdateSchema = Schema.Struct({
   startedAt: Schema.String,
   summary: SummarySchema,
   /** Started to try an agent or a release: it writes nothing. */
-  trial: Schema.optional(Schema.Boolean)
+  trial: Schema.optional(Schema.Boolean),
+  /** A member's run: the run of the lead that started it. */
+  parent: Schema.optional(Schema.String)
 })
 export const AuditRecordSchema = Schema.Struct({ runId: Schema.String, step: Schema.String, outcome: Schema.String })
 export const ApprovalRecordSchema = Schema.Struct({
@@ -78,7 +80,9 @@ export const RunSchema = Schema.Struct({
   requester: Schema.String,
   summary: SummarySchema,
   /** Started to try an agent or a release: it writes nothing. */
-  trial: Schema.optional(Schema.Boolean)
+  trial: Schema.optional(Schema.Boolean),
+  /** A member's run: the run of the lead that started it. */
+  parent: Schema.optional(RunIdSchema)
 })
 export const AuditEntrySchema = Schema.Struct({
   runId: Schema.String,

@@ -100,6 +100,7 @@ export const AgentSpecDataSchema = Schema.Struct({
   conversation: Schema.optional(Schema.Boolean),
   instructions: Schema.String,
   tools: Schema.Array(Schema.String),
+  team: Schema.optional(Schema.Array(Schema.String)),
   output: Schema.Record(
     Schema.String,
     Schema.Struct({

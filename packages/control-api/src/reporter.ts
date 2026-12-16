@@ -27,7 +27,8 @@ const toRun = (u: RunUpdate): typeof RunSchema.Encoded => ({
   startedAt: u.startedAt,
   requester: u.requester,
   summary: u.summary,
-  ...(u.trial ? { trial: true } : {})
+  ...(u.trial ? { trial: true } : {}),
+  ...(u.parent ? { parent: u.parent } : {})
 })
 const toApproval = (a: ApprovalRecord): typeof ApprovalSchema.Encoded => ({
   id: a.id,

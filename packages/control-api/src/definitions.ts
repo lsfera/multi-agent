@@ -91,9 +91,6 @@ const agentLimits = (s: AgentDefinition["spec"]): string | undefined => {
   if (s.name.length > 100 || s.description.length > 500) return "the name or description is too long"
   if (s.instructions.length > 8_000) return "the instructions are longer than 8000 characters"
   if (s.riskTier !== "standard" && s.riskTier !== "low_trust") return "the risk tier is standard or low_trust"
-  // A team's own save-time rules are not written yet: until they are, only spec files make one.
-  if (s.team) return "a team cannot be made in the console yet"
-  if (s.tools.length === 0) return "give the agent at least one tool"
   if (s.tools.length > 20) return "no more than 20 tools"
   if (Object.keys(s.output).length > 20) return "no more than 20 answer fields"
   if (s.limits.maxSteps > 25) return "no more than 25 steps"
@@ -106,6 +103,32 @@ const agentLimits = (s: AgentDefinition["spec"]): string | undefined => {
   return undefined
 }
 
+/**
+ * What a team must be, checked whenever its lead or a member is saved: members made here, none with a team or a chat of
+ * its own, and no restricted tool anywhere in a team that reads untrusted content, since what one member reads reaches
+ * the others through the lead.
+ */
+const teamProblem = (
+  lead: AgentSpec,
+  specs: ReadonlyMap<string, AgentSpec>,
+  restricted: ReadonlySet<string>
+): string | undefined => {
+  const members: AgentSpec[] = []
+  for (const id of lead.team ?? []) {
+    const member = specs.get(id)
+    if (!member) return `${id} is not an agent made in the console, so it cannot be in a team made here`
+    if (member.team) return `${id} leads a team, so it cannot be in one`
+    if (member.conversation) return `${id} talks with a person, so it cannot be in a team`
+    members.push(member)
+  }
+  const all = [lead, ...members]
+  const low = all.find((a) => a.riskTier === "low_trust")
+  const holder = members.find((a) => a.tools.some((t) => restricted.has(t)))
+  return low && holder
+    ? `${holder.id} holds a restricted tool and ${low.id} is low_trust: they cannot work in one team`
+    : undefined
+}
+
 /** A spec as the form sent it: decoded, within limits, and using only tools one of the tenant's sources offers. */
 const checkedSpec = (tenant: TenantId, body: unknown) =>
   Effect.gen(function*() {
@@ -115,8 +138,14 @@ const checkedSpec = (tenant: TenantId, body: unknown) =>
       const by = ambiguous.get(t)
       return by ? [`${t} is offered by both ${by.map((s) => `${s.kind} ${s.id}`).join(" and ")}`] : []
     })[0]
+    const specs = new Map((yield* store((s) => s.listAgentDefinitions(tenant))).map((d) => [d.id, d.spec]))
+    specs.set(spec.id, spec)
+    const restricted = new Set(tools.filter((t) => t.classification === "restricted").map((t) => t.name))
+    // Its own team, and every team it is in: a change to a member must not break what a lead was saved with.
+    const teams = [...specs.values()].filter((s) => s.team && (s.id === spec.id || s.team.includes(spec.id)))
     const problem = agentLimits(spec) ?? twice ??
-      specProblem(spec, (name) => tools.find((t) => t.name === name)?.parameters)
+      specProblem(spec, (name) => tools.find((t) => t.name === name)?.parameters) ??
+      teams.map((t) => teamProblem(t, specs, restricted)).find((p) => p !== undefined)
     return problem ? yield* bad(problem) : spec
   })
 
@@ -214,6 +243,10 @@ export const deleteAgent = Effect.fn("api.deleteAgent")(function*(user: User, id
   yield* require_(user, "definitions/write", ref(user, id))
   const made = yield* store((s) => s.listAgentDefinitions(user.tenant))
   if (!made.some((d) => d.id === id)) return yield* Effect.fail(new NotFound())
+  const lead = made.find((d) => d.spec.team?.includes(id))
+  if (lead) {
+    return yield* Effect.fail(new Conflict({ reason: `${lead.id} has this agent in its team: take it out first` }))
+  }
   // Otherwise the agent could be written again under an admission that was given for this one.
   const job = (yield* tenantJobs(user.tenant)).find((j) => j.agentId === id)
   if (job) return yield* Effect.fail(new Conflict({ reason: `job ${job.id} uses this agent: delete that job first` }))

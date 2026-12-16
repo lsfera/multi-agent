@@ -144,7 +144,8 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       outcome,
       startedAt,
       summary: { ...summary, ...(outcome ? { outcome } : {}) },
-      ...(trial ? { trial: true } : {})
+      ...(trial ? { trial: true } : {}),
+      ...(parent ? { parent: parent.runId } : {})
     })
   const audit = (step: string, outcome: string) => act.audit({ runId, step, outcome })
   const finish = async (status: RunOutcome, output?: RunResult["output"], step = "finish"): Promise<RunResult> => {

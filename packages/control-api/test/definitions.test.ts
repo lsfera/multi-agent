@@ -192,15 +192,60 @@ describe("agents made in the console", () => {
         [{ id: "refund-agent" }, "an agent with this id already exists"]
       ] as const
     ) expect(await t.reason(await t.createAgent(over))).toBe(said)
-    expect(await t.reason(await t.createAgent({ tools: [] }))).toBe("give the agent at least one tool")
-    expect(await t.reason(await t.createAgent({ team: ["refund-agent"] }))).toBe(
-      "a team cannot be made in the console yet"
-    )
     expect((await t.createAgent()).status).toBe(200)
     expect((await t.createAgent()).status).toBe(409)
     expect((await t.view()).agents).toMatchObject([{ id: "stock-helper", createdBy: "carol", ready: false }])
     await t.register()
     expect((await t.view()).agents[0]!.ready).toBe(true)
+  })
+
+  it("leads a team only of agents made here that have no team or chat of their own", async () => {
+    const t = await made()
+    const lead = (team: string[]) => t.createAgent({ id: "desk", tools: [], team })
+    expect(await t.reason(await lead(["refund-agent"]))).toBe(
+      "refund-agent is not an agent made in the console, so it cannot be in a team made here"
+    )
+    expect(await t.reason(await lead(["desk"]))).toBe("an agent cannot be in its own team")
+    expect((await t.createAgent({ id: "talker", conversation: true })).status).toBe(200)
+    expect(await t.reason(await lead(["talker"]))).toBe("talker talks with a person, so it cannot be in a team")
+    expect((await lead(["stock-helper"])).status).toBe(200)
+    expect(await t.reason(await t.createAgent({ id: "above", tools: [], team: ["desk"] }))).toBe(
+      "desk leads a team, so it cannot be in one"
+    )
+
+    // A member cannot become what a lead could not have been saved with, nor be deleted from under it.
+    const saved = (await t.view()).agents.find((a) => a.id === "stock-helper")!
+    const changed = await t.call("PUT", "/api/definitions/agents/stock-helper", "carol", {
+      ...saved.spec,
+      conversation: true
+    })
+    expect(await t.reason(changed)).toBe("stock-helper talks with a person, so it cannot be in a team")
+    await t.call("DELETE", "/api/definitions/jobs/stock-daily", "carol")
+    const held = await t.call("DELETE", "/api/definitions/agents/stock-helper", "carol")
+    expect([held.status, await t.reason(held)]).toEqual([409, "desk has this agent in its team: take it out first"])
+    expect((await t.call("DELETE", "/api/definitions/agents/desk", "carol")).status).toBe(200)
+    expect((await t.call("DELETE", "/api/definitions/agents/stock-helper", "carol")).status).toBe(200)
+  })
+
+  it("keeps a restricted tool out of a team that reads untrusted content", async () => {
+    const t = await setup()
+    await t.call("POST", "/api/integrations", "carol", {
+      id: "vault",
+      baseUrl: "https://vault.example",
+      document: {
+        openapi: "3.0.0",
+        info: { title: "Vault" },
+        paths: { "/keys": { get: { operationId: "listKeys" } } }
+      },
+      operations: [{ id: "listKeys", description: "Keys", classification: "restricted" }]
+    })
+    const make = (id: string, over: Record<string, unknown>) => t.createAgent({ id, tools: [], ...over })
+    expect((await make("keeper", { tools: ["vault.listKeys"] })).status).toBe(200)
+    expect((await make("reader", { riskTier: "low_trust" })).status).toBe(200)
+    const refused = "keeper holds a restricted tool and reader is low_trust: they cannot work in one team"
+    expect(await t.reason(await make("desk", { team: ["keeper", "reader"] }))).toBe(refused)
+    expect((await make("desk", { team: ["keeper"] })).status).toBe(200)
+    expect((await make("open-desk", { team: ["reader"] })).status).toBe(200)
   })
 
   it("is handed to its tenant's workers only with their token", async () => {

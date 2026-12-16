@@ -196,6 +196,11 @@ export const migrations: readonly Migration[] = [
      CHECK (amount_cap BETWEEN 0 AND 9007199254740991)`,
       `ALTER TABLE tenant_settings ADD COLUMN IF NOT EXISTS amount_capped boolean NOT NULL DEFAULT true`
     ]
+  },
+  {
+    version: 16,
+    name: "the lead of a member's run",
+    statements: [`ALTER TABLE runs ADD COLUMN IF NOT EXISTS parent text`]
   }
 ]
 

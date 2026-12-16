@@ -315,6 +315,18 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     expect(await run(store.getRun(first.id))).toMatchObject({ status: "succeeded", outcome: "succeeded" })
   })
 
+  it("keeps the lead of a member's run, as first reported", async () => {
+    const { store } = await make()
+    const t = tenantOf()
+    const lead = mkRun(t)
+    const member = mkRun(t, { parent: lead.id })
+    await run(store.upsertRun(lead))
+    await run(store.upsertRun(member))
+    await run(store.upsertRun({ ...member, parent: undefined, status: "succeeded" }))
+    expect(await run(store.getRun(member.id))).toMatchObject({ parent: lead.id, status: "succeeded" })
+    expect(await run(store.getRun(lead.id))).toEqual(lead) // no parent field at all
+  })
+
   it("keeps whether a run is a trial", async () => {
     const { store } = await make()
     const t = tenantOf()

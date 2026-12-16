@@ -24,6 +24,17 @@ const RunsPageMessage = UiSchema.TaggedEnum({
   UpdatedSearch: { search: Schema.String }
 })
 
+/** Newest first, each lead followed by its members in the order they started. A member whose lead is not shown stands alone. */
+export const nested = (runs: ReadonlyArray<Run>): ReadonlyArray<{ readonly run: Run; readonly member: boolean }> => {
+  const shown = new Set(runs.map((r) => r.id as string))
+  const under = (r: Run) => r.parent !== undefined && shown.has(r.parent)
+  const at = (r: Run) => Date.parse(r.startedAt)
+  return runs.filter((r) => !under(r)).sort((a, b) => at(b) - at(a)).flatMap((lead) => [
+    { run: lead, member: false },
+    ...runs.filter((r) => r.parent === lead.id).sort((a, b) => at(a) - at(b)).map((run) => ({ run, member: true }))
+  ])
+}
+
 /** Every run this person may read, newest first. */
 export const RunsPage = Html.component({
   name: "RunsPage",
@@ -50,10 +61,13 @@ export const RunsPage = Html.component({
             )
           }
           const words = model.search.trim().toLowerCase()
-          const newest = runs
-            .filter(FILTERS[model.filter].keep)
-            .filter((r) => words === "" || [r.id, r.agentId, r.requester].some((x) => x.toLowerCase().includes(words)))
-            .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
+          const newest = nested(
+            runs
+              .filter(FILTERS[model.filter].keep)
+              .filter((r) =>
+                words === "" || [r.id, r.agentId, r.requester].some((x) => x.toLowerCase().includes(words))
+              )
+          )
           return [
             h.div.class("row", "wrapping", "filters").children(
               h.div.class("row", "wrapping").attrs({ role: "group", "aria-label": "Show" }).children(
@@ -79,10 +93,11 @@ export const RunsPage = Html.component({
                 h.thead(h.tr(
                   ["Run", "Agent", "Requested by", "Status", "Started"].map((c) => h.th.key(c).children(c))
                 )),
-                h.tbody(newest.map((r) =>
-                  h.tr.key(r.id).children(
+                h.tbody(newest.map(({ member, run: r }) =>
+                  h.tr.key(r.id).class(member && "member").children(
                     // The run's link covers its row, so the whole row opens it.
                     h.td(
+                      member && h.span.class("muted").attr("aria-label", "member of the run above").children("↳ "),
                       h.a.class("row-link").attr("href", runHref(r.id)).children(r.id),
                       r.trial === true && [" ", Badge(h, r.summary.test === undefined ? "trial" : "test")]
                     ),

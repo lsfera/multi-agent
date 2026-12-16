@@ -474,7 +474,9 @@ describe("a team trip", () => {
       "billing trip.2.1",
       "billing trip.2.2"
     ])
-    for (const m of members) expect((await detail(m.runId)).run).toMatchObject({ agentId: m.agent, requester: "dave" })
+    for (const m of members) {
+      expect((await detail(m.runId)).run).toMatchObject({ agentId: m.agent, requester: "dave", parent: "trip" })
+    }
   }, 180_000)
 
   it("says which traveller was not invoiced when a person rejects one", async () => {

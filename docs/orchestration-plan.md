@@ -144,7 +144,8 @@ The test is written **first**, in T1, and fails until the runtime can pass it. R
 - Only new proposals reach the new code, so no `patched()`; the existing replay-history test must still pass.
 - The team above in `agents/specs`, the two MCP server entries and containers, and its CI functional test.
 
-**T2. See and build it in the console.**
+**T2. See and build it in the console.** Done 2026-12-16, except `pnpm demo trip`: a chat with a lead starts from a
+job, which needs T3, so the demo comes with T4.
 - `Run.parent`, migration 16, report and store contract test.
 - Run page shows member runs as linked cards with status; runs list nests them; an approval says which team it is for.
 - Agent form: a Team picker and the save-time rules.
