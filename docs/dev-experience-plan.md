@@ -126,6 +126,7 @@ From the assessment of 2026-12-15 (items 2 and 3 of its ten; the rest are listed
 
 11. WhatsApp through Linq: designed in [whatsapp-channel-plan.md](whatsapp-channel-plan.md) (2026-12-15), not started.
 12. Web search for agents: designed in [web-search-plan.md](web-search-plan.md) (2026-12-15), not started.
+13. Orchestration (a lead agent and its team), with writes through MCP servers first: [orchestration-plan.md](orchestration-plan.md) (2026-12-16), under way.
 
 ## How to resume
 
