@@ -170,7 +170,9 @@ export const startRun = Effect.fn("arc.startRun")(
         status: "running",
         startedAt: current.scheduledAt,
         summary: agent.specHash ? { spec: agent.specHash } : {},
-        ...(input.trial !== undefined || input.replay !== undefined ? { trial: true } : {})
+        ...(input.trial !== undefined || input.replay !== undefined ? { trial: true } : {}),
+        // Fixed by the first report, as whose run it is and who asked are.
+        ...(input.parent ? { parent: input.parent.runId } : {})
       })
     }
     yield* Effect.annotateCurrentSpan({
