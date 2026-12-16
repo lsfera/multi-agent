@@ -39,6 +39,8 @@ another one makes it stale (see [config-scopes.md](config-scopes.md)).
 A **release** is the short list of exact versions a job runs as: the job's, its agent's and one per source of tools
 the agent reads (an API integration, a data source or a catalog server, by id). It is kept under the hash of that list, like any version (below).
 
+- For a lead agent, the release also holds each member of its team: the member's version and those of its sources.
+  A member's run is held to them.
 - The job list shows the release in force. A manager sends it back to admit it, so what is admitted is what was looked
   at: if something changed meanwhile, admission is refused (409) and nothing is recorded.
 - Admission is also refused until a worker serves exactly the release: a console agent as written, each API as saved,

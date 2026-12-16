@@ -39,21 +39,47 @@ const readBy = (agent: Agent | undefined, sources: readonly ToolSource[]) =>
 
 const versionsBy = (versions: readonly Version[]) => Object.fromEntries(versions.map((v) => [v.name, v.hash]))
 
+/** The members of an agent's team as workers registered them; undefined where none has. */
+const teamOf = (agent: Agent | undefined, agents: readonly Agent[]) =>
+  (agent?.team ?? []).map((id) => ({ id, member: agents.find((a) => a.id === id) }))
+
+/** The agent and its team: everyone whose tools a run of it may reach. */
+const everyone = (agent: Agent | undefined, agents: readonly Agent[]) => [
+  agent,
+  ...teamOf(agent, agents).map((t) => t.member)
+]
+
+/** The sources of everyone, each once. */
+const readByAll = (agent: Agent | undefined, agents: readonly Agent[], sources: readonly ToolSource[]) => [
+  ...new Set(everyone(agent, agents).flatMap((a) => readBy(a, sources)))
+]
+
+const versionsOf = (agent: Agent | undefined, sources: readonly ToolSource[]) => {
+  const read = readBy(agent, sources).map((s) => s.version)
+  return {
+    ...(agent?.specHash ? { agent: agent.specHash } : {}),
+    ...(read.length > 0 ? { integrations: versionsBy(read) } : {})
+  }
+}
+
 /**
  * The release in force for a job: the exact versions of the job, of its agent and of every source its tools come from:
  * a saved API integration (where it calls, with which key, every operation as described), a data source (its queries)
- * or a catalog server (its reviewed entry, manifest and configuration).
+ * or a catalog server (its reviewed entry, manifest and configuration). For a lead, the same of each member.
  */
 export const releaseOf = (
   job: Job,
   agent: Agent | undefined,
-  sources: readonly ToolSource[]
+  sources: readonly ToolSource[],
+  agents: readonly Agent[]
 ): ReleaseVersion => {
-  const read = readBy(agent, sources).map((s) => s.version)
+  const team = teamOf(agent, agents)
   return releaseVersion(job.id, {
     job: jobHash(job),
-    ...(agent?.specHash ? { agent: agent.specHash } : {}),
-    ...(read.length > 0 ? { integrations: versionsBy(read) } : {})
+    ...versionsOf(agent, sources),
+    ...(team.length > 0
+      ? { team: Object.fromEntries(team.map((t) => [t.id, versionsOf(t.member, sources)])) }
+      : {})
   })
 }
 
@@ -72,10 +98,11 @@ export const admissionStatus = (
   admission: JobAdmission | undefined,
   agent: Agent | undefined,
   sources: readonly ToolSource[],
+  agents: readonly Agent[],
   currentBindings?: string
 ): AdmissionStatus => {
   if (!admission) return "not_admitted"
-  if (admission.release !== releaseOf(job, agent, sources).hash) return "stale"
+  if (admission.release !== releaseOf(job, agent, sources, agents).hash) return "stale"
   if (admission.bindingsHash && currentBindings && admission.bindingsHash !== currentBindings) return "stale"
   return "admitted"
 }
@@ -89,9 +116,10 @@ export const jobBindingsHash = (
   bindings: readonly Binding[],
   job: Job,
   agent: Agent | undefined,
-  sources: readonly ToolSource[]
+  sources: readonly ToolSource[],
+  agents: readonly Agent[]
 ): string => {
-  const keys = new Set(readBy(agent, sources).flatMap((s) => s.keySlots))
+  const keys = new Set(readByAll(agent, agents, sources).flatMap((s) => s.keySlots))
   const slots = [...new Set([...Object.keys(scopes.organization), ...bindings.map((b) => b.slot)])]
     .filter((slot) => isLlmSlot(slot) || isDbSlot(slot) || keys.has(slot)).sort()
   const target = { tenant: job.tenant, team: job.team, jobId: job.id }
@@ -106,12 +134,24 @@ export const jobBindingsHash = (
  * Does a worker serve the release as it is now: a console agent as it was written, the APIs as they are saved? Also
  * what that release is made of, for keeping its versions.
  */
-const workerServes = (tenant: TenantId, job: Job, agent: Agent | undefined, sources: readonly ToolSource[]) =>
+const workerServes = (
+  tenant: TenantId,
+  job: Job,
+  agent: Agent | undefined,
+  sources: readonly ToolSource[],
+  agents: readonly Agent[]
+) =>
   Effect.map(store((s) => s.listAgentDefinitions(tenant)), (all) => {
-    const made = all.find((d) => d.id === job.agentId)
-    const read = readBy(agent, sources).map((s) => s.version)
-    const serves = !(made && agent?.specHash !== specHash(made.spec)) &&
-      canonicalHash(agent?.integrations ?? {}) === canonicalHash(versionsBy(read))
+    const team = teamOf(agent, agents)
+    const served = [{ id: job.agentId, member: agent }, ...team]
+    const made = served.flatMap(({ id }) => all.find((d) => d.id === id) ?? [])
+    const serves = served.every(({ id, member }) => {
+      const written = all.find((d) => d.id === id)
+      return !(written && member?.specHash !== specHash(written.spec)) &&
+        canonicalHash(member?.integrations ?? {}) ===
+          canonicalHash(versionsBy(readBy(member, sources).map((s) => s.version)))
+    }) && team.every((t) => t.member !== undefined)
+    const read = readByAll(agent, agents, sources).map((s) => s.version)
     return { serves, made, read }
   })
 
@@ -142,7 +182,7 @@ const jobContext = (
 ) => {
   const admission = admissions.find((a) => a.jobId === job.id && a.tenant === job.tenant)
   const agent = agents.find((a) => a.id === job.agentId)
-  const status = admissionStatus(job, admission, agent, sources, currentBindings)
+  const status = admissionStatus(job, admission, agent, sources, agents, currentBindings)
   const grants = status === "admitted" && admission ? admission.grants : NO_GRANTS
   const ref: ResourceRef = {
     type: "Job",
@@ -150,7 +190,7 @@ const jobContext = (
     tenant: job.tenant,
     job: { admitted: status === "admitted", ...grants }
   }
-  return { admission, status, grants, ref, release: releaseOf(job, agent, sources) }
+  return { admission, status, grants, ref, release: releaseOf(job, agent, sources, agents) }
 }
 
 /** A tenant's jobs: those in git and those made in the console. A job in git wins its id. */
@@ -174,7 +214,7 @@ const tenantJobContexts = (user: User) => Effect.gen(function*() {
       admissions,
       agents,
       sources,
-      jobBindingsHash(scopes, bindings, job, agents.find((a) => a.id === job.agentId), sources)
+      jobBindingsHash(scopes, bindings, job, agents.find((a) => a.id === job.agentId), sources, agents)
     )
   }))
 })
@@ -196,9 +236,11 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
   // What the agent is, as far as the API knows: the console's words when it wrote them, else what a worker registered.
   const agentOf = (id: string): JobView["agent"] => {
     const spec = made.find((d) => d.id === id)?.spec
-    if (spec) return { name: spec.name, tools: [...spec.tools], instructions: spec.instructions }
     const known = agents.find((a) => a.id === id)
-    return known && { name: known.name, tools: known.tools.map((t) => t.name) }
+    const team = teamOf(known, agents).map((t) => ({ id: t.id, tools: (t.member?.tools ?? []).map((x) => x.name) }))
+    const lead = team.length > 0 ? { team } : {}
+    if (spec) return { name: spec.name, tools: [...spec.tools], instructions: spec.instructions, ...lead }
+    return known && { name: known.name, tools: known.tools.map((t) => t.name), ...lead }
   }
   const definitionRef = (id: string): ResourceRef => ({ type: "Definition", id, tenant: user.tenant })
   return yield* Effect.forEach(visible, ({ job: j, status, admission, release, ref }) =>
@@ -242,7 +284,9 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
         writeTools: (agents.find((a) => a.id === j.agentId)?.tools ?? [])
           .filter((t) => t.sideEffect === "write" && !t.atMostOnce)
           .map((t) => t.name),
-        atMostOnceTools: (agents.find((a) => a.id === j.agentId)?.tools ?? [])
+        // A member's too: the admission is of the whole team.
+        atMostOnceTools: everyone(agents.find((a) => a.id === j.agentId), agents)
+          .flatMap((a) => a?.tools ?? [])
           .filter((t) => t.atMostOnce)
           .map((t) => t.name),
         push: j.push && {
@@ -278,7 +322,8 @@ const activeJobs = Effect.gen(function*() {
     const scopes = yield* ScopesTag
     for (const j of yield* tenantJobs(tenant)) {
       const agent = agents.find((a) => a.id === j.agentId)
-      const c = jobContext(j, admissions, agents, sources, jobBindingsHash(scopes, bindings, j, agent, sources))
+      const bound = jobBindingsHash(scopes, bindings, j, agent, sources, agents)
+      const c = jobContext(j, admissions, agents, sources, bound)
       if (c.status === "admitted" && c.admission) {
         out.push({ job: j, approvalWaivers: c.admission.waivedTools, release: runRelease(c.release) })
       }
@@ -354,7 +399,8 @@ export const testRelease = Effect.fn("api.testRelease")(function*(user: User, id
     return yield* Effect.fail(new Conflict({ reason: "this agent talks with a person: try it in Chat instead" }))
   }
   const sources = yield* tenantSources(job.tenant)
-  if (!(yield* workerServes(user.tenant, job, agent, sources)).serves) return yield* Effect.fail(notServed)
+  const agents = yield* store((s) => s.listAgents(user.tenant))
+  if (!(yield* workerServes(user.tenant, job, agent, sources, agents)).serves) return yield* Effect.fail(notServed)
   const runId = makeRunId(`test-${job.id}-${yield* Effect.sync(() => randomUUID())}`)
   const controller = yield* ControllerTag
   yield* controller.start(runId, {
@@ -412,14 +458,15 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: JobI
       new Conflict({ reason: "this agent talks with a person, so its job cannot have a schedule or a webhook" })
     )
   }
-  const release = releaseOf(job, agent, sources)
+  const agents = yield* store((s) => s.listAgents(user.tenant))
+  const release = releaseOf(job, agent, sources, agents)
   if (seen !== release.hash) {
     return yield* Effect.fail(
       new Conflict({ reason: "this job, its agent or an API it reads changed since you looked: read it again" })
     )
   }
   // Admitted only once a worker serves the release: a console agent as it was written, the APIs as they are saved.
-  const { serves, made, read } = yield* workerServes(user.tenant, job, agent, sources)
+  const { serves, made, read } = yield* workerServes(user.tenant, job, agent, sources, agents)
   if (!serves) return yield* Effect.fail(notServed)
   const waived = [...new Set(waiveApproval)]
   if (waived.length > 0) {
@@ -440,7 +487,7 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: JobI
   }
   // What is admitted is kept, so it can be read again whatever later happens to the names that point at it.
   yield* Effect.forEach(
-    [jobVersion(job), ...(made ? [agentVersion(made.spec)] : []), ...read, release],
+    [jobVersion(job), ...made.map((d) => agentVersion(d.spec)), ...read, release],
     (v) => keepVersion(job.tenant, user.id, v),
     { discard: true }
   )
@@ -459,7 +506,8 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: JobI
       yield* store((s) => s.listBindings(job.tenant)),
       job,
       agent,
-      sources
+      sources,
+      agents
     ),
     release: release.hash,
     ...(read.length > 0 ? { integrationVersions: versionsBy(read) } : {})

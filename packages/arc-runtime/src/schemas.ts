@@ -77,6 +77,8 @@ export const RunInputSchema = Schema.Struct({
    * versions. Its hash (`id`) is recorded on the run.
    */
   release: Schema.optional(Schema.Struct({
+    /** For a lead: the versions of each member, which its member runs are held to. */
+    team: Schema.optional(Schema.Record(Schema.String, VersionsSchema)),
     id: Schema.NonEmptyString,
     agent: Schema.optional(Schema.NonEmptyString),
     integrations: Schema.optional(Schema.Record(Schema.String, Schema.NonEmptyString))

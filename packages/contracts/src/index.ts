@@ -131,6 +131,8 @@ export const AgentRegistrationSchema = Schema.Struct({
   spec: Schema.optional(Schema.Unknown),
   /** The version of each API integration the worker serves the agent with. */
   integrations: Schema.optional(Schema.Record(Schema.String, Schema.NonEmptyString)),
+  /** The agents it may hand tasks to. Set: it is a lead. */
+  team: Schema.optional(Schema.Array(Schema.NonEmptyString)),
   /** Set for an agent made in the console: the API ignores it once that agent is deleted. */
   source: Schema.optional(Schema.Literals(["console"])),
   capabilities: Schema.optional(Schema.Array(Schema.String)),

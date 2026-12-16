@@ -151,7 +151,7 @@ job, which needs T3, so the demo comes with T4.
 - Agent form: a Team picker and the save-time rules.
 - `pnpm demo trip`.
 
-**T3. Jobs and releases.**
+**T3. Jobs and releases.** Done 2026-12-16.
 - `releaseOf` (`service/jobs.ts`), `versions.ts`, `runRelease`, `workerServes` include each member's spec and source
   versions; a member change makes the admission stale; the admission screen lists the team.
 - Schedules and webhooks start teams like any job.

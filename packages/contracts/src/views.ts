@@ -85,6 +85,8 @@ export const AgentSchema = Schema.Struct({
   conversation: Schema.optional(Schema.Boolean),
   /** The version of each API integration the worker serves the agent with. */
   integrations: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /** The agents it may hand tasks to. Set: it is a lead. */
+  team: Schema.optional(Schema.Array(Schema.String)),
   /** "console": made in the console rather than in git. */
   source: Schema.optional(Schema.Literal("console")),
   limits: Schema.Struct({ maxSteps: Schema.Number, approvalTimeoutMs: Schema.Number })
@@ -245,7 +247,13 @@ export const JobViewSchema = Schema.Struct({
   /** What every run is given, and what the agent may do: what a manager admits. */
   input: Schema.Record(Schema.String, Scalar),
   agent: Schema.optional(
-    Schema.Struct({ name: Schema.String, tools: list(Schema.String), instructions: Schema.optional(Schema.String) })
+    Schema.Struct({
+      name: Schema.String,
+      tools: list(Schema.String),
+      instructions: Schema.optional(Schema.String),
+      /** For a lead: its members and what each may do, admitted with it. */
+      team: Schema.optional(list(Schema.Struct({ id: Schema.String, tools: list(Schema.String) })))
+    })
   ),
   /** What to check an answer against, when the job says. */
   test: Schema.optional(Schema.Struct({ expect: Schema.Record(Schema.String, Scalar) })),

@@ -38,6 +38,10 @@ export const keepable = (run: Run, events: readonly RunEvent[], approvals: reado
   if (run.status === "running" || run.status === "waiting_approval" || run.status === "waiting_input") {
     return { ok: false, reason: "the run has not finished" }
   }
+  // What a team did is in its members' runs, which a test's recording does not hold.
+  if (events.some((e) => e.kind === "delegation")) {
+    return { ok: false, reason: "a run that handed tasks to a team cannot be kept as a test: test its members" }
+  }
   const ended = endOf(run, events)
   if (typeof ended === "string") return { ok: false, reason: ended }
   const started = events.find((e): e is Event<"input"> => e.kind === "input")

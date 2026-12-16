@@ -21,7 +21,7 @@ import {
   MAX_MEMBER_RUNS,
   type MessageSignal
 } from "./signals"
-import type { Pinned, RunInput, RunOutcome, RunResult, RunUpdate, StepRecord } from "./types"
+import type { AgentDeclaration, Pinned, RunInput, RunOutcome, RunResult, RunUpdate, StepRecord } from "./types"
 
 export const approvalSignal = defineSignal<[ApprovalDecisionSignal]>("approval")
 export const killSignal = defineSignal("kill")
@@ -67,6 +67,25 @@ const INPUT_TIMEOUT_MS = 30 * 60_000
 function rethrowFinal(e: unknown): void {
   if (isCancellation(e) || definitionsChanged(e)) throw e
 }
+
+/** Is the team, member for member, the one the release names? An agent with no team has one with no members. */
+function servesTeam(
+  agent: AgentDeclaration,
+  wanted: NonNullable<RunInput["release"]>["team"] = {}
+): boolean {
+  const ids = agent.team ?? []
+  return ids.length === Object.keys(wanted).length && ids.every((id) => {
+    const member = agent.members?.[id]
+    const named = wanted[id]
+    return member !== undefined && named !== undefined && serves({ ...agent, ...specOf(member) }, named)
+  })
+}
+
+/** A member's versions, as `serves` reads an agent's. */
+const specOf = (m: NonNullable<AgentDeclaration["members"]>[string]) => ({
+  specHash: m.agent,
+  integrations: m.integrations
+})
 
 /** Does the worker serve exactly what the release names: the agent's spec and every API version? */
 function serves(
@@ -170,8 +189,8 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
     if (parent?.expect && !serves(agent, parent.expect)) return await finish("parked", undefined, "version")
     // One level of delegation: a member that leads a team of its own is not carried out.
     if (parent && agent.team) return await finish("parked", undefined, "nested")
-    // A job's release does not name a team's members yet, so it cannot hold them to anything.
-    if (input.release && agent.team) return await finish("parked", undefined, "release")
+    // A lead's release names its members too, and they must be what it names.
+    if (input.release && !servesTeam(agent, input.release.team)) return await finish("parked", undefined, "release")
     const history: StepRecord[] = []
     const maxSteps = agent.limits.maxSteps
     const maxTokens = input.maxTotalTokens === undefined

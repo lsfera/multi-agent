@@ -248,6 +248,7 @@ let api: ReturnType<typeof serve>
 let client: Client
 let connection: Connection
 let worker: Fiber.Fiber<unknown, unknown>
+let agentsFolder = ""
 const folders: string[] = []
 
 const folder = async () => {
@@ -319,7 +320,7 @@ beforeAll(async () => {
     await writeFile(join(catalog, id, "manifest.json"), await readFile(join(tripCatalogRoot, id, "manifest.json")))
   }
 
-  const agents = await folder()
+  const agents = agentsFolder = await folder()
   const scripted = { provider: "ollama", id: "stand-in" }
   for (const id of ["trip-desk", "scout", "fares", "billing"]) {
     const spec = await json(`agents/specs/${id}.spec.json`)
@@ -532,6 +533,41 @@ describe("a team trip", () => {
       clock.cut(false)
     }
   }, 180_000)
+})
+
+describe("a team as a job", () => {
+  const job = async () => (await ok("mia", "GET", "/api/jobs")).find((j: { id: string }) => j.id === "trip")
+  const admit = async () => {
+    const { release } = await job()
+    await ok("mia", "POST", "/api/jobs/trip/admit", { release, view: ["operator"], edit: [], run: ["operator"] })
+  }
+
+  it("is admitted with its members, runs under that release, and is stale once a member changes", async () => {
+    travel.invoices.clear()
+    await ok("carol", "POST", "/api/definitions/jobs", {
+      id: "trip",
+      name: "Arrange the trip",
+      agentId: "trip-desk",
+      input: {},
+      manual: true
+    })
+    // Every member's worker has announced it.
+    await expect.poll(async () => (await job()).agent?.team?.map((m: { id: string }) => m.id), { timeout: 30_000 })
+      .toEqual(["scout", "fares", "billing"])
+    await admit()
+    const { runId } = await ok("dave", "POST", "/api/jobs/trip/run", { message: REQUEST })
+    for (const member of ["2.1", "2.2", "2.1", "2.2"]) await decide(`${runId}.${member}`, true)
+    await until(runId, "succeeded")
+    expect(invoiced()).toHaveLength(2)
+
+    const admitted = (await job()).release
+    const scoutFile = join(agentsFolder, "scout.spec.json")
+    const scoutSpec = JSON.parse(await readFile(scoutFile, "utf8"))
+    await writeFile(scoutFile, JSON.stringify({ ...scoutSpec, instructions: `${scoutSpec.instructions} Be brief.` }))
+    await expect.poll(async () => (await job()).admission.status, { timeout: 60_000 }).toBe("stale")
+    expect((await job()).release).not.toBe(admitted)
+    expect((await call("dave", "POST", "/api/jobs/trip/run", { message: REQUEST })).status).toBe(403)
+  }, 240_000)
 })
 
 describe("the bounds of delegating", () => {

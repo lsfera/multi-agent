@@ -32,6 +32,8 @@ export interface Release {
   job: string
   agent?: string
   integrations?: Readonly<Record<string, string>>
+  /** For a lead: the same for each member of its team. */
+  team?: Readonly<Record<string, { agent?: string; integrations?: Readonly<Record<string, string>> }>>
 }
 
 /** A version, whose content has the type its kind says. */
@@ -55,7 +57,14 @@ const IntegrationContentSchema = Schema.Struct({
 const ReleaseSchema = Schema.Struct({
   job: Schema.String,
   agent: Schema.optional(Schema.String),
-  integrations: Schema.optional(Schema.Record(Schema.String, Schema.String))
+  integrations: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  team: Schema.optional(Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      agent: Schema.optional(Schema.String),
+      integrations: Schema.optional(Schema.Record(Schema.String, Schema.String))
+    })
+  ))
 })
 
 const stored = {

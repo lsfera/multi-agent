@@ -194,7 +194,8 @@ const handle = (
       admissions.find((a) => a.jobId === job.id),
       agent,
       sources,
-      jobBindingsHash(d.scopes ?? noScopes, yield* d.store.listBindings(job.tenant), job, agent, sources)
+      agents,
+      jobBindingsHash(d.scopes ?? noScopes, yield* d.store.listBindings(job.tenant), job, agent, sources, agents)
     )
     if (status !== "admitted") return reject(404, "not found")
 
@@ -252,7 +253,7 @@ const handle = (
       input: { ...job.input, ...input },
       jobId: job.id,
       jobVersion: jobHash(job),
-      release: runRelease(releaseOf(job, agent, sources))
+      release: runRelease(releaseOf(job, agent, sources, agents))
     })
     if (started) {
       yield* d.store.appendAudit({

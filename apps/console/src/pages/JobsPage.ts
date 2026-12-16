@@ -264,6 +264,12 @@ const JobCard = Html.component({
         entry("Trigger", trigger(job)),
         h.div.key("Input").children(h.dt("Input"), h.dd.class("wrap").children(lines(job.input) || "none")),
         job.agent && entry("Agent may call", job.agent.tools.join(", ")),
+        job.agent?.team && h.div.key("Team").children(
+          h.dt("Team, admitted with it"),
+          h.dd.class("wrap").children(
+            job.agent.team.map((m) => h.div.key(m.id).children(h.strong(m.id), `: ${m.tools.join(", ") || "no tools"}`))
+          )
+        ),
         job.agent?.instructions && h.div.key("Instructions").children(
           h.dt("Instructions"),
           h.dd.class("wrap").children(job.agent.instructions)

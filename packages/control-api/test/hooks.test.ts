@@ -65,7 +65,7 @@ const setup = async (secrets: string[] = [SECRET], jobOver: Record<string, unkno
       tenant: tenantId("acme"),
       jobId: job.id,
       definitionHash: jobHashForTest(job),
-      release: releaseOf(job, store.agents.find((a) => a.id === job.agentId), []).hash,
+      release: releaseOf(job, store.agents.find((a) => a.id === job.agentId), [], store.agents).hash,
       grants: { view: [], edit: [], run: [] },
       waivedTools: [],
       approvedBy: "mia",
