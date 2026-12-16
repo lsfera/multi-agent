@@ -93,12 +93,17 @@ interface InputSchema {
 /** The manifest's parameters must be something the server accepts, and cover everything it requires. */
 const parameterProblem = (tool: ServedTool, schema: InputSchema): string | undefined => {
   const properties = schema.properties ?? {}
+  const key = typeof tool.idempotency === "object" ? tool.idempotency.argument : undefined
+  if (key !== undefined && properties[key]?.type !== "string") {
+    return `the server takes no string argument ${key} to hold the idempotency key`
+  }
   for (const [name, p] of Object.entries(tool.parameters)) {
     const type = properties[name]?.type
     if (type === undefined) return `parameter ${name} is not one the server takes`
     if ((type === "integer" ? "number" : type) !== p.type) return `parameter ${name} has another type on the server`
   }
   for (const name of schema.required ?? []) {
+    if (name === key) continue
     const p = tool.parameters[name]
     if (!p || p.required === false) return `the server requires ${name}`
   }
@@ -205,8 +210,7 @@ const descriptorOf = (t: ServedTool): ToolDescriptor => ({
   parameters: t.parameters,
   ...(t.summaryFields ? { summaryFields: t.summaryFields } : {}),
   ...(t.amountField ? { amountField: t.amountField } : {}),
-  // A write is only offered by our own server, which passes the call's key on to the API.
-  ...(t.sideEffect === "write" ? { idempotent: true } : {})
+  ...(t.sideEffect !== "write" ? {} : t.idempotency === "none" ? { atMostOnce: true } : { idempotent: true })
 })
 
 /**
@@ -261,7 +265,16 @@ export const mcpCatalog = (options: {
         }
         const result = yield* Effect.tryPromise({
           try: (signal) =>
-            client.callTool({ name: tool.remoteName, arguments: { ...args } }, { signal, timeout, headers }),
+            client.callTool(
+              {
+                name: tool.remoteName,
+                // The platform's own value last, so no argument of the model's can stand in for the key.
+                arguments: typeof tool.idempotency === "object"
+                  ? { ...args, [tool.idempotency.argument]: idempotencyKey }
+                  : { ...args }
+              },
+              { signal, timeout, headers }
+            ),
           catch: (e): CallFailure =>
             e instanceof ProtocolError
               ? "server_error"

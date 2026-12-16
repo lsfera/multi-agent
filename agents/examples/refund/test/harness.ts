@@ -1,4 +1,5 @@
 import {
+  AgentRegistry,
   type Brain,
   createRuntimeActivities,
   fixedLimits,
@@ -15,7 +16,8 @@ import { NativeConnection, Worker } from "@temporalio/worker"
 import type { Layer } from "effect"
 import { randomUUID } from "node:crypto"
 import { afterAll } from "vitest"
-import { buildRegistry, type RefundServices } from "../src/domain"
+import { refundAgent } from "../src/declaration"
+import { buildRegistry, type RefundServices, refundTools } from "../src/domain"
 
 // A Temporal server of its own for each test file that imports this.
 const temporal = await startTemporal()
@@ -24,11 +26,23 @@ export const address = temporal.address
 
 export interface Wiring {
   services: RefundServices
+  /** The refund as a write its system cannot tell from a repeat, instead of an idempotent one. */
+  atMostOnce?: boolean
   brain: Layer.Layer<Brain, unknown>
   policy: Layer.Layer<Policy, unknown>
   notifier?: Layer.Layer<Notifier>
   reporter: Layer.Layer<Reporter>
 }
+
+const onceRegistry = (services: RefundServices) =>
+  new AgentRegistry().register({
+    ...refundAgent,
+    tools: refundAgent.tools.map((t) => {
+      if (t.name !== "payments.refund") return t
+      const { idempotent: _, ...rest } = t
+      return { ...rest, atMostOnce: true }
+    })
+  }, refundTools(services))
 
 /** Starts a worker for the generic runtime wired to a use case's services. Returns helpers and a cleanup. */
 export async function startRuntime(makeWiring: (client: Client) => Wiring) {
@@ -39,7 +53,7 @@ export async function startRuntime(makeWiring: (client: Client) => Wiring) {
   const taskQueue = `runtime-${randomUUID()}`
   const { activities, dispose, ready } = createRuntimeActivities(runtimeLayer({
     tenant: "acme",
-    registry: buildRegistry(wiring.services),
+    registry: wiring.atMostOnce ? onceRegistry(wiring.services) : buildRegistry(wiring.services),
     policy: wiring.policy,
     limits: fixedLimits(1000),
     brain: wiring.brain,

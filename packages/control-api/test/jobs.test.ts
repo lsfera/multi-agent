@@ -293,6 +293,14 @@ describe("catalog admission", () => {
     expect(
       (await t.call("POST", "/refund-nightly/admit", "bob", { ...grants, waiveApproval: ["payments.refund"] })).status
     ).toBe(403)
+    // A write that cannot be repeated safely always waits for a person.
+    const [known] = t.store.agents
+    t.store.agents = t.store.agents.map((a) => ({
+      ...a,
+      tools: a.tools.map((x) => x.name === "payments.refund" ? { ...x, atMostOnce: true } : x)
+    }))
+    expect(known).toBeDefined()
+    expect((await t.admit("refund-nightly", { ...grants, waiveApproval: ["payments.refund"] })).status).toBe(400)
     t.store.agents = []
     expect(
       (await t.admit("refund-nightly", { ...grants, waiveApproval: ["payments.refund"] })).status

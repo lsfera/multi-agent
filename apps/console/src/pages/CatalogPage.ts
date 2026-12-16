@@ -127,7 +127,9 @@ const InstallSteps = Html.component({
         slots.length === 0 && h.p.class("muted").children("This server needs no secret.")
       ),
       m.step === 2 && h.div(
-        h.p.class("muted").children("Agents can only use the tools ticked here. All of them only read."),
+        h.p.class("muted").children(
+          "Agents can only use the tools ticked here. A tool that changes something waits for a person's approval."
+        ),
         ...plugin.tools.map((t) =>
           h.label.key(t.name).children(
             h.input.attr("type", "checkbox").checked(m.tools.includes(t.name))
@@ -135,7 +137,15 @@ const InstallSteps = Html.component({
             " ",
             h.strong(t.name),
             `: ${t.description} `,
-            h.span.class("muted").children(`(${t.classification}, needs ${t.capability})`)
+            h.span.class("muted").children(
+              `(${t.classification}, needs ${t.capability}${
+                t.sideEffect !== "write"
+                  ? ""
+                  : t.atMostOnce
+                  ? ", changes something and cannot be repeated safely"
+                  : ", changes something"
+              })`
+            )
           )
         )
       ),
@@ -287,7 +297,8 @@ const PluginCard = Html.component({
       }),
       ...(plugin.canGrant && installed && grant.phase === "ready" && !plugin.stale
         ? plugin.tools
-          .filter((t) => grant.tools.includes(t.name))
+          // By hand there is no approval, so only reads are tried.
+          .filter((t) => grant.tools.includes(t.name) && t.sideEffect !== "write")
           .map((tool) => TryTool(h, { key: `try:${tool.name}`, props: { pluginId: plugin.id, tool } }))
         : [])
     )

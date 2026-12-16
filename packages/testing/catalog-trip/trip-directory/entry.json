@@ -1,0 +1,15 @@
+{
+  "id": "trip-directory",
+  "title": "Traveller directory and trip register",
+  "publisher": "Google (MCP Toolbox for Databases)",
+  "description": "Looks up a traveller's home city and allowed cabin, and records a booked trip.",
+  "license": "Apache-2.0",
+  "source": { "kind": "manual", "url": "https://github.com/googleapis/mcp-toolbox" },
+  "version": "1.20.0",
+  "hosted": { "url": "http://localhost:5091/mcp" },
+  "assessment": [
+    "Parameterized statements only, as a role that reads travellers and adds trips.",
+    "register_trip takes a request_id and records each one once.",
+    "No authentication: for tests and local use on one machine only."
+  ]
+}

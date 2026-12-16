@@ -1,0 +1,45 @@
+# Google MCP Toolbox: the company's traveller directory and trip register. Parameterized statements only.
+# No auth service: it is for tests and local use, reached only on this machine.
+kind: source
+name: company
+type: postgres
+host: ${DB_HOST}
+port: ${DB_PORT:5432}
+database: ${DB_NAME}
+user: trip_desk
+password: ${DB_PASSWORD}
+---
+kind: tool
+name: find_traveller
+type: postgres-sql
+source: company
+description: A traveller's home city and the cabin the company allows.
+parameters:
+  - name: name
+    type: string
+    description: The traveller's first name
+statement: |
+  SELECT name, home_city AS "homeCity", cabin FROM travellers WHERE lower(name) = lower($1)
+---
+kind: tool
+name: register_trip
+type: postgres-sql
+source: company
+description: Record a trip in the register. A repeated request_id records nothing new.
+parameters:
+  - name: request_id
+    type: string
+    description: One per registration
+  - name: traveller
+    type: string
+    description: The traveller's first name
+  - name: flight_id
+    type: string
+    description: The flight booked
+  - name: price
+    type: integer
+    description: What it costs
+statement: |
+  INSERT INTO trips (request_id, traveller, flight_id, price) VALUES ($1, $2, $3, $4)
+  ON CONFLICT (request_id) DO UPDATE SET request_id = EXCLUDED.request_id
+  RETURNING traveller, flight_id AS "flightId", price

@@ -67,6 +67,7 @@ const AdmitForm = Html.component({
     release: Schema.String,
     initial: Schema.NullOr(JobGrantsSchema),
     writeTools: Schema.Array(Schema.String),
+    onceTools: Schema.Array(Schema.String),
     waived: Schema.Array(Schema.String)
   }),
   model: Schema.Struct({ seen: Schema.String, grants: JobGrantsSchema, waived: Schema.Array(Schema.String) }),
@@ -117,6 +118,11 @@ const AdmitForm = Html.component({
             .on("change", ({ checked }) => AdmitFormMessage.ToggledWaiver({ tool: t, on: checked })),
           ` ${t}`
         )
+      ),
+      h.props.onceTools.length > 0 && h.p.class("muted").children(
+        `Cannot be repeated safely, so a person approves every call, on the schedule too: ${
+          h.props.onceTools.join(", ")
+        }.`
       ),
       h.button.class("primary").attr("type", "button").on("click", AdmitFormMessage.ClickedSave())
         .children("Save assignments")
@@ -371,6 +377,7 @@ const JobCard = Html.component({
           release: job.release,
           initial: grants ?? null,
           writeTools: job.writeTools,
+          onceTools: job.atMostOnceTools ?? [],
           waived: job.admission.waivedTools ?? []
         },
         onEmit: { Saved: (saved) => JobCardMessage.SavedAssignments(saved) }

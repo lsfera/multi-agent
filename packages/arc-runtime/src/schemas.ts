@@ -112,6 +112,8 @@ export const ToolDescriptorSchema = Schema.Struct({
   parameters: Schema.Record(Schema.String, ParamSpecSchema),
   /** Required for write tools: the implementation honors the idempotency key. */
   idempotent: Schema.optional(Schema.Boolean),
+  /** A write its system cannot tell from a repeat: called once, never retried, and its approval is never waived. */
+  atMostOnce: Schema.optional(Schema.Boolean),
   /** Argument names shown to approvers and reported on the run (ids and amounts only, never free text). */
   summaryFields: Schema.optional(Schema.Array(Schema.String)),
   /** Argument holding the amount (money, quantity) that policy rules and approvals look at. */

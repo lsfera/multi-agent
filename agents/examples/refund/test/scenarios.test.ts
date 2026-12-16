@@ -10,12 +10,12 @@ afterEach(async () => {
   for (const c of cleanups.splice(0)) await c()
 })
 
-async function setup(overrides: Partial<Faults> = {}) {
+async function setup(overrides: Partial<Faults> = {}, atMostOnce = false) {
   const faults = { ...defaultFaults(), ...overrides }
   let mocks!: ReturnType<typeof createMocks>
   const rt = await startRuntime((client) => {
     mocks = createMocks(client, faults)
-    return { ...mocks, reporter: reporterLayerFromPromises(mocks.reporter) }
+    return { ...mocks, atMostOnce, reporter: reporterLayerFromPromises(mocks.reporter) }
   })
   cleanups.push(rt.close)
   return { faults, mocks, start: rt.start, restartWorker: rt.restartWorker }
@@ -130,6 +130,22 @@ describe("use case 01: refund agent", () => {
     expect((await result(await t.start({ approvalWaivers: ["orders.get"], approvalTimeoutMs: 500 }))).status).toBe(
       "approval_timeout"
     )
+    expect(t.mocks.state.refunds.size).toBe(0)
+  }, 30_000)
+
+  it("17 a write that cannot be repeated safely is called once: a lost answer goes to a person", async () => {
+    const t = await setup({ loseResponseTimes: 1 }, true) // the same loss scenario 7 gets through by retrying
+    expect((await result(await t.start())).status).toBe("escalated")
+    expect(t.mocks.state.refunds.size).toBe(1)
+    expect(t.mocks.state.audit.filter((a) => a.step === "tool:payments.refund").map((a) => a.outcome)).toEqual([
+      "escalated"
+    ])
+  }, 30_000)
+
+  it("18 and its approval is never waived", async () => {
+    const t = await setup({ approval: "never" }, true)
+    const run = await t.start({ approvalWaivers: ["payments.refund"], approvalTimeoutMs: 500 })
+    expect((await result(run)).status).toBe("approval_timeout")
     expect(t.mocks.state.refunds.size).toBe(0)
   }, 30_000)
 

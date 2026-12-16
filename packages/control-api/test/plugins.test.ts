@@ -147,6 +147,23 @@ describe("the installer", () => {
     expect(t.calls).toMatchObject([{ serverId: "kb", tenant: "acme", tool: "orders.get" }])
   })
 
+  it("never calls a tool that changes something by hand: there would be no approval", async () => {
+    const t = setup()
+    await t.bind()
+    await t.grant()
+    await t.report({ revision: 1, phase: "ready", url: "http://kb:5000/mcp", healthy: true })
+    const [tool] = entry.tools
+    const before = tool!.sideEffect
+    Object.assign(tool!, { sideEffect: "write" })
+    try {
+      const tried = await t.call("POST", "/api/plugins/kb/try", "carol", { tool: "orders.get", args: {} })
+      expect(tried.status).toBe(409)
+      expect(t.calls).toEqual([])
+    } finally {
+      Object.assign(tool!, { sideEffect: before })
+    }
+  })
+
   it("cannot undo a removal with a late report", async () => {
     const t = setup()
     await t.bind()

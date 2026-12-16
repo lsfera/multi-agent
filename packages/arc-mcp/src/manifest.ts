@@ -20,6 +20,16 @@ export const ResultSchema = Schema.Union([
   })
 ])
 
+/**
+ * How a repeated write is handled, which MCP gives no standard way to say. `argument`: the server takes a key in that
+ * argument and does the work once per key; the platform fills it, and the model never sees it. `none`: the server cannot
+ * tell a repeat from a new write, so the platform calls it at most once and leaves a doubtful one to a person.
+ */
+export const IdempotencySchema = Schema.Union([
+  Schema.Literal("none"),
+  Schema.Struct({ argument: Schema.NonEmptyString })
+])
+
 export const McpToolSchema = Schema.Struct({
   /** Name in our catalog, the one a spec lists. */
   name: ToolName,
@@ -27,14 +37,28 @@ export const McpToolSchema = Schema.Struct({
   /** canonicalHash of the server's input schema. A change on the server side fails startup. */
   inputSchemaDigest: Schema.String.check(Schema.isPattern(/^sha256:[a-f0-9]{64}$/)),
   description: Schema.NonEmptyString,
-  /** Writes are not supported here: MCP has no standard way to hand a server the idempotency key. */
-  sideEffect: Schema.Literals(["none", "read"]),
+  sideEffect: Schema.Literals(["none", "read", "write"]),
+  /** Required for a write, and only for one. */
+  idempotency: Schema.optional(IdempotencySchema),
+  /** The parameter holding the money or quantity that policy and approvals look at. */
+  amountField: Schema.optional(Schema.NonEmptyString),
   classification: ClassificationSchema,
   capability: Schema.NonEmptyString,
   parameters: Schema.Record(Schema.String, ParamSpecSchema),
   summaryFields: Schema.optional(Schema.Array(Schema.String)),
   result: ResultSchema
-})
+}).check(Schema.makeFilter((t) => {
+  if (t.sideEffect !== "write") {
+    return t.idempotency === undefined ? undefined : `${t.name}: only a write says how a repeat is handled`
+  }
+  if (t.idempotency === undefined) return `${t.name}: a write must say how a repeat is handled (idempotency)`
+  if (t.idempotency !== "none" && Object.hasOwn(t.parameters, t.idempotency.argument)) {
+    return `${t.name}: ${t.idempotency.argument} is filled by the platform, so it is not a parameter`
+  }
+  return t.amountField === undefined || t.parameters[t.amountField]?.type === "number"
+    ? undefined
+    : `${t.name}: amountField names a number parameter`
+}))
 
 export const ManifestSchema = Schema.Struct({
   /** `name` and `version` must equal what the server says about itself (build metadata after `+` is ignored). */
@@ -46,14 +70,10 @@ export type Manifest = typeof ManifestSchema.Type
 export type McpTool = typeof McpToolSchema.Type
 
 /**
- * What a connector is built from. Our own server over an API may also offer a tool that changes something: it is handed
- * the idempotency key with each call, which MCP gives no standard way to do with a server we did not write. A manifest
- * reviewed in git cannot ask for it.
+ * What a connector is built from. A write of our own server over an API says nothing about repeats: that server is
+ * handed the idempotency key in a header with each call. A write of a catalog server always says (the manifest).
  */
-export type ServedTool = Omit<McpTool, "sideEffect"> & {
-  sideEffect: McpTool["sideEffect"] | "write"
-  amountField?: string
-}
+export type ServedTool = McpTool
 export type ServedManifest = Omit<Manifest, "tools"> & { tools: ReadonlyArray<ServedTool> }
 export type ResultShape = typeof ResultSchema.Type
 

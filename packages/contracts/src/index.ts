@@ -137,6 +137,7 @@ export const AgentRegistrationSchema = Schema.Struct({
     classification: Schema.NonEmptyString,
     capability: Schema.NonEmptyString,
     idempotent: Schema.optional(Schema.Boolean),
+    atMostOnce: Schema.optional(Schema.Boolean),
     summaryFields: Schema.optional(Schema.Array(Schema.String)),
     amountField: Schema.optional(Schema.String)
   })),

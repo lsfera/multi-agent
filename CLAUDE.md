@@ -49,7 +49,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 ## Temporal rules
 - Workflow code (`packages/arc-runtime/src/workflow.ts`) is plain deterministic TypeScript: no Effect, no I/O, no Date/random; only `@temporalio/workflow`, `./signals`, `./replay` (pure) and type-only imports. All I/O is in activities.
 - A change to the sequence of workflow commands goes behind `patched()`, so runs under way still replay.
-- Run id == workflow id. Signals: `approval`, `kill`, `message`. Retries are bounded; `PolicyViolation` is non-retryable. Write tools must be idempotent, keyed `${runId}:${step}:${tool}`.
+- Run id == workflow id. Signals: `approval`, `kill`, `message`. Retries are bounded; `PolicyViolation` is non-retryable. Write tools are keyed `${runId}:${step}:${tool}` and must be idempotent. The one exception (Luca, 2026-12-16): a catalog server's write declared `idempotency: "none"` is called at most once (no retry, a doubtful one escalates, its approval is never waived).
 - Fail closed: policy errors deny; timeout or rejection of an approval means no action.
 
 ## Cedar rules

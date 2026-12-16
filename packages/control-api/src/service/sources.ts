@@ -101,8 +101,7 @@ export const sourcesOf = (tenant: TenantId, i: SourceInputs): readonly ToolSourc
         description: t.description,
         classification: t.classification,
         parameters: Object.keys(t.parameters),
-        // A catalog tool cannot write: an entry with one is refused when loaded, and its type has no "write".
-        writes: false
+        writes: t.sideEffect === "write"
       }))
     }]
   })

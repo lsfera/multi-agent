@@ -68,6 +68,7 @@ export const ToolInfoSchema = Schema.Struct({
   classification: Schema.String,
   capability: Schema.String,
   idempotent: Schema.optional(Schema.Boolean),
+  atMostOnce: Schema.optional(Schema.Boolean),
   summaryFields: Schema.optional(list(Schema.String)),
   amountField: Schema.optional(Schema.String)
 })
@@ -273,6 +274,8 @@ export const JobViewSchema = Schema.Struct({
   chat: Schema.Boolean,
   /** Write tools of the agent: the ones a manager may waive approval for. */
   writeTools: list(Schema.String),
+  /** Write tools that cannot be repeated safely: a person approves every call, on a schedule too. */
+  atMostOnceTools: Schema.optional(list(Schema.String)),
   push: Schema.optional(
     Schema.Struct({
       format: Schema.Literals(["cloudevents", "stripe"]),
@@ -353,7 +356,9 @@ export const GrantSchema = Schema.Struct({
 export const PluginToolInfoSchema = Schema.Struct({
   name: Schema.String,
   description: Schema.String,
-  sideEffect: Schema.Literals(["none", "read"]),
+  sideEffect: Schema.Literals(["none", "read", "write"]),
+  /** A write that cannot be repeated safely. */
+  atMostOnce: Schema.optional(Schema.Boolean),
   classification: Schema.String,
   capability: Schema.String,
   parameters: Schema.Record(

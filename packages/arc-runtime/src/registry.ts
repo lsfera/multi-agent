@@ -49,9 +49,10 @@ export class AgentRegistry {
       if (names.has(t.name)) throw new RegistryError({ reason: `duplicate tool ${t.name}` })
       names.add(t.name)
       if (!impls[t.name]) throw new RegistryError({ reason: `tool ${t.name} has no implementation` })
-      if (t.sideEffect === "write" && !t.idempotent) {
+      if (t.sideEffect === "write" && !t.idempotent && !t.atMostOnce) {
         throw new RegistryError({
-          reason: `write tool ${t.name} must be idempotent (honor the idempotency key) and say so`
+          reason:
+            `write tool ${t.name} must be idempotent (honor the idempotency key) or be called at most once, and say so`
         })
       }
       for (const f of [...(t.summaryFields ?? []), ...(t.amountField ? [t.amountField] : [])]) {

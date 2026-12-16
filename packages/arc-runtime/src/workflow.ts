@@ -30,6 +30,12 @@ const act = proxyActivities<RuntimeActivities>({
   }
 })
 
+// A write its system cannot tell from a repeat: one attempt, and a lost answer goes to a person.
+const once = proxyActivities<Pick<RuntimeActivities, "callTool">>({
+  startToCloseTimeout: "5 seconds",
+  retry: { maximumAttempts: 1 }
+})
+
 // Model calls are slow and cost money: a longer timeout and a gentler backoff, and a refusal or invalid output is never retried.
 const think = proxyActivities<Pick<RuntimeActivities, "nextStep">>({
   startToCloseTimeout: "2 minutes",
@@ -315,7 +321,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       }
 
       let approved = false
-      if (verdict === "require_approval" && input.approvalWaivers?.includes(tool.name)) {
+      if (verdict === "require_approval" && !tool.atMostOnce && input.approvalWaivers?.includes(tool.name)) {
         // Waived by the manager's admission, for this tool only. Recorded, and the last gate still enforces every other rule.
         await audit("approval.waived", tool.name)
         approved = true
@@ -355,7 +361,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
 
       try {
         // The key is stable across retries and worker crashes, so a repeated write is the same write.
-        const result = await act.callTool({
+        const result = await (tool.atMostOnce ? once : act).callTool({
           agentId: agent.id,
           tool: tool.name,
           args: proposal.args,

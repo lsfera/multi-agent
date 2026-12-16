@@ -111,7 +111,7 @@ platform gets them with the client credentials grant and renews them before they
 
 | When | Check |
 | --- | --- |
-| Loading an entry | Strict decoding, image has a digest or the hosted address is allowed, no write tools |
+| Loading an entry | Strict decoding, image has a digest or the hosted address is allowed, a write says how a repeat is handled |
 | Granting | The reviewed entry is still the current one, tools are its own, secrets are bound, Cedar `plugins/grant` |
 | Installing | The installer's own catalog has the granted hash; containers it did not create are never touched (installed entries only) |
 | Admitting a job | Its release holds the version of each catalog server its agent reads (kind `catalog_entry`: the entry, manifest, configuration and seed as hashed); a change to any of them, a removed grant or a failed install makes the admission stale, and its schedule is removed at once. Installing again (to grant another tool) does not |
@@ -125,6 +125,20 @@ Descriptions and policy attributes come from the manifest. The server's own text
 `mcp-catalog add <id> [--registry <name>]` drafts `entry.json`; the registry is a preview API and its entries carry no
 digest, so pin the image yourself. Install, then `mcp-catalog inspect <id>` prints the input schemas and digests for
 `manifest.json`. Review the folder in a pull request.
+
+## Writes
+
+A manifest may declare `"sideEffect": "write"`, and then must say how a repeat is handled:
+
+| `idempotency` | What the platform does |
+|---|---|
+| `{ "argument": "request_id" }` | Fills that string argument with the call's key; the model never sees it. Retried like any write. |
+| `"none"` | Calls it at most once: one activity attempt, a failure or lost answer ends the run `escalated`, and no admission can waive its approval. |
+
+Every write waits for a person, `amountField` puts it under the tenant's cap, a trial stops at it, a kept test never
+calls it, and the console's try button refuses it (there would be no approval). The server's own hints are not trusted:
+the reviewer decides what writes. `packages/testing/catalog-trip` has one of each kind of check against a real server
+(Google's Toolbox over Postgres).
 
 ## REST APIs as MCP servers (DRAFT)
 
@@ -195,7 +209,7 @@ files and network, so use it for reviewed servers only.
 - An entry without `auth` has an open endpoint. Traffic, tokens and client secrets included, is plain HTTP locally.
 - Secrets are visible to whoever can run `docker inspect`.
 - Local Docker only; no cloud deployment.
-- Catalog servers have no write tools: MCP has no standard way to pass an idempotency key. Our own REST server takes it
+- A catalog server's write is safe to repeat only if the server takes a key in an argument. Our own REST server takes it
   in a header.
 - `INSTALLER_TOKEN` has a development default, like `INGEST_TOKEN`, but only with dev login. With OIDC on, it and `INGEST_TOKENS` (one credential per tenant) are required and must not be empty or the dev values (`dev-installer`, `dev-ingest`): the API refuses to start.
 - A server can change behaviour without changing its schema or version. For a hosted server this is up to its

@@ -1,0 +1,34 @@
+{
+  "server": { "id": "trip-directory", "name": "Toolbox", "version": "1.20.0" },
+  "tools": [
+    {
+      "name": "directory.findTraveller",
+      "remoteName": "find_traveller",
+      "inputSchemaDigest": "sha256:65c415b2a1d63f50adb71f35794c2cd90707b6c88914edf13d1e624c1b722be6",
+      "description": "A traveller's home city and the cabin the company allows, by first name.",
+      "sideEffect": "read",
+      "classification": "internal",
+      "capability": "directory.read",
+      "parameters": { "name": { "type": "string", "description": "The traveller's first name" } },
+      "result": { "kind": "text" }
+    },
+    {
+      "name": "trips.register",
+      "remoteName": "register_trip",
+      "inputSchemaDigest": "sha256:8a09b7ef5734808f827be3aa157263ec05c4dcbcff924cbee16754933d7b5e05",
+      "description": "Record a booked trip in the company's trip register: who, which flight and what it cost.",
+      "sideEffect": "write",
+      "idempotency": { "argument": "request_id" },
+      "amountField": "price",
+      "classification": "internal",
+      "capability": "trips.write",
+      "parameters": {
+        "traveller": { "type": "string", "description": "The traveller's first name" },
+        "flight_id": { "type": "string", "description": "The booked flight's id" },
+        "price": { "type": "number", "description": "What it cost, in whole units" }
+      },
+      "summaryFields": ["flight_id", "price"],
+      "result": { "kind": "text" }
+    }
+  ]
+}

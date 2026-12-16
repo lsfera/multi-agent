@@ -148,6 +148,10 @@ export const tryPlugin = Effect.fn("api.tryPlugin")(function*(user: User, id: st
   if (grant.entryHash !== plugin.hash || !grant.tools.includes(tool)) {
     return yield* Effect.fail(new Conflict({ reason: "this tool is not granted" }))
   }
+  // Calling a tool by hand has no policy check and no approval, so it is for reads only.
+  if (plugin.tools.find((t) => t.name === tool)?.sideEffect === "write") {
+    return yield* Effect.fail(new Conflict({ reason: "a tool that changes something cannot be tried by hand" }))
+  }
   const catalog = yield* PluginsTag
   // A hosted server's key is the secret bound to its slot for the tenant, as a worker reads it.
   const slot = plugin.hosted ? plugin.secrets[0]?.slot : undefined

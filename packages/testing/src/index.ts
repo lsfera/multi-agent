@@ -1,4 +1,5 @@
-import { GenericContainer, type StartedTestContainer, Wait } from "testcontainers"
+import { readFile } from "node:fs/promises"
+import { GenericContainer, Network, type StartedTestContainer, Wait } from "testcontainers"
 
 // Real services for tests, one container each, on ports Docker picks. A test starts what it needs and stops it; if the
 // test process dies, Testcontainers' reaper removes what is left. Needs Docker. Images are the ones the Compose
@@ -80,4 +81,67 @@ export const startDex = async (config: (issuer: string) => string) => {
     await new Promise((resolve) => setTimeout(resolve, 100))
   }
   return { issuer, stop: async () => void await container.stop() }
+}
+
+/** A catalog with the servers the team trip scenario reads and writes: `trip-directory`. */
+export const tripCatalogRoot = new URL("../catalog-trip", import.meta.url).pathname
+
+/** As in the `fake-kb` entry: Google MCP Toolbox for Databases, pinned by digest. */
+const TOOLBOX_IMAGE =
+  "us-central1-docker.pkg.dev/database-toolbox/toolbox/toolbox:1.20.0@sha256:f7d821a46ebe5ea5b06c03c1fbb73ea4ad74ec7e8d77d9b9fdd91a84cd752a9f"
+
+/**
+ * The traveller directory as a real third-party MCP server: the Toolbox over its own seeded Postgres, with the tools
+ * of `catalog-trip/trip-directory/tools.yaml`. `rows` reads the register back, to check what a test made.
+ */
+export const startTripDirectory = async () => {
+  const folder = `${tripCatalogRoot}/trip-directory`
+  const [seed, tools] = await Promise.all([
+    readFile(`${folder}/seed.sql`, "utf8"),
+    readFile(`${folder}/tools.yaml`, "utf8")
+  ])
+  const network = await new Network().start()
+  const db = await new GenericContainer(POSTGRES_IMAGE)
+    .withEnvironment({ POSTGRES_USER: "platform", POSTGRES_PASSWORD: PASSWORD, POSTGRES_DB: "company" })
+    .withNetwork(network)
+    .withNetworkAliases("company-db")
+    .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/, 2))
+    .start()
+  const psql = async (args: string[]) => {
+    const run = await db.exec(["psql", "-q", "-v", "ON_ERROR_STOP=1", "-U", "platform", "-d", "company", ...args])
+    if (run.exitCode !== 0) throw new Error(`psql failed: ${run.output}`)
+    return run.output
+  }
+  await db.copyContentToContainer([{ content: seed, target: "/tmp/seed.sql" }])
+  await psql(["-f", "/tmp/seed.sql"])
+  const toolbox = await new GenericContainer(TOOLBOX_IMAGE)
+    .withNetwork(network)
+    .withEnvironment({ DB_HOST: "company-db", DB_NAME: "company", DB_PASSWORD: "trip-desk" })
+    .withCopyContentToContainer([{ content: tools, target: "/etc/toolbox/tools.yaml" }])
+    .withCommand([
+      "--config",
+      "/etc/toolbox/tools.yaml",
+      "--address",
+      "0.0.0.0",
+      "--port",
+      "5000",
+      "--allowed-hosts",
+      "*"
+    ])
+    .withExposedPorts(5000)
+    // The image has no shell, so the port is asked from outside.
+    .withWaitStrategy(Wait.forHttp("/", 5000).forStatusCodeMatching(() => true))
+    .start()
+  return {
+    url: `http://${address(toolbox, 5000)}/mcp`,
+    /** One line per registered trip, `traveller|flight|price`, in order of name. */
+    trips: async () =>
+      (await psql(["-t", "-A", "-c", "SELECT traveller, flight_id, price FROM trips ORDER BY traveller"]))
+        .split("\n").map((l) => l.trim()).filter(Boolean),
+    stop: async () => {
+      await toolbox.stop()
+      await db.stop()
+      await network.stop()
+    }
+  }
 }

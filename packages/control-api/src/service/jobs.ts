@@ -239,9 +239,12 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
             : {})
         },
         chat: agents.find((a) => a.id === j.agentId)?.conversation === true,
-        writeTools: (agents.find((a) => a.id === j.agentId)?.tools ?? []).filter((t) => t.sideEffect === "write").map((
-          t
-        ) => t.name),
+        writeTools: (agents.find((a) => a.id === j.agentId)?.tools ?? [])
+          .filter((t) => t.sideEffect === "write" && !t.atMostOnce)
+          .map((t) => t.name),
+        atMostOnceTools: (agents.find((a) => a.id === j.agentId)?.tools ?? [])
+          .filter((t) => t.atMostOnce)
+          .map((t) => t.name),
         push: j.push && {
           format: j.push.format ?? "cloudevents",
           eventType: j.push.eventType,
@@ -421,13 +424,18 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: JobI
   const waived = [...new Set(waiveApproval)]
   if (waived.length > 0) {
     yield* require_(user, "jobs/waive", ref) // a narrower power than admitting
-    const writeTools = new Set((agent?.tools ?? []).filter((t) => t.sideEffect === "write").map((t) => t.name))
+    // A write that cannot be repeated safely always waits for a person, so it is not one that can be waived.
+    const writeTools = new Set(
+      (agent?.tools ?? []).filter((t) => t.sideEffect === "write" && !t.atMostOnce).map((t) => t.name)
+    )
     if (!agent) {
       return yield* Effect.fail(new BadRequest({ reason: "agent is not registered, so approvals cannot be waived" }))
     }
     const bad = waived.filter((t) => !writeTools.has(t))
     if (bad.length > 0) {
-      return yield* Effect.fail(new BadRequest({ reason: `not a write tool of this agent: ${bad.join(", ")}` }))
+      return yield* Effect.fail(
+        new BadRequest({ reason: `not a write tool of this agent whose approval can be waived: ${bad.join(", ")}` })
+      )
     }
   }
   // What is admitted is kept, so it can be read again whatever later happens to the names that point at it.
