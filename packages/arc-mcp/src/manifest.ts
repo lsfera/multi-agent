@@ -48,6 +48,11 @@ export const McpToolSchema = Schema.Struct({
   summaryFields: Schema.optional(Schema.Array(Schema.String)),
   result: ResultSchema
 }).check(Schema.makeFilter((t) => {
+  // As the registry holds every tool to: found when the entry is read, not when a worker registers its agents.
+  if (t.amountField !== undefined) {
+    if (t.parameters[t.amountField]?.type !== "number") return `${t.name}: amountField names a number parameter`
+    if (!t.summaryFields?.includes(t.amountField)) return `${t.name}: amountField must be in summaryFields`
+  }
   if (t.sideEffect !== "write") {
     return t.idempotency === undefined ? undefined : `${t.name}: only a write says how a repeat is handled`
   }
@@ -55,9 +60,7 @@ export const McpToolSchema = Schema.Struct({
   if (t.idempotency !== "none" && Object.hasOwn(t.parameters, t.idempotency.argument)) {
     return `${t.name}: ${t.idempotency.argument} is filled by the platform, so it is not a parameter`
   }
-  return t.amountField === undefined || t.parameters[t.amountField]?.type === "number"
-    ? undefined
-    : `${t.name}: amountField names a number parameter`
+  return undefined
 }))
 
 export const ManifestSchema = Schema.Struct({

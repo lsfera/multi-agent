@@ -26,7 +26,7 @@ import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { savedIntegrations, serveIntegration } from "../src/integrations"
 import { program } from "../src/program"
-import { apiOffers, type Offer, plan, versionOf } from "../src/sources"
+import { apiOffers, type Offer, plan, versionOf, withWholeTeams } from "../src/sources"
 import { loadSpecs } from "../src/specs"
 
 const KEY = "stock-subscription-key"
@@ -174,6 +174,22 @@ describe("where an agent's tools come from", () => {
     }
   }))
   const agent = (tools: string[]) => Effect.runPromise(decodeSpec({ ...spec, id: "a", tools }))
+
+  it("serves a lead only with its whole team", async () => {
+    const of = (id: string, tools: string[], team?: string[]) =>
+      Effect.runPromise(decodeSpec({ ...spec, id, tools, ...(team ? { team } : {}) }))
+    const [writer, desk, above] = [
+      await of("writer", []),
+      await of("desk", [], ["writer"]),
+      await of("above", [], ["desk"])
+    ]
+    const all = [writer, desk, above]
+    expect(withWholeTeams(all, all).served.map((s) => s.id)).toEqual(["writer", "desk"])
+    expect(withWholeTeams([desk], all)).toEqual({
+      served: [],
+      left: [{ agent: "desk", reason: "its team member writer is not served" }]
+    })
+  })
 
   it("says what to do when nothing offers a tool", async () => {
     const reasons = async (tool: string) => plan([await agent([tool])], [], await local).skipped.map((s) => s.reason)

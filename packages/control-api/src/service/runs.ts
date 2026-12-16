@@ -46,7 +46,7 @@ export const getRun = Effect.fn("api.getRun")(function*(user: User, id: RunId, t
       canKill: allowed(user, "runs/kill", runRef(run)),
       canReply: allowed(user, "runs/reply", runRef(run)),
       // Only a run that ended in a way a test can check (an answer, or a trial at a write) can be kept as one.
-      canKeepTest: run.outcome === "succeeded" || run.outcome === "would_write"
+      canKeepTest: run.parent === undefined && (run.outcome === "succeeded" || run.outcome === "would_write")
         ? allowed(user, "tests/write", { type: "Definition", id: run.agentId, tenant: run.tenant })
         : Effect.succeed(false)
     },
@@ -65,7 +65,8 @@ export const getRun = Effect.fn("api.getRun")(function*(user: User, id: RunId, t
     events,
     approvals,
     canKill,
-    ...(canKeepTest ? { canKeepTest } : {}),
+    // Nor a run that handed out tasks: what was done is in its members' runs.
+    ...(canKeepTest && !events.some((e) => e.kind === "delegation") ? { canKeepTest } : {}),
     ...(canReply ? { reply: question === undefined ? {} : { question } } : {}),
     trace: { id: traceId, ...(traceUi ? { url: `${traceUi.replace(/\/+$/, "")}/trace/${traceId}` } : {}) }
   } satisfies RunDetail

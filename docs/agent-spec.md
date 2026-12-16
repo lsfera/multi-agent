@@ -107,15 +107,18 @@ its own. Design and limits: [orchestration-plan.md](orchestration-plan.md).
 - Cedar checks the delegation as a read at capability `agents.delegate`, and the lead's record names the member runs
   before they start. Policy sees a member's run at depth 2; a member that has a team of its own does not run.
 - At most 20 member runs in a run. A member's tokens count against the lead's limit.
-- A member that fails or is refused does not fail the lead, which sees its status. One that ends `escalated` ends the
-  lead too. Stopping the lead stops its members.
+- A member that fails or is refused does not fail the lead, which sees its status. One that ends `escalated`, or ends
+  without saying how, ends the lead `escalated` too. Stopping the lead stops its members; a write a member has under
+  way is waited for and recorded first.
+- The lead sees each member's status and a share of its output: long answers are cut.
+- Neither a lead's run nor a member's can be kept as a test.
 - A worker serves a lead only when it serves every member.
 - In the console, the agent form has a Team picker. A team made there takes agents made there, with no team or chat of
   their own, and none may hold a restricted tool when any of the team is `low_trust`; a member cannot be changed against
   this or deleted while a lead names it. A lead's run page shows its members' runs, and the runs list nests them.
 - A job's release holds each member's spec and source versions, so changing a member makes the admission stale, and the
   admission lists what each member may call. Approvals are not waived for members' writes, on a schedule either.
-- Not yet: a lead's run cannot be kept as a test (test its members).
+- To test a member, try it on its own and keep that run.
 
 `agents/specs/trip-desk.spec.json` and its three members are one; `apps/worker/test/trip.integration.test.ts` runs them.
 

@@ -68,6 +68,18 @@ function rethrowFinal(e: unknown): void {
   if (isCancellation(e) || definitionsChanged(e)) throw e
 }
 
+/** Characters of a delegation's results the lead is shown, and of each task it gave. */
+const RESULTS_ROOM = 4_500
+const TASK_SHOWN = 120
+
+const cut = (text: string, most: number) => text.length <= most ? text : `${text.slice(0, most)}…`
+
+/** A member's output, or the start of it when it is longer than its share. */
+const fitted = (output: Record<string, unknown>, room: number) => {
+  const text = JSON.stringify(output)
+  return text.length <= room ? output : { cut: cut(text, room) }
+}
+
 /** Is the team, member for member, the one the release names? An agent with no team has one with no members. */
 function servesTeam(
   agent: AgentDeclaration,
@@ -167,7 +179,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       ...(parent ? { parent: parent.runId } : {})
     })
   const audit = (step: string, outcome: string) => act.audit({ runId, step, outcome })
-  const finish = async (status: RunOutcome, output?: RunResult["output"], step = "finish"): Promise<RunResult> => {
+  const end = async (status: RunOutcome, output?: RunResult["output"], step = "finish"): Promise<RunResult> => {
     await audit(step, status)
     // A conversation the person walked away from did not fail, and a trial that reached its first write did what one does.
     const stopped = status === "cancelled" || status === "input_timeout"
@@ -175,6 +187,8 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
     await update(done ? "succeeded" : stopped ? "cancelled" : "failed", status)
     return { status, output, ...(parent ? { tokens: tokensUsed } : {}) }
   }
+  // A member says how it ended even while its lead is being stopped: a doubtful write must still reach a person.
+  const finish: typeof end = (...args) => parent ? CancellationScope.nonCancellable(() => end(...args)) : end(...args)
 
   try {
     await update("running")
@@ -276,6 +290,10 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
           if (await repair("invalid_args", { tool: DELEGATE_TOOL, args: {}, ...note, error })) continue
           return await finish("budget_exceeded", undefined, "members")
         }
+        // The call that asked may have spent the last of the budget: nobody is started on nothing.
+        if (maxTokens !== undefined && tokensUsed >= maxTokens) {
+          return await finish("budget_exceeded", undefined, "tokens")
+        }
         const tasks = proposal.tasks.map((t, i) => ({ ...t, runId: `${runId}.${step}.${i + 1}` }))
         let allowed: boolean
         try {
@@ -325,7 +343,8 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
               return { ...t, status: member.status, output: member.output, tokens: member.tokens ?? 0 }
             } catch (e) {
               if (isCancellation(e)) throw e
-              return { ...t, status: "failed" as const, output: undefined, tokens: 0 }
+              // It ended without saying how, so it may have written: a person looks before anyone asks again.
+              return { ...t, status: "escalated" as const, output: undefined, tokens: 0 }
             }
           }))
         )
@@ -338,6 +357,8 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         }
         const results = await running
         tokensUsed += results.reduce((sum, r) => sum + r.tokens, 0)
+        // The prompt cuts a long step at its end, so each member gets a share: none may push another out of sight.
+        const room = Math.floor(RESULTS_ROOM / results.length)
         history.push({
           tool: DELEGATE_TOOL,
           args: {},
@@ -345,9 +366,9 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
           result: {
             results: results.map((r) => ({
               agent: r.agent,
-              task: r.task,
+              task: cut(r.task, TASK_SHOWN),
               status: r.status,
-              ...(r.output ? { output: r.output } : {})
+              ...(r.output ? { output: fitted(r.output, room) } : {})
             }))
           }
         })
@@ -494,7 +515,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
 
       try {
         // The key is stable across retries and worker crashes, so a repeated write is the same write.
-        const result = await (tool.atMostOnce ? once : act).callTool({
+        const call = () => (tool.atMostOnce ? once : act).callTool({
           agentId: agent.id,
           tool: tool.name,
           args: proposal.args,
@@ -510,7 +531,13 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
           ...(replay ? { replaying: true } : {}),
           ...depth
         })
-        await audit(`tool:${tool.name}`, "ok")
+        // Stopping a lead must not leave a member's write half known, so it is waited for, and said.
+        const made = async () => {
+          const answer = await call()
+          await audit(`tool:${tool.name}`, "ok")
+          return answer
+        }
+        const result = await (parent && tool.sideEffect === "write" ? CancellationScope.nonCancellable(made) : made())
         history.push({ tool: tool.name, args: proposal.args, ...note, result })
       } catch (e) {
         if (isCancellation(e)) throw e

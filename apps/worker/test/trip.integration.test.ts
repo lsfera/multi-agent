@@ -49,6 +49,18 @@ const listen = (server: Server) =>
   )
 
 const travel = travelApi()
+/** While set, an invoice asked for waits for it. */
+let held: Promise<void> | undefined
+let reached = () => {}
+const serveTravel = travel.server.listeners("request")[0] as (...args: unknown[]) => void
+travel.server.removeAllListeners("request")
+travel.server.on("request", async (request, response) => {
+  if (held && request.method === "POST") {
+    reached()
+    await held
+  }
+  serveTravel(request, response)
+})
 
 const asked: string[] = []
 let recorded = ""
@@ -184,6 +196,12 @@ const billing = (user: string): Call => {
 /** A lead for the bounds: it hands a writer, which has no tools, more than it should. */
 const boss = (user: string): Call => {
   const request = String(taskInput(user).message)
+  if (request === "long") {
+    if (stepsSoFar(user) === 0) {
+      return hand(Array.from({ length: 5 }, (_, i) => ({ agent: "writer", task: { i, long: "y".repeat(2_000) } })))
+    }
+    return ["finish_run", { answer: String(handedBack(user, 1).filter((r) => r.status === "succeeded").length) }]
+  }
   if (request === "stranger") {
     return stepsSoFar(user) === 0
       ? hand([{ agent: "billing", task: {} }])
@@ -220,7 +238,7 @@ const model = createServer((request, response) => {
       ? billing
       : system.includes("You are the boss")
       ? boss
-      : (): Call => ["finish_run", { answer: "written" }]
+      : (u: string): Call => ["finish_run", { answer: u.includes("yyyy") ? "z".repeat(2_000) : "written" }]
     if (role === fares && stepsSoFar(user) === 0) await bothAsked()
     const [name, args] = role(user)
     response.setHeader("content-type", "application/json")
@@ -352,6 +370,15 @@ beforeAll(async () => {
         instructions: "You are the boss.",
         team: ["writer"],
         limits: { ...plain.limits, maxTotalTokens: 40 }
+      },
+      {
+        ...plain,
+        id: "broke",
+        name: "Broke boss",
+        description: "Has nothing left once it asks",
+        instructions: "You are the boss.",
+        team: ["writer"],
+        limits: { ...plain.limits, maxTotalTokens: 10 }
       }
     ]
   ) await writeFile(join(agents, `${spec.id}.spec.json`), JSON.stringify(spec))
@@ -510,6 +537,31 @@ describe("a team trip", () => {
     expect(invoiced()).toEqual([])
   }, 120_000)
 
+  it("when stopped while a member writes, waits for the write and records what happened", async () => {
+    travel.invoices.clear()
+    const run = await start("midway", REQUEST)
+    await until("midway.2.1", "waiting_approval")
+    await until("midway.2.2", "waiting_approval")
+    let release = () => {}
+    held = new Promise((resolve) => (release = resolve))
+    const arrived = new Promise<void>((resolve) => (reached = resolve))
+    try {
+      await decide("midway.2.1", true)
+      await arrived
+      await ok("dave", "POST", "/api/runs/midway/end")
+      await new Promise((r) => setTimeout(r, 500))
+      release()
+      expect(await run.result()).toMatchObject({ status: "cancelled" })
+      await until("midway.2.1", "cancelled")
+      expect(invoiced()).toHaveLength(1)
+      expect((await detail("midway.2.1")).audit.map((a) => `${a.step} ${a.outcome}`))
+        .toContain("tool:travel.createInvoice ok")
+    } finally {
+      held = undefined
+      release()
+    }
+  }, 120_000)
+
   it("in a trial, reads for real and stops at the first write of a member", async () => {
     travel.invoices.clear()
     const before = await directory.trips()
@@ -577,6 +629,15 @@ describe("the bounds of delegating", () => {
       workflowId,
       args: [{ agentId, tenant: "acme", requester: "dave", input: { message } }]
     })
+
+  it("shows the lead every member's status, however long the tasks and answers", async () => {
+    expect(await boss_("boss", "long", "long")).toMatchObject({ status: "succeeded", output: { answer: "5" } })
+  }, 60_000)
+
+  it("starts nobody once the call that asked has spent the budget", async () => {
+    expect(await boss_("broke", "broke", "tight")).toMatchObject({ status: "budget_exceeded" })
+    expect((await detail("broke")).events.some((e) => e.kind === "delegation")).toBe(false)
+  }, 60_000)
 
   it("hands nothing to an agent outside the team", async () => {
     expect(await boss_("boss", "stranger", "stranger")).toMatchObject({ status: "succeeded" })

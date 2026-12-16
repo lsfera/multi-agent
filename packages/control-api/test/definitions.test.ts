@@ -246,6 +246,9 @@ describe("agents made in the console", () => {
     expect(await t.reason(await make("desk", { team: ["keeper", "reader"] }))).toBe(refused)
     expect((await make("desk", { team: ["keeper"] })).status).toBe(200)
     expect((await make("open-desk", { team: ["reader"] })).status).toBe(200)
+    expect(await t.reason(await make("holding-desk", { tools: ["vault.listKeys"], team: ["reader"] }))).toBe(
+      "holding-desk holds a restricted tool and reader is low_trust: they cannot work in one team"
+    )
   })
 
   it("is handed to its tenant's workers only with their token", async () => {

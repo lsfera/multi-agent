@@ -32,7 +32,16 @@ import {
 import { TelemetryLive } from "@agent-platform/telemetry"
 import { Config, Data, Effect, Layer, Option, Redacted, Ref } from "effect"
 import type { ControlApi } from "./integrations"
-import { type LocalCatalogs, type Offer, offersNow, plan, serveOffer, versionOf, versionsFor } from "./sources"
+import {
+  type LocalCatalogs,
+  type Offer,
+  offersNow,
+  plan,
+  serveOffer,
+  versionOf,
+  versionsFor,
+  withWholeTeams
+} from "./sources"
 import { loadSpecs } from "./specs"
 
 // One worker for every agent, whether a spec file in a folder or one made in the console: adding a scenario needs no
@@ -206,12 +215,15 @@ export const program = Effect.scoped(Effect.gen(function*() {
           catalog = yield* mergeCatalogs(catalog, Object.fromEntries(used))
         }
       }
-      const ready: AgentSpec[] = []
+      const reached: AgentSpec[] = []
       for (const spec of now.ready) {
         const missing = Object.keys(versionsFor(spec, now.needed)).filter((id) => unreachable.some((o) => o.id === id))
-        if (missing.length === 0) ready.push(spec)
+        if (missing.length === 0) reached.push(spec)
         else yield* Effect.logWarning(`not serving ${spec.id} for now: ${missing.join(", ")} cannot be served`)
       }
+      // A member left out just now takes its lead with it.
+      const { served: ready, left } = withWholeTeams(reached, now.ready)
+      for (const l of left) yield* Effect.logWarning(`not serving ${l.agent} for now: ${l.reason}`)
       // What could not be served is tried again every 30 s, on its own: serving starts again only once one of them can
       // be, so the agents being served are not restarted meanwhile.
       const reachable = Effect.gen(function*() {

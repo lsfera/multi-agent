@@ -123,7 +123,8 @@ const teamProblem = (
   }
   const all = [lead, ...members]
   const low = all.find((a) => a.riskTier === "low_trust")
-  const holder = members.find((a) => a.tools.some((t) => restricted.has(t)))
+  // The lead too: what it reads, it can write into a member's task.
+  const holder = all.find((a) => a.tools.some((t) => restricted.has(t)))
   return low && holder
     ? `${holder.id} holds a restricted tool and ${low.id} is low_trust: they cannot work in one team`
     : undefined

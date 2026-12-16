@@ -38,6 +38,10 @@ export const keepable = (run: Run, events: readonly RunEvent[], approvals: reado
   if (run.status === "running" || run.status === "waiting_approval" || run.status === "waiting_input") {
     return { ok: false, reason: "the run has not finished" }
   }
+  // It was told its input was an assignment, which a test would not tell it again.
+  if (run.parent !== undefined) {
+    return { ok: false, reason: "a member's run cannot be kept as a test: try the agent on its own and keep that run" }
+  }
   // What a team did is in its members' runs, which a test's recording does not hold.
   if (events.some((e) => e.kind === "delegation")) {
     return { ok: false, reason: "a run that handed tasks to a team cannot be kept as a test: test its members" }

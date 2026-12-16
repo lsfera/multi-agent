@@ -36,7 +36,12 @@ describe("what a manifest may say about a write", () => {
     ["nothing about repeats", {}],
     ["a key argument that is also the model's", { idempotency: { argument: "query" } }],
     ["a repeat rule on a read", { sideEffect: "read", idempotency: "none" }],
-    ["an amount that is not a number", { idempotency: "none", amountField: "query" }]
+    ["an amount that is not a number", { idempotency: "none", amountField: "query" }],
+    [
+      "an amount approvers would not see",
+      { idempotency: "none", parameters: { sum: { type: "number" } }, amountField: "sum" }
+    ],
+    ["a read's amount that is not a number", { sideEffect: "read", amountField: "query" }]
   ])("refuses %s", async (_, patch) => {
     expect(Exit.isFailure(await decode(patch))).toBe(true)
   })

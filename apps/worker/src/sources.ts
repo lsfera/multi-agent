@@ -131,6 +131,23 @@ export const offersNow = (api: ControlApi, local: LocalCatalogs) =>
   })
 
 /**
+ * A lead is served only with its whole team: each member it may hand work to is among `ready` and leads none itself.
+ * `all` only makes the reason say which of the two it was.
+ */
+export const withWholeTeams = (ready: ReadonlyArray<AgentSpec>, all: ReadonlyArray<AgentSpec>) => {
+  const own = new Set(ready.filter((s) => !s.team).map((s) => s.id))
+  const left: Array<{ agent: string; reason: string }> = []
+  const served = ready.filter((spec) => {
+    const missing = spec.team?.find((id) => !own.has(id))
+    if (missing === undefined) return true
+    const why = all.some((s) => s.id === missing && s.team) ? "leads a team of its own" : "is not served"
+    left.push({ agent: spec.id, reason: `its team member ${missing} ${why}` })
+    return false
+  })
+  return { served, left }
+}
+
+/**
  * Which agents can be served with what is offered now, why the others cannot, and the offers those need. `local`, this
  * worker's own catalogs, and `differs`, the sources whose copy here is not the control API's, only make the reasons
  * say where a tool that nothing offers would come from.
@@ -182,15 +199,8 @@ export const plan = (
     ready.push(spec)
     usedBy.set(spec.id, uses)
   }
-  // A lead is served only with its whole team: each member it may hand work to is served here too.
-  const own = new Set(ready.filter((s) => !s.team).map((s) => s.id))
-  const served = ready.filter((spec) => {
-    const missing = spec.team?.find((id) => !own.has(id))
-    if (missing === undefined) return true
-    const why = specs.some((s) => s.id === missing && s.team) ? "leads a team of its own" : "is not served"
-    skipped.push({ agent: spec.id, reason: `its team member ${missing} ${why}` })
-    return false
-  })
+  const { served, left } = withWholeTeams(ready, specs)
+  skipped.push(...left)
   for (const spec of served) {
     for (const o of usedBy.get(spec.id)!) needed.set(`${o.kind}:${o.id}`, o)
   }
