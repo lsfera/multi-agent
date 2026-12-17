@@ -1,6 +1,6 @@
 import { RunIdSchema, type TenantId } from "@agent-platform/contracts"
 import { Effect, Option, Schema } from "effect"
-import type { Store } from "./store"
+import { ENDED_STATUSES, type Store } from "./store"
 import type { Agent, Approval, AuditEntry, JobAdmission, Run, TenantSettings } from "./types"
 
 // Live updates. A change event says only "something of this kind changed in your tenant": no data travels on the
@@ -33,8 +33,6 @@ export class ChangeHub {
   }
 }
 
-const ENDED: ReadonlySet<Run["status"]> = new Set(["succeeded", "failed", "cancelled"])
-
 /** The run an audit entry or a record names; an id that cannot be a run id names none. */
 const runOf = (inner: Store, raw: string) =>
   Option.match(Schema.decodeUnknownOption(RunIdSchema)(raw), {
@@ -52,13 +50,13 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
     getRun: (id) => inner.getRun(id),
     insertRunIfAbsent: (r: Run) =>
       after(inner.insertRunIfAbsent(r), (inserted) => inserted && hub.publish(r.tenant, "runs")),
-    // A run that ends may be a test's, whose result the jobs show: under "jobs" too, once a run and not at every step
-    // of it, as "runs" is.
+    // A test is a trial, and the jobs show its result: when one ends it is under "jobs" too. Not every run that ends:
+    // reading the jobs is costly, and a busy hook job ends many.
     upsertRun: (r: Run) =>
       after(inner.upsertRun(r), (written) => {
         if (!written) return
         hub.publish(r.tenant, "runs")
-        if (ENDED.has(r.status)) hub.publish(r.tenant, "jobs")
+        if (r.trial && ENDED_STATUSES.includes(r.status)) hub.publish(r.tenant, "jobs")
       }),
     listAudit: (id) => inner.listAudit(id),
     // an audit entry belongs to a run, and the run knows its tenant
@@ -140,7 +138,7 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
       }),
     deleteAgentDefinition: (t, id) => after(inner.deleteAgentDefinition(t, id), () => hub.publish(t, "agents")),
     deleteAgent: (t, id) => after(inner.deleteAgent(t, id), () => hub.publish(t, "agents")),
-    // a test belongs to its agent; a test run is a run, and the run publishes itself
+    // a test belongs to its agent; a test's start is under "jobs", its progress is its run's
     saveAgentTest: (r) => after(inner.saveAgentTest(r), () => hub.publish(r.tenant, "agents")),
     deleteAgentTest: (t, a, id) =>
       after(inner.deleteAgentTest(t, a, id), (removed) => {

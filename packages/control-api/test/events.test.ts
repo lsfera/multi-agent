@@ -122,9 +122,11 @@ describe("the hub of change events", () => {
     }, hub)
     await Effect.runPromise(store.insertTestRun({ tenant: acme } as never))
     expect(heard.splice(0)).toEqual(["jobs"])
-    await Effect.runPromise(store.upsertRun({ tenant: acme, status: "running" } as never))
-    expect(heard.splice(0)).toEqual(["runs"])
     await Effect.runPromise(store.upsertRun({ tenant: acme, status: "succeeded" } as never))
+    expect(heard.splice(0)).toEqual(["runs"]) // no test's run
+    await Effect.runPromise(store.upsertRun({ tenant: acme, status: "running", trial: true } as never))
+    expect(heard.splice(0)).toEqual(["runs"])
+    await Effect.runPromise(store.upsertRun({ tenant: acme, status: "succeeded", trial: true } as never))
     expect(heard).toEqual(["runs", "jobs"])
   })
 
