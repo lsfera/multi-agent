@@ -39,6 +39,19 @@ const act = proxyActivities<RuntimeActivities>({
   }
 })
 
+// How the run stands, and how it ended. Nothing else says it, so it outlasts an API that restarts: about three minutes.
+// Only the retries differ from `act`, which is no part of a history, so runs under way replay as before.
+const tell = proxyActivities<Pick<RuntimeActivities, "report" | "audit">>({
+  startToCloseTimeout: "5 seconds",
+  retry: {
+    initialInterval: "500 milliseconds",
+    backoffCoefficient: 2,
+    maximumInterval: "30 seconds",
+    maximumAttempts: 12,
+    nonRetryableErrorTypes: ["PolicyViolation"]
+  }
+})
+
 // A write its system cannot tell from a repeat: one attempt, and a lost answer goes to a person.
 const once = proxyActivities<Pick<RuntimeActivities, "callTool">>({
   startToCloseTimeout: "5 seconds",
@@ -217,7 +230,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
     ...Object.fromEntries(others)
   }
   const update = (status: RunUpdate["status"], outcome?: RunOutcome) =>
-    act.report({
+    tell.report({
       runId,
       tenant: input.tenant,
       agentId: agent.id,
@@ -231,7 +244,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
     })
   const audit = (step: string, outcome: string) => act.audit({ runId, step, outcome })
   const end = async (status: RunOutcome, output?: RunResult["output"], step = "finish"): Promise<RunResult> => {
-    await audit(step, status)
+    await tell.audit({ runId, step, outcome: status })
     // A conversation the person walked away from did not fail, and a trial that reached its first write did what one does.
     const stopped = status === "cancelled" || status === "input_timeout"
     const done = status === "succeeded" || status === "would_write"

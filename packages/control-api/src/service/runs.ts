@@ -105,6 +105,40 @@ export const endConversation = Effect.fn("api.endConversation")(function*(user: 
   return { ok: true }
 })
 
+/**
+ * Closes the runs whose workflow has ended without the console being told: they would be "running" for good, and keep
+ * their place under a hook's limit. What such a run did is not known, so it is for a person to look at. A report that
+ * arrives meanwhile wins, since an ended run is never written over.
+ */
+export const reconcileRuns = Effect.gen(function*() {
+  const controller = yield* ControllerTag
+  const close = Effect.fn("api.closeLostRun")(function*(run: Run) {
+    if (yield* controller.isOpen(run.id)) return
+    const written = yield* store((s) =>
+      s.upsertRun({
+        ...run,
+        status: "failed",
+        outcome: "escalated",
+        summary: { ...run.summary, outcome: "escalated" }
+      })
+    )
+    if (!written) return
+    const ts = yield* nowIso
+    yield* store((s) =>
+      s.appendAudit({ runId: run.id, ts, step: "run.lost", outcome: "its workflow had ended without saying how" })
+    )
+  })
+  yield* Effect.forEach(
+    yield* store((s) => s.listUnendedRuns()),
+    (run) =>
+      close(run).pipe(
+        Effect.timeout("10 seconds"),
+        Effect.catch((e) => Effect.logWarning(`run ${run.id} could not be checked`, e))
+      ),
+    { concurrency: 10, discard: true }
+  )
+})
+
 export const killRun = Effect.fn("api.killRun")(function*(user: User, id: RunId) {
   yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id })
   const run = yield* ownRun(user, id)

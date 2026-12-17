@@ -308,6 +308,11 @@ export class PostgresStore implements Store {
       Effect.flatMap(runRows),
       Effect.map((rows) => rows.map(runFrom))
     )
+  listUnendedRuns = () =>
+    this.q("SELECT * FROM runs WHERE status NOT IN ('succeeded', 'failed', 'cancelled') ORDER BY started_at").pipe(
+      Effect.flatMap(runRows),
+      Effect.map((rows) => rows.map(runFrom))
+    )
   getRun = (id: RunId) =>
     this.q("SELECT * FROM runs WHERE id = $1", [id]).pipe(
       Effect.flatMap(runRows),

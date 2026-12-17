@@ -392,6 +392,24 @@ describe("the worker", () => {
           .toContain("release parked")
       }
       expect([prompts.length, received.length]).toEqual(asked)
+
+      // The control API is away for a few seconds as a run ends: how it ended still arrives.
+      const upsert = store.upsertRun
+      let back = 0
+      store.upsertRun = (r) =>
+        r.status === "succeeded" && Date.now() < (back ||= Date.now() + 3_000)
+          ? Effect.die(new Error("restarting"))
+          : upsert(r)
+      try {
+        await temporal.client.workflow.execute("agentRun", {
+          taskQueue: tenantQueue(env.TASK_QUEUE, "acme"),
+          workflowId: "ended-during-an-outage",
+          args: [{ agentId: "stock-assistant", tenant: "acme", requester: "dave", input: { question: "What is out?" } }]
+        })
+        expect(store.runs.get(runId("ended-during-an-outage"))?.status).toBe("succeeded")
+      } finally {
+        store.upsertRun = upsert
+      }
     } finally {
       await Effect.runPromise(Fiber.interrupt(worker))
     }

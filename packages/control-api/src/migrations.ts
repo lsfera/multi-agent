@@ -234,6 +234,14 @@ export const migrations: readonly Migration[] = [
       `UPDATE approvals a SET to_deliver = true FROM runs r
          WHERE r.id = a.run_id AND r.status = 'waiting_approval' AND a.status <> 'pending'`
     ]
+  },
+  {
+    version: 20,
+    name: "finding the runs still going",
+    statements: [
+      `CREATE INDEX IF NOT EXISTS runs_unended ON runs (started_at)
+         WHERE status NOT IN ('succeeded', 'failed', 'cancelled')`
+    ]
   }
 ]
 
