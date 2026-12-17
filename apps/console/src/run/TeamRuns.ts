@@ -11,7 +11,13 @@ const TeamRunsMessage = UiSchema.TaggedEnum({ Noop: {} })
 /** What a lead handed out, a card for each member's run: what it was asked, how it is going and a way into it. */
 export const TeamRuns = Html.component({
   name: "TeamRuns",
-  props: Schema.Struct({ events: Schema.Array(RunEventSchema) }),
+  props: Schema.Struct({
+    events: Schema.Array(RunEventSchema),
+    /** The run these are of has ended: nothing more will come. */
+    ended: Schema.Boolean,
+    /** It was a trial, which stops before asking a peer. */
+    trial: Schema.Boolean
+  }),
   model: Schema.Struct({}),
   message: TeamRunsMessage,
   queries: { runs: { query: GetRuns, args: () => ({}) } }
@@ -21,17 +27,21 @@ export const TeamRuns = Html.component({
   view: (h) => {
     const all = h.props.events.flatMap((e) => e.kind === "delegation" && e.decision === "allow" ? e.tasks : [])
     if (all.length === 0) return h.div()
-    const tasks = all.filter((t) => !t.peer)
-    const elsewhere = all.filter((t) => t.peer)
-    const ended = h.props.events.flatMap((e) => e.kind === "peer" ? [e] : [])
+    const answers = h.props.events.flatMap((e) => e.kind === "peer" ? [e] : [])
+    // Older records do not flag a peer's task: one that a peer of that name answered was.
+    const isPeer = (t: (typeof all)[number]) => t.peer === true || answers.some((e) => e.peer === t.agent)
+    const tasks = all.filter((t) => !isPeer(t))
+    const elsewhere = all.filter(isPeer)
+    const unanswered = h.props.trial ? "not sent" : h.props.ended ? "no answer recorded" : "waiting"
     const runs = AsyncResult.isSuccess(h.queries.runs) ? h.queries.runs.value : []
     return h.div(
       elsewhere.length > 0 && h.div.key("peers").children(
         h.h4("Asked of peers"),
         elsewhere.map((task) => {
-          const answer = ended.find((e) => e.call === task.runId)
+          const answer = answers.find((e) => e.call === task.runId) ??
+            answers.find((e) => e.call === undefined && e.peer === task.agent)
           return h.div.key(task.runId).class("card").attr("aria-label", `peer task ${task.runId}`).children(
-            h.div(h.strong(task.agent), " ", Badge(h, answer?.status ?? "waiting")),
+            h.div(h.strong(task.agent), " ", Badge(h, answer?.status ?? unanswered)),
             h.div.class("wrap", "muted").children(task.task)
           )
         })

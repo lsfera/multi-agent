@@ -1,6 +1,7 @@
 // Which peers a tenant has: those git reviewed, listed for it, with a token permitted for that peer's host only.
 import { loadPeers, mayCall, type Peer, peersRoot } from "@agent-platform/arc-a2a/peers"
-import { Effect } from "effect"
+import { RunEventSchema } from "@agent-platform/contracts"
+import { Effect, Schema } from "effect"
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -60,6 +61,23 @@ describe("a tenant's peers", () => {
     for (const bad of [missing, { ...peer, token: "x" }, { ...peer, id: "other" }, { ...peer, card: "ftp://x" }]) {
       await expect(read(bad)).rejects.toThrow("peer stock")
     }
+  })
+})
+
+describe("a record written before a peer's answer named its task", () => {
+  it("still reads", () => {
+    const old = {
+      id: "r:1:1:0",
+      runId: "r",
+      ts: "2026-12-17T10:00:00.000Z",
+      attempt: 1,
+      kind: "peer",
+      step: 1,
+      peer: "stock",
+      taskId: "t",
+      status: "succeeded"
+    }
+    expect(Schema.decodeUnknownSync(RunEventSchema)(old)).toMatchObject({ kind: "peer" })
   })
 })
 
