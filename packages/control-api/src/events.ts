@@ -33,6 +33,8 @@ export class ChangeHub {
   }
 }
 
+const ENDED: ReadonlySet<Run["status"]> = new Set(["succeeded", "failed", "cancelled"])
+
 /** The run an audit entry or a record names; an id that cannot be a run id names none. */
 const runOf = (inner: Store, raw: string) =>
   Option.match(Schema.decodeUnknownOption(RunIdSchema)(raw), {
@@ -50,7 +52,14 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
     getRun: (id) => inner.getRun(id),
     insertRunIfAbsent: (r: Run) =>
       after(inner.insertRunIfAbsent(r), (inserted) => inserted && hub.publish(r.tenant, "runs")),
-    upsertRun: (r: Run) => after(inner.upsertRun(r), (written) => written && hub.publish(r.tenant, "runs")),
+    // A run that ends may be a test's, whose result the jobs show: under "jobs" too, once a run and not at every step
+    // of it, as "runs" is.
+    upsertRun: (r: Run) =>
+      after(inner.upsertRun(r), (written) => {
+        if (!written) return
+        hub.publish(r.tenant, "runs")
+        if (ENDED.has(r.status)) hub.publish(r.tenant, "jobs")
+      }),
     listAudit: (id) => inner.listAudit(id),
     // an audit entry belongs to a run, and the run knows its tenant
     appendAudit: (e: AuditEntry) =>
@@ -147,6 +156,7 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
       after(inner.updateJobDefinition(d), (won) => {
         if (won) hub.publish(d.tenant, "jobs")
       }),
+    insertTestRun: (t) => after(inner.insertTestRun(t), () => hub.publish(t.tenant, "jobs")),
     insertReleaseTest: (t) => after(inner.insertReleaseTest(t), () => hub.publish(t.tenant, "jobs")),
     deleteJobDefinition: (t, id) => after(inner.deleteJobDefinition(t, id), () => hub.publish(t, "jobs")),
     insertVersion: (v) => inner.insertVersion(v), // no event: the pointer written after it publishes one
