@@ -88,7 +88,7 @@ input. Operators and managers can read these definitions; only the administrator
 
 - An agent may call only tools the tenant has: of its saved API integrations, which read (`GET`) or change something
   (anything else; policy asks a person before each call, [mcp.md](mcp.md)), the queries of its data sources and the
-  tools granted of catalog servers, which only read. It has bounds: 20 tools, 25 steps, 8000 characters of
+  tools granted of catalog servers, which may read or write ([mcp.md](mcp.md)). It has bounds: 20 tools, 25 steps, 8000 characters of
   instructions, an approval wait of 7 days.
 - A job starts by hand, on a schedule, by a webhook, or a mix. A schedule repeats on an interval (`1m` to `365d`) or
   at set times: a cron line with a timezone. The line is checked before saving against a strict subset (five numeric

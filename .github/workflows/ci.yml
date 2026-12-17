@@ -1,4 +1,4 @@
-# DRAFT, untested. Action versions are major-tag placeholders: pin to commit SHAs before relying on this.
+# DRAFT. Action versions are major-tag placeholders: pin to commit SHAs before relying on this.
 name: ci
 
 on:

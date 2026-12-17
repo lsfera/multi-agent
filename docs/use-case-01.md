@@ -1,7 +1,10 @@
 # Use case 01: approval-gated refund agent (DRAFT)
 
 Purpose: validate the platform's core assumptions with the smallest realistic flow. Everything here is an
-unconfirmed proposal. Nothing has been built or run.
+unconfirmed proposal.
+
+Status: an example is built in [`agents/examples/refund`](../agents/examples/refund), with scenario tests on mocks. The
+plan below is kept as written; which of its assumptions hold is what those tests show.
 
 ## Flow
 

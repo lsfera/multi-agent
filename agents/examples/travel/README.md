@@ -124,7 +124,9 @@ from a real API. Sign in as **Dave**, open **Chat** and write:
 > Ana and Ben are going to the Yarra Jazz Week in Melbourne. Pick a travel day that is not a public holiday, find each
 > the cheapest economy flight, and invoice them.
 
-Approve the four requests as **Alice** (an invoice and a register entry for each traveller); each member's run opens from
+The fare searches also compare prices with Skiplagged's public server (real market fares, which cannot be invoiced; its
+terms have not been reviewed, see [docs/mcp.md](../../../docs/mcp.md)). The answer gives each invoice's link and that
+fare. Approve the four requests as **Alice** (an invoice and a register entry for each traveller); each member's run opens from
 the lead's. Or let a script play both people and print which facts held:
 `pnpm --filter @agent-platform/worker trip-check`. The design is in
 [docs/orchestration-plan.md](../../../docs/orchestration-plan.md).

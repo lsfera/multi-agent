@@ -3,7 +3,7 @@
 Portable multi-agent platform (TypeScript only: no Python binding or uv tooling) with enterprise governance (AWS/Azure/GCP via native primitives). Design docs live outside the repo (architecture doc "Multi agent platform: architecture and decisions" is the source of truth). Items marked [Unverified] or "lean" are not decisions.
 
 ## Versions
-- Everything is on latest as of 2026-12-12 (TypeScript 7, Vite 8, Vitest 5, Hono 5, Temporal SDK 1.28, Effect 4.2.1). `pnpm -r update --latest` respects the release-age gate.
+- Everything is on latest as of 2026-12-17 (TypeScript 7, Vite 8, Vitest 5, Hono 5, Temporal SDK 1.28, Effect 4.2.1). `pnpm -r update --latest` respects the release-age gate.
 
 ## Layout
 - `packages/arc-runtime`: reusable agent runtime (generic `agentRun` Temporal workflow, registry, Effect core, Cedar policy layer).
@@ -49,7 +49,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 ## Temporal rules
 - Workflow code (`packages/arc-runtime/src/workflow.ts`) is plain deterministic TypeScript: no Effect, no I/O, no Date/random; only `@temporalio/workflow`, `./signals`, `./replay` (pure) and type-only imports. All I/O is in activities.
 - A change to the sequence of workflow commands goes behind `patched()`, so runs under way still replay.
-- Run id == workflow id. Signals: `approval`, `kill`, `message`. Retries are bounded; `PolicyViolation` is non-retryable. Write tools are keyed `${runId}:${step}:${tool}` and must be idempotent. The one exception (Luca, 2026-12-16): a catalog server's write declared `idempotency: "none"` is called at most once (no retry, a doubtful one escalates, its approval is never waived).
+- Run id == workflow id. Signals: `approval`, `kill`, `message`. Retries are bounded; `PolicyViolation` is non-retryable. Write tools are keyed `${runId}:${step}:${tool}` and must be idempotent. The one exception (Luca, 2026-12-16): a catalog server's write declared `idempotency: "none"` is called at most once (no retry, a doubtful one escalates, its approval is never waived). A server that cannot tell a repeat may instead be declared `idempotency: "ledger"`: the control API remembers each write per task (the lead's run for a team), so it is sent at most once and a doubtful one escalates (`docs/mcp.md`).
 - Fail closed: policy errors deny; timeout or rejection of an approval means no action.
 
 ## Cedar rules
