@@ -73,6 +73,8 @@ const main = Effect.scoped(Effect.gen(function*() {
   })
   const auth: Pick<Deps, "auth" | "devAuth" | "oidc"> = yield* Option.match(issuer, {
     onNone: () => {
+      // Said again here, so that no issuer alone never mounts the demo accounts.
+      if (signIn !== "dev") return Effect.die(new Error("development login was not asked for"))
       const devAuth = new DevAuthenticator(Redacted.value(authSecret), demoUsers)
       return Effect.succeed({ auth: devAuth, devAuth })
     },
@@ -216,7 +218,7 @@ const main = Effect.scoped(Effect.gen(function*() {
   // The sample runs have no workflow behind them, and would all be closed.
   if (sampleData === "off") yield* again("reconciling runs", () => app.reconcileRuns(), "1 minute")
   yield* Effect.logInfo(
-    `control api on :${port} (${Option.isSome(issuer) ? "oidc" : "dev auth"}, ${
+    `control api on :${port} (${signIn === "oidc" ? "oidc" : "dev auth"}, ${
       Option.isSome(databaseUrl) ? "postgres" : "in-memory store"
     }, ${Option.isSome(temporal) ? "temporal" : "recording controller"})`
   )
