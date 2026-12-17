@@ -19,7 +19,7 @@ import { TokenBuckets } from "./throttle"
 // Hook ingress (push mode): an external system starts a run by POSTing an event to /hooks/{jobId}: a CloudEvent signed
 // our way, or an event as Stripe sends it (`format` in the job's `push`). Jobs in git and jobs made in the console both.
 // It is a separate app from the console API: different callers, no console auth, scaled on its own. It is stateless
-// apart from the throttle buckets: it authenticates, validates, starts a durable workflow and answers 202. No agent
+// apart from the throttle buckets and the turns its events of one job take: it authenticates, validates, starts a durable workflow and answers 202. No agent
 // work happens inside the request.
 //
 // Order matters: size cap, authentication, throttle, validation, concurrency cap, start. Authentication comes before the
@@ -56,7 +56,11 @@ const CloudEvent = Schema.Struct({
   data: Schema.Record(Schema.String, Schema.Unknown)
 })
 
-export type HookResult = { status: 202 | 400 | 401 | 404 | 413 | 422 | 429 | 503; body: unknown; retryAfter?: number }
+export type HookResult = {
+  status: 202 | 400 | 401 | 404 | 409 | 413 | 422 | 429 | 503
+  body: unknown
+  retryAfter?: number
+}
 const reject = (status: HookResult["status"], error: string, retryAfter?: number): HookResult => ({
   status,
   body: { error },
@@ -236,47 +240,59 @@ const handle = (
     const startedAt = new Date(nowMs).toISOString()
     // One at a time for a job, so events arriving together are counted against its limit. Within this process: several
     // API instances could each let one more in.
-    return yield* turn(job.id).withPermits(1)(Effect.gen(function*() {
-      // A redelivery starts nothing, so no limit turns it away.
-      if (yield* d.store.getRun(runId)) {
-        return { status: 202, body: { runId, duplicate: true } } satisfies HookResult
-      }
-      // Parallelisation cap: runs of this hook that are still going (including waiting for a human).
-      const running = (yield* d.store.listRuns(job.tenant)).filter((r) =>
-        r.requester === requester &&
-        (r.status === "running" || r.status === "waiting_approval" || r.status === "waiting_input")
-      ).length
-      if (running >= push.maxConcurrent) return reject(429, "too many runs of this hook are in progress", 30)
+    /** That the event started a run is written once, also when it was a redelivery that got that far. */
+    const noted = Effect.gen(function*() {
+      if ((yield* d.store.listAudit(runId)).some((e) => e.step === "job.started")) return
+      yield* d.store.appendAudit({
+        runId,
+        ts: startedAt,
+        step: "job.started",
+        outcome: `${job.id} by hook (event ${event.id})`
+      })
+    })
+    // A time limit inside the turn: a call that stalls must not hold up every later event of the job.
+    return yield* turn(job.id).withPermits(1)(Effect.timeout(
+      Effect.gen(function*() {
+        // A redelivery starts nothing, so the cap does not turn it away.
+        const known = yield* d.store.getRun(runId)
+        if (known) {
+          // Another tenant once had a job of this name and an event of this id: nothing here ran it.
+          if (known.tenant !== job.tenant) return reject(409, "this event id has been used")
+          yield* noted
+          return { status: 202, body: { runId, duplicate: true } } satisfies HookResult
+        }
+        // Parallelisation cap: runs of this hook that are still going (including waiting for a human). A member of a
+        // team is part of its lead's run.
+        const running =
+          (yield* d.store.listUnendedRuns()).filter((r) =>
+            r.tenant === job.tenant && r.requester === requester && r.parent === undefined
+          ).length
+        if (running >= push.maxConcurrent) return reject(429, "too many runs of this hook are in progress", 30)
 
-      const { started } = yield* d.controller.start(runId, {
-        agentId: job.agentId,
-        tenant: job.tenant,
-        requester,
-        input: { ...job.input, ...input },
-        jobId: job.id,
-        jobVersion: jobHash(job),
-        release: runRelease(releaseOf(job, agent, sources, agents))
-      })
-      // Kept at once, so it counts before a worker has reported it. A report that came first stays.
-      yield* d.store.insertRunIfAbsent({
-        id: runId,
-        tenant: job.tenant,
-        agentId: job.agentId,
-        status: "running",
-        startedAt,
-        requester,
-        summary: {}
-      })
-      if (started) {
-        yield* d.store.appendAudit({
-          runId,
-          ts: startedAt,
-          step: "job.started",
-          outcome: `${job.id} by hook (event ${event.id})`
+        const { started } = yield* d.controller.start(runId, {
+          agentId: job.agentId,
+          tenant: job.tenant,
+          requester,
+          input: { ...job.input, ...input },
+          jobId: job.id,
+          jobVersion: jobHash(job),
+          release: runRelease(releaseOf(job, agent, sources, agents))
         })
-      }
-      return { status: 202, body: { runId, duplicate: !started } } satisfies HookResult
-    }))
+        // Kept at once, so it counts before a worker has reported it. A report that came first stays.
+        yield* d.store.insertRunIfAbsent({
+          id: runId,
+          tenant: job.tenant,
+          agentId: job.agentId,
+          status: "running",
+          startedAt,
+          requester,
+          summary: {}
+        })
+        yield* noted
+        return { status: 202, body: { runId, duplicate: !started } } satisfies HookResult
+      }),
+      "10 seconds"
+    ))
   }).pipe(
     Effect.catch((e) =>
       Effect.logError("hook failed: backing system", e).pipe(Effect.as(reject(503, "temporarily unavailable")))

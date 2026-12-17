@@ -238,6 +238,19 @@ describe("hook ingress: throttling and parallelism", () => {
 
   it("counts a run from the moment it is started, so events arriving together keep to the cap", async () => {
     await setup([SECRET], { push: { ...base.push, ratePerMinute: 100 } })
+    // A member of a lead's team is part of that run, not one more.
+    await Effect.runPromise(
+      store.upsertRun({
+        id: runId("member"),
+        tenant: tenantId("acme"),
+        agentId: "refund-agent",
+        status: "running",
+        startedAt: "2026-12-13T10:00:00.000Z",
+        requester: "hook:ticket-hook",
+        summary: {},
+        parent: runId("lead")
+      })
+    )
     // No worker has reported anything yet.
     const answers = await Promise.all(["a", "b", "c", "d"].map((id) => post(event({ id }))))
     expect(answers.map((r) => r.status).sort()).toEqual([202, 202, 429, 429])
