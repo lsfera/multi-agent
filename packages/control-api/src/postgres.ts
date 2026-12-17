@@ -415,9 +415,15 @@ export class PostgresStore implements Store {
   /** The compare-and-set is the WHERE clause: of two concurrent deciders exactly one gets a row back. */
   decideApproval = (d: Approval) =>
     this.q(
-      `UPDATE approvals SET status = $2, decided_by = $3, decided_at = $4, reason = $5 WHERE id = $1 AND status = 'pending' RETURNING id`,
+      `UPDATE approvals SET status = $2, decided_by = $3, decided_at = $4, reason = $5, to_deliver = true WHERE id = $1 AND status = 'pending' RETURNING id`,
       [d.id, d.status, d.decidedBy ?? null, d.decidedAt ?? null, d.reason ?? null]
     ).pipe(Effect.map((rows) => rows.length === 1))
+
+  listUndelivered = () =>
+    this.q(`SELECT ${APPROVAL_COLS} FROM approvals WHERE to_deliver ORDER BY decided_at, id LIMIT 100`)
+      .pipe(Effect.flatMap(approvalRows), Effect.map((rows) => rows.map(approvalFrom)))
+  markDelivered = (id: ApprovalId) =>
+    this.q("UPDATE approvals SET to_deliver = false WHERE id = $1", [id]).pipe(Effect.asVoid)
 
   listAgents = (tenant: TenantId) =>
     this.q("SELECT doc FROM agents WHERE tenant = $1 ORDER BY id", [tenant]).pipe(

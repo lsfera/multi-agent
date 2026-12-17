@@ -45,11 +45,34 @@ export const decideApproval = Effect.fn("api.decideApproval")(function*(user: Us
       outcome: `${decided.status} by ${user.id}`
     })
   )
-  const controller = yield* ControllerTag
-  // The decision is recorded; delivery to the run is retried so a brief outage does not strand it.
-  // A signal is idempotent for the workflow (first decision wins), so a repeat is safe.
-  yield* controller.deliverApproval(approval.runId, { approvalId: approval.id, approved, approver: user.id }).pipe(
-    Effect.retry({ times: 3, schedule: Schedule.exponential("100 millis") })
+  // The decision is recorded, so it stands: a run that cannot be told now is told by a later sweep.
+  yield* deliver(decided).pipe(
+    Effect.retry({ times: 3, schedule: Schedule.exponential("100 millis") }),
+    Effect.catch((e) => Effect.logWarning(`decision ${decided.id} not delivered yet`, e))
   )
   return decided
 })
+
+/**
+ * Tells a run how its approval was decided, and remembers that it was told. A signal is idempotent for the workflow
+ * (the first decision wins), so a repeat is safe. A run that has ended has nothing to be told.
+ */
+const deliver = Effect.fn("api.deliverDecision")(function*(a: Approval) {
+  const controller = yield* ControllerTag
+  yield* controller.deliverApproval(a.runId, {
+    approvalId: a.id,
+    approved: a.status === "approved",
+    approver: a.decidedBy ?? ""
+  }).pipe(
+    Effect.catch((e) => Effect.flatMap(controller.isOpen(a.runId), (open) => open ? Effect.fail(e) : Effect.void))
+  )
+  yield* store((s) => s.markDelivered(a.id))
+})
+
+/** Sends the decisions that have not reached their run. One that fails again waits for the next sweep. */
+export const deliverDecisions = Effect.flatMap(
+  store((s) => s.listUndelivered()),
+  Effect.forEach((a) =>
+    deliver(a).pipe(Effect.catch((e) => Effect.logWarning(`decision ${a.id} not delivered yet`, e)))
+  )
+).pipe(Effect.asVoid)

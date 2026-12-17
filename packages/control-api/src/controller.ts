@@ -303,7 +303,7 @@ export class RecordingController implements RunController {
     Effect.sync(() => {
       this.paused.set(id, paused)
     })
-  deliverApproval = (runId: RunId, d: { approvalId: ApprovalId; approved: boolean; approver: string }) =>
+  deliverApproval: RunController["deliverApproval"] = (runId, d) =>
     Effect.sync(() => {
       this.approvals.push({ runId, ...d })
     })

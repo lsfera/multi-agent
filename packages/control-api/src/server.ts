@@ -4,7 +4,7 @@ import { dbCatalogRoot } from "@agent-platform/arc-db"
 import { skillsRoot } from "@agent-platform/arc-llm/skills"
 import { TelemetryLive } from "@agent-platform/telemetry"
 import { serve } from "@hono/node-server"
-import { Cause, Config, Effect, Exit, Fiber, Option, Redacted } from "effect"
+import { Cause, Config, Effect, Exit, Fiber, Option, Redacted, Schedule } from "effect"
 import { readFile } from "node:fs/promises"
 import { createApp, type Deps } from "./app"
 import { demoUsers, DevAuthenticator } from "./auth"
@@ -199,6 +199,12 @@ const main = Effect.scoped(Effect.gen(function*() {
     )
     yield* Effect.logInfo(`webhook ingress on :${hookPort}`)
   }
+  // What an outage left undone is picked up here, at startup and then every ten seconds.
+  yield* Effect.tryPromise({ try: () => app.sweep(), catch: (cause) => new Unavailable({ cause }) }).pipe(
+    Effect.catch((e) => Effect.logWarning("sweep failed", e)),
+    Effect.repeat(Schedule.spaced("10 seconds")),
+    Effect.forkScoped
+  )
   yield* Effect.logInfo(
     `control api on :${port} (${Option.isSome(issuer) ? "oidc" : "dev auth"}, ${
       Option.isSome(databaseUrl) ? "postgres" : "in-memory store"

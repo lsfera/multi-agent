@@ -166,6 +166,10 @@ export interface Store {
   insertApprovalIfAbsent(a: Approval): Effect.Effect<boolean, Unavailable>
   /** Atomic compare-and-set: records the decision only if the approval is still pending. Returns false otherwise. */
   decideApproval(decided: Approval): Effect.Effect<boolean, Unavailable>
+  /** Decisions their run has not been told yet, of every tenant, the oldest first: at most 100. */
+  listUndelivered(): Effect.Effect<ReadonlyArray<Approval>, Unavailable>
+  /** The run has the decision, or has ended and needs it no longer. */
+  markDelivered(id: ApprovalId): Effect.Effect<void, Unavailable>
   listAgents(tenant: TenantId): Effect.Effect<ReadonlyArray<Agent>, Unavailable>
   upsertAgent(a: Agent): Effect.Effect<void, Unavailable>
   listAdmissions(tenant: TenantId): Effect.Effect<ReadonlyArray<JobAdmission>, Unavailable>
@@ -500,8 +504,13 @@ export class MemoryStore implements Store {
     const current = this.approvals.get(decided.id)
     if (!current || current.status !== "pending") return false
     this.approvals.set(decided.id, decided)
+    this.undelivered.add(decided.id)
     return true
   })
+  private readonly undelivered = new Set<ApprovalId>()
+  listUndelivered = () =>
+    Effect.sync(() => [...this.undelivered].slice(0, 100).flatMap((id) => this.approvals.get(id) ?? []))
+  markDelivered = (id: ApprovalId) => Effect.sync(() => void this.undelivered.delete(id))
   listAgents = (tenant: TenantId) => Effect.sync(() => this.agents.filter((a) => a.tenant === tenant))
   upsertAgent = (a: Agent) => Effect.sync(() => {
     this.agents = [...this.agents.filter((x) => !(x.id === a.id && x.tenant === a.tenant)), a]
