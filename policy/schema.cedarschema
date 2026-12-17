@@ -48,7 +48,14 @@ entity Job in [Tenant] {
   view_roles: Set<String>,
   edit_roles: Set<String>,
   run_roles: Set<String>,
+  a2a_clients: Set<String>,   // who may call it over A2A, from the job's definition
 };
+
+// Another agent's platform calling over A2A, proved by its bearer token.
+entity ServiceClient in [Tenant] { tenant: Tenant, client_id: String };
+// `hops`: how many calls led here, this one included.
+action "a2a/call" appliesTo { principal: [ServiceClient], resource: [Job], context: { hops: Long } };
+action "a2a/follow" appliesTo { principal: [ServiceClient], resource: [Job], context: { hops: Long } };  // read or cancel its own task
 
 // Where keys and passwords are bound: the tenant, one of its teams, or one of its jobs.
 entity ConfigScope in [Tenant] {

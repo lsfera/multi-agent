@@ -388,6 +388,8 @@ export function createApp(rawDeps: Deps) {
     ready: () => runtime.runPromise(svc.reconcileSchedules),
     /** Runs a program on the app's runtime, so its spans and logs are exported like the API's own. */
     run: <A>(program: Effect.Effect<A>) => runtime.runPromise(program),
+    /** The same, for a program that needs the API's services: what serves calls from other agents. */
+    runApi: <A>(program: Effect.Effect<A, unknown, svc.ApiServices>) => runtime.runPromise(program),
     dispose: () => runtime.dispose()
   })
 }

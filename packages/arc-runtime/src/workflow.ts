@@ -150,9 +150,10 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   /** How often each call has been answered from the recording. */
   const seen = new Map<string, number>()
   let replies = 0
-  // Only a member's run has a parent. It is deeper in policy's eyes, and tells its lead what it spent.
+  // Only a member's run has a parent. It is deeper in policy's eyes, and tells its lead what it spent. So is one
+  // another agent called for: by the calls that led to it.
   const parent = input.parent
-  const depth = parent ? { depth: parent.depth } : {}
+  const depth = parent ? { depth: parent.depth } : input.hops ? { depth: input.hops + 1 } : {}
   let tokensUsed = 0
   /** Member runs a lead has started. */
   let members = 0
@@ -346,7 +347,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
                   tenant: input.tenant,
                   requester: input.requester,
                   input: { task: t.task },
-                  parent: { runId, step, depth: (parent?.depth ?? 1) + 1, ...(expect ? { expect } : {}) },
+                  parent: { runId, step, depth: (depth.depth ?? 1) + 1, ...(expect ? { expect } : {}) },
                   ...(input.jobId ? { jobId: input.jobId } : {}),
                   ...(trial ? { trial: {} } : {}),
                   ...(input.approvalTimeoutMs ? { approvalTimeoutMs: input.approvalTimeoutMs } : {}),

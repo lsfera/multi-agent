@@ -178,7 +178,11 @@ const main = Effect.scoped(Effect.gen(function*() {
       store: app.store,
       controller,
       secrets,
-      run: app.run
+      run: app.run,
+      a2a: {
+        api: app.runApi,
+        publicUrl: Option.getOrUndefined(yield* Config.option(Config.String("A2A_PUBLIC_URL")))
+      }
     })
     yield* Effect.acquireRelease(
       Effect.sync(() => serve({ fetch: hooks.fetch, port: hookPort })),

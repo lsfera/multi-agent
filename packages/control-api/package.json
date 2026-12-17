@@ -14,6 +14,7 @@
     "dev": "tsx src/server.ts"
   },
   "dependencies": {
+    "@agent-platform/arc-a2a": "workspace:*",
     "@agent-platform/arc-config": "workspace:*",
     "@agent-platform/arc-db": "workspace:*",
     "@agent-platform/arc-llm": "workspace:*",

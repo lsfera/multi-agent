@@ -46,6 +46,47 @@ export interface ResourceRef {
   scope?: { level: string; overrideAllowed: boolean }
 }
 
+/**
+ * May this client (another agent's platform) call or follow this job? The client is the principal; a chain too long is
+ * forbidden by policy.
+ */
+export const isClientAllowed = (
+  client: string,
+  action: "a2a/call" | "a2a/follow",
+  job: { id: string; tenant: string; admitted: boolean; clients: readonly string[] },
+  hops: number
+): Effect.Effect<boolean, CedarError, Cedar> =>
+  Effect.flatMap(Cedar, (cedar) => {
+    const tenant: CedarValue = { __entity: { type: "Tenant", id: job.tenant } }
+    return cedar.isAuthorized({
+      principal: { type: "ServiceClient", id: client },
+      action: { type: "Action", id: action },
+      resource: { type: "Job", id: job.id },
+      context: { hops },
+      entities: [
+        { uid: { type: "Tenant", id: job.tenant }, attrs: {}, parents: [] },
+        {
+          uid: { type: "ServiceClient", id: client },
+          // The tenant whose clients the token was found among.
+          attrs: { tenant, client_id: client },
+          parents: [{ type: "Tenant", id: job.tenant }]
+        },
+        {
+          uid: { type: "Job", id: job.id },
+          attrs: {
+            tenant,
+            admitted: job.admitted,
+            view_roles: [],
+            edit_roles: [],
+            run_roles: [],
+            a2a_clients: [...job.clients]
+          },
+          parents: [{ type: "Tenant", id: job.tenant }]
+        }
+      ]
+    })
+  })
+
 type CedarValue = NonNullable<AuthRequest["entities"][number]["attrs"][string]>
 const ref = (type: string, id: string): CedarValue => ({ __entity: { type, id } })
 
@@ -71,6 +112,7 @@ export const isAllowed = (
     resourceAttrs.view_roles = [...j.view]
     resourceAttrs.edit_roles = [...j.edit]
     resourceAttrs.run_roles = [...j.run]
+    resourceAttrs.a2a_clients = [] // no console action looks at them
   }
   if (resource.type === "ConfigScope") {
     resourceAttrs.level = resource.scope?.level ?? "unknown"

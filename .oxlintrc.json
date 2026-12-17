@@ -8,7 +8,8 @@
     "eslint/no-restricted-imports": ["error", {
       "patterns": [
         { "group": ["@anthropic-ai/*"], "message": "Only packages/arc-llm/src/anthropic.ts imports the Anthropic SDK; go through ModelGateway." },
-        { "group": ["@modelcontextprotocol/*"], "message": "Only packages/arc-mcp speaks MCP; go through mcpCatalog." }
+        { "group": ["@modelcontextprotocol/*"], "message": "Only packages/arc-mcp speaks MCP; go through mcpCatalog." },
+        { "group": ["@a2a-js/*"], "message": "Only packages/arc-a2a speaks A2A; go through its client and server." }
       ]
     }],
     "eslint/no-restricted-properties": ["error",
@@ -28,7 +29,7 @@
     ]
   },
   "overrides": [
-    { "files": ["packages/arc-llm/src/anthropic.ts", "packages/arc-mcp/src/catalog.ts", "packages/arc-mcp/src/rest/server.ts", "packages/arc-mcp/test/fake-server.*"], "rules": { "eslint/no-restricted-imports": "off" } },
+    { "files": ["packages/arc-llm/src/anthropic.ts", "packages/arc-mcp/src/catalog.ts", "packages/arc-mcp/src/rest/server.ts", "packages/arc-mcp/test/fake-server.*", "packages/arc-a2a/src/index.ts"], "rules": { "eslint/no-restricted-imports": "off" } },
     {
       // The edges, plus tests.
       "files": [

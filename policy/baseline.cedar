@@ -101,6 +101,20 @@ when { principal.tenant == resource.tenant && principal.roles.contains("manager"
 permit (principal is User, action == Action::"jobs/admit", resource is Job)
 when { principal.tenant == resource.tenant && principal.roles.contains("manager") };
 
+// ---- Calls from other agents (A2A) ----
+// A job a manager admitted, by a client the job names, of the same tenant. A chain of agents calling agents ends at
+// three: two that call each other stop there. Writes in the run are checked and approved as in any other.
+permit (principal is ServiceClient, action == Action::"a2a/call", resource is Job)
+when { principal.tenant == resource.tenant && resource.admitted &&
+       resource.a2a_clients.contains(principal.client_id) };
+
+forbid (principal is ServiceClient, action == Action::"a2a/call", resource is Job)
+when { context.hops > 3 };
+
+// Following a task it started needs no admission, so it can still be read or cancelled after the job changed.
+permit (principal is ServiceClient, action == Action::"a2a/follow", resource is Job)
+when { principal.tenant == resource.tenant && resource.a2a_clients.contains(principal.client_id) };
+
 // ---- Keys and settings by scope ----
 // The tenant level belongs to the tenant admin, team and job levels to managers. Replacing something a wider level set
 // also needs config/override, which the wider binding can withhold from everyone below it.

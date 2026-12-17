@@ -1,5 +1,14 @@
 # Agents talking to each other over A2A (PLAN)
 
+## Status
+| Iteration | State |
+|---|---|
+| A0 spike | Done: `@a2a-js/sdk` 1.3.0 speaks spec 1.0 and its JSON-RPC handler needs no Express. The SDK is used. |
+| A1 inbound | Built ([jobs.md](jobs.md#called-by-another-agent-a2a)). Client tokens are named in `scopes.json` (`a2aClients`), not in `service-tokens.ts`. The A2A test kit has not been run. |
+| A2 outbound | Not started |
+| A3 console | Not started |
+| A4 supply scenario | Not started |
+
 Written 2026-12-17 and approved by Luca. Items marked [unverified] are not confirmed. Each iteration is its own branch
 from `main`, merged when CI is green.
 

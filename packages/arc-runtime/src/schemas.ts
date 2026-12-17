@@ -88,6 +88,8 @@ export const RunInputSchema = Schema.Struct({
    * `agent`: the version of the agent being tried; a worker serving another one does not carry the run out.
    */
   trial: Schema.optional(Schema.Struct({ agent: Schema.optional(Schema.NonEmptyString) })),
+  /** Started by another agent's call: how many calls led here. Policy sees the run that much deeper. */
+  hops: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))),
   /**
    * A test (always a trial too): its tools are answered from the recording and never called, the person's replies and
    * the approvals come from it as well. `test`: the test's version, recorded on the run.

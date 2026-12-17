@@ -69,6 +69,23 @@ export const PushSchema = Schema.Struct({
 })
 export type JobPush = typeof PushSchema.Type
 
+/**
+ * Calls from other agents (A2A, docs/a2a-plan.md): the job is a skill they call on the hook port. Who may is part of
+ * the job, so a manager admits it. Limits are required, as for a webhook.
+ */
+export const A2aSchema = Schema.Struct({
+  /** Client ids, each with its token's secret in the tenant's `a2aClients` (scopes.json). */
+  clients: Schema.Array(Schema.NonEmptyString).check(
+    Schema.makeFilter((c) => c.length > 0 ? undefined : "name at least one client")
+  ),
+  /** Fields a call gives, taken from its data part: name and type. */
+  input: Schema.Record(Schema.String, Schema.Literals(["string", "number", "boolean"])),
+  maxStringLength: Schema.optional(PositiveInt),
+  ratePerMinute: PositiveInt,
+  maxConcurrent: PositiveInt
+})
+export type JobA2a = typeof A2aSchema.Type
+
 /** The job's test: what the answer to its fixed input should hold. The platform keeps it; a client runs it. */
 export const JobTestSchema = Schema.Struct({
   expect: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number, Schema.Boolean])).check(
@@ -92,11 +109,17 @@ export const JobSchema = Schema.Struct({
   manual: Schema.Boolean,
   schedule: Schema.optional(ScheduleSchema),
   push: Schema.optional(PushSchema),
+  a2a: Schema.optional(A2aSchema),
   test: Schema.optional(JobTestSchema)
 }).check(
   Schema.makeFilter((j) =>
     j.push && Object.keys(j.push.input).some((k) => k in j.input)
       ? "push input fields must not collide with fixed input"
+      : undefined
+  ),
+  Schema.makeFilter((j) =>
+    j.a2a && Object.keys(j.a2a.input).some((k) => k in j.input)
+      ? "a2a input fields must not collide with fixed input"
       : undefined
   )
 )

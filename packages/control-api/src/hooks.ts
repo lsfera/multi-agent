@@ -2,9 +2,11 @@ import type { SecretStore } from "@agent-platform/arc-config"
 import { Clock, Effect, Redacted, Schema } from "effect"
 import { Hono } from "hono"
 import { createHash, createHmac, timingSafeEqual } from "node:crypto"
+import { type A2aDeps, createA2aRoutes } from "./a2a"
 import type { RunController } from "./controller"
 import { type DataSourceCatalog, noDataSources } from "./data-sources"
 import { runId as makeRunId } from "./ids"
+import { inputFrom } from "./input"
 import { type Job, jobHash, type JobPush } from "./jobs"
 import { noPlugins, type PluginCatalog } from "./plugins"
 import { noScopes, type Scopes } from "./scopes"
@@ -25,7 +27,6 @@ import { TokenBuckets } from "./throttle"
 
 const MAX_SKEW_SECONDS = 300
 const DEFAULT_MAX_BODY = 64 * 1024
-const DEFAULT_MAX_STRING = 500
 
 export interface HookDeps {
   /** The jobs in git. Jobs made in the console are read from the store at each request. */
@@ -41,6 +42,8 @@ export interface HookDeps {
   buckets?: TokenBuckets
   /** How to run a request's program. The server passes the API app's runner so hooks are traced too. */
   run?: <A>(program: Effect.Effect<A>) => Promise<A>
+  /** Calls from other agents (A2A), served here too. Needs the API's services, for its policy. */
+  a2a?: Pick<A2aDeps, "api" | "publicUrl">
 }
 
 const CloudEvent = Schema.Struct({
@@ -148,23 +151,6 @@ export const findHookJob = (d: Pick<HookDeps, "jobs" | "store">, jobId: string) 
     return made?.push ? { job: made, push: made.push, fromConsole: true } : undefined
   })
 
-/** Takes the declared fields from the event data, with their declared types; anything else is dropped. */
-const mapInput = (
-  push: JobPush,
-  data: Record<string, unknown>
-): Record<string, string | number | boolean> | undefined => {
-  const out: Record<string, string | number | boolean> = {}
-  const maxString = push.maxStringLength ?? DEFAULT_MAX_STRING
-  for (const [name, type] of Object.entries(push.input)) {
-    const v = data[name]
-    if (typeof v !== type) return undefined
-    if (typeof v === "string" && v.length > maxString) return undefined
-    if (typeof v === "number" && !Number.isFinite(v)) return undefined
-    out[name] = v as string | number | boolean
-  }
-  return out
-}
-
 /** Event id to run id: stable, and safe as a workflow id whatever the caller sent. */
 export const hookRunId = (jobId: string, eventId: string) =>
   makeRunId(`hook-${jobId}-${createHash("sha256").update(eventId).digest("hex").slice(0, 32)}`)
@@ -238,7 +224,7 @@ const handle = (
       return reject(400, stripe ? "not a Stripe event" : "not a CloudEvent (structured JSON mode, specversion 1.0)")
     }
     if (event.type !== push.eventType) return reject(422, "event type not accepted by this hook")
-    const input = mapInput(push, event.data)
+    const input = inputFrom(push, event.data)
     if (!input) return reject(422, "event data does not match the hook's declared input")
 
     // Parallelisation cap: runs of this hook that are still going (including waiting for a human).
@@ -299,6 +285,7 @@ export function createHookApp(deps: HookDeps) {
   const buckets = deps.buckets ?? new TokenBuckets()
   const app = new Hono()
   app.get("/healthz", (c) => c.json({ ok: true }))
+  if (deps.a2a) app.route("/", createA2aRoutes({ ...deps.a2a, secrets: deps.secrets }))
   app.post("/hooks/:jobId", async (c) => {
     // The edge: the only place this app runs an Effect.
     const run: NonNullable<HookDeps["run"]> = deps.run ?? ((program) => Effect.runPromise(program))

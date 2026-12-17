@@ -44,6 +44,10 @@ export interface RunController {
       jobVersion?: string
       /** The release the run must use: a worker serving anything else does not carry it out. */
       release?: RunRelease
+      /** Another agent's call started it: how many calls led here. */
+      hops?: number
+      /** The most tokens the run may use, when the caller spares less than the agent's own limit. */
+      maxTotalTokens?: number
       /** A trial stops at its first write; `agent` is the version tried. */
       trial?: { agent?: string }
       /** A test: its calls, replies and approvals are answered from the recording. `test`: the test's version. */
