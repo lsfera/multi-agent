@@ -215,6 +215,14 @@ export const migrations: readonly Migration[] = [
      claimed_at timestamptz NOT NULL DEFAULT now(),
      PRIMARY KEY (tenant, key))`
     ]
+  },
+  {
+    version: 18,
+    name: "skills made in the console",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS skill_definitions (tenant text NOT NULL, id text NOT NULL, doc jsonb NOT NULL,
+         PRIMARY KEY (tenant, id))`
+    ]
   }
 ]
 

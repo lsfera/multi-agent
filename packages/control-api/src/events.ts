@@ -105,6 +105,17 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
         if (inserted) hub.publish(i.tenant, "integrations")
       }),
     deleteIntegration: (t, id) => after(inner.deleteIntegration(t, id), () => hub.publish(t, "integrations")),
+    listSkillDefinitions: (t) => inner.listSkillDefinitions(t),
+    // Under "agents": it changes what an agent is told, and which of its jobs are still admitted.
+    insertSkillDefinition: (d) =>
+      after(inner.insertSkillDefinition(d), (inserted) => {
+        if (inserted) hub.publish(d.tenant, "agents")
+      }),
+    updateSkillDefinition: (d) =>
+      after(inner.updateSkillDefinition(d), (won) => {
+        if (won) hub.publish(d.tenant, "agents")
+      }),
+    deleteSkillDefinition: (t, id) => after(inner.deleteSkillDefinition(t, id), () => hub.publish(t, "agents")),
     listAgentDefinitions: (t) => inner.listAgentDefinitions(t),
     insertAgentDefinition: (d) =>
       after(inner.insertAgentDefinition(d), (inserted) => {

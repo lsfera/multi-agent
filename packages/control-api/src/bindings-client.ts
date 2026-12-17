@@ -1,3 +1,4 @@
+import { SkillSchema } from "@agent-platform/arc-llm"
 import { Effect, Schema } from "effect"
 import { Unavailable } from "./errors"
 
@@ -127,8 +128,12 @@ export const fetchIntegrations = (
   )
 
 const DatabasesAnswer = Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.NonEmptyString }))
+/** `skill`: the content of one written in the console, which no worker has a copy of. */
+const SkillsAnswer = Schema.Array(
+  Schema.Struct({ id: Schema.String, version: Schema.NonEmptyString, skill: Schema.optional(SkillSchema) })
+)
 
-/** The skills a worker's tenant may use, with the version of each as the control API read it from git. */
+/** The skills a worker's tenant may use, with the version of each as the control API has it. */
 export const fetchSkills = (
   apiUrl: string,
   ingestToken: string,
@@ -147,7 +152,7 @@ export const fetchSkills = (
     catch: (cause) => new Unavailable({ cause })
   }).pipe(
     Effect.flatMap((raw) =>
-      Schema.decodeUnknownEffect(DatabasesAnswer)(raw).pipe(Effect.mapError((cause) => new Unavailable({ cause })))
+      Schema.decodeUnknownEffect(SkillsAnswer)(raw).pipe(Effect.mapError((cause) => new Unavailable({ cause })))
     )
   )
 

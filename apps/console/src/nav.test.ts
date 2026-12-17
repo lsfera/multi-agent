@@ -12,7 +12,7 @@ const parse = (hash: string) => Option.getOrUndefined(AppRoute.parse(hash))
 describe("visiblePages", () => {
   it("shows each role its pages, the work that comes in first", () => {
     expect(ids(["approver"])).toEqual(["Approvals", "Runs", "Chat", "Jobs"])
-    expect(ids(["operator"])).toEqual(["Runs", "Chat", "Apis", "Catalog", "Agents", "Jobs"])
+    expect(ids(["operator"])).toEqual(["Runs", "Chat", "Apis", "Catalog", "Agents", "Skills", "Jobs"])
     expect(ids(["tenant_admin"])).toEqual([
       "Home",
       "Runs",
@@ -20,14 +20,24 @@ describe("visiblePages", () => {
       "Apis",
       "Catalog",
       "Agents",
+      "Skills",
       "Jobs",
       "Keys",
       "Settings"
     ])
-    expect(ids(["manager"])).toEqual(["Home", "Chat", "Apis", "Catalog", "Agents", "Jobs", "Keys"])
+    expect(ids(["manager"])).toEqual(["Home", "Chat", "Apis", "Catalog", "Agents", "Skills", "Jobs", "Keys"])
   })
   it("combines the pages of several roles", () => {
-    expect(ids(["approver", "operator"])).toEqual(["Approvals", "Runs", "Chat", "Apis", "Catalog", "Agents", "Jobs"])
+    expect(ids(["approver", "operator"])).toEqual([
+      "Approvals",
+      "Runs",
+      "Chat",
+      "Apis",
+      "Catalog",
+      "Agents",
+      "Skills",
+      "Jobs"
+    ])
   })
   it("shows nothing without roles", () => {
     expect(visiblePages(user([]))).toEqual([])

@@ -117,8 +117,14 @@ An agent with `"skills": ["<id>"]` (at most 10) may read know-how written once f
 - Each skill is a version (kind `skill`), held by releases and runs beside the sources' as `skill:<id>`: an edit makes
   admissions stale.
 
-Not yet: making and editing skills in the console, and picking them in the agent form
-([skills-plan.md](skills-plan.md)).
+**In the console** (**Skills**), a tenant admin also writes, edits and deletes skills of their own tenant; the platform
+stores them (`definitions/write`, at most 50, 16 KB each). No restart is needed: a worker takes their content from the
+API. A skill in git wins its id, so the console cannot write one under it. One an agent names cannot be deleted. Saving
+one again makes the admissions of jobs that read it stale at once, and the admission shows the manager the text and what
+was admitted before. The agent form picks an agent's skills, and a run's page says which it read.
+
+Nobody reviews a skill written in the console until a job that reads it is admitted: a trial or a chat by its author
+runs it before that.
 
 ## A lead and its team
 

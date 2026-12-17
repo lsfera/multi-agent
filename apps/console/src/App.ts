@@ -17,6 +17,7 @@ import { JobsPage } from "./pages/JobsPage"
 import { KeysPage } from "./pages/KeysPage"
 import { RunsPage } from "./pages/RunsPage"
 import { SettingsPage } from "./pages/SettingsPage"
+import { SkillsPage } from "./pages/SkillsPage"
 import { AppRoute } from "./routes"
 import { RunView } from "./run/RunView"
 import { Now, Problem } from "./ui"
@@ -176,6 +177,7 @@ const Shell = Html.component({
           Apis: () => IntegrationsPage(h, { key: "apis" }),
           Catalog: () => CatalogPage(h, { key: "catalog" }),
           Agents: () => AgentsPage(h, { key: "agents" }),
+          Skills: () => SkillsPage(h, { key: "skills" }),
           Jobs: () => JobsPage(h, { key: "jobs", props: { user } }),
           Keys: () => KeysPage(h, { key: "keys" }),
           Settings: () => SettingsPage(h, { key: "settings" })

@@ -406,6 +406,45 @@ export class DeleteAgent extends Command.Service<DeleteAgent>()("console/DeleteA
   )
 }
 
+export class SaveSkill extends Command.Service<SaveSkill>()("console/SaveSkill", {
+  args: {
+    skill: Schema.Struct({ id: Schema.String, description: Schema.String, text: Schema.String }),
+    existing: Schema.Boolean
+  },
+  success: OkSchema,
+  error: ApiFailure
+}) {
+  static readonly layer = this.toLayer(
+    writes(
+      ["agents", "jobs"],
+      (
+        api,
+        { existing, skill }: {
+          readonly skill: { readonly id: string; readonly description: string; readonly text: string }
+          readonly existing: boolean
+        }
+      ) =>
+        existing
+          ? api.call("PUT", `/api/definitions/skills/${seg(skill.id)}`, OkSchema, skill)
+          : api.call("POST", "/api/definitions/skills", OkSchema, skill)
+    )
+  )
+}
+
+export class DeleteSkill extends Command.Service<DeleteSkill>()("console/DeleteSkill", {
+  args: { skillId: Schema.String },
+  success: OkSchema,
+  error: ApiFailure
+}) {
+  static readonly layer = this.toLayer(
+    writes(
+      ["agents", "jobs"],
+      (api, { skillId }: { readonly skillId: string }) =>
+        api.call("DELETE", `/api/definitions/skills/${seg(skillId)}`, OkSchema)
+    )
+  )
+}
+
 /**
  * A job as the console writes it. The control API decodes and checks it (`definitions.ts`); here it is carried as
  * the server's `NewJob`, which `saveJob` takes, so the form cannot send another shape.
@@ -516,6 +555,8 @@ export const commandsLayer = Layer.mergeAll(
   SaveAgent.layer,
   TryAgent.layer,
   DeleteAgent.layer,
+  SaveSkill.layer,
+  DeleteSkill.layer,
   SaveJob.layer,
   DeleteJob.layer,
   Bind.layer,
