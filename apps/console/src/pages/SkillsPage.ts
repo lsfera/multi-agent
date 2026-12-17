@@ -5,6 +5,7 @@ import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { DeleteSkill, SaveSkill } from "../api/commands"
 import { GetDefinitions } from "../api/queries"
+import { DEFAULT_SKILL_TEXT } from "../forms"
 import { short } from "../short"
 import { ConfirmButton, failureText, Loading, Missing, Problem } from "../ui"
 
@@ -35,7 +36,7 @@ const SkillForm = Html.component({
   init: ($) => ({
     id: $.props.initial?.id ?? "",
     description: $.props.initial?.description ?? "",
-    text: $.props.initial?.text ?? "",
+    text: $.props.initial?.text ?? DEFAULT_SKILL_TEXT,
     error: null
   }),
   update: {
@@ -179,15 +180,15 @@ export const SkillsPage = Html.component({
         onFailure: (f) => Problem(h, failureText(f)),
         onSuccess: ({ value: view }) =>
           h.div(
-            view.skills.length === 0 && h.p.class("muted").children("There are no skills yet."),
-            ...view.skills.map((skill) => SkillCard(h, { key: skill.id, props: { skill, canChange: view.canCreate } })),
             view.canCreate && !m.adding && h.button.class("primary").attr("type", "button")
               .on("click", SkillsPageMessage.ClickedNew()).children("New skill"),
             m.adding && SkillForm(h, {
               key: "new",
               props: { initial: null },
               onEmit: { Closed: () => SkillsPageMessage.ClosedForm() }
-            })
+            }),
+            view.skills.length === 0 && h.p.class("muted").children("There are no skills yet."),
+            ...view.skills.map((skill) => SkillCard(h, { key: skill.id, props: { skill, canChange: view.canCreate } }))
           )
       })
     )

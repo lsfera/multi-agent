@@ -6,6 +6,7 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { Html, HtmlCommand } from "effect/ui/html"
 import { Decide, EndChat, RunJob, SayInChat } from "../api/commands"
 import { GetJobs, GetRun, GetRuns } from "../api/queries"
+import { FIRST_MESSAGE } from "../forms"
 import { AppRoute, openRun, runHref } from "../routes"
 import { isActive, type Item, linked, transcriptOf } from "../run/model"
 import { RunRecord } from "../run/RunRecord"
@@ -40,8 +41,9 @@ const Opening = Html.component({
   update: {
     UpdatedText: ($, { text }) => $.evolve({ text }),
     SubmittedChat: ($) =>
-      $.model.text.trim() === "" ? $.model : $.evolve({ error: null }).run(
-        RunJob.make({ jobId: $.props.job.id, message: $.model.text.trim() }).pipe(Command.match({
+      // A message left empty is the one its box shows.
+      $.evolve({ error: null }).run(
+        RunJob.make({ jobId: $.props.job.id, message: $.model.text.trim() || FIRST_MESSAGE }).pipe(Command.match({
           onSuccess: ({ runId }) => OpeningMessage.SucceededRunJob({ runId }),
           onFailure: (e) => OpeningMessage.Failed({ reason: e.message })
         }))
@@ -58,9 +60,9 @@ const Opening = Html.component({
         job.description !== undefined && job.description !== "" && h.span.class("muted").children(job.description),
         h.div.class("row").children(
           h.input.class("grow").ref(FirstMessage.at(job.id))
-            .attrs({ "aria-label": "Your first message", placeholder: "What do you need?", maxlength: "4000" })
+            .attrs({ "aria-label": "Your first message", placeholder: FIRST_MESSAGE, maxlength: "4000" })
             .value(m.text).on("input", ({ value }) => OpeningMessage.UpdatedText({ text: value })),
-          h.button.class("primary").attr("type", "submit").disabled(h.isRunning(RunJob) || m.text.trim() === "")
+          h.button.class("primary").attr("type", "submit").disabled(h.isRunning(RunJob))
             .children("Start chat")
         ),
         m.error !== null && h.p.class("error").attr("role", "alert").children(m.error)

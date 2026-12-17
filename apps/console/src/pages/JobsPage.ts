@@ -467,6 +467,14 @@ export const JobsPage = Html.component({
           + "manager admits it and assigns who may view, edit and run it. Runs are then authorized by those "
           + "assignments; writes inside a run still need a human approval wherever policy says so."
       ),
+      // The way to make one, and its form, come before the list: a long list would hide them below it.
+      admin && !m.adding && h.button.class("primary").attr("type", "button")
+        .on("click", JobsPageMessage.ClickedNewJob()).children("New job"),
+      m.adding && NewJobForm(h, {
+        key: "new",
+        props: { initial: null },
+        onEmit: { Closed: () => JobsPageMessage.ClosedNewJob() }
+      }),
       AsyncResult.match(h.queries.jobs, {
         onInitial: () => Loading(h),
         onFailure: (f) => Problem(h, failureText(f)),
@@ -475,17 +483,10 @@ export const JobsPage = Html.component({
             ? h.p.class("muted").children(
               "No jobs are visible to you. ",
               admin
-                ? "Make one for an agent below."
+                ? "Make one for an agent with New job."
                 : "A job appears here once a manager has admitted it and let one of your roles view it."
             )
             : h.div(...jobs.map((job) => JobCard(h, { key: job.id, props: { job, user } })))
-      }),
-      admin && !m.adding && h.button.class("primary").attr("type", "button")
-        .on("click", JobsPageMessage.ClickedNewJob()).children("New job"),
-      m.adding && NewJobForm(h, {
-        key: "new",
-        props: { initial: null },
-        onEmit: { Closed: () => JobsPageMessage.ClosedNewJob() }
       })
     )
   }

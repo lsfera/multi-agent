@@ -138,3 +138,9 @@ table.clickable tbody tr { position: relative; }
 a.row-link::after { content: ""; position: absolute; inset: 0; }
 
 tr.member td:first-child { padding-left: 1.75rem; }
+
+/* Forms: each field's name above it, fields as wide as what is typed in them, so a form reads down one line. */
+.card > label:has(input:not([type=checkbox]):not([type=radio])), .card > label:has(select), .card > label:has(textarea) { display: grid; gap: .25rem; justify-items: start; font-weight: 500; }
+.card > label > input:not([type=checkbox]):not([type=radio]):not([type=number]), .card > label > textarea { width: 100%; max-width: 40rem; box-sizing: border-box; font-weight: 400; }
+.card > label > textarea { max-width: none; }
+.card > label > select, .card > label > input[type=number] { font-weight: 400; }

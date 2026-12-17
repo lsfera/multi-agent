@@ -13,6 +13,7 @@ import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { DeleteAgent, DeleteTest, RunTests, SaveAgent, TryAgent } from "../api/commands"
 import { GetAgentTests, GetDefinitions } from "../api/queries"
+import { DEFAULT_INSTRUCTIONS, DEFAULT_MODEL, DEFAULT_QUESTION, FIRST_MESSAGE, freeId, slug } from "../forms"
 import { openRun, runHref } from "../routes"
 import { short } from "../short"
 import { aria, Badge, ConfirmButton, failureText, Loading, Missing, Problem, RunLink } from "../ui"
@@ -207,7 +208,7 @@ const TryForm = Html.component({
   }),
   message: TryFormMessage
 }).make({
-  init: () => ({ message: "", inputs: [{ name: "question", value: "" }], error: null }),
+  init: () => ({ message: "", inputs: [{ name: "question", value: DEFAULT_QUESTION }], error: null }),
   update: {
     UpdatedMessage: ($, { value }) => $.evolve({ message: value }),
     UpdatedInputName: ($, { index, value }) =>
@@ -219,12 +220,11 @@ const TryForm = Html.component({
       const a = $.props.agent
       const talks = a.spec.conversation === true
       const names = $.model.inputs.map((f) => f.name.trim())
-      const complete = talks
-        ? $.model.message.trim() !== ""
-        : names.every(Boolean) && new Set(names).size === names.length
+      // A message left empty is the one its box shows.
+      const complete = talks || (names.every(Boolean) && new Set(names).size === names.length)
       if (!complete) return $.model
       const input = talks
-        ? { message: $.model.message.trim() }
+        ? { message: $.model.message.trim() || FIRST_MESSAGE }
         : Object.fromEntries($.model.inputs.map((f) => [f.name.trim(), f.value]))
       return $.evolve({ error: null }).run(
         TryAgent.make({ agentId: a.id, input }).pipe(Command.match({
@@ -241,7 +241,7 @@ const TryForm = Html.component({
     const a = h.props.agent
     const talks = a.spec.conversation === true
     const names = m.inputs.map((f) => f.name.trim())
-    const complete = talks ? m.message.trim() !== "" : names.every(Boolean) && new Set(names).size === names.length
+    const complete = talks || (names.every(Boolean) && new Set(names).size === names.length)
     const sending = h.isRunning(TryAgent)
     return h.form.class("card").attr("aria-label", `try ${a.id}`).on("submit", TryFormMessage.SubmittedTrial())
       .children(
@@ -250,7 +250,7 @@ const TryForm = Html.component({
             + "change, showing what it would have sent. It is listed under Runs as a trial."
         ),
         talks
-          ? h.input.attrs({ "aria-label": "Your first message", placeholder: "What do you need?", maxlength: "4000" })
+          ? h.input.attrs({ "aria-label": "Your first message", placeholder: FIRST_MESSAGE, maxlength: "4000" })
             .value(m.message).on("input", ({ value }) => TryFormMessage.UpdatedMessage({ value }))
           : h.fieldset(
             h.legend("What it is given"),
@@ -300,6 +300,7 @@ const fieldsOf = (spec: AgentSpecData): Array<Field> =>
 
 const AgentFormModel = Schema.Struct({
   id: Schema.String,
+  ownId: Schema.Boolean,
   name: Schema.String,
   description: Schema.String,
   instructions: Schema.String,
@@ -375,6 +376,18 @@ const specOf = (m: AgentFormModel, initial: AgentSpecData | null): AgentSpecData
   }
 }
 
+/** "Assistant", or with the first number whose id is free. */
+const freeName = (name: string, taken: ReadonlyArray<string>) => {
+  const n = freeId(slug(name), taken).slice(slug(name).length + 1)
+  return n === "" ? name : `${name} ${n}`
+}
+
+/** The model of the agent last listed that names its provider: what this tenant is likely to use again. */
+const suggestedModel = (agents: ReadonlyArray<{ readonly spec: AgentSpecData }>) => {
+  const last = agents.map((a) => a.spec.model).filter((m) => m.provider !== undefined).at(-1)
+  return last?.provider === undefined ? DEFAULT_MODEL : { provider: last.provider, id: last.id }
+}
+
 /** Who could be in a team: not one that leads one, asks peers, or talks with a person. */
 const membersOf = (agents: ReadonlyArray<{ readonly spec: AgentSpecData }>) =>
   agents.map((a) => a.spec).filter((s) => !s.team && !s.peers && !s.conversation)
@@ -388,7 +401,10 @@ const AgentForm = Html.component({
     members: Schema.Array(AgentSpecDataSchema),
     skills: Schema.Array(SkillViewSchema),
     peers: PeersSchema,
-    initial: Schema.NullOr(AgentSpecDataSchema)
+    initial: Schema.NullOr(AgentSpecDataSchema),
+    /** For a new one: the ids agents have, and the model the last one made here uses. */
+    taken: Schema.Array(Schema.String),
+    suggested: Schema.Struct({ provider: Schema.String, id: Schema.String })
   }),
   model: AgentFormModel,
   message: AgentFormMessage,
@@ -396,18 +412,21 @@ const AgentForm = Html.component({
 }).make({
   init: ($) => {
     const s = $.props.initial
+    const name = freeName("Assistant", $.props.taken)
     return {
-      id: s?.id ?? "",
-      name: s?.name ?? "",
-      description: s?.description ?? "",
-      instructions: s?.instructions ?? "",
+      id: s?.id ?? slug(name),
+      // Until a person writes the id themselves, it follows the name.
+      ownId: s !== null,
+      name: s?.name ?? name,
+      description: s?.description ?? "Answers questions using its tools",
+      instructions: s?.instructions ?? DEFAULT_INSTRUCTIONS,
       chosen: s ? [...s.tools] : [],
       team: [...(s?.team ?? [])],
       peers: [...(s?.peers ?? [])],
       skills: [...(s?.skills ?? [])],
       fields: s ? fieldsOf(s) : [{ name: "answer", type: "string", description: "The answer" }],
-      provider: s?.model.provider ?? "",
-      model: s?.model.id ?? "",
+      provider: s ? s.model.provider ?? "" : $.props.suggested.provider,
+      model: s?.model.id ?? $.props.suggested.id,
       maxSteps: String(s?.limits.maxSteps ?? 6),
       riskTier: s?.riskTier ?? "standard",
       conversation: s?.conversation === true,
@@ -415,8 +434,11 @@ const AgentForm = Html.component({
     }
   },
   update: {
-    UpdatedId: ($, { value }) => $.evolve({ id: value }),
-    UpdatedName: ($, { value }) => $.evolve({ name: value }),
+    UpdatedId: ($, { value }) => $.evolve({ id: value, ownId: true }),
+    UpdatedName: ($, { value }) =>
+      $.model.ownId
+        ? $.evolve({ name: value })
+        : $.evolve({ name: value, id: freeId(slug(value), $.props.taken) }),
     UpdatedDescription: ($, { value }) => $.evolve({ description: value }),
     UpdatedInstructions: ($, { value }) => $.evolve({ instructions: value }),
     // Each question to the person is a step too.
@@ -688,7 +710,9 @@ const AgentCard = Html.component({
           members: h.props.members.filter((o) => o.id !== a.id),
           skills: h.props.skills,
           peers: h.props.peers,
-          initial: a.spec
+          initial: a.spec,
+          taken: [],
+          suggested: DEFAULT_MODEL
         },
         onEmit: { Closed: () => AgentCardMessage.ClosedEditor() }
       }))
@@ -767,6 +791,22 @@ export const AgentsPage = Html.component({
         onFailure: (f) => Problem(h, failureText(f)),
         onSuccess: ({ value: view }) =>
           h.div(
+            // The way to make one, and its form, come before the list: a long list would hide them below it.
+            view.canCreate && !m.adding && h.button.class("primary").attr("type", "button")
+              .on("click", AgentsPageMessage.ClickedNew()).children("New agent"),
+            m.adding && AgentForm(h, {
+              key: "new",
+              props: {
+                tools: view.tools,
+                members: membersOf(view.agents),
+                skills: view.skills,
+                peers: view.peers,
+                initial: null,
+                taken: view.agentIds,
+                suggested: suggestedModel(view.agents)
+              },
+              onEmit: { Closed: () => AgentsPageMessage.ClosedForm() }
+            }),
             view.agents.length === 0 && h.p.class("muted").children(
               "No agents have been made here yet.",
               view.canCreate && view.tools.length === 0
@@ -786,20 +826,7 @@ export const AgentsPage = Html.component({
                   canTry: view.canTry
                 }
               })
-            ),
-            view.canCreate && !m.adding && h.button.class("primary").attr("type", "button")
-              .on("click", AgentsPageMessage.ClickedNew()).children("New agent"),
-            m.adding && AgentForm(h, {
-              key: "new",
-              props: {
-                tools: view.tools,
-                members: membersOf(view.agents),
-                skills: view.skills,
-                peers: view.peers,
-                initial: null
-              },
-              onEmit: { Closed: () => AgentsPageMessage.ClosedForm() }
-            })
+            )
           )
       })
     )
