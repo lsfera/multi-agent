@@ -41,6 +41,9 @@ const file = process.argv[2]
   : new URL("../../../agents/examples/holidays/demo.json", import.meta.url)
 const demo = Schema.decodeUnknownSync(DemoSchema)(JSON.parse(await readFile(file, "utf8")))
 
+// A file that asks for neither is a mistake (a misspelt key, say), not a demo that passed.
+if (demo.job === undefined && !demo.alsoAdmit?.length) throw new Error("the demo names no job")
+
 const integrations: readonly Integration[] = [
   ...(demo.integration ? [demo.integration] : []),
   ...(demo.integrations ?? [])

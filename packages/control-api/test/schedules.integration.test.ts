@@ -82,6 +82,13 @@ describe("Temporal schedules and manual starts", () => {
     const unscoped = await createTemporalController(address, queue)
     const job = await mk()
     await run(first.syncSchedules([{ job, approvalWaivers: [], release: { id: "sha256:r" } }]))
+    // Temporal's list of schedules lags: wait until it shows this one, or the others could not delete it anyway.
+    const client = new Client({ connection: await Connection.connect({ address }) })
+    await vi.waitFor(async () => {
+      const ids: string[] = []
+      for await (const s of client.schedule.list()) ids.push(s.scheduleId)
+      expect(ids).toContain(`@first.job-${job.id}`)
+    }, { timeout: 30_000, interval: 200 })
     // Neither has any job: each deletes only what is its own.
     await run(second.syncSchedules([]))
     await run(unscoped.syncSchedules([]))

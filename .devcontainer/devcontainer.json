@@ -44,6 +44,10 @@
       "label": "Console",
       "onAutoForward": "ignore"
     },
+    "5174": {
+      "label": "Console of platform B (supply demo)",
+      "onAutoForward": "ignore"
+    },
     "temporal:8233": {
       "label": "Temporal UI"
     },
