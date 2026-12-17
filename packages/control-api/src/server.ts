@@ -199,12 +199,16 @@ const main = Effect.scoped(Effect.gen(function*() {
     )
     yield* Effect.logInfo(`webhook ingress on :${hookPort}`)
   }
-  // What an outage left undone is picked up here, at startup and then every ten seconds.
-  yield* Effect.tryPromise({ try: () => app.sweep(), catch: (cause) => new Unavailable({ cause }) }).pipe(
-    Effect.catch((e) => Effect.logWarning("sweep failed", e)),
-    Effect.repeat(Schedule.spaced("10 seconds")),
-    Effect.forkScoped
-  )
+  // What an outage left undone is picked up here, at startup and then again and again.
+  const again = (what: string, run: () => Promise<void>, every: "10 seconds" | "1 minute") =>
+    Effect.tryPromise({ try: run, catch: (cause) => new Unavailable({ cause }) }).pipe(
+      Effect.catch((e) => Effect.logWarning(`${what} failed`, e)),
+      Effect.repeat(Schedule.spaced(every)),
+      Effect.forkScoped
+    )
+  yield* again("delivering decisions", () => app.sweep(), "10 seconds")
+  // Asks Temporal about each run still going, so less often.
+  yield* again("reconciling runs", () => app.reconcileRuns(), "1 minute")
   yield* Effect.logInfo(
     `control api on :${port} (${Option.isSome(issuer) ? "oidc" : "dev auth"}, ${
       Option.isSome(databaseUrl) ? "postgres" : "in-memory store"

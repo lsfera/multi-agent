@@ -127,6 +127,28 @@ describe("approver", () => {
   })
 })
 
+describe("a run whose workflow ended without saying how", () => {
+  it("is closed by the reconciliation, for a person to look at", async () => {
+    await t.app.reconcileRuns()
+    expect((await Effect.runPromise(t.store.getRun(runId("run-1"))))?.status).toBe("waiting_approval")
+    t.controller.closed.add(runId("run-1"))
+    await t.app.reconcileRuns()
+    await t.app.reconcileRuns()
+    expect(await Effect.runPromise(t.store.getRun(runId("run-1")))).toMatchObject({
+      status: "failed",
+      outcome: "escalated"
+    })
+    const lost = (await Effect.runPromise(t.store.listAudit(runId("run-1")))).filter((e) => e.step === "run.lost")
+    expect(lost).toHaveLength(1)
+  })
+
+  it("is left alone while Temporal cannot be asked", async () => {
+    t.controller.isOpen = () => Effect.fail(new Unavailable({ cause: "temporal is down" }))
+    await t.app.reconcileRuns()
+    expect((await Effect.runPromise(t.store.getRun(runId("run-1"))))?.status).toBe("waiting_approval")
+  })
+})
+
 describe("separation of duties is a tenant setting", () => {
   it("blocks a requester from approving their own request when on (default)", async () => {
     const res = await t.app.request("/api/approvals/appr-1/decision", {

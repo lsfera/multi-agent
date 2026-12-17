@@ -144,6 +144,8 @@ export interface Store {
   /** Keeps the answer of a claimed write. The first answer stays. */
   completeWrite(tenant: string, key: string, result: Record<string, unknown>): Effect.Effect<void, Unavailable>
   listRuns(tenant: TenantId): Effect.Effect<ReadonlyArray<Run>, Unavailable>
+  /** The runs of every tenant that have not ended. */
+  listUnendedRuns(): Effect.Effect<ReadonlyArray<Run>, Unavailable>
   getRun(id: RunId): Effect.Effect<Run | undefined, Unavailable>
   /**
    * Writes a run's report. Refused (false) when the run is another tenant's, or has ended and the report says
@@ -443,6 +445,7 @@ export class MemoryStore implements Store {
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
   )
   getRun = (id: RunId) => Effect.sync(() => this.runs.get(id))
+  listUnendedRuns = () => Effect.sync(() => [...this.runs.values()].filter((r) => !ENDED_STATUSES.includes(r.status)))
   insertRunIfAbsent = (run: Run) =>
     Effect.sync(() => {
       if (this.runs.has(run.id)) return false

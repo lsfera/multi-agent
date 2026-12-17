@@ -420,6 +420,25 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     expect(await run(store.getApproval(a.id))).toMatchObject({ status: "approved", decidedBy: "alice", reason: "ok" })
   })
 
+  it("lists the runs of every tenant that have not ended", async () => {
+    const { store } = await make()
+    const a = mkApproval(tenantOf())
+    const run1 = {
+      id: a.runId,
+      tenant: a.tenant,
+      agentId: "agent",
+      status: "running" as const,
+      startedAt: "2026-12-12T10:00:00.000Z",
+      requester: "dave",
+      summary: {}
+    }
+    await run(store.upsertRun(run1))
+    const unended = async () => (await run(store.listUnendedRuns())).filter((r) => r.id === run1.id)
+    expect(await unended()).toMatchObject([{ status: "running" }])
+    await run(store.upsertRun({ ...run1, status: "failed", outcome: "escalated" }))
+    expect(await unended()).toEqual([])
+  })
+
   it("lists a decision as undelivered until it is marked", async () => {
     const { store } = await make()
     const a = mkApproval(tenantOf())
