@@ -4,6 +4,7 @@ import { Effect, Schema } from "effect"
 import type { ResourceRef } from "../authz"
 import { nowIso } from "../clock"
 import { Conflict, NotFound } from "../errors"
+import { ENDED_STATUSES } from "../store"
 import type { AuditEntry, Run, RunDetail, RunEvent, User } from "../types"
 import { allowed, approvalRef, ControllerTag, filterAllowed, MAX_MESSAGE, parse, require_, store } from "./core"
 
@@ -114,19 +115,25 @@ export const reconcileRuns = Effect.gen(function*() {
   const controller = yield* ControllerTag
   const close = Effect.fn("api.closeLostRun")(function*(run: Run) {
     if (yield* controller.isOpen(run.id)) return
-    const written = yield* store((s) =>
-      s.upsertRun({
-        ...run,
-        status: "failed",
-        outcome: "escalated",
-        summary: { ...run.summary, outcome: "escalated" }
-      })
-    )
-    if (!written) return
+    // Read again: its last report may have arrived while Temporal was asked.
+    const now = yield* store((s) => s.getRun(run.id))
+    if (!now || ENDED_STATUSES.includes(now.status)) return
     const ts = yield* nowIso
-    yield* store((s) =>
-      s.appendAudit({ runId: run.id, ts, step: "run.lost", outcome: "its workflow had ended without saying how" })
-    )
+    // Both or, short of the store failing between them, neither: a time limit does not cut them apart.
+    yield* Effect.uninterruptible(Effect.gen(function*() {
+      const written = yield* store((s) =>
+        s.upsertRun({
+          ...now,
+          status: "failed",
+          outcome: "escalated",
+          summary: { ...now.summary, outcome: "escalated" }
+        })
+      )
+      if (!written) return
+      yield* store((s) =>
+        s.appendAudit({ runId: run.id, ts, step: "run.lost", outcome: "its workflow had ended without saying how" })
+      )
+    }))
   })
   yield* Effect.forEach(
     yield* store((s) => s.listUnendedRuns()),
