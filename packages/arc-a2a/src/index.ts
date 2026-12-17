@@ -24,6 +24,9 @@ export const PROTOCOL_VERSION: string = A2A_PROTOCOL_VERSION
 /** Did the peer itself say no to the request? Then nothing was started by it. */
 export const isRefusal = (e: unknown): boolean => e instanceof RequestMalformedError
 
+/** A refusal that is only for now. */
+export const isBusy = (e: unknown): boolean => e instanceof RequestMalformedError && e.message.startsWith(BUSY)
+
 export type A2aState = "working" | "completed" | "canceled" | "rejected" | "failed"
 
 export const ENDED: ReadonlySet<A2aState> = new Set(["completed", "canceled", "rejected", "failed"])
@@ -48,7 +51,10 @@ export interface A2aSend {
   readonly metadata: Record<string, unknown>
 }
 
-export type RefusalKind = "invalid" | "not_found" | "not_cancelable"
+export type RefusalKind = "invalid" | "busy" | "not_found" | "not_cancelable"
+
+/** How our server begins the message of a refusal that is only for now: the protocol has no error for it. */
+const BUSY = "busy: "
 
 /** How an operation says no in the protocol's own terms. Anything else thrown is an internal error. */
 export class A2aRefusal extends Error {
@@ -90,7 +96,7 @@ const refused = async <A>(run: () => Promise<A>): Promise<A> => {
     if (!(e instanceof A2aRefusal)) throw e
     if (e.kind === "not_found") throw new TaskNotFoundError(e.message)
     if (e.kind === "not_cancelable") throw new TaskNotCancelableError(e.message)
-    throw new RequestMalformedError(e.message)
+    throw new RequestMalformedError(e.kind === "busy" ? `${BUSY}${e.message}` : e.message)
   }
 }
 

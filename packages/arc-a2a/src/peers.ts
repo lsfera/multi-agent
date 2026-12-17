@@ -30,8 +30,8 @@ export const PeerSchema = Schema.Struct({
   classification: Schema.Literals(["public", "internal", "confidential", "restricted"]),
   /** What policy knows asking it as. */
   capability: Text,
-  /** How long a task may take before we give up and hand it to a person. */
-  timeoutSeconds: Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 7 * 86_400 }))
+  /** How long a task may take before we give up and hand it to a person. A day at most. */
+  timeoutSeconds: Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 86_400 }))
 })
 export type Peer = typeof PeerSchema.Type
 

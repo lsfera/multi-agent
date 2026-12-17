@@ -117,9 +117,12 @@ const setup = async () => {
 describe("who may call a job over A2A", () => {
   it("is no one until a manager admits it", async () => {
     const t = await setup()
-    expect(await t.cardStatus("ordering-token")).toBe(403)
-    await t.admit()
+    // The card can be read by a client the job names; a call is what needs the admission.
     expect(await t.cardStatus("ordering-token")).toBe(200)
+    const client = await t.client()
+    await expect(client.send(t.send())).rejects.toThrow("admission")
+    await t.admit()
+    expect((await client.send(t.send())).state).toBe("working")
   })
 
   it("is a client the job names, of its tenant, with that client's token", async () => {
@@ -257,9 +260,9 @@ describe("a job made in the console", () => {
       ]
     ) expect((await create({ a2a })).status).toBe(400)
     expect((await create({})).status).toBe(200)
-    expect(await t.cardStatus("ordering-token", "stock-made")).toBe(403)
-    await t.admit("stock-made")
     const client = await t.client("ordering-token", "stock-made")
+    await expect(client.send(t.send())).rejects.toThrow("admission")
+    await t.admit("stock-made")
     expect((await client.send(t.send())).state).toBe("working")
     expect(t.controller.started[0]).toMatchObject({ jobId: "stock-made", requester: "a2a:ordering" })
   })

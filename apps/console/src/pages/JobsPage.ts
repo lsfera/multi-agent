@@ -278,6 +278,19 @@ const JobCard = Html.component({
             job.agent.team.map((m) => h.div.key(m.id).children(h.strong(m.id), `: ${m.tools.join(", ") || "no tools"}`))
           )
         ),
+        job.agent?.peers && h.div.key("Peers").children(
+          h.dt("Sends tasks to, on other platforms"),
+          h.dd.children(
+            job.agent.peers.map((p) =>
+              h.div.key(p.id).children(
+                h.strong(p.id),
+                p.host
+                  ? `: ${p.description} (${p.host}, may be sent ${p.classification} content)`
+                  : ": not one of this tenant's peers now"
+              )
+            )
+          )
+        ),
         job.agent?.instructions && h.div.key("Instructions").children(
           h.dt("Instructions"),
           h.dd.class("wrap").children(job.agent.instructions)

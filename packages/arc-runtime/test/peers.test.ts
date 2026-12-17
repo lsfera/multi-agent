@@ -37,12 +37,18 @@ const run = <A, E>(
   program: Effect.Effect<A, E, never>
 ) => Effect.runPromise(program)
 
-const layer = (over: Partial<AgentDeclaration>, classification: ToolDescriptor["classification"] = "internal") => {
-  const declaration = { ...agent, ...over }
-  const registry = new AgentRegistry().register(
-    declaration,
-    Object.fromEntries(declaration.tools.map((t) => [t.name, () => Effect.succeed({})]))
-  )
+const layer = (
+  over: Partial<AgentDeclaration>,
+  classification: ToolDescriptor["classification"] = "internal",
+  others: AgentDeclaration[] = []
+) => {
+  const registry = new AgentRegistry()
+  for (const declaration of [{ ...agent, ...over }, ...others]) {
+    registry.register(
+      declaration,
+      Object.fromEntries(declaration.tools.map((t) => [t.name, () => Effect.succeed({})]))
+    )
+  }
   const none = () => Effect.die("not used")
   return Layer.merge(
     RecordNone,
@@ -92,6 +98,13 @@ describe("an agent with peers", () => {
     expect(await start({ peers: ["elsewhere"] })).toMatchObject({ value: { reason: "unknown peer elsewhere" } })
     expect(await start({ tools: [{ ...note, classification: "restricted" }] }))
       .toMatchObject({ value: { reason: "an agent with peers may hold no restricted tool" } })
+  })
+
+  it("holds nothing restricted in its team either", async () => {
+    const member = { ...agent, id: "hr", peers: undefined, tools: [{ ...note, classification: "restricted" as const }] }
+    const withTeam = layer({ team: ["hr"] }, "internal", [member])
+    const refused = await run(core.startRun(input).pipe(Effect.provide(withTeam), Effect.flip, Effect.option))
+    expect(refused).toMatchObject({ value: { reason: "an agent with peers may hold no restricted tool" } })
   })
 
   it("asks one as policy allows, by what the peer is classified", async () => {

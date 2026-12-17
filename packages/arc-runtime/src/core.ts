@@ -194,7 +194,12 @@ export const startRun = Effect.fn("arc.startRun")(
       const unknown = agent.peers.find((id) => !peers.describe(id))
       if (unknown !== undefined) return yield* Effect.fail(new InvalidRun({ reason: `unknown peer ${unknown}` }))
       // What an agent that asks elsewhere reads it could send there, so it holds nothing restricted.
-      if (agent.tools.some((t) => t.classification === "restricted")) {
+      // Its team too: what a member reads reaches the lead, which writes the peer's task.
+      const team = yield* Effect.forEach(
+        agent.team ?? [],
+        (id) => registry.agent(id).pipe(Effect.mapError(() => new InvalidRun({ reason: `unknown team member ${id}` })))
+      )
+      if ([agent, ...team].some((a) => a.tools.some((t) => t.classification === "restricted"))) {
         return yield* Effect.fail(new InvalidRun({ reason: "an agent with peers may hold no restricted tool" }))
       }
     }
@@ -408,25 +413,30 @@ interface PeerCall {
 export const peerSend = Effect.fn("arc.peerSend")(
   function*(r: PeerCall & { messageId: string; task: string; hops: number; maxTokens?: number | undefined }) {
     const { described, peers } = yield* ownPeer(r)
-    const task = yield* peers.send({
+    const sent = yield* peers.send({
       peer: r.peer,
       messageId: r.messageId,
       task: r.task,
       hops: r.hops,
       maxTokens: r.maxTokens
-    })
-    return { ...task, timeoutMs: described.timeoutMs }
+    }).pipe(
+      Effect.map((task) => ({ task })),
+      Effect.catch((e) => e.busy ? Effect.succeed({ task: undefined }) : Effect.fail(e))
+    )
+    return { ...sent, timeoutMs: described.timeoutMs }
   }
 )
 
-export const peerGet = Effect.fn("arc.peerGet")(function*(r: PeerCall & { taskId: string }) {
-  const { peers } = yield* ownPeer(r)
-  return yield* peers.get(r.peer, r.taskId)
+// Following and stopping a task asked before are not held to the agent as it was: a change to it while the run waits
+// must not leave the peer at work with no one to read or stop it.
+export const peerGet = Effect.fn("arc.peerGet")(function*(r: { tenant: string; peer: string; taskId: string }) {
+  yield* ownTenant(r.tenant)
+  return yield* (yield* Peers).get(r.peer, r.taskId)
 })
 
-export const peerCancel = Effect.fn("arc.peerCancel")(function*(r: PeerCall & { taskId: string }) {
-  const { peers } = yield* ownPeer(r)
-  return yield* peers.cancel(r.peer, r.taskId)
+export const peerCancel = Effect.fn("arc.peerCancel")(function*(r: { tenant: string; peer: string; taskId: string }) {
+  yield* ownTenant(r.tenant)
+  return yield* (yield* Peers).cancel(r.peer, r.taskId)
 })
 
 /** What a peer answered, or that we gave up on it, in the run's record. */
