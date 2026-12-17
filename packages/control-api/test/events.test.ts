@@ -1,5 +1,9 @@
+import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
+import { ChangeHub, type Topic, withChangeEvents } from "../src/events"
+import { tenantId } from "../src/ids"
 import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src/index"
+import type { Store } from "../src/store"
 
 function setup() {
   const store = new MemoryStore()
@@ -83,5 +87,41 @@ describe("live updates (SSE)", () => {
       })).status
     ).toBe(409)
     expect(await reading).not.toContain("changed")
+  })
+})
+
+const acme = tenantId("acme")
+const listener = () => {
+  const heard: Topic[] = []
+  return { heard, hear: (t: Topic) => void heard.push(t) }
+}
+
+describe("the hub of change events", () => {
+  it("still tells a listener that came after another left, however often that one is taken off", () => {
+    const hub = new ChangeHub()
+    const gone = listener()
+    const off = hub.subscribe(acme, gone.hear)
+    off() // the stream was aborted
+    const here = listener()
+    hub.subscribe(acme, here.hear)
+    off() // and its handler ends, up to a heartbeat later
+    hub.publish(acme, "agents")
+    expect(here.heard).toEqual(["agents"])
+    expect(gone.heard).toEqual([])
+  })
+
+  it("is told when an agent or a job made in the console is changed", async () => {
+    const hub = new ChangeHub()
+    const { hear, heard } = listener()
+    hub.subscribe(acme, hear)
+    const inner: Store = new MemoryStore()
+    const store = withChangeEvents({
+      ...inner,
+      updateAgentDefinition: () => Effect.succeed(true),
+      updateJobDefinition: () => Effect.succeed(true)
+    }, hub)
+    await Effect.runPromise(store.updateAgentDefinition({ tenant: acme } as never))
+    await Effect.runPromise(store.updateJobDefinition({ tenant: acme } as never))
+    expect(heard).toEqual(["agents", "jobs"])
   })
 })
