@@ -420,6 +420,20 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     expect(await run(store.getApproval(a.id))).toMatchObject({ status: "approved", decidedBy: "alice", reason: "ok" })
   })
 
+  it("lists a decision as undelivered until it is marked", async () => {
+    const { store } = await make()
+    const a = mkApproval(tenantOf())
+    await run(store.insertApprovalIfAbsent(a))
+    const waiting = async () => (await run(store.listUndelivered())).filter((x) => x.id === a.id)
+    expect(await waiting()).toEqual([])
+    await run(
+      store.decideApproval({ ...a, status: "approved", decidedBy: "alice", decidedAt: "2026-12-12T10:05:00.000Z" })
+    )
+    expect(await waiting()).toMatchObject([{ status: "approved", decidedBy: "alice" }])
+    await run(store.markDelivered(a.id))
+    expect(await waiting()).toEqual([])
+  })
+
   it("lets exactly one of two concurrent deciders win", async () => {
     const { store } = await make()
     const a = mkApproval(tenantOf())

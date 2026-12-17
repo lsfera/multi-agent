@@ -95,6 +95,8 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
           hub.publish(a.tenant, "runs")
         }
       }),
+    listUndelivered: () => inner.listUndelivered(),
+    markDelivered: (id) => inner.markDelivered(id),
     listAgents: (t) => inner.listAgents(t),
     upsertAgent: (a: Agent) => after(inner.upsertAgent(a), () => hub.publish(a.tenant, "agents")),
     listAdmissions: (t) => inner.listAdmissions(t),

@@ -6,6 +6,7 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { beforeEach, describe, expect, it } from "vitest"
 import { isAllowed as isAllowedEffect } from "../src/authz"
+import { Unavailable } from "../src/errors"
 import { approvalId, runId, tenantId } from "../src/ids"
 import { controlApiLimits, httpReporter, postAgentRegistration, storeReporterLayer } from "../src/index"
 import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src/index"
@@ -71,6 +72,44 @@ describe("approver", () => {
       body: JSON.stringify({ approved: true })
     })
     expect(again.status).toBe(409)
+  })
+
+  it("keeps a decision Temporal could not be told, and sends it once it can", async () => {
+    const delivered = t.controller.deliverApproval
+    t.controller.deliverApproval = () => Effect.fail(new Unavailable({ cause: "temporal is down" }))
+    const res = await t.app.request("/api/approvals/appr-1/decision", {
+      method: "POST",
+      headers: t.as("alice"),
+      body: JSON.stringify({ approved: true })
+    })
+    // The decision stands: it is recorded, and the person is not asked to make it again.
+    expect(res.status).toBe(200)
+    await t.app.sweep()
+    expect(t.controller.approvals).toEqual([])
+    t.controller.deliverApproval = delivered
+    await t.app.sweep()
+    await t.app.sweep()
+    expect(t.controller.approvals).toEqual([
+      { runId: "run-1", approvalId: "appr-1", approved: true, approver: "alice" }
+    ])
+  })
+
+  it("stops sending a decision to a run that has ended", async () => {
+    let sent = 0
+    t.controller.deliverApproval = () =>
+      Effect.suspend(() => {
+        sent++
+        return Effect.fail(new Unavailable({ cause: "workflow not found" }))
+      })
+    t.controller.isOpen = () => Effect.succeed(false)
+    await t.app.request("/api/approvals/appr-1/decision", {
+      method: "POST",
+      headers: t.as("alice"),
+      body: JSON.stringify({ approved: false })
+    })
+    const tried = sent
+    await t.app.sweep()
+    expect(sent).toBe(tried)
   })
 
   it("cannot kill runs or read settings-write", async () => {

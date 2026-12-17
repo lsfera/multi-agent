@@ -223,6 +223,14 @@ export const migrations: readonly Migration[] = [
       `CREATE TABLE IF NOT EXISTS skill_definitions (tenant text NOT NULL, id text NOT NULL, doc jsonb NOT NULL,
          PRIMARY KEY (tenant, id))`
     ]
+  },
+  {
+    version: 19,
+    name: "decisions still to be told to their run",
+    statements: [
+      `ALTER TABLE approvals ADD COLUMN IF NOT EXISTS to_deliver boolean NOT NULL DEFAULT false`,
+      `CREATE INDEX IF NOT EXISTS approvals_to_deliver ON approvals (decided_at) WHERE to_deliver`
+    ]
   }
 ]
 
