@@ -17,9 +17,9 @@
     "rest-server": "tsx src/rest/main.ts"
   },
   "dependencies": {
+    "@agent-platform/arc-config": "workspace:*",
     "@agent-platform/arc-llm": "workspace:*",
     "@agent-platform/arc-runtime": "workspace:*",
-    "@agent-platform/arc-config": "workspace:*",
     "@modelcontextprotocol/client": "^2.5.0",
     "@modelcontextprotocol/node": "^2.1.2",
     "@modelcontextprotocol/server": "^2.5.0",
@@ -29,7 +29,7 @@
   "devDependencies": {
     "@agent-platform/testing": "workspace:*",
     "@types/node": "^26.6.12",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }

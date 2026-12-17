@@ -14,19 +14,19 @@
     "dev": "tsx src/server.ts"
   },
   "dependencies": {
+    "@agent-platform/arc-config": "workspace:*",
+    "@agent-platform/arc-db": "workspace:*",
     "@agent-platform/arc-llm": "workspace:*",
     "@agent-platform/arc-mcp": "workspace:*",
     "@agent-platform/arc-runtime": "workspace:*",
-    "@agent-platform/arc-config": "workspace:*",
-    "@agent-platform/arc-db": "workspace:*",
     "@agent-platform/cedar": "workspace:*",
     "@agent-platform/contracts": "workspace:*",
     "@agent-platform/telemetry": "workspace:*",
     "@cedar-policy/cedar-wasm": "4.15.0",
-    "@hono/node-server": "^2.1.11",
+    "@hono/node-server": "^2.1.13",
     "@temporalio/client": "^1.28.0",
     "effect": "4.2.1",
-    "hono": "^5.0.1",
+    "hono": "^5.0.3",
     "jose": "6.3.1",
     "pg": "^8.23.1"
   },
@@ -34,7 +34,7 @@
     "@agent-platform/testing": "workspace:*",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }

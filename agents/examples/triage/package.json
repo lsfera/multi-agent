@@ -10,10 +10,10 @@
     "worker": "tsx src/main.ts"
   },
   "dependencies": {
+    "@agent-platform/arc-config": "workspace:*",
     "@agent-platform/arc-llm": "workspace:*",
     "@agent-platform/arc-mcp": "workspace:*",
     "@agent-platform/arc-runtime": "workspace:*",
-    "@agent-platform/arc-config": "workspace:*",
     "@agent-platform/control-api": "workspace:*",
     "@agent-platform/telemetry": "workspace:*",
     "@temporalio/client": "^1.28.0",
@@ -23,7 +23,7 @@
   "devDependencies": {
     "@temporalio/testing": "^1.28.0",
     "@types/node": "^26.6.12",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }
