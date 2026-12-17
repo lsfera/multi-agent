@@ -497,7 +497,14 @@ const AgentForm = Html.component({
             ? "No skills yet: write one under Skills."
             : "Choose up to 10. The agent sees when each is for, and reads one when it needs it."
         ),
-        ...h.props.skills.map((s) =>
+        // Chosen and gone from the tenant: listed so it can be taken out, or the agent could not be saved again.
+        ...[
+          ...h.props.skills,
+          ...m.skills.filter((id) => !h.props.skills.some((s) => s.id === id)).map((id) => ({
+            id,
+            description: "not one of the tenant's skills any more: untick it to save"
+          }))
+        ].map((s) =>
           h.label.key(s.id).children(
             h.input.attr("type", "checkbox").checked(m.skills.includes(s.id))
               .disabled(!m.skills.includes(s.id) && m.skills.length >= 10)

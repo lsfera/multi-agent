@@ -1,6 +1,7 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src/index"
+import { usableSkills } from "../src/service/sources"
 import type { DefinitionsView, JobView } from "../src/types"
 
 // Skills written in the console: who may write one, what an agent may name, and what a change does to an admission.
@@ -165,8 +166,55 @@ describe("skills written in the console", () => {
   })
 })
 
+describe("a trial of an agent whose skill was just changed", () => {
+  it("waits until the worker serves the new text", async () => {
+    const t = setup()
+    await t.create()
+    await t.call("POST", "/api/definitions/agents", "carol", agent)
+    await t.register()
+    await t.call("PUT", "/api/definitions/skills/greetings", "carol", { ...mine, text: "Say good day." })
+    const early = await t.call("POST", "/api/agents/helper/try", "carol", { input: { question: "hi" } })
+    expect(early.status).toBe(409)
+    expect(await t.reason(early)).toContain("skills")
+    expect((await t.call("POST", "/api/agents/helper/tests/run", "carol", {})).status).toBe(409)
+    await t.register()
+    expect((await t.call("POST", "/api/agents/helper/try", "carol", { input: { question: "hi" } })).status).toBe(200)
+  })
+})
+
+describe("a skill taken out of an agent", () => {
+  it("can be deleted before any worker serves the new spec", async () => {
+    const t = setup()
+    await t.create()
+    await t.call("POST", "/api/definitions/agents", "carol", agent)
+    await t.register()
+    const { skills: _, ...without } = agent
+    expect((await t.call("PUT", "/api/definitions/agents/helper", "carol", without)).status).toBe(200)
+    expect((await t.view()).skills.find((s) => s.id === "greetings")!.usedBy).toEqual([])
+    expect((await t.call("DELETE", "/api/definitions/skills/greetings", "carol")).status).toBe(200)
+  })
+})
+
 describe("a skill in git added under an id the console had", () => {
-  it("is the one in force", async () => {
+  it("leaves a tenant that does not have it its own", async () => {
+    const t = setup()
+    await t.store.insertSkillDefinition({
+      tenant: "globex" as never,
+      id: "refunds",
+      skill: { ...inGit, text: "Our own rule." },
+      createdBy: "gina",
+      createdAt: "2026-12-17T00:00:00.000Z"
+    }).pipe(Effect.runPromise)
+    const theirs = usableSkills(
+      "globex" as never,
+      scopes as never,
+      { list: () => [inGit] },
+      await Effect.runPromise(t.store.listSkillDefinitions("globex" as never))
+    )
+    expect(theirs.map((s) => [s.origin, s.skill.text])).toEqual([["console", "Our own rule."]])
+  })
+
+  it("is the one in force for a tenant that has it", async () => {
     const t = setup()
     await t.store.insertSkillDefinition({
       tenant: "acme" as never,

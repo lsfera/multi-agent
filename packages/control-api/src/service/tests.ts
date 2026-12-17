@@ -18,6 +18,7 @@ import type { AgentTestsView, AgentTestView, JobView, User } from "../types"
 import { testVersion, typedVersion } from "../versions"
 import { allowed, ControllerTag, keepVersion, parse, require_, store } from "./core"
 import { ownRun, runRef } from "./runs"
+import { requireSkillsServed } from "./sources"
 
 // Tests kept from runs (docs/jobs.md#tests-kept-from-runs). A test is a version of kind `test`; an agent's test ids
 // point at one. Running a test is a trial answered from its recording: the model is live, nothing reaches an API.
@@ -195,6 +196,7 @@ export const runTests = Effect.fn("api.runTests")(function*(user: User, agentId:
       new Conflict({ reason: "the worker has not picked up this version yet: try again shortly" })
     )
   }
+  yield* requireSkillsServed(user.tenant, agentId)
   const refs = yield* store((s) => s.listAgentTests(user.tenant, agentId))
   const unknown = (chosen ?? []).find((id) => !refs.some((r) => r.id === id))
   if (unknown) return yield* Effect.fail(new NotFound())

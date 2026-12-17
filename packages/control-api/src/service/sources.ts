@@ -1,6 +1,7 @@
 import type { TenantId } from "@agent-platform/contracts"
 import { Effect } from "effect"
 import type { DataSourceCatalog } from "../data-sources"
+import { Conflict } from "../errors"
 import type { PluginCatalog } from "../plugins"
 import type { Scopes } from "../scopes"
 import type { SkillCatalog } from "../skills"
@@ -70,7 +71,8 @@ export interface SourceInputs {
 
 /**
  * The skills a tenant may give an agent: those in git it is listed for (scopes.json `skills`) and those its
- * administrator wrote. A skill in git wins its id, also over one written before it came.
+ * administrator wrote. A skill in git wins its id for the tenants that have it, also over one written before it came;
+ * another tenant's own skill of that id stays.
  */
 export const usableSkills = (
   tenant: TenantId,
@@ -79,10 +81,11 @@ export const usableSkills = (
   made: readonly SkillDefinition[]
 ) => {
   const given = new Set(scopes.tenants[tenant]?.skills ?? [])
-  const inGit = new Set(catalog.list().map((s) => s.id))
+  const git = catalog.list().filter((s) => given.has(s.id))
+  const taken = new Set(git.map((s) => s.id))
   return [
-    ...catalog.list().filter((s) => given.has(s.id)).map((skill) => ({ skill, origin: "git" as const })),
-    ...made.filter((d) => d.tenant === tenant && !inGit.has(d.id)).map((d) => ({
+    ...git.map((skill) => ({ skill, origin: "git" as const })),
+    ...made.filter((d) => d.tenant === tenant && !taken.has(d.id)).map((d) => ({
       skill: d.skill,
       origin: "console" as const
     }))
@@ -165,6 +168,23 @@ export const tenantSources = Effect.fn("api.tenantSources")(function*(tenant: Te
     skills: yield* SkillsTag,
     madeSkills: yield* store((s) => s.listSkillDefinitions(tenant))
   })
+})
+
+/**
+ * Refuses a trial or a test while the worker still serves a skill as it was before an edit. The spec's hash, which pins
+ * such a run, does not change when a skill does, so the run would follow the old text and look like the new one's.
+ */
+export const requireSkillsServed = Effect.fn("api.requireSkillsServed")(function*(tenant: TenantId, agentId: string) {
+  const agents = yield* store((s) => s.listAgents(tenant))
+  const agent = agents.find((a) => a.id === agentId)
+  const all = [agent, ...(agent?.team ?? []).map((id) => agents.find((a) => a.id === id))]
+  const now = new Map((yield* tenantSkills(tenant)).map((s) => [s.skill.id, skillVersion(s.skill).hash]))
+  const behind = all.some((a) => (a?.skills ?? []).some((id) => a?.integrations?.[`skill:${id}`] !== now.get(id)))
+  if (behind) {
+    return yield* Effect.fail(
+      new Conflict({ reason: "the worker has not picked up this agent's skills as they are now: try again shortly" })
+    )
+  }
 })
 
 /**

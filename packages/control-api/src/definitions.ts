@@ -19,6 +19,7 @@ import {
   parse,
   reconcileSchedules,
   require_,
+  requireSkillsServed,
   ScopesTag,
   SkillsTag,
   store,
@@ -27,7 +28,7 @@ import {
   tenantSources
 } from "./service"
 import type { AgentDefinition, JobDefinition, SkillDefinition } from "./store"
-import type { DefinitionKind, DefinitionsView, User, VersionInfo } from "./types"
+import type { Agent, DefinitionKind, DefinitionsView, User, VersionInfo } from "./types"
 import { agentVersion, jobVersion, skillVersion } from "./versions"
 
 // Agents and jobs a tenant administrator writes in the console, stored by the platform instead of git. Nothing reviews
@@ -56,6 +57,18 @@ const offeredTools = (tenant: TenantId) =>
     }
   })
 
+/**
+ * The agents that name a skill. One saved in the console is what its saved spec says, not what a worker last reported,
+ * which stays as it was until a worker serves the new spec.
+ */
+const readersOf = (skill: string, made: ReadonlyArray<AgentDefinition>, registered: ReadonlyArray<Agent>) => {
+  const saved = new Set(made.map((d) => d.id))
+  return [
+    ...made.filter((d) => d.spec.skills?.includes(skill)).map((d) => d.id),
+    ...registered.filter((a) => !saved.has(a.id) && a.skills?.includes(skill)).map((a) => a.id)
+  ].sort()
+}
+
 export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: User) {
   yield* require_(user, "definitions/read", ref(user, "-"))
   const made = yield* store((s) => s.listAgentDefinitions(user.tenant))
@@ -63,13 +76,6 @@ export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: 
   const { tools } = yield* offeredTools(user.tenant)
   const written = yield* store((s) => s.listSkillDefinitions(user.tenant))
   const usable = yield* tenantSkills(user.tenant)
-  const namedBy = (skill: string) =>
-    [
-      ...new Set([
-        ...made.filter((d) => d.spec.skills?.includes(skill)).map((d) => d.id),
-        ...registered.filter((a) => a.skills?.includes(skill)).map((a) => a.id)
-      ])
-    ].sort()
   return {
     skills: usable.map(({ skill, origin }) => {
       const d = origin === "console" ? written.find((x) => x.id === skill.id) : undefined
@@ -77,7 +83,7 @@ export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: 
         ...skill,
         origin,
         version: skillVersion(skill).hash,
-        usedBy: namedBy(skill.id),
+        usedBy: readersOf(skill.id, made, registered),
         ...(d ? { createdBy: d.createdBy, ...(d.updatedBy ? { updatedBy: d.updatedBy } : {}) } : {})
       }
     }).sort((a, b) => a.id.localeCompare(b.id)),
@@ -252,6 +258,7 @@ export const tryAgent = Effect.fn("api.tryAgent")(function*(user: User, id: stri
       new Conflict({ reason: "the worker has not picked up this version yet: try again shortly" })
     )
   }
+  yield* requireSkillsServed(user.tenant, id)
   if (agent.conversation && typeof input.message !== "string") return yield* bad("say something to start (message)")
   const runId = makeRunId(`trial-${id}-${yield* Effect.sync(() => randomUUID())}`)
   const controller = yield* ControllerTag
@@ -464,12 +471,19 @@ const MAX_SKILL_BYTES = 16 * 1024
 
 const SkillBody = Schema.Struct({ id: Schema.String, description: Schema.String, text: Schema.String })
 
-/** A skill as the form sent it: within limits, under an id no skill in git has. */
-const checkedSkill = (body: unknown) =>
+/** Is this id one of the git skills the tenant has? */
+const givenFromGit = (tenant: TenantId, id: string) =>
+  Effect.gen(function*() {
+    const has = (yield* ScopesTag).tenants[tenant]?.skills ?? []
+    return has.includes(id) && (yield* SkillsTag).list().some((s) => s.id === id)
+  })
+
+/** A skill as the form sent it: within limits, under an id no git skill of the tenant has. */
+const checkedSkill = (tenant: TenantId, body: unknown) =>
   Effect.gen(function*() {
     const q = yield* parse(SkillBody, body)
     const skill = { id: q.id, description: q.description.trim(), text: q.text.trim() }
-    const inGit = (yield* SkillsTag).list().some((s) => s.id === skill.id)
+    const inGit = yield* givenFromGit(tenant, skill.id)
     const problem = !Schema.is(Slug)(skill.id)
       ? "the id must be lower case letters, digits and dashes"
       : skill.description === "" || skill.text === ""
@@ -486,7 +500,7 @@ const checkedSkill = (body: unknown) =>
 
 export const createSkill = Effect.fn("api.createSkill")(function*(user: User, body: unknown) {
   yield* require_(user, "definitions/write", ref(user, "-"))
-  const skill = yield* checkedSkill(body)
+  const skill = yield* checkedSkill(user.tenant, body)
   const written = yield* store((s) => s.listSkillDefinitions(user.tenant))
   const taken = new Conflict({ reason: "a skill with this id already exists" })
   if (written.some((d) => d.id === skill.id)) return yield* Effect.fail(taken)
@@ -504,7 +518,7 @@ export const createSkill = Effect.fn("api.createSkill")(function*(user: User, bo
 /** Saves a skill again under its id: a new version, so admissions of jobs whose agent names it are stale at once. */
 export const updateSkill = Effect.fn("api.updateSkill")(function*(user: User, id: string, body: unknown) {
   yield* require_(user, "definitions/write", ref(user, id))
-  const skill = yield* checkedSkill(body)
+  const skill = yield* checkedSkill(user.tenant, body)
   if (skill.id !== id) return yield* bad("the id cannot change: make a new skill instead")
   const saved = (yield* store((s) => s.listSkillDefinitions(user.tenant))).find((d) => d.id === id)
   if (!saved) return yield* Effect.fail(new NotFound())
@@ -524,15 +538,14 @@ export const deleteSkill = Effect.fn("api.deleteSkill")(function*(user: User, id
   yield* require_(user, "definitions/write", ref(user, id))
   const written = yield* store((s) => s.listSkillDefinitions(user.tenant))
   if (!written.some((d) => d.id === id)) {
-    const inGit = (yield* SkillsTag).list().some((s) => s.id === id)
+    const inGit = yield* givenFromGit(user.tenant, id)
     return yield* Effect.fail(inGit ? new Conflict({ reason: "this skill is defined in git" }) : new NotFound())
   }
   // Unless a skill in git has taken the id over, an agent that names it would not be served without it.
-  if (!(yield* SkillsTag).list().some((s) => s.id === id)) {
+  if (!(yield* givenFromGit(user.tenant, id))) {
     const made = yield* store((s) => s.listAgentDefinitions(user.tenant))
     const registered = yield* store((s) => s.listAgents(user.tenant))
-    const reader = made.find((d) => d.spec.skills?.includes(id))?.id ??
-      registered.find((a) => a.skills?.includes(id))?.id
+    const reader = readersOf(id, made, registered)[0]
     if (reader !== undefined) {
       return yield* Effect.fail(new Conflict({ reason: `${reader} reads this skill: take it out of the agent first` }))
     }
