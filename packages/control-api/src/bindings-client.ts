@@ -134,6 +134,26 @@ const SkillsAnswer = Schema.Array(
 )
 
 /** The skills a worker's tenant may use, with the version of each as the control API has it. */
+const PeersAnswer = Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String }))
+
+/** The peers the tenant may ask, and the version of each: the worker compares with its own copy of peer-catalog/. */
+export const fetchPeers = (apiUrl: string, ingestToken: string, tenant: string, fetchImpl: typeof fetch = fetch) =>
+  Effect.tryPromise({
+    try: async (signal) => {
+      const res = await fetchImpl(`${apiUrl}/internal/peers?tenant=${encodeURIComponent(tenant)}`, {
+        signal,
+        headers: { "x-ingest-token": ingestToken }
+      })
+      if (!res.ok) throw new Error(`control api returned ${res.status}`)
+      return await res.json() as unknown
+    },
+    catch: (cause) => new Unavailable({ cause })
+  }).pipe(
+    Effect.flatMap((raw) =>
+      Schema.decodeUnknownEffect(PeersAnswer)(raw).pipe(Effect.mapError((cause) => new Unavailable({ cause })))
+    )
+  )
+
 export const fetchSkills = (
   apiUrl: string,
   ingestToken: string,

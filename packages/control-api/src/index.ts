@@ -6,6 +6,7 @@ export {
   fetchDatabases,
   fetchGrants,
   fetchIntegrations,
+  fetchPeers,
   fetchSkills
 } from "./bindings-client"
 export { createTemporalController, RecordingController, type RunController } from "./controller"
@@ -19,6 +20,7 @@ export { controlApiLedger } from "./ledger-client"
 export { controlApiLimits, fetchLimits } from "./limits-client"
 export { migrate, type Migration, migrations, poolQueryable, storePool } from "./migrations"
 export { type ClaimsToUser, directoryMapping, discover, type Discovery, groupsMapping, OidcAuthenticator } from "./oidc"
+export { loadPeerCatalog, noPeers, type PeerCatalog } from "./peers"
 export type { PluginCatalog } from "./plugins"
 export { loadPluginCatalog } from "./plugins-mcp"
 export { PostgresStore, type Queryable } from "./postgres"

@@ -118,6 +118,8 @@ export const LlmBrain = (
     ) => Effect.Effect<Credential, BrainFailed>
     /** Who the members of a team are, when `specs` does not hold them (the box is given one spec and this). */
     members?: ReadonlyArray<Member>
+    /** What the peers these specs name are. */
+    peers?: ReadonlyArray<Member>
     /** The text of the skills these specs name. */
     skills?: ReadonlyArray<Skill>
   } = {}
@@ -136,11 +138,15 @@ export const LlmBrain = (
           const descriptors = spec.tools.map((t) => catalog[t]?.descriptor).filter((d): d is ToolDescriptor =>
             d !== undefined
           )
+          // Its team and its peers are one list to the model: who it may hand a task to.
           let team: Member[] | undefined
-          if (spec.team) {
+          const others = [...spec.team ?? [], ...spec.peers ?? []]
+          if (others.length > 0) {
             team = []
-            for (const id of spec.team) {
-              const member = options.members?.find((m) => m.id === id) ?? byId.get(id)
+            for (const id of others) {
+              const member = spec.peers?.includes(id)
+                ? (options.peers ?? options.members)?.find((m) => m.id === id)
+                : options.members?.find((m) => m.id === id) ?? byId.get(id)
               // A lead that does not know a member would be told less than it has.
               if (!member) return yield* Effect.fail(fatal(`no spec for team member ${id}`))
               team.push({ id, description: member.description })
@@ -224,8 +230,8 @@ export const LlmBrain = (
             return invalid("you did not call a tool: call exactly one")
           }
           if (spec.conversation && res.call.name === ASK_TOOL) return ask(input.message)
-          if (spec.team && res.call.name === DELEGATE_TOOL) {
-            const tasks = tasksOf(input.tasks, spec.team)
+          if (team && res.call.name === DELEGATE_TOOL) {
+            const tasks = tasksOf(input.tasks, team.map((m) => m.id))
             return tasks
               ? { type: "delegate", tasks, ...note, usage }
               : invalid(

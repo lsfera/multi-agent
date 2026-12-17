@@ -8,6 +8,7 @@ import { type DataSourceCatalog, noDataSources } from "./data-sources"
 import { runId as makeRunId } from "./ids"
 import { inputFrom, readCapped } from "./input"
 import { type Job, jobHash, type JobPush } from "./jobs"
+import { noPeers, type PeerCatalog } from "./peers"
 import { noPlugins, type PluginCatalog } from "./plugins"
 import { noScopes, type Scopes } from "./scopes"
 import { admissionStatus, jobBindingsHash, releaseOf, runRelease, sourcesOf } from "./service"
@@ -39,6 +40,7 @@ export interface HookDeps {
   dataSources?: DataSourceCatalog
   plugins?: PluginCatalog
   skills?: SkillCatalog
+  peers?: PeerCatalog
   buckets?: TokenBuckets
   /** How to run a request's program. The server passes the API app's runner so hooks are traced too. */
   run?: <A>(program: Effect.Effect<A>) => Promise<A>
@@ -175,6 +177,7 @@ const handle = (
       scopes: d.scopes ?? noScopes,
       dataSources: d.dataSources ?? noDataSources,
       skills: d.skills ?? noSkills,
+      peers: d.peers ?? noPeers,
       madeSkills: yield* d.store.listSkillDefinitions(job.tenant),
       plugins: d.plugins ?? noPlugins,
       grants: yield* d.store.listGrants()

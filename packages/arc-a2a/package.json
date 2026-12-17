@@ -5,7 +5,8 @@
   "type": "module",
   "description": "The A2A protocol: the only package that imports @a2a-js/sdk. DRAFT.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./peers": "./src/peers.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

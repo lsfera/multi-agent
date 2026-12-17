@@ -1,3 +1,4 @@
+import { type Peer, PeerSchema } from "@agent-platform/arc-a2a/peers"
 import { type Source, SourceSchema } from "@agent-platform/arc-db"
 import { type AgentSpec, AgentSpecSchema, type Skill, SkillSchema, specHash } from "@agent-platform/arc-llm"
 import { type CatalogContent, CatalogContentSchema } from "@agent-platform/arc-mcp"
@@ -46,6 +47,7 @@ export type Version =
   | { kind: "data_source"; hash: string; name: string; content: Source }
   | { kind: "catalog_entry"; hash: string; name: string; content: CatalogContent }
   | { kind: "skill"; hash: string; name: string; content: Skill }
+  | { kind: "peer"; hash: string; name: string; content: Peer }
 export type ReleaseVersion = Extract<Version, { kind: "release" }>
 
 // The saved integration's own schemas, so a stored version reads back with every field it was saved with.
@@ -84,7 +86,8 @@ export const StoredVersionSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("test"), content: AgentTestSchema, ...stored }),
   Schema.Struct({ kind: Schema.Literal("data_source"), content: SourceSchema, ...stored }),
   Schema.Struct({ kind: Schema.Literal("catalog_entry"), content: CatalogContentSchema, ...stored }),
-  Schema.Struct({ kind: Schema.Literal("skill"), content: SkillSchema, ...stored })
+  Schema.Struct({ kind: Schema.Literal("skill"), content: SkillSchema, ...stored }),
+  Schema.Struct({ kind: Schema.Literal("peer"), content: PeerSchema, ...stored })
 ])
 
 export const agentVersion = (spec: AgentSpec): Version => ({
@@ -115,6 +118,14 @@ export const skillVersion = (skill: Skill): Version => ({
   hash: canonicalHash(skill),
   name: `skill:${skill.id}`,
   content: skill
+})
+
+/** A peer as reviewed in peer-catalog/: where it is called, with which secret, and what it is said to do. */
+export const peerVersion = (peer: Peer): Version => ({
+  kind: "peer",
+  hash: canonicalHash(peer),
+  name: `peer:${peer.id}`,
+  content: peer
 })
 
 /** A data source as reviewed in db-catalog/: its queries are what its tools run. */

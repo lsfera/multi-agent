@@ -45,6 +45,10 @@ export const AgentSpecSchema = Schema.Struct({
   team: Schema.optional(
     Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_TASKS))
   ),
+  /** Agents elsewhere it may ask (peer-catalog/<id>), with its team in one list: ${MAX_TASKS} in all. */
+  peers: Schema.optional(
+    Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_TASKS))
+  ),
   /** Skills it may read (skills/<id>). A skill gives instructions only: no tool and no permission. */
   skills: Schema.optional(
     Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_SKILLS))
@@ -117,6 +121,11 @@ export const specProblem = (
   if (new Set(spec.skills).size !== (spec.skills?.length ?? 0)) return "a skill is listed twice"
   if (spec.team?.includes(spec.id)) return "an agent cannot be in its own team"
   if (new Set(spec.team).size !== (spec.team?.length ?? 0)) return "a team member is listed twice"
+  if (new Set(spec.peers).size !== (spec.peers?.length ?? 0)) return "a peer is listed twice"
+  if (spec.peers?.some((p) => spec.team?.includes(p))) return "a peer has the name of a team member"
+  if ((spec.team?.length ?? 0) + (spec.peers?.length ?? 0) > MAX_TASKS) {
+    return `no more than ${MAX_TASKS} team members and peers together`
+  }
   for (const [field, f] of Object.entries(spec.output)) {
     if (!NAME.test(field)) return `output field ${field} has an unusable name`
     if (field === NOTE_PARAM) return `output field ${NOTE_PARAM} is reserved`
@@ -159,6 +168,7 @@ export const compileSpec = (
       riskTier: spec.riskTier,
       ...(spec.conversation ? { conversation: true } : {}),
       ...(spec.team ? { team: spec.team } : {}),
+      ...(spec.peers ? { peers: spec.peers } : {}),
       ...(spec.skills ? { skills: spec.skills } : {}),
       specHash: specHash(spec),
       tools,

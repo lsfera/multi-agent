@@ -302,6 +302,8 @@ const describe = (e: RunEvent): Pick<Entry, "title" | "failed"> & { group: Group
       return { group: "tools", title: `${e.tool} ${e.ok ? "answered" : "failed"}`, failed: !e.ok }
     case "delegation":
       return { group: "tools", title: delegationText(e), failed: e.decision !== "allow" }
+    case "peer":
+      return { group: "tools", title: `${e.peer} answered: ${e.status}`, failed: e.status !== "succeeded" }
     case "would_write":
       return { group: "tools", title: `Would call ${e.tool}: not called, this is a trial` }
     case "not_recorded":

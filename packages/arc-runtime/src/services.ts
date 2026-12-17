@@ -1,5 +1,5 @@
 import { Context, Effect, Layer } from "effect"
-import type { BrainFailed, PolicyUnavailable, RecordFailed, ReportFailed } from "./errors"
+import { type BrainFailed, PeerFailed, type PolicyUnavailable, type RecordFailed, type ReportFailed } from "./errors"
 import type { AgentRegistry } from "./registry"
 import type {
   AmountCap,
@@ -14,7 +14,8 @@ import type {
   RunEvent,
   RunEventBody,
   RunUpdate,
-  StepRecord
+  StepRecord,
+  ToolDescriptor
 } from "./types"
 
 // Services are Context tags. Programs ask for what they need; Layers decide what they get; the edge runs them.
@@ -33,6 +34,45 @@ export class Policy extends Context.Service<Policy, {
 export class Limits extends Context.Service<Limits, {
   amountCap(tenant: string): Effect.Effect<AmountCap, PolicyUnavailable>
 }>()("arc/Limits") {}
+
+/** A task asked of a peer, as it stands. */
+export interface PeerTask {
+  readonly id: string
+  readonly state: "working" | "completed" | "failed" | "canceled" | "rejected"
+  /** The other side's own word for how it stands. */
+  readonly status: string
+  readonly output?: Record<string, unknown> | undefined
+}
+
+/**
+ * Agents elsewhere this worker may ask (docs/jobs.md). `refused`: the peer said no before starting anything, so asking
+ * again is pointless and nothing happened. Any other failure leaves it unknown whether it did.
+ */
+export class Peers extends Context.Service<Peers, {
+  describe(peer: string): {
+    classification: ToolDescriptor["classification"]
+    capability: string
+    timeoutMs: number
+  } | undefined
+  send(call: {
+    peer: string
+    messageId: string
+    task: string
+    hops: number
+    maxTokens?: number | undefined
+  }): Effect.Effect<PeerTask, PeerFailed>
+  get(peer: string, taskId: string): Effect.Effect<PeerTask, PeerFailed>
+  cancel(peer: string, taskId: string): Effect.Effect<PeerTask, PeerFailed>
+}>()("arc/Peers") {}
+
+/** For a worker with none: an agent that names one is not carried out. */
+const none = Effect.fail(new PeerFailed({ peer: "-", refused: true }))
+export const PeersNone = Layer.succeed(Peers, {
+  describe: () => undefined,
+  send: () => none,
+  get: () => none,
+  cancel: () => none
+})
 
 export interface BrainContext {
   /** The run was started by a lead: its `task` input is an assignment. */
@@ -95,6 +135,6 @@ export const CurrentRun = Context.Reference<{ readonly runId: string; readonly s
   { defaultValue: () => undefined }
 )
 
-export type RuntimeServices = Registry | Policy | Limits | Brain | Reporter | Notifier | ServedTenant
+export type RuntimeServices = Registry | Policy | Limits | Brain | Reporter | Notifier | ServedTenant | Peers
 
 export type { Proposal }

@@ -9,6 +9,7 @@ import {
   patched,
   proxyActivities,
   setHandler,
+  sleep,
   workflowInfo
 } from "@temporalio/workflow"
 import type { RuntimeActivities } from "./activities"
@@ -56,6 +57,17 @@ const slow = (timeoutMs: number) =>
     }
   })
 
+// Asking a peer. Sending the same message again gives the same task, so it is retried as a read is.
+const peers = proxyActivities<Pick<RuntimeActivities, "peerSend" | "peerGet" | "peerCancel">>({
+  startToCloseTimeout: "30 seconds",
+  retry: {
+    initialInterval: "1 second",
+    backoffCoefficient: 2,
+    maximumAttempts: 3,
+    nonRetryableErrorTypes: ["PolicyViolation"]
+  }
+})
+
 // Model calls are slow and cost money: a longer timeout and a gentler backoff, and a refusal or invalid output is never retried.
 const think = proxyActivities<Pick<RuntimeActivities, "nextStep">>({
   startToCloseTimeout: "2 minutes",
@@ -85,6 +97,23 @@ const RESULTS_ROOM = 4_500
 const TASK_SHOWN = 120
 
 const cut = (text: string, most: number) => text.length <= most ? text : `${text.slice(0, most)}…`
+
+/** How long before a peer's task is read again: twice as long each time, up to this. */
+const PEER_POLL_MS = 1_000
+const PEER_POLL_MAX_MS = 5 * 60_000
+
+/** How a run can fail having done nothing it did not say. */
+const STOPPED_SHORT = ["parked", "step_limit", "budget_exceeded", "approval_timeout", "input_timeout"] as const
+
+/** A peer's state as the outcome of a member run. Anything it could not finish may have changed something over there. */
+const peerStatus = (state: string, status: string): RunOutcome =>
+  state === "completed"
+    ? "succeeded"
+    : state === "rejected"
+    ? "rejected"
+    : state === "canceled"
+    ? "cancelled"
+    : STOPPED_SHORT.find((s) => s === status) ?? "escalated"
 
 /** A member's output, or the start of it when it is longer than its share. */
 const fitted = (output: Record<string, unknown>, room: number) => {
@@ -203,6 +232,66 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   // A member says how it ended even while its lead is being stopped: a doubtful write must still reach a person.
   const finish: typeof end = (...args) => parent ? CancellationScope.nonCancellable(() => end(...args)) : end(...args)
 
+  /**
+   * One task for a peer, to its end. Whatever leaves it unknown whether the peer acted ends it `escalated`; a run being
+   * stopped tells the peer to stop.
+   */
+  const askPeer = async (
+    t: { agent: string; task: string; runId: string },
+    step: number,
+    share: number | undefined
+  ) => {
+    const call = { agentId: agent.id, tenant: input.tenant, peer: t.agent, pinned }
+    const ended = async (taskId: string, status: RunOutcome, output?: Record<string, unknown>) => {
+      await act.peerEnded({ step, peer: t.agent, taskId, status, output })
+      return { ...t, status, output, tokens: 0 }
+    }
+    let task: Awaited<ReturnType<typeof peers.peerSend>>
+    try {
+      // Not interrupted by a stop: the peer may have the task already, and then has to be told to stop it.
+      task = await CancellationScope.nonCancellable(() =>
+        peers.peerSend({
+          ...call,
+          messageId: t.runId,
+          task: t.task,
+          hops: depth.depth ?? 1,
+          ...(share === undefined ? {} : { maxTokens: Math.max(1, share) })
+        })
+      )
+    } catch (e) {
+      rethrowFinal(e)
+      // A peer that said no started nothing; one that did not answer may have.
+      const refused = failureOf(e)?.type === "PeerRefused"
+      return await ended("-", refused ? "denied" : "escalated")
+    }
+    const stop = () => CancellationScope.nonCancellable(() => peers.peerCancel({ ...call, taskId: task.id }))
+    let state: { state: string; status: string; output?: Record<string, unknown> | undefined } = task
+    try {
+      await audit(`peer:${t.agent}`, `task ${task.id}`)
+      let waited = 0
+      let delay = PEER_POLL_MS
+      while (state.state === "working") {
+        if (waited >= task.timeoutMs) {
+          // Told to stop, but what it did until then is not known.
+          await stop().catch(() => undefined)
+          return await ended(task.id, "escalated")
+        }
+        await sleep(delay)
+        waited += delay
+        delay = Math.min(delay * 2, PEER_POLL_MAX_MS)
+        try {
+          state = await peers.peerGet({ ...call, taskId: task.id })
+        } catch (e) {
+          rethrowFinal(e) // not reached now: asked again at the next turn, until the time is up
+        }
+      }
+    } catch (e) {
+      if (isCancellation(e)) await stop().catch(() => undefined)
+      throw e
+    }
+    return await ended(task.id, peerStatus(state.state, state.status), state.output)
+  }
+
   try {
     await update("running")
     if (agent.specHash) await audit("spec", agent.specHash)
@@ -214,8 +303,8 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
     if (input.trial?.agent && input.trial.agent !== agent.specHash) return await finish("parked", undefined, "version")
     // A member is held to the versions its lead started with.
     if (parent?.expect && !serves(agent, parent.expect)) return await finish("parked", undefined, "version")
-    // One level of delegation: a member that leads a team of its own is not carried out.
-    if (parent && agent.team) return await finish("parked", undefined, "nested")
+    // One level of delegation: a member that leads a team of its own, or asks a peer, is not carried out.
+    if (parent && (agent.team || agent.peers)) return await finish("parked", undefined, "nested")
     // A lead's release names its members too, and they must be what it names.
     if (input.release && !servesTeam(agent, input.release.team)) return await finish("parked", undefined, "release")
     const history: StepRecord[] = []
@@ -298,7 +387,9 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       }
       if (proposal.type === "delegate") {
         // A test answers from its recording, which has no member runs: not supported.
-        if (!agent.team || replay) return await finish("parked", undefined, replay ? "replay:delegate" : "brain")
+        if ((!agent.team && !agent.peers) || replay) {
+          return await finish("parked", undefined, replay ? "replay:delegate" : "brain")
+        }
         if (members + proposal.tasks.length > MAX_MEMBER_RUNS) {
           const error = `no more than ${MAX_MEMBER_RUNS} member runs in one run`
           if (await repair("invalid_args", { tool: DELEGATE_TOOL, args: {}, ...note, error })) continue
@@ -333,11 +424,17 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         await audit(`policy:${DELEGATE_TOOL}`, allowed ? "allow" : "deny")
         if (!allowed) return await finish("denied", undefined, `policy:${DELEGATE_TOOL}`)
 
+        // Asking a peer may change something there, and nothing over here can tell: a trial stops before it.
+        if (trial && tasks.some((t) => agent.peers?.includes(t.agent))) {
+          return await finish("would_write", undefined, `trial:${DELEGATE_TOOL}`)
+        }
+
         members += tasks.length
         const share = maxTokens === undefined ? undefined : Math.floor((maxTokens - tokensUsed) / tasks.length)
         const scope = new CancellationScope()
         const running = scope.run(() =>
           Promise.all(tasks.map(async (t) => {
+            if (agent.peers?.includes(t.agent)) return await askPeer(t, step, share)
             const expect = agent.members?.[t.agent]
             try {
               const member = await executeChild(agentRun, {

@@ -1,0 +1,86 @@
+import { a2aClient, isRefusal } from "@agent-platform/arc-a2a"
+import { mayCall, type Peer } from "@agent-platform/arc-a2a/peers"
+import type { SecretStore } from "@agent-platform/arc-config"
+import { PeerFailed, Peers, type PeerTask } from "@agent-platform/arc-runtime"
+import { Effect, Layer, Redacted } from "effect"
+
+/** Each request gives up before the activity that makes it does. */
+const REQUEST_TIMEOUT_MS = 20_000
+
+/** A task as written by a model: an object is sent as data, anything else as text. */
+const asMessage = (task: string): { data: Record<string, unknown> } | { text: string } => {
+  try {
+    const value: unknown = JSON.parse(task)
+    if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+      return { data: value as Record<string, unknown> }
+    }
+  } catch {
+    // Not JSON: text.
+  }
+  return { text: task }
+}
+
+/** The peers this worker's agents name, called over A2A with the token each gave us. */
+export const a2aPeers = (peers: ReadonlyArray<Peer>, secrets: SecretStore, internalHosts: ReadonlySet<string>) => {
+  const byId = new Map(peers.map((p) => [p.id, p]))
+
+  const call = <A>(id: string, use: (client: Awaited<ReturnType<typeof a2aClient>>) => Promise<A>) =>
+    Effect.gen(function*() {
+      const failed = (refused: boolean) => new PeerFailed({ peer: id, refused })
+      const peer = byId.get(id)
+      if (!peer || !mayCall(peer.card, internalHosts)) return yield* Effect.fail(failed(true))
+      const values = yield* secrets.get(peer.secret).pipe(Effect.mapError(() => failed(false)))
+      const token = values[0]
+      if (!token) {
+        yield* Effect.logWarning(`peer ${id}: there is no secret ${peer.secret}`)
+        return yield* Effect.fail(failed(false))
+      }
+      return yield* Effect.tryPromise({
+        try: async (signal) => {
+          const fetchImpl = ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+            fetch(input, {
+              ...init,
+              signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
+            })) as typeof fetch
+          return use(
+            await a2aClient({ cardUrl: peer.card, skill: peer.skill, token: Redacted.value(token), fetchImpl })
+          )
+        },
+        catch: (cause) => cause
+      }).pipe(
+        // Why is for the operator's log. The run is told only whether the peer itself said no: a request that was
+        // lost may have arrived.
+        Effect.tapError((cause) =>
+          Effect.logWarning(`peer ${id}: ${cause instanceof Error ? cause.message : "the call failed"}`)
+        ),
+        Effect.mapError((cause) => failed(isRefusal(cause)))
+      )
+    })
+
+  const task = (t: PeerTask): PeerTask => ({
+    id: t.id,
+    state: t.state,
+    status: t.status,
+    ...(t.output ? { output: t.output } : {})
+  })
+
+  return Layer.succeed(Peers, {
+    describe: (id) => {
+      const p = byId.get(id)
+      return p && {
+        classification: p.classification,
+        capability: p.capability,
+        timeoutMs: p.timeoutSeconds * 1000
+      }
+    },
+    send: ({ hops, maxTokens, messageId, peer, task: asked }) =>
+      call(peer, (c) =>
+        c.send({
+          messageId,
+          ...asMessage(asked),
+          metadata: { hops, ...(maxTokens === undefined ? {} : { maxTokens }) }
+        })).pipe(Effect.map(task)),
+    get: (peer, id) => call(peer, (c) => c.get(id)).pipe(Effect.map(task)),
+    cancel: (peer, id) => call(peer, (c) => c.cancel(id)).pipe(Effect.map(task))
+  })
+}

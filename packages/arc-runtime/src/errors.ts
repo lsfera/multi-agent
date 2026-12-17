@@ -9,6 +9,12 @@ export class BrainFailed
 {}
 export class ToolFailed extends Data.TaggedError("ToolFailed")<{ readonly tool: string; readonly cause: unknown }> {}
 export class ReportFailed extends Data.TaggedError("ReportFailed")<{ readonly cause: unknown }> {}
+/** A call to a peer failed. `refused`: it said no before starting anything; otherwise it may have. */
+export class PeerFailed extends Data.TaggedError("PeerFailed")<{ readonly peer: string; readonly refused: boolean }> {
+  override get message() {
+    return `the peer ${this.peer} ${this.refused ? "refused the call" : "could not be reached"}`
+  }
+}
 /** An entry of the run record could not be written: what it describes is not carried out. */
 export class RecordFailed extends Data.TaggedError("RecordFailed")<{ readonly cause: unknown }> {}
 export class InvalidRun extends Data.TaggedError("InvalidRun")<{ readonly reason: string }> {
@@ -49,6 +55,7 @@ export type RuntimeError =
   | PolicyViolation
   | BrainFailed
   | ToolFailed
+  | PeerFailed
   | ReportFailed
   | RecordFailed
   | InvalidRun

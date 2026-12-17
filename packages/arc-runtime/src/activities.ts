@@ -32,6 +32,8 @@ export const toTemporalError = (e: RuntimeError): Error =>
         ? ApplicationFailure.nonRetryable(`brain failed: ${String(e.cause)}`, "BrainFailedFatal")
         : e,
     // Named so the workflow can tell it from a call that failed. Retried like any failure.
+    // Refused is not retried: the peer has said no.
+    PeerFailed: (e): Error => e.refused ? ApplicationFailure.nonRetryable(e.message, "PeerRefused") : e,
     RecordFailed: (e) =>
       ApplicationFailure.create({
         message: "the run could not be recorded",
@@ -121,6 +123,10 @@ export function createRuntimeActivities<E>(layer: Layer.Layer<RuntimeServices, E
         run("authorizeDelegation", core.authorizeDelegation(r)),
       requestApproval: (r: Parameters<typeof core.requestApproval>[0]) =>
         run("requestApproval", core.requestApproval(r)),
+      peerSend: (r: Parameters<typeof core.peerSend>[0]) => run("peerSend", core.peerSend(r)),
+      peerGet: (r: Parameters<typeof core.peerGet>[0]) => run("peerGet", core.peerGet(r)),
+      peerCancel: (r: Parameters<typeof core.peerCancel>[0]) => run("peerCancel", core.peerCancel(r)),
+      peerEnded: (r: Parameters<typeof core.peerEnded>[0]) => run("peerEnded", core.peerEnded(r)),
       callTool: (r: Parameters<typeof core.callTool>[0]) => run("callTool", core.callTool(r)),
       describeTool: (r: Parameters<typeof core.describeTool>[0]) => run("describeTool", core.describeTool(r)),
       holdWrite: (r: Parameters<typeof core.holdWrite>[0]) => run("holdWrite", core.holdWrite(r)),
