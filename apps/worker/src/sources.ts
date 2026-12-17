@@ -1,10 +1,10 @@
 import type { SecretStore } from "@agent-platform/arc-config"
 import { dbCatalog, type Source } from "@agent-platform/arc-db"
 import { type AgentSpec, specHash, type ToolCatalog } from "@agent-platform/arc-llm"
-import { connectionFor, decodeIntegration, type LoadedEntry, mcpCatalog } from "@agent-platform/arc-mcp"
-import { canonicalHash, ToolFailed } from "@agent-platform/arc-runtime"
-import { controlApiLedger, fetchBinding, fetchDatabases, fetchGrants } from "@agent-platform/control-api"
-import { Data, Effect, Option } from "effect"
+import { decodeIntegration, type LoadedEntry } from "@agent-platform/arc-mcp"
+import { canonicalHash } from "@agent-platform/arc-runtime"
+import { fetchBinding, fetchDatabases, fetchGrants, serveGrant } from "@agent-platform/control-api"
+import { Effect, Option } from "effect"
 import {
   type ControlApi,
   definitionOf,
@@ -224,8 +224,6 @@ export const versionsFor = (spec: AgentSpec, needed: ReadonlyArray<Offer>) =>
     needed.filter((o) => spec.tools.some((t) => o.tools.has(t))).map((o) => [o.id, o.version])
   )
 
-export class GrantChanged extends Data.TaggedError("GrantChanged")<{ readonly server: string }> {}
-
 /** One offer's tools, for as long as the scope lives. */
 export const serveOffer = (
   offer: Offer,
@@ -243,45 +241,15 @@ export const serveOffer = (
           allowPlaintext: o.allowPlaintext,
           loginFor: (q) => fetchBinding(o.apiUrl, o.ingestToken, { ...q, slot: `db.${offer.id}.url` })
         })
-      case "catalog": {
-        const { loaded, keySecret } = offer
-        // A hosted server's key is the secret named in the offer; its value is read when connecting.
-        const manifest = { ...loaded.manifest, tools: loaded.manifest.tools.filter((t) => offer.tools.has(t.name)) }
+      case "catalog":
         // Connected at the first call: a server that is down fails its calls, not the agents that do not use it, and
-        // is used again as soon as it answers.
-        const catalog = yield* mcpCatalog({
-          manifest,
-          connections: { [o.tenant]: yield* connectionFor(loaded, o.tenant, { url: offer.url, keySecret }) },
-          secrets: o.secrets,
-          ledger: controlApiLedger(o.apiUrl, o.ingestToken),
+        // is used again as soon as it answers. A hosted server's key is the secret named in the offer; its value is
+        // read when connecting.
+        return yield* serveGrant(offer.loaded, {
+          ...o,
+          grant: { url: offer.url, tools: offer.tools },
+          keySecret: offer.keySecret,
           lazy: true
         })
-        // Every call first checks that the grant still stands as it was: a revoked server is not called again.
-        const current = Effect.gen(function*() {
-          const grant = (yield* fetchGrants(o.apiUrl, o.ingestToken, o.tenant)).find((g) => g.serverId === offer.id)
-          if (!grant || grant.entryHash !== offer.version) {
-            return yield* Effect.fail(new GrantChanged({ server: offer.id }))
-          }
-          return grant
-        })
-        return Object.fromEntries(
-          Object.entries(catalog).map(([name, entry]) => [name, {
-            descriptor: entry.descriptor,
-            impl: (args, ctx) =>
-              current.pipe(
-                Effect.flatMap((g) =>
-                  g.tools.includes(name) ? Effect.void : Effect.fail(new GrantChanged({ server: offer.id }))
-                ),
-                Effect.mapError((e) =>
-                  new ToolFailed({
-                    tool: name,
-                    cause: e._tag === "GrantChanged" ? "grant_changed" : "control_api_unavailable"
-                  })
-                ),
-                Effect.andThen(entry.impl(args, ctx))
-              )
-          }])
-        ) satisfies ToolCatalog
-      }
     }
   })

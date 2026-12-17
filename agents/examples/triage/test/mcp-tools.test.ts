@@ -147,4 +147,19 @@ describe("the triage worker's catalog tools", () => {
       found: { articles: [{ articleId: "A-1", title: "billing" }] }
     })
   })
+
+  it("stops calling a server whose grant is taken back while it runs", async () => {
+    const after = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const { catalog } = yield* withMcpTools(
+        {},
+        { mode: "granted", tenant: "acme", apiUrl, ingestToken: "ingest", root }
+      )
+      const removed = yield* Effect.promise(async () => asCarol("DELETE", "/api/plugins/hosted-kb/grant", {}))
+      expect(removed.status).toBe(200)
+      return yield* Effect.flip(
+        catalog["hosted-kb.search"]!.impl({ query: "billing" }, { runId: "r", tenant: "acme", idempotencyKey: "k" })
+      )
+    })))
+    expect(after).toMatchObject({ _tag: "ToolFailed", cause: "grant_changed" })
+  })
 })
