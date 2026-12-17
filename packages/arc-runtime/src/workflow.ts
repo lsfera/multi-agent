@@ -734,7 +734,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   } catch (e) {
     if (isCancellation(e)) {
       await CancellationScope.nonCancellable(async () => {
-        await audit("finish", "cancelled")
+        await tell.audit({ runId, step: "finish", outcome: "cancelled" })
         // A member stopped with its lead says so itself: nobody else reports its run.
         if (parent) await update("cancelled", "cancelled")
       })

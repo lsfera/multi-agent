@@ -135,6 +135,8 @@ const scheduleDefinition = (
 }
 
 /** `queueBase`: each tenant's runs go on `<queueBase>.<tenant>`, which only that tenant's workers poll. */
+const CLOSED: ReadonlySet<string> = new Set(["COMPLETED", "FAILED", "CANCELLED", "TERMINATED", "TIMED_OUT"])
+
 const fromClient = (client: Client, queueBase: string, prefix: string): RunController => ({
   deliverApproval: (runId, d) => attempt(() => client.workflow.getHandle(runId).signal("approval", d)),
   kill: (runId) => attempt(() => client.workflow.getHandle(runId).signal("kill")),
@@ -142,7 +144,8 @@ const fromClient = (client: Client, queueBase: string, prefix: string): RunContr
     Effect.tryPromise({
       try: () =>
         client.workflow.getHandle(runId).describe().then(
-          (d) => d.status.name === "RUNNING",
+          // Only what is known to be over: a paused one, or a status this client does not know, is still going.
+          (d) => !CLOSED.has(d.status.name),
           (e: unknown) => {
             if (e instanceof WorkflowNotFoundError) return false
             throw e
