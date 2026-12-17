@@ -24,6 +24,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 - `agents/examples/holidays`: use case 04 = a job over a real public API on the generic worker: runbook and `demo.json` (spec in `agents/specs`); the "Demo: holidays test" launch runs and checks it.
 - `agents/examples/staff`: use case 03 = staff questions over a private database (`arc-db`), login per job: a spec in `agents/specs` on the generic worker, no code (the package only tests the spec).
 - `agents/examples/support`: use case 06 = skills: two agents on the shop database that share company rules in `skills/` (specs in `agents/specs`; the package only tests them).
+- `agents/examples/supply`: use case 07 = two platforms reordering stock over A2A (order desk → stock keeper on A → buyer on B, approval on B): a made-up supply API, and per platform specs, jobs, scopes and setup (`platform-a/`, `platform-b/`); no code per agent. `pnpm demo supply`.
 - `agents/examples/refund`: use case 01 = declaration + domain tools + brain + mocks + scenario tests.
 - `agents/examples/travel`: use case 05 = a chat that plans a trip over a made-up API with one write (`demo.json`, spec in `agents/specs`); the "Demo: travel chat" launch sets it up. `demo-stripe.json` pays through Stripe's own API in test mode instead (`SECRET_STRIPE_ACME` in `.env`, "Demo: travel chat with Stripe").
 - `packages/testing`: the real services tests start in containers (`startPostgres`, `startTemporal`, `startDex`).
@@ -31,7 +32,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 
 ## Commands
 - `pnpm install`, `pnpm -r typecheck`, `pnpm -r test`, `pnpm --filter @agent-platform/console build`.
-- `pnpm demo <holidays|travel|travel-stripe|trip> [--fresh] [--memory]` (`trip` is a lead agent and its team, and needs Docker): starts the API, worker, console (and the travel API) and sets the demo up; data kept in its own database `platform_demo` on the devcontainer's Postgres (`--fresh` empties it). The F5 launches remain.
+- `pnpm demo <holidays|travel|travel-stripe|trip|supply> [--fresh] [--memory]` (`trip` is a lead agent and its team, and needs Docker; `supply` is two platforms, consoles on :5173 and :5174): starts the API, worker, console (and the travel API) and sets the demo up; data kept in its own database `platform_demo` on the devcontainer's Postgres (`--fresh` empties it). The F5 launches remain.
 - `pnpm format` / `pnpm format:check` (dprint, Effect-TS style, TS/JS only). `pnpm install` enables `.githooks/pre-commit`, which rejects unformatted staged files; CI checks too.
 - `pnpm lint` (oxlint): only the architecture rules in `.oxlintrc.json` (workflow imports, Anthropic SDK import, `Effect.run*` at edges). A new edge file must be added to its list.
 - `pnpm --filter @agent-platform/refund-example worker` runs the example worker (needs Temporal; reports to the control API at CONTROL_API_URL).
@@ -53,6 +54,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 ## Temporal rules
 - Workflow code (`packages/arc-runtime/src/workflow.ts`) is plain deterministic TypeScript: no Effect, no I/O, no Date/random; only `@temporalio/workflow`, `./signals`, `./replay` (pure) and type-only imports. All I/O is in activities.
 - A change to the sequence of workflow commands goes behind `patched()`, so runs under way still replay.
+- Platforms sharing a Temporal namespace need their own `TASK_QUEUE` and `SCHEDULE_SCOPE` (schedule reconciliation deletes its own scope's strays).
 - Run id == workflow id. Signals: `approval`, `kill`, `message`. Retries are bounded; `PolicyViolation` is non-retryable. Write tools are keyed `${runId}:${step}:${tool}` and must be idempotent. The one exception (Luca, 2026-12-16): a catalog server's write declared `idempotency: "none"` is called at most once (no retry, a doubtful one escalates, its approval is never waived). A server that cannot tell a repeat may instead be declared `idempotency: "ledger"`: the control API remembers each write per task (the lead's run for a team), so it is sent at most once and a doubtful one escalates (`docs/mcp.md`).
 - Fail closed: policy errors deny; timeout or rejection of an approval means no action.
 

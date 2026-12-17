@@ -1,0 +1,12 @@
+{
+  "tenant": "acme",
+  "input": {
+    "sku": "BIKE-LIGHT",
+    "quantity": 200
+  },
+  "id": "order-lights-many",
+  "name": "A customer orders 200 bike lights",
+  "description": "Buying what is missing costs more than the cap: policy refuses it",
+  "agentId": "order-desk",
+  "manual": true
+}

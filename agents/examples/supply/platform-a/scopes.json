@@ -1,0 +1,28 @@
+{
+  "levels": [
+    "organization",
+    "tenant"
+  ],
+  "organization": {},
+  "tenants": {
+    "acme": {
+      "teams": [],
+      "secrets": [],
+      "peers": [
+        "stock",
+        "purchasing"
+      ],
+      "apiKeys": {
+        "a2a-acme-stock": [
+          "localhost"
+        ],
+        "a2a-acme-purchasing": [
+          "localhost"
+        ]
+      },
+      "a2aClients": {
+        "order-desk": "a2a-acme-stock"
+      }
+    }
+  }
+}

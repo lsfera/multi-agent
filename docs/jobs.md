@@ -230,7 +230,12 @@ served on the hook port beside the webhooks. The plan and what is not built yet:
 
 ## Asking a peer
 
-An agent asks another platform's job with `delegate`, as it asks a member of its team.
+An agent asks another platform's job with `delegate`, as it asks a member of its team. A task the peer's policy refused
+comes back `denied`, one a person there said no to `rejected`.
+
+Platforms that share a Temporal namespace (as the two of `pnpm demo supply` share the devcontainer's) need their own
+`TASK_QUEUE`, and their own `SCHEDULE_SCOPE` on the control API: reconciling schedules deletes those of its own scope
+that no job wants.
 
 - **A peer** is `peer-catalog/<id>/peer.json` (`PEER_CATALOG_DIR`), reviewed in git: the card's address, the skill it
   must offer, the name of the secret with our token, what the model is told, a classification, a capability and a

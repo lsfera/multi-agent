@@ -119,7 +119,7 @@ const peerStatus = (state: string, status: string): RunOutcome =>
   state === "completed"
     ? "succeeded"
     : state === "rejected"
-    ? "rejected"
+    ? status === "denied" ? "denied" : "rejected" // a policy said no, or a person did
     : state === "canceled"
     ? "cancelled"
     : STOPPED_SHORT.find((s) => s === status) ?? "escalated"

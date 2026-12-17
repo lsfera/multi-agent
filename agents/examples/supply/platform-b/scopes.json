@@ -1,0 +1,19 @@
+{
+  "levels": [
+    "organization",
+    "tenant"
+  ],
+  "organization": {},
+  "tenants": {
+    "acme": {
+      "teams": [],
+      "secrets": [],
+      "skills": [
+        "reorder-rules"
+      ],
+      "a2aClients": {
+        "shop": "a2a-acme-purchasing"
+      }
+    }
+  }
+}

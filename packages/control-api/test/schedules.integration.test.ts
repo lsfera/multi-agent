@@ -2,7 +2,7 @@ import { startTemporal } from "@agent-platform/testing"
 import { Client, Connection } from "@temporalio/client"
 import { Effect } from "effect"
 import { randomUUID } from "node:crypto"
-import { afterAll, describe, expect, it } from "vitest"
+import { afterAll, describe, expect, it, vi } from "vitest"
 import { runId as runIdOf, tenantId } from "../src/ids"
 import { createTemporalController, decodeJob } from "../src/index"
 import { jobHash } from "../src/jobs"
@@ -74,6 +74,26 @@ describe("Temporal schedules and manual starts", () => {
     expect((second.action as { args: Array<{ approvalWaivers: string[] }> }).args[0]!.approvalWaivers).toEqual([
       "payments.refund"
     ])
+  })
+
+  it("leaves the schedules of another platform on the same Temporal alone", async () => {
+    const first = await createTemporalController(address, queue, "first")
+    const second = await createTemporalController(address, queue, "second")
+    const unscoped = await createTemporalController(address, queue)
+    const job = await mk()
+    await run(first.syncSchedules([{ job, approvalWaivers: [], release: { id: "sha256:r" } }]))
+    // Neither has any job: each deletes only what is its own.
+    await run(second.syncSchedules([]))
+    await run(unscoped.syncSchedules([]))
+    expect(Object.keys(await run(first.scheduleStates([job.id])))).toEqual([job.id])
+    await vi.waitFor(async () => {
+      await run(first.syncSchedules([]))
+      expect(await run(first.scheduleStates([job.id]))).toEqual({})
+    }, { timeout: 30_000, interval: 500 })
+  })
+
+  it("refuses a scope that is not a plain name", async () => {
+    await expect(createTemporalController(address, queue, "a job-")).rejects.toThrow("not a schedule scope")
   })
 
   it("starts paused when the job says so, and deletes schedules of removed jobs", async () => {

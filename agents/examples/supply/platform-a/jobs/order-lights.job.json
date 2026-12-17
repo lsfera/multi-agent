@@ -1,0 +1,12 @@
+{
+  "tenant": "acme",
+  "input": {
+    "sku": "BIKE-LIGHT",
+    "quantity": 40
+  },
+  "id": "order-lights",
+  "name": "A customer orders 40 bike lights",
+  "description": "15 are in stock: 30 are bought, after a person of platform B approves",
+  "agentId": "order-desk",
+  "manual": true
+}

@@ -1,0 +1,19 @@
+{
+  "integration": {
+    "id": "warehouse",
+    "documentFile": "../openapi.json",
+    "baseUrl": "http://localhost:8898",
+    "operations": [
+      {
+        "id": "getStock",
+        "description": "How many of a product are in the warehouse.",
+        "classification": "internal"
+      }
+    ]
+  },
+  "alsoAdmit": [
+    "stock-check",
+    "order-lights",
+    "order-lights-many"
+  ]
+}

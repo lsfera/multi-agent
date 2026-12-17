@@ -1,0 +1,10 @@
+{
+  "id": "stock",
+  "card": "http://localhost:8788/a2a/stock-check/.well-known/agent-card.json",
+  "skill": "stock-check",
+  "secret": "a2a-acme-stock",
+  "description": "Sees to the stock for an order. Send it JSON: {\"sku\": string, \"quantity\": number}.",
+  "classification": "internal",
+  "capability": "stock.ask",
+  "timeoutSeconds": 3900
+}

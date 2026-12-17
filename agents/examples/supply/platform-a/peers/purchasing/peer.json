@@ -1,0 +1,10 @@
+{
+  "id": "purchasing",
+  "card": "http://localhost:8798/a2a/replenish/.well-known/agent-card.json",
+  "skill": "replenish",
+  "secret": "a2a-acme-purchasing",
+  "description": "Buys what is missing from the supplier. Send it JSON: {\"sku\": string, \"quantity\": number}.",
+  "classification": "internal",
+  "capability": "purchasing.ask",
+  "timeoutSeconds": 3600
+}
