@@ -1,4 +1,4 @@
-import { Clock, Effect } from "effect"
+import { Clock, Data, Effect } from "effect"
 import { createHmac, timingSafeEqual } from "node:crypto"
 import { Unauthenticated, type Unavailable } from "./errors"
 import { tenantId } from "./ids"
@@ -8,6 +8,30 @@ import type { User } from "./types"
 // identity provider in the cloud) implement it. Verification may do I/O (key fetch), hence an Effect.
 export interface Authenticator {
   authenticate(authorizationHeader: string | undefined): Effect.Effect<User, Unauthenticated | Unavailable>
+}
+
+/**
+ * Which way people sign in. An OpenID Connect issuer is OIDC. Without one, the demo accounts are served only when
+ * asked for by name (AUTH_MODE=dev): an unset or misspelled setting must not open the API to anyone.
+ */
+export const authMode = (
+  { issuer, mode }: { issuer: boolean; mode: string | undefined }
+): "oidc" | "dev" | NoSignIn => {
+  if (mode !== undefined && mode !== "" && mode !== "dev" && mode !== "oidc") {
+    return new NoSignIn({ reason: `AUTH_MODE is "dev" or "oidc", not "${mode}"` })
+  }
+  if (issuer) return "oidc"
+  return mode === "dev"
+    ? "dev"
+    : new NoSignIn({
+      reason: "set OIDC_ISSUER to sign people in, or AUTH_MODE=dev for the demo accounts (development only)"
+    })
+}
+
+export class NoSignIn extends Data.TaggedError("NoSignIn")<{ readonly reason: string }> {
+  override get message() {
+    return this.reason
+  }
 }
 
 export interface DevUser extends User {

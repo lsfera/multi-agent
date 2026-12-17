@@ -7,7 +7,7 @@ import { serve } from "@hono/node-server"
 import { Cause, Config, Effect, Exit, Fiber, Option, Redacted, Schedule } from "effect"
 import { readFile } from "node:fs/promises"
 import { createApp, type Deps } from "./app"
-import { demoUsers, DevAuthenticator } from "./auth"
+import { authMode, demoUsers, DevAuthenticator, NoSignIn } from "./auth"
 import { RecordingController, type RunController, temporalControllerScoped } from "./controller"
 import { loadDataSources } from "./data-sources"
 import { Unavailable } from "./errors"
@@ -31,8 +31,13 @@ const main = Effect.scoped(Effect.gen(function*() {
   const authSecret = yield* Config.Redacted("DEV_AUTH_SECRET").pipe(
     Config.withDefault(Redacted.make("dev-only-secret"))
   )
-  // OIDC when OIDC_ISSUER is set (then dev login is not mounted at all); otherwise dev auth.
+  // OIDC when OIDC_ISSUER is set (then dev login is not mounted at all); dev auth only with AUTH_MODE=dev.
   const issuer = yield* Config.option(Config.String("OIDC_ISSUER"))
+  const signIn = authMode({
+    issuer: Option.isSome(issuer),
+    mode: Option.getOrUndefined(yield* Config.option(Config.String("AUTH_MODE")))
+  })
+  if (signIn instanceof NoSignIn) return yield* Effect.fail(signIn)
   // With OIDC the service tokens must be set, and the server refuses to start without them: the dev defaults are public.
   const tokens = resolveServiceTokens({
     oidc: Option.isSome(issuer),

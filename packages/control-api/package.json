@@ -11,7 +11,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "dev": "tsx src/server.ts"
+    "dev": "AUTH_MODE=dev tsx src/server.ts",
+    "start": "tsx src/server.ts"
   },
   "dependencies": {
     "@agent-platform/arc-a2a": "workspace:*",
