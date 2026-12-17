@@ -24,10 +24,14 @@ export const ResultSchema = Schema.Union([
  * How a repeated write is handled, which MCP gives no standard way to say. `argument`: the server takes a key in that
  * argument and does the work once per key; the platform fills it, and the model never sees it. `none`: the server cannot
  * tell a repeat from a new write, so the platform calls it at most once and leaves a doubtful one to a person.
+ * `header`: the server hands that HTTP header to its API, which does the work once per key; the platform derives the key
+ * from the run and what is sent, so asking for the same write again in one run is the same write. Declare it only once
+ * a repeated call has been seen to do the work once: a server that ignores the header would be retried into two writes.
  */
 export const IdempotencySchema = Schema.Union([
   Schema.Literal("none"),
-  Schema.Struct({ argument: Schema.NonEmptyString })
+  Schema.Struct({ argument: Schema.NonEmptyString }),
+  Schema.Struct({ header: Schema.Literal("Idempotency-Key") })
 ])
 
 /** A value the reviewer sets for an argument of the server's. */
@@ -64,7 +68,7 @@ export const McpToolSchema = Schema.Struct({
   }
   const twice = Object.keys(t.fixed ?? {}).find((name) =>
     Object.hasOwn(t.parameters, name) ||
-    (typeof t.idempotency === "object" && t.idempotency.argument === name)
+    (typeof t.idempotency === "object" && "argument" in t.idempotency && t.idempotency.argument === name)
   )
   if (twice !== undefined) return `${t.name}: ${twice} is fixed, so it is neither a parameter nor the key`
   if (t.sideEffect === "write" && t.timeoutSeconds !== undefined) return `${t.name}: only a read may take longer`
@@ -72,7 +76,7 @@ export const McpToolSchema = Schema.Struct({
     return t.idempotency === undefined ? undefined : `${t.name}: only a write says how a repeat is handled`
   }
   if (t.idempotency === undefined) return `${t.name}: a write must say how a repeat is handled (idempotency)`
-  if (t.idempotency !== "none" && Object.hasOwn(t.parameters, t.idempotency.argument)) {
+  if (t.idempotency !== "none" && "argument" in t.idempotency && Object.hasOwn(t.parameters, t.idempotency.argument)) {
     return `${t.name}: ${t.idempotency.argument} is filled by the platform, so it is not a parameter`
   }
   return undefined

@@ -35,11 +35,14 @@ export async function serveHttp({ version = "1.0.0+build.1", token } = {}) {
   const mcp = createMcpHandler(factory(version))
   // How many requests of each JSON-RPC method arrived, so a test can tell a new connection from a reused one.
   const seen = new Map()
+  // The Idempotency-Key header of every tool call that arrived.
+  const keys = []
   const handle = toNodeHandler({
     fetch: async (request, options) => {
       const body = await request.clone().json().catch(() => undefined)
       const method = typeof body?.method === "string" ? body.method : "other"
       seen.set(method, (seen.get(method) ?? 0) + 1)
+      if (method === "tools/call") keys.push(request.headers.get("idempotency-key"))
       return mcp.fetch(request, options)
     }
   })
@@ -54,6 +57,7 @@ export async function serveHttp({ version = "1.0.0+build.1", token } = {}) {
   return {
     url: `http://127.0.0.1:${http.address().port}/mcp`,
     seen: (method) => seen.get(method) ?? 0,
+    keys,
     cut: (on) => {
       cut = on
       if (on) http.closeAllConnections()

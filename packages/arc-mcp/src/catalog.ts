@@ -90,10 +90,35 @@ interface InputSchema {
   required?: readonly string[]
 }
 
+/** The argument the platform fills with the call's key, when the server takes it that way. */
+const keyArgument = (tool: ServedTool) =>
+  typeof tool.idempotency === "object" && "argument" in tool.idempotency ? tool.idempotency.argument : undefined
+
+/**
+ * What leaves for one call: the model's arguments, the reviewed and the platform's own values over them, and the key
+ * headers. Everything here is the same on every attempt of a call, the first included.
+ */
+export const outgoing = (tool: ServedTool, args: Args, runId: string, idempotencyKey: string) => {
+  const sent = { ...args, ...tool.fixed }
+  const argument = keyArgument(tool)
+  const header = typeof tool.idempotency === "object" && "header" in tool.idempotency
+    ? tool.idempotency.header
+    : undefined
+  return {
+    arguments: argument === undefined ? sent : { ...sent, [argument]: idempotencyKey },
+    headers: {
+      // The same on every retry of one call, so the API can tell a repeat from a second write.
+      ...(tool.sideEffect === "write" ? { [IDEMPOTENCY_HEADER]: idempotencyKey } : {}),
+      // Of the run and the payload, not of the step: the same write asked again later in the run is still one write.
+      ...(header === undefined ? {} : { [header]: canonicalHash({ runId, tool: tool.remoteName, payload: sent }) })
+    }
+  }
+}
+
 /** The manifest's parameters must be something the server accepts, and cover everything it requires. */
 const parameterProblem = (tool: ServedTool, schema: InputSchema): string | undefined => {
   const properties = schema.properties ?? {}
-  const key = typeof tool.idempotency === "object" ? tool.idempotency.argument : undefined
+  const key = keyArgument(tool)
   if (key !== undefined && properties[key]?.type !== "string") {
     return `the server takes no string argument ${key} to hold the idempotency key`
   }
@@ -258,7 +283,12 @@ export const mcpCatalog = (options: {
 
     const call = (
       tool: ServedTool,
-      { tenant, jobId, idempotencyKey }: { tenant: string; jobId?: string | undefined; idempotencyKey: string },
+      { tenant, jobId, runId, idempotencyKey }: {
+        tenant: string
+        jobId?: string | undefined
+        runId: string
+        idempotencyKey: string
+      },
       args: Args
     ) =>
       Effect.gen(function*() {
@@ -270,22 +300,14 @@ export const mcpCatalog = (options: {
           : undefined
         if (options.callKey && !key) return yield* Effect.fail<CallFailure>("no_key")
         const client = yield* s.get.pipe(Effect.mapError((): CallFailure => "disconnected"))
-        const headers = {
-          ...(key ? { [KEY_HEADER]: key } : {}),
-          // The same on every retry of one call, so the API can tell a repeat from a second write.
-          ...(tool.sideEffect === "write" ? { [IDEMPOTENCY_HEADER]: idempotencyKey } : {})
-        }
+        const request = outgoing(tool, args, runId, idempotencyKey)
+        const headers = { ...request.headers, ...(key ? { [KEY_HEADER]: key } : {}) }
         const result = yield* Effect.tryPromise({
           try: (signal) =>
             client.callTool(
               {
                 name: tool.remoteName,
-                // The reviewed and the platform's own values last, so no argument of the model's can stand in for one.
-                arguments: {
-                  ...args,
-                  ...tool.fixed,
-                  ...(typeof tool.idempotency === "object" ? { [tool.idempotency.argument]: idempotencyKey } : {})
-                }
+                arguments: request.arguments
               },
               { signal, timeout, headers }
             ),

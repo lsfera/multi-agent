@@ -87,6 +87,25 @@ A hosted entry has `hosted` instead of `image`, `config` and `auth`:
 A worker or control API that is not on the Compose network needs a published port:
 `mcp-catalog install <id> --publish 5055` (bound to 127.0.0.1), then `MCP_URL=http://localhost:5055/mcp`.
 
+### A key sent as a header
+
+```json
+"idempotency": { "header": "Idempotency-Key" }
+```
+
+For a server that hands the header on to an API that does the work once per key. The client adds it to every attempt of
+the call, the first included: `sha256` of the run id, the server's tool name and the arguments as sent (fixed ones
+too). The write is then retried like any idempotent one.
+
+- The same write asked again in one run, at a later step, carries the same key: the API answers with the first result and
+  nothing new is made. Two identical writes that are both meant (two equal refunds) cannot be made in one run. Another
+  run, a team member's included, has another key.
+- **Declare it only after seeing a repeated call do the work once.** A server that drops the header would be retried
+  into two writes. Until then use `"none"`.
+- An API keeps keys for a limited time (Stripe: 24 hours or more), and the run record shows the platform's own call key,
+  not this hash.
+- No entry uses it yet. [Unverified] Whether Stripe's MCP server passes the header on: its page does not say.
+
 ### Fixed arguments and slow reads
 
 A manifest tool may set arguments itself, and give a read more time:
