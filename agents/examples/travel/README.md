@@ -117,7 +117,7 @@ What differs from the made-up API, and matters:
 
 ## A team: two travellers, one lead
 
-`pnpm demo trip` sets up a lead agent (`trip-desk`) and its team (`scout`, `fares`, `billing`), with a traveller
+`pnpm demo trip` (or **Demo: team trip** in Run and Debug) sets up a lead agent (`trip-desk`) and its team (`scout`, `fares`, `billing`), with a traveller
 directory and a time server as third-party MCP servers in containers, so it needs Docker. It reads the public holidays
 from a real API. Sign in as **Dave**, open **Chat** and write:
 

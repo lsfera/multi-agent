@@ -49,6 +49,31 @@
       "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
     },
     {
+      // As above, with .env: the API checks Stripe's webhook signature, so it needs SECRET_HOOK_ACME_STRIPE too.
+      "name": "Control API (demo, runs execute, Stripe)",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/packages/control-api",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["run", "dev"],
+      "envFile": "${workspaceFolder}/.env",
+      "env": { "DATABASE_URL": "", "OTEL_EXPORTER_OTLP_ENDPOINT": "", "JOBS_DIR": "${workspaceFolder}/jobs" },
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
+    },
+    {
+      // The team trip (agents/examples/travel): the whole demo in one process. Needs Docker and Ollama on the host.
+      // Data is kept in the platform_demo database. Then sign in as Dave and open Chat.
+      "name": "Demo: team trip (all in one, needs Docker)",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["run", "demo", "trip"],
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
+    },
+    {
       // One worker for every spec in agents/specs. Needs Temporal, a control API and the spec's model.
       "name": "Worker: generic",
       "type": "node",
@@ -226,7 +251,7 @@
     {
       // The worker registers the triage agent, so its jobs can be run by hand. It needs the devcontainer's Temporal.
       "name": "Demo: API + Console + triage worker",
-      "configurations": ["Control API (demo)", "Console", "Worker: triage", "Installer (MCP catalog)"],
+      "configurations": ["Control API (demo, runs execute)", "Console", "Worker: triage", "Installer (MCP catalog)"],
       "stopAll": true
     },
     {
@@ -252,7 +277,7 @@
       "name": "Demo: travel chat with Stripe (API + Console + generic worker + travel API + Stripe)",
       "configurations": [
         "Travel API (made up)",
-        "Control API (demo, runs execute)",
+        "Control API (demo, runs execute, Stripe)",
         "Console",
         "Worker: generic (travel + Stripe)",
         "Set up: travel chat with Stripe"
