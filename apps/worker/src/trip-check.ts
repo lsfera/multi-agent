@@ -92,6 +92,19 @@ const span = (m: { detail?: RunDetail | undefined }) => {
 }
 const fares = members.filter((m) => m.agent === "fares").map(span)
 
+// What the lead told the person at the end.
+const answer = lead.events.reduce((said, e) => {
+  const made = e.kind === "model" && "proposal" in e ? e.proposal : undefined
+  return made?.type === "finish" ? String((made.output as { answer?: unknown }).answer ?? "") : said
+}, "")
+/** What a tool answered, in every member run. */
+const results = (tool: string) =>
+  events().flatMap((e) => e.kind === "tool_result" && e.ok && e.tool === tool ? [JSON.stringify(e.result)] : [])
+const links = results("travel.createInvoice").flatMap((r) => r.match(/http:[^"\\]*\/invoices\/INV-\d+/g) ?? [])
+// Each search lists its fares cheapest first.
+const cheapest = results("skiplagged.searchFlights").flatMap((r) => /\| A\$([\d,]+)/.exec(r)?.[1] ?? [])
+const quoted = [...answer.matchAll(/open market:\s*A\$\s*([\d,]+)/gi)].map((m) => m[1]!)
+
 const facts: Array<[string, boolean]> = [
   ["the travellers were looked up in the directory", answered("directory.findTraveller").length >= 2],
   ["exactly two invoices, one for Ana and one for Ben", travellers.join() === "Ana,Ben"],
@@ -116,7 +129,12 @@ const facts: Array<[string, boolean]> = [
     fares.some((a, i) => fares.some((b, j) => i < j && a[0] <= b[1] && b[0] <= a[1]))
   ],
   ["the lead's record names every member run", members.length > 0 && members.every((m) => m.detail !== undefined)],
-  ["the lead finished", lead.run.status === "succeeded"]
+  ["the lead finished", lead.run.status === "succeeded"],
+  ["its answer links each invoice", links.length === 2 && links.every((l) => answer.includes(l))],
+  [
+    "its answer gives each open-market fare found",
+    cheapest.length === 2 && quoted.sort().join() === cheapest.sort().join()
+  ]
 ]
 
 const tokens = [...lead.events, ...events()].reduce(
@@ -133,5 +151,11 @@ console.log(
   `\n${lead.run.outcome ?? lead.run.status} after ${Math.round((Date.now() - started) / 1000)} s, `
     + `${members.length} member runs, ${tokens} tokens`
 )
+console.log(`\n${answer}\n`)
+for (const link of links) {
+  const page = await fetch(link).then((r) => r.text(), () => "could not be read")
+  console.log(`${link}\n  ${page.replace(/<\/tr>/g, "; ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()}`)
+}
+console.log("")
 for (const [fact, held] of facts) console.log(`  ${held ? "held  " : "FAILED"} ${fact}`)
 process.exitCode = facts.every(([, held]) => held) ? 0 : 1
