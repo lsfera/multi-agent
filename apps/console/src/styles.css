@@ -121,6 +121,8 @@ button.tl-row:hover, button.tl-row:focus-visible { background: #f4f7fd; }
 .chat-split > div { min-width: 0; }
 .chat { display: flex; flex-direction: column; gap: .6rem; position: sticky; top: 1rem; max-height: calc(100vh - 6rem); }
 .chat > .button { align-self: flex-start; }
+/* Takes what is left of the column, so a long transcript scrolls inside it and the input stays in sight. */
+.conversation { display: flex; flex-direction: column; gap: .6rem; flex: 1; min-height: 0; }
 .transcript { list-style: none; padding: .8rem; margin: 0; overflow: auto; display: flex; flex-direction: column; gap: .5rem; background: #fff; border: 1px solid #dde1e7; border-radius: 8px; flex: 1; min-height: 12rem; }
 .said { display: flex; flex-direction: column; align-items: flex-start; }
 .said-user { align-items: flex-end; }
