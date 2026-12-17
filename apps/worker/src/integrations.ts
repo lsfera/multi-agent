@@ -1,7 +1,12 @@
 import { requireSecret, type SecretStore, staticSecrets } from "@agent-platform/arc-config"
-import type { ToolCatalog } from "@agent-platform/arc-llm"
-import { decodeIntegration, type Integration, manifestOf, mcpCatalog, serveRest } from "@agent-platform/arc-mcp"
-import { ToolFailed } from "@agent-platform/arc-runtime"
+import {
+  decodeIntegration,
+  guarded,
+  type Integration,
+  manifestOf,
+  mcpCatalog,
+  serveRest
+} from "@agent-platform/arc-mcp"
 import { fetchIntegrations } from "@agent-platform/control-api"
 import { Data, Effect, Redacted } from "effect"
 import { randomBytes } from "node:crypto"
@@ -93,20 +98,12 @@ export const serveIntegration = (
       ...(saved.subscription ? { callKey: () => key } : {})
     })
 
-    const checked: ToolCatalog = Object.fromEntries(
-      Object.entries(catalog).map(([name, entry]) => [name, {
-        descriptor: entry.descriptor,
-        impl: (args, ctx) =>
-          current.pipe(
-            Effect.mapError((e) =>
-              new ToolFailed({
-                tool: name,
-                cause: e._tag === "IntegrationChanged" ? "integration_changed" : "control_api_unavailable"
-              })
-            ),
-            Effect.andThen(entry.impl(args, ctx))
-          )
-      }])
+    return guarded(
+      catalog,
+      () =>
+        Effect.mapError(
+          current,
+          (e) => e._tag === "IntegrationChanged" ? "integration_changed" : "control_api_unavailable"
+        )
     )
-    return checked
   })

@@ -1,12 +1,5 @@
 import type { SecretStore } from "@agent-platform/arc-config"
-import {
-  connectionFor,
-  entryIds,
-  type LoadedEntry,
-  loadEntry,
-  mcpCatalog,
-  secretSlotsOf
-} from "@agent-platform/arc-mcp"
+import { entryIds, type LoadedEntry, loadEntry, secretSlotsOf, serveEntry } from "@agent-platform/arc-mcp"
 import { core } from "@agent-platform/arc-runtime"
 import { Effect } from "effect"
 import { BadRequest, Unavailable } from "./errors"
@@ -52,13 +45,11 @@ export const loadPluginCatalog = (root: string, secrets: SecretStore) =>
         Effect.scoped(Effect.gen(function*() {
           const found = loaded.get(q.serverId)
           if (!found) return yield* Effect.fail(new BadRequest({ reason: "no such server" }))
-          const connection = yield* connectionFor(found, q.tenant, { url: q.url, keySecret: q.keySecret }).pipe(
-            Effect.mapError((cause) => new Unavailable({ cause }))
-          )
-          const served = yield* mcpCatalog({
-            manifest: found.manifest,
-            connections: { [q.tenant]: connection },
-            secrets
+          const served = yield* serveEntry(found, {
+            tenant: q.tenant,
+            secrets,
+            url: q.url,
+            keySecret: q.keySecret
           }).pipe(Effect.mapError((cause) => new Unavailable({ cause })))
           const tool = served[q.tool]
           if (!tool) return yield* Effect.fail(new BadRequest({ reason: "no such tool" }))

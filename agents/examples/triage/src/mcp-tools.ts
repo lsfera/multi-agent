@@ -1,7 +1,7 @@
 import { secretsProvider } from "@agent-platform/arc-config"
 import type { ToolCatalog } from "@agent-platform/arc-llm"
-import { catalogRoot, connectionFor, entryIds, loadEntry, mcpCatalog, mergeCatalogs } from "@agent-platform/arc-mcp"
-import { fetchBinding, fetchGrants } from "@agent-platform/control-api"
+import { catalogRoot, entryIds, loadEntry, mergeCatalogs, serveEntry } from "@agent-platform/arc-mcp"
+import { fetchBinding, fetchGrants, serveGrant } from "@agent-platform/control-api"
 import { Effect } from "effect"
 
 const without = (catalog: ToolCatalog, names: ReadonlySet<string>): ToolCatalog =>
@@ -35,12 +35,7 @@ export const withMcpTools = (
       const loaded = yield* loadEntry(root, o.mode)
       // By hand, a hosted server's key is the name its entry suggests.
       const keySecret = loaded.kind === "hosted" ? loaded.entry.hosted.key?.defaultName : undefined
-      const connection = yield* connectionFor(loaded, o.tenant, { url: o.url, keySecret })
-      const served = yield* mcpCatalog({
-        manifest: loaded.manifest,
-        connections: { [o.tenant]: connection },
-        secrets
-      })
+      const served = yield* serveEntry(loaded, { tenant: o.tenant, secrets, url: o.url, keySecret })
       return {
         catalog: yield* mergeCatalogs(without(builtIn, new Set(Object.keys(served))), served),
         versions: new Map<string, { hash: string; tools: ReadonlySet<string> }>()
@@ -55,7 +50,6 @@ export const withMcpTools = (
         yield* Effect.logWarning(`granted ${grant.serverId} differs from this worker's catalog: not used`)
         continue
       }
-      const manifest = { ...loaded.manifest, tools: loaded.manifest.tools.filter((t) => grant.tools.includes(t.name)) }
       // A hosted server's key: the secret name the tenant bound to its slot.
       const slot = loaded.kind === "hosted" ? loaded.entry.hosted.key?.slot : undefined
       const keySecret = slot ? yield* fetchBinding(o.apiUrl, o.ingestToken, { tenant: o.tenant, slot }) : undefined
@@ -63,10 +57,13 @@ export const withMcpTools = (
         yield* Effect.logWarning(`granted ${grant.serverId} has no key bound to ${slot}: not used`)
         continue
       }
-      const served = yield* mcpCatalog({
-        manifest,
-        connections: { [o.tenant]: yield* connectionFor(loaded, o.tenant, { url: grant.url, keySecret }) },
-        secrets
+      const served = yield* serveGrant(loaded, {
+        apiUrl: o.apiUrl,
+        ingestToken: o.ingestToken,
+        tenant: o.tenant,
+        secrets,
+        grant: { url: grant.url, tools: new Set(grant.tools) },
+        keySecret
       })
       catalog = yield* mergeCatalogs(catalog, served)
       versions.set(grant.serverId, { hash: grant.entryHash, tools: new Set(Object.keys(served)) })
