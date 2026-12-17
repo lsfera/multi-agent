@@ -3,6 +3,11 @@ services:
   dev:
     image: mcr.microsoft.com/devcontainers/base:ubuntu-24.04
     command: sleep infinity
+    # A real init as process 1, so finished processes are cleared: a dead dev server left listed makes Vite refuse to start.
+    init: true
+    # The console, published to this machine only, so a browser on the host reaches it without the editor forwarding it.
+    ports:
+      - "127.0.0.1:5173:5173"
     volumes:
       # Relative paths resolve against the FIRST compose file (deploy/compose), hence ../..
       - ../..:/workspaces/agent-platform:cached
@@ -16,6 +21,8 @@ services:
       SECRET_DB_ACME_STAFF: postgres://shop_staff:dev-shop-staff@postgres:5432/shop
       SECRET_DB_ACME_BILLING: postgres://shop_billing:dev-shop-billing@postgres:5432/shop
       DB_ALLOW_PLAINTEXT: "on"
+      # A published port reaches the container's own address, not its loopback.
+      CONSOLE_HOST: 0.0.0.0
     depends_on:
       - postgres
       - temporal

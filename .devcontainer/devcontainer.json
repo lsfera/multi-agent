@@ -39,6 +39,11 @@
     "garage:3900"
   ],
   "portsAttributes": {
+    // Published by docker-compose.dev.yml: forwarding it too would only take a second port.
+    "5173": {
+      "label": "Console",
+      "onAutoForward": "ignore"
+    },
     "temporal:8233": {
       "label": "Temporal UI"
     },
