@@ -6,7 +6,7 @@ import { type A2aDeps, createA2aRoutes } from "./a2a"
 import type { RunController } from "./controller"
 import { type DataSourceCatalog, noDataSources } from "./data-sources"
 import { runId as makeRunId } from "./ids"
-import { inputFrom } from "./input"
+import { inputFrom, readCapped } from "./input"
 import { type Job, jobHash, type JobPush } from "./jobs"
 import { noPlugins, type PluginCatalog } from "./plugins"
 import { noScopes, type Scopes } from "./scopes"
@@ -261,25 +261,6 @@ const handle = (
   )
 
 /** Reads at most `max` bytes; larger bodies are refused without buffering them. */
-const readCapped = async (req: Request, max: number): Promise<string | "too_large"> => {
-  const declared = Number(req.headers.get("content-length") ?? 0)
-  if (declared > max) return "too_large"
-  const reader = req.body?.getReader()
-  if (!reader) return ""
-  const chunks: Uint8Array[] = []
-  let size = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    size += value.length
-    if (size > max) {
-      void reader.cancel()
-      return "too_large"
-    }
-    chunks.push(value)
-  }
-  return Buffer.concat(chunks).toString("utf8")
-}
 
 export function createHookApp(deps: HookDeps) {
   const buckets = deps.buckets ?? new TokenBuckets()

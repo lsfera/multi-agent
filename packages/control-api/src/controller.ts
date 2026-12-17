@@ -6,7 +6,8 @@ import {
   ScheduleNotFoundError,
   ScheduleOverlapPolicy,
   WorkflowExecutionAlreadyStartedError,
-  WorkflowIdReusePolicy
+  WorkflowIdReusePolicy,
+  WorkflowNotFoundError
 } from "@temporalio/client"
 import { Data, Effect, type Scope } from "effect"
 import { Unavailable } from "./errors"
@@ -54,6 +55,8 @@ export interface RunController {
       replay?: { test: string; recording: Recording }
     }
   ): Effect.Effect<{ started: boolean }, Unavailable>
+  /** Whether the run's workflow is still going. One Temporal does not know is not. */
+  isOpen(runId: RunId): Effect.Effect<boolean, Unavailable>
   /** Makes the schedules match the jobs (create or update; schedules of removed jobs are deleted). Never changes a paused/running state. */
   syncSchedules(jobs: readonly ScheduledJob[]): Effect.Effect<void, Unavailable>
   scheduleStates(jobIds: readonly JobId[]): Effect.Effect<Record<string, ScheduleState>, Unavailable>
@@ -126,6 +129,18 @@ const scheduleDefinition = (
 const fromClient = (client: Client, queueBase: string): RunController => ({
   deliverApproval: (runId, d) => attempt(() => client.workflow.getHandle(runId).signal("approval", d)),
   kill: (runId) => attempt(() => client.workflow.getHandle(runId).signal("kill")),
+  isOpen: (runId) =>
+    Effect.tryPromise({
+      try: () =>
+        client.workflow.getHandle(runId).describe().then(
+          (d) => d.status.name === "RUNNING",
+          (e: unknown) => {
+            if (e instanceof WorkflowNotFoundError) return false
+            throw e
+          }
+        ),
+      catch: (cause) => new Unavailable({ cause })
+    }),
   deliverMessage: (runId, m) => attempt(() => client.workflow.getHandle(runId).signal("message", m)),
   // REJECT_DUPLICATE: a second start with the same id is not run again, even after the first finished (retention permitting).
   start: (runId, input) =>
@@ -236,6 +251,9 @@ export async function createTemporalController(
 export class RecordingController implements RunController {
   approvals: Array<{ runId: RunId; approvalId: ApprovalId; approved: boolean; approver: string }> = []
   kills: RunId[] = []
+  /** Runs whose workflow is over. */
+  closed = new Set<RunId>()
+  isOpen: RunController["isOpen"] = (runId) => Effect.sync(() => !this.closed.has(runId))
   messages: Array<{ runId: RunId; step: number; text: string; by: string }> = []
   started: Array<
     {

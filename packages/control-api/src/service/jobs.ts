@@ -525,9 +525,11 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: JobI
   const agent = (yield* store((s) => s.listAgents(user.tenant))).find((a) => a.id === job.agentId)
   const sources = yield* tenantSources(job.tenant)
   // Only the person who starts a run may answer in it, so one nobody starts would wait for nobody.
-  if (agent?.conversation && (job.schedule || job.push)) {
+  if (agent?.conversation && (job.schedule || job.push || job.a2a)) {
     return yield* Effect.fail(
-      new Conflict({ reason: "this agent talks with a person, so its job cannot have a schedule or a webhook" })
+      new Conflict({
+        reason: "this agent talks with a person, so its job cannot have a schedule, a webhook or calls from agents"
+      })
     )
   }
   const agents = yield* store((s) => s.listAgents(user.tenant))
