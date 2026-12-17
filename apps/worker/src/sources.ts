@@ -139,7 +139,8 @@ export const offersNow = (api: ControlApi, local: LocalCatalogs) =>
         })
     ).pipe(Effect.map((all) => all.flat()))
     const skills = (yield* fetchSkills(api.apiUrl, api.ingestToken, api.tenant)).flatMap((s): Offer[] => {
-      const skill = local.skills?.find((l) => l.id === s.id)
+      // One written in the console comes with its content; one in git is this worker's own copy.
+      const skill = s.skill ?? local.skills?.find((l) => l.id === s.id)
       if (!skill) {
         notes.push(`skill ${s.id} is not in this worker's skills folder`)
         return []

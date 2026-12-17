@@ -1,4 +1,4 @@
-import { specHash } from "@agent-platform/arc-llm"
+import { type Skill, specHash } from "@agent-platform/arc-llm"
 import { canonicalHash } from "@agent-platform/arc-runtime"
 import type { JobId, TenantId } from "@agent-platform/contracts"
 import { Effect, Ref, Schema, Semaphore } from "effect"
@@ -12,7 +12,15 @@ import { AdmitBodySchema, canonical, type Job, jobHash } from "../jobs"
 import { testResult } from "../release-test"
 import { isDbSlot, isLlmSlot, resolve, type Scopes } from "../scopes"
 import type { AdmissionStatus, Agent, Binding, JobAdmission, JobGrants, JobView, User } from "../types"
-import { agentVersion, jobVersion, type ReleaseVersion, releaseVersion, type Version } from "../versions"
+import {
+  agentVersion,
+  jobVersion,
+  type Release,
+  type ReleaseVersion,
+  releaseVersion,
+  typedVersion,
+  type Version
+} from "../versions"
 import {
   allowed,
   ControllerTag,
@@ -26,7 +34,7 @@ import {
   ScopesTag,
   store
 } from "./core"
-import { sourcesRead, tenantSources, type ToolSource } from "./sources"
+import { sourcesRead, tenantSkills, tenantSources, type ToolSource } from "./sources"
 import { keptTestsFor } from "./tests"
 
 // ---- Jobs (catalog): definitions in git, admitted by a manager with role assignments, then started by a human or a schedule ----
@@ -177,6 +185,56 @@ const latestTest = (job: Job, release: string) =>
     return { runId: found.runId, by: found.by, at: found.at, ...testResult(job.test.expect, run, events) }
   })
 
+/** The skills a release names, its team's too: `skill:<id>` to the version. */
+const skillsOf = (release: Release) =>
+  new Map(
+    [release, ...Object.values(release.team ?? {})]
+      .flatMap((r) => Object.entries(r.integrations ?? {}))
+      .filter(([name]) => name.startsWith("skill:"))
+  )
+
+/**
+ * The skills of the release in force, each beside what was admitted: a skill's text is followed as instructions, so a
+ * manager reads it, and what changed in it, before admitting.
+ */
+const skillsToReview = (
+  tenant: TenantId,
+  release: ReleaseVersion,
+  admission: JobAdmission | undefined,
+  usable: ReadonlyMap<string, Skill>
+) =>
+  Effect.gen(function*() {
+    const now = skillsOf(release.content)
+    const stored = <K extends "release" | "skill">(kind: K, hash: string) =>
+      Effect.flatMap(
+        store((s) => s.getVersion(tenant, kind, hash)),
+        (v) => v ? Effect.map(typedVersion(v), (t) => t as Extract<Version, { kind: K }>) : Effect.succeed(undefined)
+      )
+    const admitted = admission?.release ? yield* stored("release", admission.release) : undefined
+    const before = admitted ? skillsOf(admitted.content) : undefined
+    const names = [...new Set([...now.keys(), ...(before?.keys() ?? [])])].sort()
+    return yield* Effect.forEach(names, (name) =>
+      Effect.gen(function*() {
+        const id = name.slice("skill:".length)
+        const version = now.get(name)
+        const was = before?.get(name)
+        const skill = version === undefined ? undefined : usable.get(id)
+        const previous = was === undefined || was === version ? undefined : (yield* stored("skill", was))?.content
+        return {
+          id,
+          state: version === undefined
+            ? "removed" as const
+            : before === undefined || was === version
+            ? "read" as const
+            : was === undefined
+            ? "added" as const
+            : "changed" as const,
+          ...(skill ? { description: skill.description, text: skill.text } : {}),
+          ...(previous ? { previous: { description: previous.description, text: previous.text } } : {})
+        }
+      }))
+  })
+
 /** Everything Cedar and the console need to know about one job. */
 const jobContext = (
   job: Job,
@@ -238,6 +296,7 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
   const agents = yield* store((s) => s.listAgents(user.tenant))
   const made = yield* store((s) => s.listAgentDefinitions(user.tenant))
   const git = yield* JobsTag
+  const usable = new Map((yield* tenantSkills(user.tenant)).map((s) => [s.skill.id, s.skill]))
   // What the agent is, as far as the API knows: the console's words when it wrote them, else what a worker registered.
   const agentOf = (id: string): JobView["agent"] => {
     const spec = made.find((d) => d.id === id)?.spec
@@ -253,6 +312,7 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
       const origin = git.some((g) => g.id === j.id) ? "git" as const : "console" as const
       const releaseTest = yield* latestTest(j, release.hash)
       const keptTests = yield* keptTestsFor(user, j.agentId, release.content.agent)
+      const skills = yield* skillsToReview(user.tenant, release, admission, usable)
       return {
         id: j.id,
         name: j.name,
@@ -267,6 +327,7 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
         canTest: j.test !== undefined && (yield* allowed(user, "jobs/test", ref)),
         canEdit: origin === "console" && (yield* allowed(user, "definitions/write", definitionRef(j.id))),
         ...(keptTests ? { keptTests } : {}),
+        ...(skills.length > 0 ? { skills } : {}),
         release: release.hash,
         admission: {
           status,

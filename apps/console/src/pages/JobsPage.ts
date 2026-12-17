@@ -39,6 +39,9 @@ const TEST_TEXT = {
 const lines = (o: Readonly<Record<string, string | number | boolean>>) =>
   Object.entries(o).map(([k, v]) => `${k}: ${v}`).join("\n")
 
+/** What happened to a skill since the job was admitted; nothing to say when it is as it was. */
+const SKILL_STATE = { read: "", added: "new", changed: "changed", removed: "no longer read" } as const
+
 // ---- Admitting a release ----
 
 const ASSIGNABLE: ReadonlyArray<Role> = roleNames.filter((r) => r !== "manager")
@@ -273,6 +276,27 @@ const JobCard = Html.component({
         job.agent?.instructions && h.div.key("Instructions").children(
           h.dt("Instructions"),
           h.dd.class("wrap").children(job.agent.instructions)
+        ),
+        job.skills && h.div.key("Skills").children(
+          h.dt("Skills, followed as instructions"),
+          h.dd.children(
+            ...job.skills.map((s) =>
+              h.div.key(s.id).attr("aria-label", `skill ${s.id}`).children(
+                h.strong(s.id),
+                SKILL_STATE[s.state] !== "" &&
+                  [" ", h.span.class("badge", "badge-pending").children(SKILL_STATE[s.state])],
+                s.text !== undefined && h.details(
+                  h.summary(s.description ?? "Text"),
+                  h.div.class("wrap").children(s.text)
+                ),
+                s.previous !== undefined && h.details(
+                  h.summary("What was admitted"),
+                  h.div.class("muted").children(s.previous.description),
+                  h.div.class("wrap").children(s.previous.text)
+                )
+              )
+            )
+          )
         ),
         job.test && h.div.key("Test: the answer holds").children(
           h.dt("Test: the answer holds"),

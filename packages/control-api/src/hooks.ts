@@ -189,6 +189,7 @@ const handle = (
       scopes: d.scopes ?? noScopes,
       dataSources: d.dataSources ?? noDataSources,
       skills: d.skills ?? noSkills,
+      madeSkills: yield* d.store.listSkillDefinitions(job.tenant),
       plugins: d.plugins ?? noPlugins,
       grants: yield* d.store.listGrants()
     })

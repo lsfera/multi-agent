@@ -157,6 +157,33 @@ export const ToolChoiceSchema = Schema.Struct({
   sourceId: Schema.String
 })
 
+/**
+ * A skill an agent of the tenant may be given. `origin`: reviewed in git, or written in the console, which is the only
+ * kind it can change. `usedBy`: the agents that name it.
+ */
+export const SkillViewSchema = Schema.Struct({
+  id: Schema.String,
+  description: Schema.String,
+  text: Schema.String,
+  origin: Schema.Literals(["git", "console"]),
+  version: Schema.String,
+  usedBy: list(Schema.String),
+  createdBy: Schema.optional(Schema.String),
+  updatedBy: Schema.optional(Schema.String)
+})
+
+/**
+ * A skill a release reads, as a manager looks at it before admitting: its text now and, where it was admitted with
+ * another, that one. `removed`: admitted, and no longer read.
+ */
+export const JobSkillSchema = Schema.Struct({
+  id: Schema.String,
+  state: Schema.Literals(["read", "added", "changed", "removed"]),
+  text: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.String),
+  previous: Schema.optional(Schema.Struct({ description: Schema.String, text: Schema.String }))
+})
+
 /** What the console's forms start from (see definitions.ts). */
 export const DefinitionsViewSchema = Schema.Struct({
   agents: list(SavedAgentSchema),
@@ -164,6 +191,7 @@ export const DefinitionsViewSchema = Schema.Struct({
   agentIds: list(Schema.String),
   /** What an agent may be given. */
   tools: list(ToolChoiceSchema),
+  skills: list(SkillViewSchema),
   canCreate: Schema.Boolean,
   /** The secrets a webhook of a job made here may be checked with (scopes.json `hookSecrets`). */
   hookSecrets: list(Schema.String),
@@ -263,6 +291,8 @@ export const JobViewSchema = Schema.Struct({
   test: Schema.optional(Schema.Struct({ expect: Schema.Record(Schema.String, Scalar) })),
   /** The latest test of the release in force, when it has one. */
   releaseTest: Schema.optional(ReleaseTestViewSchema),
+  /** The skills its agent, and its team, may read: followed as instructions, so admitted with the rest. */
+  skills: Schema.optional(list(JobSkillSchema)),
   /** May run the release as a trial against the test (`jobs/test`). */
   canTest: Schema.Boolean,
   /** May change it: made in the console, and the reader may write definitions. */

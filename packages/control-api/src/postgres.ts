@@ -8,6 +8,7 @@ import type {
   LedgerClaim,
   LedgerWrite,
   ReleaseTest,
+  SkillDefinition,
   Store,
   StoredVersion,
   TestRun,
@@ -26,7 +27,7 @@ import type {
   TenantSettings
 } from "./types"
 
-import { AgentSpecSchema } from "@agent-platform/arc-llm"
+import { AgentSpecSchema, SkillSchema } from "@agent-platform/arc-llm"
 import {
   AgentSchema,
   AmountCapSchema,
@@ -130,6 +131,15 @@ const SettingsRow = Schema.Struct({
   separation_of_duties: Schema.Boolean,
   amount_capped: Schema.Boolean,
   amount_cap: AmountCapSchema
+})
+const SkillDefinitionDoc = Schema.Struct({
+  tenant: TenantIdSchema,
+  id: Schema.String,
+  skill: SkillSchema,
+  createdBy: Schema.String,
+  createdAt: Schema.String,
+  updatedBy: Schema.optional(Schema.String),
+  updatedAt: Schema.optional(Schema.String)
 })
 const AgentDefinitionDoc = Schema.Struct({
   tenant: TenantIdSchema,
@@ -240,6 +250,8 @@ const agentDocs = (rows: readonly unknown[]) => Effect.map(decodeRows(Schema.Str
 const grantDocs = (rows: readonly unknown[]) => Effect.map(decodeRows(Schema.Struct({ doc: GrantSchema }))(rows), docs)
 const integrationDocs = (rows: readonly unknown[]) =>
   Effect.map(decodeRows(Schema.Struct({ doc: ApiIntegrationSchema }))(rows), docs)
+const skillDefinitionDocs = (rows: readonly unknown[]) =>
+  Effect.map(decodeRows(Schema.Struct({ doc: SkillDefinitionDoc }))(rows), docs)
 const agentDefinitionDocs = (rows: readonly unknown[]) =>
   Effect.map(decodeRows(Schema.Struct({ doc: AgentDefinitionDoc }))(rows), docs)
 const jobDefinitionDocs = (rows: readonly unknown[]) =>
@@ -536,6 +548,23 @@ export class PostgresStore implements Store {
       [tenant, kind, name]
     ).pipe(Effect.flatMap(versionMetaRows), Effect.map((rows) => rows.map(versionMeta)))
 
+  listSkillDefinitions = (tenant: TenantId) =>
+    this.q("SELECT doc FROM skill_definitions WHERE tenant = $1 ORDER BY id", [tenant]).pipe(
+      Effect.flatMap(skillDefinitionDocs)
+    )
+  insertSkillDefinition = (d: SkillDefinition) =>
+    this.q(
+      "INSERT INTO skill_definitions (tenant, id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, id) DO NOTHING RETURNING id",
+      [d.tenant, d.id, json(d)]
+    ).pipe(Effect.map((rows) => rows.length === 1))
+  updateSkillDefinition = (d: SkillDefinition) =>
+    this.q("UPDATE skill_definitions SET doc = $3::jsonb WHERE tenant = $1 AND id = $2 RETURNING id", [
+      d.tenant,
+      d.id,
+      json(d)
+    ]).pipe(Effect.map((rows) => rows.length === 1))
+  deleteSkillDefinition = (tenant: TenantId, id: string) =>
+    this.q("DELETE FROM skill_definitions WHERE tenant = $1 AND id = $2", [tenant, id]).pipe(Effect.asVoid)
   listAgentDefinitions = (tenant: TenantId) =>
     this.q("SELECT doc FROM agent_definitions WHERE tenant = $1 ORDER BY id", [tenant]).pipe(
       Effect.flatMap(agentDefinitionDocs)

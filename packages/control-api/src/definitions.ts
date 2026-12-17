@@ -23,11 +23,12 @@ import {
   SkillsTag,
   store,
   tenantJobs,
+  tenantSkills,
   tenantSources
 } from "./service"
-import type { AgentDefinition, JobDefinition } from "./store"
+import type { AgentDefinition, JobDefinition, SkillDefinition } from "./store"
 import type { DefinitionKind, DefinitionsView, User, VersionInfo } from "./types"
-import { agentVersion, jobVersion } from "./versions"
+import { agentVersion, jobVersion, skillVersion } from "./versions"
 
 // Agents and jobs a tenant administrator writes in the console, stored by the platform instead of git. Nothing reviews
 // them on the way in, so what protects a run is the manager's admission: it covers the agent, the APIs it reads and the
@@ -60,7 +61,26 @@ export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: 
   const made = yield* store((s) => s.listAgentDefinitions(user.tenant))
   const registered = yield* store((s) => s.listAgents(user.tenant))
   const { tools } = yield* offeredTools(user.tenant)
+  const written = yield* store((s) => s.listSkillDefinitions(user.tenant))
+  const usable = yield* tenantSkills(user.tenant)
+  const namedBy = (skill: string) =>
+    [
+      ...new Set([
+        ...made.filter((d) => d.spec.skills?.includes(skill)).map((d) => d.id),
+        ...registered.filter((a) => a.skills?.includes(skill)).map((a) => a.id)
+      ])
+    ].sort()
   return {
+    skills: usable.map(({ skill, origin }) => {
+      const d = origin === "console" ? written.find((x) => x.id === skill.id) : undefined
+      return {
+        ...skill,
+        origin,
+        version: skillVersion(skill).hash,
+        usedBy: namedBy(skill.id),
+        ...(d ? { createdBy: d.createdBy, ...(d.updatedBy ? { updatedBy: d.updatedBy } : {}) } : {})
+      }
+    }).sort((a, b) => a.id.localeCompare(b.id)),
     agents: made.map((d) => ({
       id: d.id,
       spec: d.spec,
@@ -148,8 +168,7 @@ const checkedSpec = (tenant: TenantId, body: unknown) =>
     const restricted = new Set(tools.filter((t) => t.classification === "restricted").map((t) => t.name))
     // Its own team, and every team it is in: a change to a member must not break what a lead was saved with.
     const teams = [...specs.values()].filter((s) => s.team && (s.id === spec.id || s.team.includes(spec.id)))
-    const has = new Set((yield* ScopesTag).tenants[tenant]?.skills ?? [])
-    const known = new Set((yield* SkillsTag).list().flatMap((s) => has.has(s.id) ? [s.id] : []))
+    const known = new Set((yield* tenantSkills(tenant)).map((s) => s.skill.id))
     const unknown = spec.skills?.find((id) => !known.has(id))
     const problem = agentLimits(spec) ?? twice ??
       (unknown === undefined ? undefined : `${unknown} is not one of this tenant's skills`) ??
@@ -434,6 +453,95 @@ export const deleteJob = Effect.fn("api.deleteJob")(function*(user: User, id: Jo
 export const workerAgentDefinitions = Effect.fn("api.workerAgentDefinitions")((tenant: TenantId) =>
   Effect.map(store((s) => s.listAgentDefinitions(tenant)), (all) => all.map((d) => d.spec))
 )
+
+// ---- Skills ----
+
+// A skill's text is followed as instructions by every agent that names it. It grants no tool and changes no policy, and
+// as for agents, the manager's admission is the review: saving one again is another release of those jobs.
+
+const MAX_SKILLS = 50
+const MAX_SKILL_BYTES = 16 * 1024
+
+const SkillBody = Schema.Struct({ id: Schema.String, description: Schema.String, text: Schema.String })
+
+/** A skill as the form sent it: within limits, under an id no skill in git has. */
+const checkedSkill = (body: unknown) =>
+  Effect.gen(function*() {
+    const q = yield* parse(SkillBody, body)
+    const skill = { id: q.id, description: q.description.trim(), text: q.text.trim() }
+    const inGit = (yield* SkillsTag).list().some((s) => s.id === skill.id)
+    const problem = !Schema.is(Slug)(skill.id)
+      ? "the id must be lower case letters, digits and dashes"
+      : skill.description === "" || skill.text === ""
+      ? "a skill has a description and a text"
+      : skill.description.length > 500 || /[\r\n]/.test(skill.description)
+      ? "the description is one line of at most 500 characters"
+      : Buffer.byteLength(skill.text) > MAX_SKILL_BYTES
+      ? "the text is larger than 16 KB"
+      : undefined
+    if (problem) return yield* bad(problem)
+    if (inGit) return yield* Effect.fail(new Conflict({ reason: "a skill in git has this id" }))
+    return skill
+  })
+
+export const createSkill = Effect.fn("api.createSkill")(function*(user: User, body: unknown) {
+  yield* require_(user, "definitions/write", ref(user, "-"))
+  const skill = yield* checkedSkill(body)
+  const written = yield* store((s) => s.listSkillDefinitions(user.tenant))
+  const taken = new Conflict({ reason: "a skill with this id already exists" })
+  if (written.some((d) => d.id === skill.id)) return yield* Effect.fail(taken)
+  if (written.length >= MAX_SKILLS) return yield* bad(`no more than ${MAX_SKILLS} skills`)
+  const version = skillVersion(skill)
+  yield* keepVersion(user.tenant, user.id, version)
+  const at = yield* nowIso
+  const made: SkillDefinition = { tenant: user.tenant, id: skill.id, skill, createdBy: user.id, createdAt: at }
+  if (!(yield* store((s) => s.insertSkillDefinition(made)))) return yield* Effect.fail(taken)
+  yield* audit(user, `skill ${skill.id} created (${version.hash})`, at)
+  yield* reconcileSchedules
+  return { ok: true }
+})
+
+/** Saves a skill again under its id: a new version, so admissions of jobs whose agent names it are stale at once. */
+export const updateSkill = Effect.fn("api.updateSkill")(function*(user: User, id: string, body: unknown) {
+  yield* require_(user, "definitions/write", ref(user, id))
+  const skill = yield* checkedSkill(body)
+  if (skill.id !== id) return yield* bad("the id cannot change: make a new skill instead")
+  const saved = (yield* store((s) => s.listSkillDefinitions(user.tenant))).find((d) => d.id === id)
+  if (!saved) return yield* Effect.fail(new NotFound())
+  const version = skillVersion(skill)
+  if (skillVersion(saved.skill).hash === version.hash) return { ok: true }
+  yield* keepVersion(user.tenant, user.id, version)
+  const at = yield* nowIso
+  if (!(yield* store((s) => s.updateSkillDefinition({ ...saved, skill, updatedBy: user.id, updatedAt: at })))) {
+    return yield* Effect.fail(new NotFound()) // deleted meanwhile
+  }
+  yield* audit(user, `skill ${id} changed (${version.hash})`, at)
+  yield* reconcileSchedules
+  return { ok: true }
+})
+
+export const deleteSkill = Effect.fn("api.deleteSkill")(function*(user: User, id: string) {
+  yield* require_(user, "definitions/write", ref(user, id))
+  const written = yield* store((s) => s.listSkillDefinitions(user.tenant))
+  if (!written.some((d) => d.id === id)) {
+    const inGit = (yield* SkillsTag).list().some((s) => s.id === id)
+    return yield* Effect.fail(inGit ? new Conflict({ reason: "this skill is defined in git" }) : new NotFound())
+  }
+  // Unless a skill in git has taken the id over, an agent that names it would not be served without it.
+  if (!(yield* SkillsTag).list().some((s) => s.id === id)) {
+    const made = yield* store((s) => s.listAgentDefinitions(user.tenant))
+    const registered = yield* store((s) => s.listAgents(user.tenant))
+    const reader = made.find((d) => d.spec.skills?.includes(id))?.id ??
+      registered.find((a) => a.skills?.includes(id))?.id
+    if (reader !== undefined) {
+      return yield* Effect.fail(new Conflict({ reason: `${reader} reads this skill: take it out of the agent first` }))
+    }
+  }
+  yield* store((s) => s.deleteSkillDefinition(user.tenant, id))
+  yield* audit(user, `skill ${id} deleted`, yield* nowIso)
+  yield* reconcileSchedules
+  return { ok: true }
+})
 
 // ---- Reading versions back ----
 

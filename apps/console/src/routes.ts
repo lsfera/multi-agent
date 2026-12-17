@@ -21,6 +21,7 @@ export const AppRoute = Route.union({
   Apis: Route.make("/apis"),
   Catalog: Route.make("/catalog"),
   Agents: Route.make("/agents"),
+  Skills: Route.make("/skills"),
   Jobs: Route.make("/jobs"),
   Keys: Route.make("/keys"),
   Settings: Route.make("/settings"),

@@ -1,4 +1,10 @@
-import { AgentSpecDataSchema, AgentTestViewSchema, SavedAgentSchema, ToolChoiceSchema } from "@agent-platform/contracts"
+import {
+  AgentSpecDataSchema,
+  AgentTestViewSchema,
+  SavedAgentSchema,
+  SkillViewSchema,
+  ToolChoiceSchema
+} from "@agent-platform/contracts"
 import type { AgentSpecData } from "@agent-platform/control-api/types"
 import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
@@ -297,6 +303,7 @@ const AgentFormModel = Schema.Struct({
   instructions: Schema.String,
   chosen: Schema.Array(Schema.String),
   team: Schema.Array(Schema.String),
+  skills: Schema.Array(Schema.String),
   fields: Schema.Array(Field),
   provider: Schema.String,
   model: Schema.String,
@@ -315,6 +322,7 @@ const AgentFormMessage = UiSchema.TaggedEnum({
   ToggledConversation: { on: Schema.Boolean },
   ToggledTool: { tool: Schema.String, on: Schema.Boolean },
   ToggledMember: { agent: Schema.String, on: Schema.Boolean },
+  ToggledSkill: { skill: Schema.String, on: Schema.Boolean },
   UpdatedFieldName: { index: Schema.Number, value: Schema.String },
   ChoseFieldType: { index: Schema.Number, type: FieldType },
   UpdatedFieldDescription: { index: Schema.Number, value: Schema.String },
@@ -340,7 +348,7 @@ const completeOf = (m: AgentFormModel) => {
 
 /** The spec the form describes. What the form does not show is kept as it was: a token budget, an enum on a field. */
 const specOf = (m: AgentFormModel, initial: AgentSpecData | null): AgentSpecData => {
-  const { conversation: _, team: __, ...kept } = initial ?? {}
+  const { conversation: _, team: __, skills: ___, ...kept } = initial ?? {}
   return {
     ...kept,
     id: m.id,
@@ -351,6 +359,7 @@ const specOf = (m: AgentFormModel, initial: AgentSpecData | null): AgentSpecData
     ...(m.conversation ? { conversation: true } : {}),
     tools: m.chosen,
     ...(m.team.length > 0 ? { team: m.team } : {}),
+    ...(m.skills.length > 0 ? { skills: m.skills } : {}),
     output: Object.fromEntries(
       m.fields.map((
         f
@@ -372,6 +381,7 @@ const AgentForm = Html.component({
     tools: Schema.Array(ToolChoiceSchema),
     /** The agents made here that could be in this one's team. */
     members: Schema.Array(AgentSpecDataSchema),
+    skills: Schema.Array(SkillViewSchema),
     initial: Schema.NullOr(AgentSpecDataSchema)
   }),
   model: AgentFormModel,
@@ -387,6 +397,7 @@ const AgentForm = Html.component({
       instructions: s?.instructions ?? "",
       chosen: s ? [...s.tools] : [],
       team: [...(s?.team ?? [])],
+      skills: [...(s?.skills ?? [])],
       fields: s ? fieldsOf(s) : [{ name: "answer", type: "string", description: "The answer" }],
       provider: s?.model.provider ?? "",
       model: s?.model.id ?? "",
@@ -407,6 +418,8 @@ const AgentForm = Html.component({
       $.evolve({ chosen: (c) => on ? [...c.filter((x) => x !== tool), tool] : c.filter((x) => x !== tool) }),
     ToggledMember: ($, { agent, on }) =>
       $.evolve({ team: (t) => on ? [...t.filter((x) => x !== agent), agent] : t.filter((x) => x !== agent) }),
+    ToggledSkill: ($, { on, skill }) =>
+      $.evolve({ skills: (l) => on ? [...l.filter((x) => x !== skill), skill] : l.filter((x) => x !== skill) }),
     UpdatedFieldName: ($, { index, value }) =>
       $.evolve({ fields: (l) => at(l, index, (f) => ({ ...f, name: value })) }),
     ChoseFieldType: ($, { index, type }) => $.evolve({ fields: (l) => at(l, index, (f) => ({ ...f, type })) }),
@@ -474,6 +487,23 @@ const AgentForm = Html.component({
                 t.writes ? ", changes something" : ""
               })`
             )
+          )
+        )
+      ),
+      h.fieldset.class("choices").children(
+        h.legend("Skills"),
+        h.p.class("muted").children(
+          h.props.skills.length === 0
+            ? "No skills yet: write one under Skills."
+            : "Choose up to 10. The agent sees when each is for, and reads one when it needs it."
+        ),
+        ...h.props.skills.map((s) =>
+          h.label.key(s.id).children(
+            h.input.attr("type", "checkbox").checked(m.skills.includes(s.id))
+              .disabled(!m.skills.includes(s.id) && m.skills.length >= 10)
+              .on("change", ({ checked }) => AgentFormMessage.ToggledSkill({ skill: s.id, on: checked })),
+            ` ${s.id} `,
+            h.span.class("muted").children(s.description)
           )
         )
       ),
@@ -579,6 +609,7 @@ const AgentCard = Html.component({
     agent: SavedAgentSchema,
     tools: Schema.Array(ToolChoiceSchema),
     members: Schema.Array(AgentSpecDataSchema),
+    skills: Schema.Array(SkillViewSchema),
     canChange: Schema.Boolean,
     canTry: Schema.Boolean
   }),
@@ -610,7 +641,12 @@ const AgentCard = Html.component({
     if (m.editing) {
       return h.div(AgentForm(h, {
         key: `edit:${a.id}`,
-        props: { tools, members: h.props.members.filter((o) => o.id !== a.id), initial: a.spec },
+        props: {
+          tools,
+          members: h.props.members.filter((o) => o.id !== a.id),
+          skills: h.props.skills,
+          initial: a.spec
+        },
         onEmit: { Closed: () => AgentCardMessage.ClosedEditor() }
       }))
     }
@@ -634,6 +670,7 @@ const AgentCard = Html.component({
       ),
       h.div.class("wrap").children(a.spec.instructions),
       h.div.class("muted").children(`Tools: ${a.spec.tools.join(", ")}`),
+      (a.spec.skills?.length ?? 0) > 0 && h.div.class("muted").children(`Skills: ${(a.spec.skills ?? []).join(", ")}`),
       h.details(h.summary("JSON"), h.pre(JSON.stringify(a.spec, null, 2))),
       h.div.class("row").children(
         canTry && h.button.class("primary").attr("type", "button").attr("aria-expanded", aria(m.trying && a.ready))
@@ -700,6 +737,7 @@ export const AgentsPage = Html.component({
                   agent,
                   tools: view.tools,
                   members: membersOf(view.agents),
+                  skills: view.skills,
                   canChange: view.canCreate,
                   canTry: view.canTry
                 }
@@ -709,7 +747,7 @@ export const AgentsPage = Html.component({
               .on("click", AgentsPageMessage.ClickedNew()).children("New agent"),
             m.adding && AgentForm(h, {
               key: "new",
-              props: { tools: view.tools, members: membersOf(view.agents), initial: null },
+              props: { tools: view.tools, members: membersOf(view.agents), skills: view.skills, initial: null },
               onEmit: { Closed: () => AgentsPageMessage.ClosedForm() }
             })
           )

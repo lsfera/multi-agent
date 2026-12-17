@@ -17,6 +17,7 @@ import {
   inputOf,
   isActive,
   outputOf,
+  skillsRead,
   type SpanKind,
   spansOf,
   ticks,
@@ -418,6 +419,7 @@ export const RunRecord = RunRecordDef.make({
       h.div.class("card").children(
         h.dl(
           h.div(h.dt("Agent"), h.dd(run.agentId)),
+          skillsRead(shown).length > 0 && h.div(h.dt("Skills read"), h.dd(skillsRead(shown).join(", "))),
           run.parent !== undefined && h.div(h.dt("Part of"), h.dd(RunLink(h, run.parent))),
           h.div(h.dt("Requested by"), h.dd(run.requester)),
           h.div(h.dt("Outcome"), h.dd(run.outcome?.replaceAll("_", " ") ?? "not yet")),

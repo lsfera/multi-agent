@@ -60,7 +60,8 @@ const model = createServer((request, response) => {
     if (system.includes("Your skills:")) told.push(system)
     const [name, args]: [string, Record<string, unknown>] = system.includes("Your skills:")
       ? steps === 0
-        ? ["read_skill", { id: "ticket-answers" }]
+        // The first skill the prompt lists.
+        ? ["read_skill", { id: /\nYour skills:\n- ([a-z0-9-]+):/.exec(system)![1] }]
         : ["finish_run", { answer: system.includes(SKILL_TEXT) ? "read it" : "did not" }]
       : system.includes("Search the knowledge base")
       ? steps === 0 ? ["hosted-kb__search", { query: "billing" }] : ["finish_run", { answer: "See A-1" }]
@@ -411,5 +412,30 @@ describe("a skill of skills/", () => {
     await writeSkill("ticket-answers", "Name the newest ticket first.")
     skillCatalog = await loaded()
     expect((await jobOf("ticket-answer")).admission.status).toBe("stale")
+  }, 180_000)
+
+  it("written in the console reaches the worker with no restart, and each edit is admitted again", async () => {
+    const tone = { id: "desk-tone", description: "How to sign an answer", text: "Sign as the support desk." }
+    await ok("carol", "POST", "/api/definitions/skills", tone)
+    await ok("carol", "POST", "/api/definitions/agents", { ...skilledAgent, id: "signer", skills: [tone.id] })
+    await ok("carol", "POST", "/api/definitions/jobs", {
+      id: "signed-answer",
+      name: "A signed answer",
+      agentId: "signer",
+      input: { question: "who?" },
+      manual: true
+    })
+    await admit("signed-answer")
+    told.length = 0
+    await runJob("signed-answer")
+    expect(told[0]).not.toContain(tone.text)
+    expect(told[1]).toContain(tone.text)
+
+    await ok("carol", "PUT", `/api/definitions/skills/${tone.id}`, { ...tone, text: "Sign with your name." })
+    expect((await jobOf("signed-answer")).admission.status).toBe("stale")
+    await admit("signed-answer")
+    told.length = 0
+    await runJob("signed-answer")
+    expect(told[1]).toContain("Sign with your name.")
   }, 180_000)
 })

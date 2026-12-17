@@ -123,6 +123,33 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     expect(await run(store.listJobDefinitions(tenant))).toEqual([])
   })
 
+  it("keeps console skills by tenant, and saves one again only where it exists", async () => {
+    const { store } = await make()
+    const tenant = tenantOf(), other = tenantOf()
+    const saved = {
+      tenant,
+      id: "tone",
+      skill: { id: "tone", description: "How to write", text: "Plainly." },
+      createdBy: "carol",
+      createdAt: "2026-12-17T10:00:00.000Z"
+    }
+    expect(await run(store.updateSkillDefinition(saved))).toBe(false) // nothing is made
+    expect(await run(store.insertSkillDefinition(saved))).toBe(true)
+    expect(await run(store.insertSkillDefinition(saved))).toBe(false)
+    expect(await run(store.insertSkillDefinition({ ...saved, tenant: other }))).toBe(true)
+    const changed = {
+      ...saved,
+      skill: { ...saved.skill, text: "Briefly." },
+      updatedBy: "carol",
+      updatedAt: "2026-12-17T11:00:00.000Z"
+    }
+    expect(await run(store.updateSkillDefinition(changed))).toBe(true)
+    expect(await run(store.listSkillDefinitions(tenant))).toEqual([changed])
+    await run(store.deleteSkillDefinition(tenant, "tone"))
+    expect(await run(store.listSkillDefinitions(tenant))).toEqual([])
+    expect(await run(store.listSkillDefinitions(other))).toHaveLength(1)
+  })
+
   it("saves a console agent or job again only where it exists, in its own tenant", async () => {
     const { store } = await make()
     const tenant = tenantOf(), other = tenantOf(), name = jobId(id())

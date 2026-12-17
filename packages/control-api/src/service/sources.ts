@@ -4,6 +4,7 @@ import type { DataSourceCatalog } from "../data-sources"
 import type { PluginCatalog } from "../plugins"
 import type { Scopes } from "../scopes"
 import type { SkillCatalog } from "../skills"
+import type { SkillDefinition } from "../store"
 import type { ApiIntegration, Grant } from "../types"
 import { catalogEntryVersion, dataSourceVersion, integrationVersion, skillVersion, type Version } from "../versions"
 import { DataSourcesTag, PluginsTag, ScopesTag, SkillsTag, store } from "./core"
@@ -63,7 +64,40 @@ export interface SourceInputs {
   readonly plugins: PluginCatalog
   readonly grants: readonly Grant[]
   readonly skills: SkillCatalog
+  /** The tenant's skills written in the console. */
+  readonly madeSkills: readonly SkillDefinition[]
 }
+
+/**
+ * The skills a tenant may give an agent: those in git it is listed for (scopes.json `skills`) and those its
+ * administrator wrote. A skill in git wins its id, also over one written before it came.
+ */
+export const usableSkills = (
+  tenant: TenantId,
+  scopes: Scopes,
+  catalog: SkillCatalog,
+  made: readonly SkillDefinition[]
+) => {
+  const given = new Set(scopes.tenants[tenant]?.skills ?? [])
+  const inGit = new Set(catalog.list().map((s) => s.id))
+  return [
+    ...catalog.list().filter((s) => given.has(s.id)).map((skill) => ({ skill, origin: "git" as const })),
+    ...made.filter((d) => d.tenant === tenant && !inGit.has(d.id)).map((d) => ({
+      skill: d.skill,
+      origin: "console" as const
+    }))
+  ]
+}
+
+/** The same, read through the API's services. */
+export const tenantSkills = Effect.fn("api.tenantSkills")(function*(tenant: TenantId) {
+  return usableSkills(
+    tenant,
+    yield* ScopesTag,
+    yield* SkillsTag,
+    yield* store((s) => s.listSkillDefinitions(tenant))
+  )
+})
 
 /**
  * Every source of tools the tenant has now. A catalog server counts while it is granted as reviewed and has not failed
@@ -109,8 +143,7 @@ export const sourcesOf = (tenant: TenantId, i: SourceInputs): readonly ToolSourc
       }))
     }]
   })
-  const given = new Set(i.scopes.tenants[tenant]?.skills ?? [])
-  const skills = i.skills.list().filter((s) => given.has(s.id)).map((s): ToolSource => ({
+  const skills = usableSkills(tenant, i.scopes, i.skills, i.madeSkills).map(({ skill: s }): ToolSource => ({
     kind: "skill",
     id: `skill:${s.id}`,
     skill: s.id,
@@ -129,7 +162,8 @@ export const tenantSources = Effect.fn("api.tenantSources")(function*(tenant: Te
     dataSources: yield* DataSourcesTag,
     plugins: yield* PluginsTag,
     grants: yield* store((s) => s.listGrants()),
-    skills: yield* SkillsTag
+    skills: yield* SkillsTag,
+    madeSkills: yield* store((s) => s.listSkillDefinitions(tenant))
   })
 })
 
@@ -149,12 +183,15 @@ export const ambiguousTools = (sources: readonly ToolSource[]): ReadonlyMap<stri
   return new Map([...by].filter(([, offering]) => offering.length > 1))
 }
 
-/** For a worker: the tenant's skills and their versions, which it compares with its own copy of skills/. */
+/**
+ * For a worker: the tenant's skills and their versions. One in git it compares with its own copy of skills/; one
+ * written in the console it takes from here, as it takes console agents.
+ */
 export const workerSkills = Effect.fn("api.workerSkills")(function*(tenant: TenantId) {
-  const has = new Set((yield* ScopesTag).tenants[tenant]?.skills ?? [])
-  return (yield* SkillsTag).list().filter((s) => has.has(s.id)).map((s) => ({
-    id: s.id,
-    version: skillVersion(s).hash
+  return (yield* tenantSkills(tenant)).map(({ skill, origin }) => ({
+    id: skill.id,
+    version: skillVersion(skill).hash,
+    ...(origin === "console" ? { skill } : {})
   }))
 })
 

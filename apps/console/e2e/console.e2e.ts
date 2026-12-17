@@ -610,3 +610,124 @@ test("chat: whoever started a chat sees it beside its run and answers the agent'
   await page.getByRole("link", { name: "← Chats" }).click()
   await expect(page.getByRole("heading", { name: "Chat" })).toBeVisible()
 })
+
+test("skills: a tenant admin writes one, an agent reads it, and a manager sees what it says", async ({ page, request }) => {
+  await signIn(page, "Carol (tenant admin)")
+  const nav = page.getByRole("navigation")
+  await nav.getByRole("link", { name: "Skills" }).click()
+  await expect(page.getByLabel("skill refunds", { exact: true })).toContainText("from git")
+  await page.getByRole("button", { name: "New skill" }).click()
+  const form = page.getByLabel("new skill", { exact: true })
+  await form.getByLabel("Id").fill("desk-tone")
+  await form.getByLabel("When to read it").fill("Writing to a customer")
+  await expect(form.getByRole("button", { name: "Save skill" })).toBeDisabled()
+  await form.getByLabel("Instructions").fill("Sign as the support desk.")
+  await form.getByRole("button", { name: "Save skill" }).click()
+  const skill = page.getByLabel("skill desk-tone", { exact: true })
+  await expect(skill).toContainText("made here")
+  await expect(skill).toContainText("No agent reads it")
+  await skill.getByRole("button", { name: "Edit" }).click()
+  const editor = page.getByLabel("edit skill desk-tone")
+  await editor.getByLabel("Instructions").fill("Sign with your own name.")
+  await editor.getByRole("button", { name: "Save changes" }).click()
+  await expect(skill).toContainText("changed by carol")
+
+  await nav.getByRole("link", { name: "Agents" }).click()
+  await page.getByRole("button", { name: "New agent" }).click()
+  const agent = page.getByLabel("new agent", { exact: true })
+  await agent.getByLabel("Id", { exact: true }).fill("signer")
+  await agent.getByLabel("Name", { exact: true }).fill("Signer")
+  await agent.getByLabel("Instructions").fill("Draft a reply.")
+  await agent.getByRole("checkbox", { name: /desk-tone/ }).check()
+  await agent.getByLabel("Model provider").selectOption("ollama")
+  await agent.getByLabel("Model", { exact: true }).fill("stand-in")
+  await agent.getByRole("button", { name: "Save agent" }).click()
+  const made = page.getByLabel("agent signer")
+  await expect(made).toContainText("Skills: desk-tone")
+
+  await nav.getByRole("link", { name: "Skills" }).click()
+  await expect(skill).toContainText("Read by signer")
+  await skill.getByRole("button", { name: "Delete" }).click()
+  await skill.getByRole("button", { name: "Click again to delete this skill" }).click()
+  await expect(skill).toContainText("take it out of the agent first")
+
+  await nav.getByRole("link", { name: "Jobs" }).click()
+  await page.getByRole("button", { name: "New job" }).click()
+  const job = page.getByLabel("new job", { exact: true })
+  await job.getByLabel("Id", { exact: true }).fill("sign-reply")
+  await job.getByLabel("Name", { exact: true }).fill("Sign a reply")
+  await job.getByLabel("Agent").selectOption("signer")
+  await job.getByLabel("input 1 value").fill("Reply to Ada.")
+  await job.getByRole("button", { name: "Save job" }).click()
+  await expect(page.getByLabel("job sign-reply")).toContainText("not admitted")
+  await page.getByRole("button", { name: "Sign out" }).click()
+
+  // What a worker that serves the agent reports: what an admission is of.
+  const api = "http://localhost:8787"
+  const ingest = { "x-ingest-token": "dev-ingest" }
+  const login = await request.post(`${api}/auth/dev-login`, { data: { userId: "carol" } })
+  const { token } = await login.json() as { token: string }
+  const view = await request.get(`${api}/api/definitions`, { headers: { authorization: `Bearer ${token}` } })
+  const { agents, skills } = await view.json() as {
+    agents: Array<{ id: string; version: string }>
+    skills: Array<{ id: string; version: string }>
+  }
+  const registered = await request.post(`${api}/internal/agents`, {
+    headers: ingest,
+    data: {
+      tenant: "acme",
+      id: "signer",
+      name: "Signer",
+      description: "",
+      riskTier: "standard",
+      tools: [],
+      skills: ["desk-tone"],
+      specHash: agents.find((a) => a.id === "signer")!.version,
+      source: "console",
+      integrations: { "skill:desk-tone": skills.find((s) => s.id === "desk-tone")!.version },
+      limits: { maxSteps: 6, approvalTimeoutMs: 3_600_000 }
+    }
+  })
+  expect(registered.ok()).toBe(true)
+
+  await signIn(page, "Mia (manager)")
+  await nav.getByRole("link", { name: "Jobs" }).click()
+  const card = page.getByLabel("job sign-reply")
+  await expect(card).toContainText("Skills, followed as instructions")
+  await card.getByText("Writing to a customer").click()
+  await expect(card).toContainText("Sign with your own name.")
+  await card.getByRole("button", { name: "Admit to catalog" }).click()
+  await card.getByRole("button", { name: /Save/ }).click()
+  await expect(card).toContainText("admitted by mia")
+  await page.getByRole("button", { name: "Sign out" }).click()
+
+  // Changed after admission: the manager is shown both texts.
+  await signIn(page, "Carol (tenant admin)")
+  await nav.getByRole("link", { name: "Skills" }).click()
+  await skill.getByRole("button", { name: "Edit" }).click()
+  await editor.getByLabel("Instructions").fill("Sign as the team.")
+  await editor.getByRole("button", { name: "Save changes" }).click()
+  await expect(skill).toContainText("Sign as the team.")
+  await page.getByRole("button", { name: "Sign out" }).click()
+  await signIn(page, "Mia (manager)")
+  await nav.getByRole("link", { name: "Jobs" }).click()
+  await expect(card).toContainText("changed since admitted")
+  await expect(card.getByLabel("skill desk-tone")).toContainText("changed")
+  await card.getByText("What was admitted").click()
+  await expect(card).toContainText("Sign with your own name.")
+  await page.getByRole("button", { name: "Sign out" }).click()
+
+  await signIn(page, "Carol (tenant admin)")
+  await nav.getByRole("link", { name: "Jobs" }).click()
+  await card.getByRole("button", { name: "Delete job" }).click()
+  await card.getByRole("button", { name: "Click again to delete this job" }).click()
+  await expect(card).toHaveCount(0)
+  await nav.getByRole("link", { name: "Agents" }).click()
+  await made.getByRole("button", { name: "Delete" }).click()
+  await made.getByRole("button", { name: "Click again to delete this agent" }).click()
+  await expect(made).toHaveCount(0)
+  await nav.getByRole("link", { name: "Skills" }).click()
+  await skill.getByRole("button", { name: "Delete" }).click()
+  await skill.getByRole("button", { name: "Click again to delete this skill" }).click()
+  await expect(skill).toHaveCount(0)
+})

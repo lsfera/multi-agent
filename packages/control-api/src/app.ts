@@ -357,6 +357,15 @@ export function createApp(rawDeps: Deps) {
     const body = await json(c)
     return withUser(c, (u) => definitions.tryAgent(u, c.req.param("id"), body))
   })
+  api.post("/definitions/skills", formLimit, async (c) => {
+    const body = await c.req.json().catch(() => null)
+    return withUser(c, (u) => definitions.createSkill(u, body))
+  })
+  api.put("/definitions/skills/:id", formLimit, async (c) => {
+    const body = await c.req.json().catch(() => null)
+    return withUser(c, (u) => definitions.updateSkill(u, c.req.param("id"), body))
+  })
+  api.delete("/definitions/skills/:id", (c) => withUser(c, (u) => definitions.deleteSkill(u, c.req.param("id"))))
   api.post("/definitions/jobs", formLimit, async (c) => {
     const body = await json(c)
     return withUser(c, (u) => definitions.createJob(u, body))

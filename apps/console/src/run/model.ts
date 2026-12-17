@@ -73,6 +73,16 @@ export const totals = (detail: RunDetail) => {
   }
 }
 
+/** The skills the run read, each once, in the order it read them. */
+export const skillsRead = (detail: RunDetail): ReadonlyArray<string> => [
+  ...new Set(
+    of(detail.events, "tool_result").flatMap((e) => {
+      const loaded = e.tool === "read_skill" && e.ok ? textOf(e.result, "loaded") : undefined
+      return loaded === undefined ? [] : [loaded]
+    })
+  )
+]
+
 /** What the run was given and, once it finished with one, what it answered. */
 export const inputOf = (detail: RunDetail) => of(detail.events, "input")[0]?.input
 export const outputOf = (detail: RunDetail) => {

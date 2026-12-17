@@ -1,4 +1,4 @@
-import type { AgentSpec } from "@agent-platform/arc-llm"
+import type { AgentSpec, Skill } from "@agent-platform/arc-llm"
 import {
   type ApprovalId,
   DEFAULT_AMOUNT_CAP,
@@ -56,6 +56,17 @@ export interface ReleaseTest {
   runId: RunId
   by: string
   at: string
+}
+
+/** A skill a tenant administrator wrote in the console: the text an agent reads, in force as saved. */
+export interface SkillDefinition {
+  readonly tenant: TenantId
+  readonly id: string
+  readonly skill: Skill
+  readonly createdBy: string
+  readonly createdAt: string
+  readonly updatedBy?: string
+  readonly updatedAt?: string
 }
 
 /** A test an agent has: its id points at a version of kind `test`, which holds it. */
@@ -174,6 +185,12 @@ export interface Store {
   /** Saves a new integration. False when the tenant already has one with this id: nothing is replaced. */
   insertIntegration(i: ApiIntegration): Effect.Effect<boolean, Unavailable>
   deleteIntegration(tenant: TenantId, id: string): Effect.Effect<void, Unavailable>
+  listSkillDefinitions(tenant: TenantId): Effect.Effect<ReadonlyArray<SkillDefinition>, Unavailable>
+  /** False when the tenant has a skill with this id already. */
+  insertSkillDefinition(d: SkillDefinition): Effect.Effect<boolean, Unavailable>
+  /** False when there is none: nothing is made. */
+  updateSkillDefinition(d: SkillDefinition): Effect.Effect<boolean, Unavailable>
+  deleteSkillDefinition(tenant: TenantId, id: string): Effect.Effect<void, Unavailable>
   listAgentDefinitions(tenant: TenantId): Effect.Effect<ReadonlyArray<AgentDefinition>, Unavailable>
   /** Saves a new one. False when the tenant already has one with this id: nothing is replaced. */
   insertAgentDefinition(d: AgentDefinition): Effect.Effect<boolean, Unavailable>
@@ -237,6 +254,7 @@ export class MemoryStore implements Store {
   grants = new Map<string, Grant>()
   integrations = new Map<string, ApiIntegration>()
   agentDefinitions = new Map<string, AgentDefinition>()
+  skillDefinitions = new Map<string, SkillDefinition>()
   jobDefinitions = new Map<string, JobDefinition>()
   versions = new Map<string, DefinitionVersion>()
 
@@ -272,6 +290,28 @@ export class MemoryStore implements Store {
         }))
     )
 
+  listSkillDefinitions = (tenant: TenantId) =>
+    Effect.sync(() =>
+      [...this.skillDefinitions.values()].filter((d) => d.tenant === tenant).sort((a, b) => a.id.localeCompare(b.id))
+    )
+  insertSkillDefinition = (d: SkillDefinition) =>
+    Effect.sync(() => {
+      const key = JSON.stringify([d.tenant, d.id])
+      if (this.skillDefinitions.has(key)) return false
+      this.skillDefinitions.set(key, d)
+      return true
+    })
+  updateSkillDefinition = (d: SkillDefinition) =>
+    Effect.sync(() => {
+      const key = JSON.stringify([d.tenant, d.id])
+      if (!this.skillDefinitions.has(key)) return false
+      this.skillDefinitions.set(key, d)
+      return true
+    })
+  deleteSkillDefinition = (tenant: TenantId, id: string) =>
+    Effect.sync(() => {
+      this.skillDefinitions.delete(JSON.stringify([tenant, id]))
+    })
   listAgentDefinitions = (tenant: TenantId) =>
     Effect.sync(() =>
       [...this.agentDefinitions.values()].filter((d) => d.tenant === tenant).sort((a, b) => a.id.localeCompare(b.id))
