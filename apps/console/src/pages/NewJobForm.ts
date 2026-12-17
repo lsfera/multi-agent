@@ -443,7 +443,8 @@ export const NewJobForm = Html.component({
           )
         )
       ),
-      !talks && h.label(
+      // Also while it is on, so that a job whose agent now talks with a person can have it turned off.
+      (!talks || m.called) && h.label(
         h.input.attr("type", "checkbox").checked(m.called)
           .on("change", ({ checked }) => NewJobFormMessage.ToggledCalled({ on: checked })),
         " Can be called over A2A"

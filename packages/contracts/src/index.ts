@@ -315,8 +315,8 @@ export const RunEventSchema = Schema.Union([
     ...recorded,
     kind: Schema.Literal("peer"),
     peer: Schema.String,
-    /** Which task of the delegation it was: its `runId` there. */
-    call: Schema.String,
+    /** Which task of the delegation it was: its `runId` there. Entries written before it was noted have none. */
+    call: Schema.optional(Schema.String),
     taskId: Schema.String,
     status: Schema.String,
     output: Schema.optional(Schema.Record(Schema.String, Schema.Unknown))

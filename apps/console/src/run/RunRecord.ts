@@ -245,7 +245,12 @@ const eventContent = (h: H, e: RunEvent) => {
         retry,
         ...e.tasks.flatMap((
           t
-        ) => [h.p.class("muted").children(`${t.agent}, run `, h.code(t.runId)), h.p.class("wrap").children(t.task)])
+        ) => [
+          t.peer
+            ? h.p.class("muted").children(`${t.agent}, a peer on another platform`)
+            : h.p.class("muted").children(`${t.agent}, run `, h.code(t.runId)),
+          h.p.class("wrap").children(t.task)
+        ])
       ]
     case "peer":
       return [
@@ -462,7 +467,14 @@ export const RunRecord = RunRecordDef.make({
         )
       ),
       shown.canKeepTest === true && !isActive(run) && KeepTestForm(h, { key: run.id, props: { detail: shown } }),
-      TeamRuns(h, { key: `team:${run.id}`, props: { events: shown.events } }),
+      TeamRuns(h, {
+        key: `team:${run.id}`,
+        props: {
+          events: shown.events,
+          ended: run.status === "succeeded" || run.status === "failed" || run.status === "cancelled",
+          trial: run.trial === true
+        }
+      }),
       h.h4("Timeline"),
       timeline(h, shown, Math.max(model.now, start), model.over),
       h.h4("Event history"),
