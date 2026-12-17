@@ -229,7 +229,10 @@ export const migrations: readonly Migration[] = [
     name: "decisions still to be told to their run",
     statements: [
       `ALTER TABLE approvals ADD COLUMN IF NOT EXISTS to_deliver boolean NOT NULL DEFAULT false`,
-      `CREATE INDEX IF NOT EXISTS approvals_to_deliver ON approvals (decided_at) WHERE to_deliver`
+      `CREATE INDEX IF NOT EXISTS approvals_to_deliver ON approvals (decided_at) WHERE to_deliver`,
+      // One decided before this, whose run still waits, may never have been told.
+      `UPDATE approvals a SET to_deliver = true FROM runs r
+         WHERE r.id = a.run_id AND r.status = 'waiting_approval' AND a.status <> 'pending'`
     ]
   }
 ]

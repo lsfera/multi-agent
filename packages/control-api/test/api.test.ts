@@ -94,7 +94,7 @@ describe("approver", () => {
     ])
   })
 
-  it("stops sending a decision to a run that has ended", async () => {
+  it("says so when the run has already ended, and stops sending", async () => {
     let sent = 0
     t.controller.deliverApproval = () =>
       Effect.suspend(() => {
@@ -102,14 +102,17 @@ describe("approver", () => {
         return Effect.fail(new Unavailable({ cause: "workflow not found" }))
       })
     t.controller.isOpen = () => Effect.succeed(false)
-    await t.app.request("/api/approvals/appr-1/decision", {
+    const res = await t.app.request("/api/approvals/appr-1/decision", {
       method: "POST",
       headers: t.as("alice"),
-      body: JSON.stringify({ approved: false })
+      body: JSON.stringify({ approved: true })
     })
-    const tried = sent
+    expect(res.status).toBe(409)
+    expect((await res.json() as { error: string }).error).toBe("the run has already ended, so nothing was done")
+    const steps = (await Effect.runPromise(t.store.listAudit(runId("run-1")))).map((e) => e.step)
+    expect(steps).toEqual(expect.arrayContaining(["approval.decided", "approval.undelivered"]))
     await t.app.sweep()
-    expect(sent).toBe(tried)
+    expect(sent).toBe(1)
   })
 
   it("cannot kill runs or read settings-write", async () => {

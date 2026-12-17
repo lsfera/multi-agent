@@ -1,6 +1,6 @@
 import { captureContent } from "@agent-platform/arc-runtime"
 import type { ApprovalId } from "@agent-platform/contracts"
-import { Effect, Schedule, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { nowIso } from "../clock"
 import { Conflict, NotFound } from "../errors"
 import type { Approval, User } from "../types"
@@ -37,42 +37,65 @@ export const decideApproval = Effect.fn("api.decideApproval")(function*(user: Us
   // Two approvers racing: only the first compare-and-set wins; the other gets a conflict.
   const won = yield* store((s) => s.decideApproval(decided))
   if (!won) return yield* Effect.fail(new Conflict({ reason: "already decided" }))
-  yield* store((s) =>
-    s.appendAudit({
-      runId: approval.runId,
-      ts: decidedAt,
-      step: "approval.decided",
-      outcome: `${decided.status} by ${user.id}`
-    })
+  yield* audited(decided)
+  // The decision is recorded, so it stands: a run that cannot be told now is told by a later sweep. One short try
+  // here, so that a Temporal that is down does not hold the person's request.
+  const told = yield* deliver(decided).pipe(
+    Effect.timeout("3 seconds"),
+    Effect.catch((e) => Effect.as(Effect.logWarning(`decision ${decided.id} not delivered yet`, e), "later" as const))
   )
-  // The decision is recorded, so it stands: a run that cannot be told now is told by a later sweep.
-  yield* deliver(decided).pipe(
-    Effect.retry({ times: 3, schedule: Schedule.exponential("100 millis") }),
-    Effect.catch((e) => Effect.logWarning(`decision ${decided.id} not delivered yet`, e))
-  )
+  if (told === "ended") {
+    return yield* Effect.fail(new Conflict({ reason: "the run has already ended, so nothing was done" }))
+  }
   return decided
+})
+
+/** The audit says who decided before the run can act on it. Written once, whoever gets there first. */
+const audited = Effect.fn("api.auditDecision")(function*(a: Approval) {
+  const entry = {
+    runId: a.runId,
+    ts: a.decidedAt ?? "",
+    step: "approval.decided",
+    outcome: `${a.status} by ${a.decidedBy ?? ""}`
+  }
+  const written = yield* store((s) => s.listAudit(a.runId))
+  if (written.some((e) => e.step === entry.step && e.ts === entry.ts && e.outcome === entry.outcome)) return
+  yield* store((s) => s.appendAudit(entry))
 })
 
 /**
  * Tells a run how its approval was decided, and remembers that it was told. A signal is idempotent for the workflow
- * (the first decision wins), so a repeat is safe. A run that has ended has nothing to be told.
+ * (the first decision wins), so a repeat is safe. A run that has ended has nothing to be told, which the audit says.
  */
 const deliver = Effect.fn("api.deliverDecision")(function*(a: Approval) {
+  yield* audited(a)
   const controller = yield* ControllerTag
-  yield* controller.deliverApproval(a.runId, {
+  const told = yield* controller.deliverApproval(a.runId, {
     approvalId: a.id,
     approved: a.status === "approved",
     approver: a.decidedBy ?? ""
   }).pipe(
-    Effect.catch((e) => Effect.flatMap(controller.isOpen(a.runId), (open) => open ? Effect.fail(e) : Effect.void))
+    Effect.as("told" as const),
+    Effect.catch((e) =>
+      Effect.flatMap(controller.isOpen(a.runId), (open) => open ? Effect.fail(e) : Effect.succeed("ended" as const))
+    )
   )
+  if (told === "ended") {
+    const ts = yield* nowIso
+    yield* store((s) =>
+      s.appendAudit({ runId: a.runId, ts, step: "approval.undelivered", outcome: "the run had already ended" })
+    )
+  }
   yield* store((s) => s.markDelivered(a.id))
+  return told
 })
 
 /** Sends the decisions that have not reached their run. One that fails again waits for the next sweep. */
 export const deliverDecisions = Effect.flatMap(
   store((s) => s.listUndelivered()),
   Effect.forEach((a) =>
-    deliver(a).pipe(Effect.catch((e) => Effect.logWarning(`decision ${a.id} not delivered yet`, e)))
-  )
+    deliver(a).pipe(
+      Effect.timeout("10 seconds"),
+      Effect.catch((e) => Effect.logWarning(`decision ${a.id} not delivered yet`, e))
+    ), { concurrency: 10 })
 ).pipe(Effect.asVoid)
