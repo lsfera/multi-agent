@@ -8,6 +8,8 @@ services:
     # The console, published to this machine only, so a browser on the host reaches it without the editor forwarding it.
     ports:
       - "127.0.0.1:5173:5173"
+      # The console of the second platform of `pnpm demo supply`.
+      - "127.0.0.1:5174:5174"
     volumes:
       # Relative paths resolve against the FIRST compose file (deploy/compose), hence ../..
       - ../..:/workspaces/agent-platform:cached

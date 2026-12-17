@@ -77,10 +77,14 @@ export const supplyApi = () => {
     }
     const making = makeOrder(request)
     byKey.set(key, making)
-    const made = await making
-    // Only a write that was made keeps its key: a refused request may be corrected and sent again.
-    if (made.status !== 201) byKey.delete(key)
-    return made
+    // Only a write that was made keeps its key: a refused or broken-off request may be sent again.
+    let made: Answer | undefined
+    try {
+      made = await making
+      return made
+    } finally {
+      if (made?.status !== 201) byKey.delete(key)
+    }
   }
 
   const answer = async (request: IncomingMessage): Promise<Answer> => {

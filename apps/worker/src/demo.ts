@@ -300,7 +300,7 @@ for (const [i, p] of demo.platforms.entries()) {
 }
 
 // One at a time, in the order given: a platform is set up after those it calls.
-let failed = false
+const failed: string[] = []
 for (const p of demo.platforms) {
   await ready(`${apiOf(p)}/auth/config`)
   const setup = await start(
@@ -309,13 +309,13 @@ for (const p of demo.platforms) {
     { CONTROL_API_URL: apiOf(p) },
     true
   )
-  failed ||= setup !== 0
+  if (setup !== 0) failed.push(`[${label("setup", p)}]`)
 }
 const at = [...demo.platforms].reverse()
   .map((p) => `${p.name ? `platform ${p.name.toUpperCase()} at ` : "at "}http://localhost:${p.consolePort}`)
   .join(", ")
 console.log(
-  failed
-    ? `\nthe setup of ${name} failed (see [setup] above); the rest keeps running. Ctrl-C stops it all.`
+  failed.length > 0
+    ? `\nthe setup of ${name} failed (see ${failed.join(" and ")} above); the rest keeps running. Ctrl-C stops it all.`
     : `\n${name} is ready ${at}. ${demo.then}\nCtrl-C stops it all.`
 )
