@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { a2aClient, type A2aOps, A2aRefusal, agentCard, serveRpc } from "../src/index"
+import { a2aClient, type A2aOps, A2aRefusal, agentCard, isBusy, isRefusal, serveRpc } from "../src/index"
 
 const CARD = "http://peer.test/a2a/stock/.well-known/agent-card.json"
 const URL_ = "http://peer.test/a2a/stock"
@@ -98,5 +98,34 @@ describe("what a client will not do", () => {
     expect(seen.map((r) => new URL(r.url).host)).toEqual(["peer.test"])
     await expect(a2aClient({ cardUrl: CARD, token: "t", skill: "billing", fetchImpl: peer }))
       .rejects.toThrow("does not offer the skill billing")
+  })
+})
+
+describe("a refusal", () => {
+  const answering = (kind: "invalid" | "busy") =>
+    (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const request = new Request(input, init)
+      if (request.url === CARD) return peer(request)
+      const refuse = async (): Promise<never> => {
+        throw new A2aRefusal(kind, "no more just now")
+      }
+      return Response.json(
+        await serveRpc(
+          { send: refuse, get: refuse, cancel: refuse },
+          await request.json(),
+          request.headers.get("a2a-version") ?? undefined
+        )
+      )
+    }) as typeof fetch
+  const sent = async (kind: "invalid" | "busy") => {
+    const client = await a2aClient({ cardUrl: CARD, token: "t", fetchImpl: answering(kind) })
+    return client.send({ messageId: "m", text: "hi", metadata: {} }).then(() => undefined, (e: unknown) => e)
+  }
+
+  it("says whether it is for good or only for now", async () => {
+    const busy = await sent("busy")
+    expect([isRefusal(busy), isBusy(busy)]).toEqual([true, true])
+    const no = await sent("invalid")
+    expect([isRefusal(no), isBusy(no)]).toEqual([true, false])
   })
 })

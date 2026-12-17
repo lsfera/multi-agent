@@ -57,8 +57,14 @@ const slow = (timeoutMs: number) =>
     }
   })
 
-// Asking a peer. Sending the same message again gives the same task, so it is retried as a read is.
-const peers = proxyActivities<Pick<RuntimeActivities, "peerSend" | "peerGet" | "peerCancel">>({
+// Asking a peer. Sent once: not every peer knows a repeat from a new request, so a lost answer goes to a person.
+const peerOnce = proxyActivities<Pick<RuntimeActivities, "peerSend">>({
+  startToCloseTimeout: "1 minute",
+  retry: { maximumAttempts: 1 }
+})
+
+// Reading and stopping its task can be repeated.
+const peers = proxyActivities<Pick<RuntimeActivities, "peerGet" | "peerCancel">>({
   startToCloseTimeout: "30 seconds",
   retry: {
     initialInterval: "1 second",
@@ -98,9 +104,12 @@ const TASK_SHOWN = 120
 
 const cut = (text: string, most: number) => text.length <= most ? text : `${text.slice(0, most)}…`
 
-/** How long before a peer's task is read again: twice as long each time, up to this. */
+/**
+ * How long before a peer's task is read again: twice as long each time, up to 5 minutes, or a hundredth of its time
+ * when that is more, so that a long wait does not fill the run's history.
+ */
 const PEER_POLL_MS = 1_000
-const PEER_POLL_MAX_MS = 5 * 60_000
+const pollMax = (timeoutMs: number) => Math.max(5 * 60_000, Math.ceil(timeoutMs / 100))
 
 /** How a run can fail having done nothing it did not say. */
 const STOPPED_SHORT = ["parked", "step_limit", "budget_exceeded", "approval_timeout", "input_timeout"] as const
@@ -243,14 +252,19 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   ) => {
     const call = { agentId: agent.id, tenant: input.tenant, peer: t.agent, pinned }
     const ended = async (taskId: string, status: RunOutcome, output?: Record<string, unknown>) => {
-      await act.peerEnded({ step, peer: t.agent, taskId, status, output })
+      try {
+        await act.peerEnded({ step, peer: t.agent, taskId, status, output })
+      } catch (e) {
+        if (isCancellation(e)) throw e
+        // The peer may have acted and it could not be written down: a person looks.
+        return { ...t, status: "escalated" as const, output: undefined, tokens: 0 }
+      }
       return { ...t, status, output, tokens: 0 }
     }
-    let task: Awaited<ReturnType<typeof peers.peerSend>>
-    try {
+    const send = () =>
       // Not interrupted by a stop: the peer may have the task already, and then has to be told to stop it.
-      task = await CancellationScope.nonCancellable(() =>
-        peers.peerSend({
+      CancellationScope.nonCancellable(() =>
+        peerOnce.peerSend({
           ...call,
           messageId: t.runId,
           task: t.task,
@@ -258,36 +272,58 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
           ...(share === undefined ? {} : { maxTokens: Math.max(1, share) })
         })
       )
+    const from = { tenant: input.tenant, peer: t.agent }
+    let waited = 0
+    let delay = PEER_POLL_MS
+    let timeoutMs = 0
+    /** Waits longer each time, never past the peer's time. */
+    const pause = async () => {
+      const next = Math.min(delay, timeoutMs - waited)
+      await sleep(next)
+      waited += next
+      delay = Math.min(delay * 2, pollMax(timeoutMs))
+    }
+    let sent: Awaited<ReturnType<typeof send>>
+    try {
+      sent = await send()
+      timeoutMs = sent.timeoutMs
+      // A busy peer started nothing, so the same message is sent again later.
+      while (!sent.task) {
+        if (waited >= timeoutMs) return await ended("-", "denied")
+        await pause()
+        sent = await send()
+      }
     } catch (e) {
-      rethrowFinal(e)
+      if (isCancellation(e)) throw e
       // A peer that said no started nothing; one that did not answer may have.
       const refused = failureOf(e)?.type === "PeerRefused"
       return await ended("-", refused ? "denied" : "escalated")
     }
-    const stop = () => CancellationScope.nonCancellable(() => peers.peerCancel({ ...call, taskId: task.id }))
+    const task = sent.task
+    const stop = () => CancellationScope.nonCancellable(() => peers.peerCancel({ ...from, taskId: task.id }))
     let state: { state: string; status: string; output?: Record<string, unknown> | undefined } = task
     try {
       await audit(`peer:${t.agent}`, `task ${task.id}`)
-      let waited = 0
-      let delay = PEER_POLL_MS
+      // What it takes to send it does not count: its time starts when it has the task.
+      waited = 0
+      delay = PEER_POLL_MS
       while (state.state === "working") {
-        if (waited >= task.timeoutMs) {
+        if (waited >= timeoutMs) {
           // Told to stop, but what it did until then is not known.
           await stop().catch(() => undefined)
           return await ended(task.id, "escalated")
         }
-        await sleep(delay)
-        waited += delay
-        delay = Math.min(delay * 2, PEER_POLL_MAX_MS)
+        await pause()
         try {
-          state = await peers.peerGet({ ...call, taskId: task.id })
+          state = await peers.peerGet({ ...from, taskId: task.id })
         } catch (e) {
-          rethrowFinal(e) // not reached now: asked again at the next turn, until the time is up
+          if (isCancellation(e)) throw e // not reached now: asked again at the next turn, until the time is up
         }
       }
     } catch (e) {
-      if (isCancellation(e)) await stop().catch(() => undefined)
-      throw e
+      await stop().catch(() => undefined)
+      if (isCancellation(e)) throw e
+      return await ended(task.id, "escalated")
     }
     return await ended(task.id, peerStatus(state.state, state.status), state.output)
   }
@@ -432,8 +468,19 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         members += tasks.length
         const share = maxTokens === undefined ? undefined : Math.floor((maxTokens - tokensUsed) / tasks.length)
         const scope = new CancellationScope()
+        // With peers asked, every branch is waited for, also after one fails: each may have a task to stop over there.
+        // Member runs alone go on as they did, so runs under way replay as before.
+        const together = <A>(all: Array<Promise<A>>) =>
+          tasks.some((t) => agent.peers?.includes(t.agent))
+            ? Promise.allSettled(all).then((settled) =>
+              settled.map((s) => {
+                if (s.status === "rejected") throw s.reason
+                return s.value
+              })
+            )
+            : Promise.all(all)
         const running = scope.run(() =>
-          Promise.all(tasks.map(async (t) => {
+          together(tasks.map(async (t) => {
             if (agent.peers?.includes(t.agent)) return await askPeer(t, step, share)
             const expect = agent.members?.[t.agent]
             try {

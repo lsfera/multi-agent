@@ -285,6 +285,17 @@ export const JobViewSchema = Schema.Struct({
       name: Schema.String,
       tools: list(Schema.String),
       instructions: Schema.optional(Schema.String),
+      /** Agents elsewhere it sends tasks to: where each is, and what it may be sent. */
+      peers: Schema.optional(
+        list(
+          Schema.Struct({
+            id: Schema.String,
+            description: Schema.optional(Schema.String),
+            host: Schema.optional(Schema.String),
+            classification: Schema.optional(Schema.String)
+          })
+        )
+      ),
       /** For a lead: its members and what each may do, admitted with it. */
       team: Schema.optional(list(Schema.Struct({ id: Schema.String, tools: list(Schema.String) })))
     })

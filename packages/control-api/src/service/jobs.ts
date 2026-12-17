@@ -1,3 +1,4 @@
+import { peerHost } from "@agent-platform/arc-a2a/peers"
 import { type Skill, specHash } from "@agent-platform/arc-llm"
 import { canonicalHash } from "@agent-platform/arc-runtime"
 import type { JobId, TenantId } from "@agent-platform/contracts"
@@ -29,12 +30,13 @@ import {
   keepVersion,
   MAX_MESSAGE,
   parse,
+  PeersTag,
   require_,
   SchedulesTag,
   ScopesTag,
   store
 } from "./core"
-import { sourcesRead, tenantSkills, tenantSources, type ToolSource } from "./sources"
+import { sourcesRead, tenantSkills, tenantSources, type ToolSource, usablePeers } from "./sources"
 import { keptTestsFor } from "./tests"
 
 // ---- Jobs (catalog): definitions in git, admitted by a manager with role assignments, then started by a human or a schedule ----
@@ -300,12 +302,20 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
   const made = yield* store((s) => s.listAgentDefinitions(user.tenant))
   const git = yield* JobsTag
   const usable = new Map((yield* tenantSkills(user.tenant)).map((s) => [s.skill.id, s.skill]))
+  const reachable = usablePeers(user.tenant, yield* ScopesTag, yield* PeersTag)
   // What the agent is, as far as the API knows: the console's words when it wrote them, else what a worker registered.
   const agentOf = (id: string): JobView["agent"] => {
     const spec = made.find((d) => d.id === id)?.spec
     const known = agents.find((a) => a.id === id)
     const team = teamOf(known, agents).map((t) => ({ id: t.id, tools: (t.member?.tools ?? []).map((x) => x.name) }))
-    const lead = team.length > 0 ? { team } : {}
+    const asks = (spec?.peers ?? known?.peers ?? []).map((id) => {
+      const peer = reachable.find((p) => p.id === id)
+      // One the tenant no longer has is still named: the manager is told of everything the agent says it asks.
+      return peer
+        ? { id, description: peer.description, host: peerHost(peer.card), classification: peer.classification }
+        : { id }
+    })
+    const lead = { ...(team.length > 0 ? { team } : {}), ...(asks.length > 0 ? { peers: asks } : {}) }
     if (spec) return { name: spec.name, tools: [...spec.tools], instructions: spec.instructions, ...lead }
     return known && { name: known.name, tools: known.tools.map((t) => t.name), ...lead }
   }

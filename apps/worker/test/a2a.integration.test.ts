@@ -423,6 +423,8 @@ describe("an agent asking a peer on another platform", () => {
     }
     const view = async () => (await asked("mia", "GET", "/api/jobs")).find((j: { id: string }) => j.id === "order")
     await vi.waitFor(async () => expect((await view()).agent?.name).toBe("Asks billing"), { timeout: 60_000 })
+    // The manager is told where its tasks go.
+    expect((await view()).agent.peers).toMatchObject([{ id: "billing", host: "127.0.0.1", classification: "internal" }])
     await asked("mia", "POST", "/api/jobs/order/admit", {
       release: (await view()).release,
       view: ["operator"],

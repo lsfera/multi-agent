@@ -176,7 +176,8 @@ const checkedSpec = (tenant: TenantId, body: unknown) =>
     const teams = [...specs.values()].filter((s) => s.team && (s.id === spec.id || s.team.includes(spec.id)))
     const known = new Set((yield* tenantSkills(tenant)).map((s) => s.skill.id))
     const unknown = spec.skills?.find((id) => !known.has(id))
-    const problem = agentLimits(spec) ?? twice ??
+    // Only agents in files ask peers: the console has no way yet to show what that sends where.
+    const problem = (spec.peers ? "an agent made here cannot have peers" : undefined) ?? agentLimits(spec) ?? twice ??
       (unknown === undefined ? undefined : `${unknown} is not one of this tenant's skills`) ??
       specProblem(spec, (name) => tools.find((t) => t.name === name)?.parameters) ??
       teams.map((t) => teamProblem(t, specs, restricted)).find((p) => p !== undefined)

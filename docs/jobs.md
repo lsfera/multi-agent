@@ -211,7 +211,8 @@ served on the hook port beside the webhooks. The plan and what is not built yet:
   (`{ "ordering": "<secret name>" }`); the token is that secret, sent as a bearer (`_NEXT` while rotating). The list
   is part of the job, so a manager admits it with the release. Cedar `a2a/call` and `a2a/follow` decide each call. An
   unknown job and a wrong token are both 401.
-- **Addresses.** Card `GET /a2a/<jobId>/.well-known/agent-card.json` (403 until admitted), calls `POST /a2a/<jobId>`:
+- **Addresses.** Card `GET /a2a/<jobId>/.well-known/agent-card.json` (for the job's clients, admitted or not, so that
+  a task can still be followed), calls `POST /a2a/<jobId>`:
   `SendMessage`, `GetTask`, `CancelTask`. No streaming or push. Set `A2A_PUBLIC_URL` behind a proxy, or the card gives
   the address the request came to.
 - **A call** starts a run of the admitted release, requested by `a2a:<client>`. A data part gives the declared fields
@@ -237,14 +238,17 @@ An agent asks another platform's job with `delegate`, as it asks a member of its
 - **A tenant has it** when `scopes.json` lists it in `peers` and permits its secret for that host in `apiKeys`. The
   token goes to the card's host and no other, over TLS unless the host is this machine or in `REST_INTERNAL_HOSTS`.
 - **The call.** The task is sent as data when the model wrote a JSON object, else as text, then read until it ends,
-  waiting 1 s, 2 s, 4 s and so on up to 5 minutes. Its answer is data, as a member's is. A repeat of the same step is
-  the same task there. The record holds what was asked and what came back.
+  waiting 1 s, 2 s, 4 s and so on up to 5 minutes (a hundredth of its timeout, when that is more; a day is the most).
+  Its answer is data, as a member's is. The record holds what was asked and what came back.
+- **Sent once.** Not every peer knows a repeat from a new request, so a send whose answer is lost ends the run
+  `escalated`. A peer of ours that is at a limit says `busy`, having started nothing, and is asked again until the
+  timeout.
 - **Fail closed.** A peer that is not reached, fails in a way it does not explain, or takes longer than its timeout ends
   the run `escalated`; it is told to stop. Stopping our run stops its task. A trial stops before asking. An agent with
-  peers may hold no `restricted` tool.
+  peers may hold no `restricted` tool, and neither may any of its team.
 - **Policy** decides each peer asked, by its classification and capability. A member of a team cannot have peers.
-- **Versions.** The peer is part of the release, so a change to it makes a job's admission stale. What the other
-  platform does behind its address is not pinned.
+- **Versions.** The peer is part of the release, so a change to it makes a job's admission stale, and the admission
+  lists where the agent sends tasks. What the other platform does behind its address is not pinned.
 
 ## Scheduled input: pull and push [Unverified, awaiting Luca]
 

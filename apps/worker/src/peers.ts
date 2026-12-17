@@ -1,4 +1,4 @@
-import { a2aClient, isRefusal } from "@agent-platform/arc-a2a"
+import { a2aClient, isBusy, isRefusal } from "@agent-platform/arc-a2a"
 import { mayCall, type Peer } from "@agent-platform/arc-a2a/peers"
 import type { SecretStore } from "@agent-platform/arc-config"
 import { PeerFailed, Peers, type PeerTask } from "@agent-platform/arc-runtime"
@@ -42,9 +42,9 @@ export const a2aPeers = (peers: ReadonlyArray<Peer>, secrets: SecretStore, inter
               ...init,
               signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
             })) as typeof fetch
-          return use(
-            await a2aClient({ cardUrl: peer.card, skill: peer.skill, token: Redacted.value(token), fetchImpl })
-          )
+          const connect = () =>
+            a2aClient({ cardUrl: peer.card, skill: peer.skill, token: Redacted.value(token), fetchImpl })
+          return use(await connect().catch(() => connect()).catch(() => connect()))
         },
         catch: (cause) => cause
       }).pipe(
@@ -53,7 +53,7 @@ export const a2aPeers = (peers: ReadonlyArray<Peer>, secrets: SecretStore, inter
         Effect.tapError((cause) =>
           Effect.logWarning(`peer ${id}: ${cause instanceof Error ? cause.message : "the call failed"}`)
         ),
-        Effect.mapError((cause) => failed(isRefusal(cause)))
+        Effect.mapError((cause) => new PeerFailed({ peer: id, refused: isRefusal(cause), busy: isBusy(cause) }))
       )
     })
 

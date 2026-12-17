@@ -10,7 +10,12 @@ export class BrainFailed
 export class ToolFailed extends Data.TaggedError("ToolFailed")<{ readonly tool: string; readonly cause: unknown }> {}
 export class ReportFailed extends Data.TaggedError("ReportFailed")<{ readonly cause: unknown }> {}
 /** A call to a peer failed. `refused`: it said no before starting anything; otherwise it may have. */
-export class PeerFailed extends Data.TaggedError("PeerFailed")<{ readonly peer: string; readonly refused: boolean }> {
+export class PeerFailed extends Data.TaggedError("PeerFailed")<{
+  readonly peer: string
+  readonly refused: boolean
+  /** It takes no more calls just now: nothing was started, and the same call may be sent again later. */
+  readonly busy?: boolean
+}> {
   override get message() {
     return `the peer ${this.peer} ${this.refused ? "refused the call" : "could not be reached"}`
   }

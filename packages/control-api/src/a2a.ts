@@ -1,6 +1,6 @@
 import { type A2aOps, A2aRefusal, type A2aTask, agentCard, ENDED, serveRpc } from "@agent-platform/arc-a2a"
 import type { SecretStore } from "@agent-platform/arc-config"
-import { Clock, Effect, Redacted, Schema } from "effect"
+import { Clock, Data, Effect, Redacted, Schema } from "effect"
 import { type Context, Hono } from "hono"
 import { createHash, timingSafeEqual } from "node:crypto"
 import { isClientAllowed } from "./authz"
@@ -192,6 +192,7 @@ const send = (
   Effect.gen(function*() {
     const { a2a, client, job } = caller
     const bad = (reason: string) => Effect.fail(new BadRequest({ reason }))
+    const busy = (reason: string) => Effect.fail(new Busy({ reason }))
     const meta = yield* Schema.decodeUnknownEffect(Metadata)(request.metadata).pipe(
       Effect.mapError(() => new BadRequest({ reason: "hops and maxTokens are whole numbers above 0" }))
     )
@@ -214,7 +215,7 @@ const send = (
     }
     const nowMs = yield* Clock.currentTimeMillis
     if (buckets.take(`a2a:${job.id}:${client}`, a2a.ratePerMinute, nowMs) > 0) {
-      return yield* bad("rate limit: try again shortly")
+      return yield* busy("rate limit: try again shortly")
     }
     // A text is the value of the one string a job takes, when it takes just that.
     const [only, ...more] = Object.entries(a2a.input)
@@ -229,7 +230,7 @@ const send = (
     const going = unended.length < a2a.maxConcurrent
       ? unended
       : (yield* Effect.forEach(unended, current)).filter((r) => !ENDED.has(stateOf(r)))
-    if (going.length >= a2a.maxConcurrent) return yield* bad("too many calls of this job are in progress")
+    if (going.length >= a2a.maxConcurrent) return yield* busy("too many calls of this job are in progress")
 
     const startedAt = new Date(nowMs).toISOString()
     const controller = yield* ControllerTag
@@ -281,6 +282,9 @@ const following = ({ a2a, client, job }: Caller) =>
     }
   })
 
+/** A limit reached: the same call later may be taken. */
+class Busy extends Data.TaggedError("Busy")<{ readonly reason: string }> {}
+
 /** The program's typed refusals, said as the protocol says them. */
 const asRefusal = <A, E, R>(program: Effect.Effect<A, E, R>) =>
   program.pipe(
@@ -288,6 +292,8 @@ const asRefusal = <A, E, R>(program: Effect.Effect<A, E, R>) =>
     Effect.catch((e) => {
       const refusal = e instanceof BadRequest
         ? new A2aRefusal("invalid", e.reason)
+        : e instanceof Busy
+        ? new A2aRefusal("busy", e.reason)
         : e instanceof NotFound
         ? new A2aRefusal("not_found", "no such task")
         : e instanceof Conflict
@@ -374,10 +380,9 @@ export function createA2aRoutes(d: A2aDeps) {
     const caller = await callerOf(c, c.req.param("jobId"))
     if (caller instanceof Response) return caller
     const { a2a, client, job } = caller
-    const open = await d.api(Effect.gen(function*() {
-      const now = yield* admitted(job)
-      return yield* isClientAllowed(client, "a2a/call", resource(job, a2a, now.admitted), 1)
-    })).catch((e) => logFailure(d, job.id, e))
+    // Not only while the job can be called: a client reads the card to follow a task it started before.
+    const open = await d.api(isClientAllowed(client, "a2a/follow", resource(job, a2a, false), 0))
+      .catch((e) => logFailure(d, job.id, e))
     if (open === undefined) return c.json({ error: "temporarily unavailable" }, 503)
     if (!open) return c.json({ error: "forbidden" }, 403)
     const base = (d.publicUrl ?? new URL(c.req.url).origin).replace(/\/$/, "")
