@@ -426,6 +426,8 @@ export const callTool = Effect.fn("arc.callTool")(
     tenant: string
     idempotencyKey: string
     jobId?: string | undefined
+    /** A member's lead: the writes of a team are done once across its runs. */
+    taskId?: string | undefined
     approved: boolean
     budgetRemainingPct: number
     step?: number
@@ -493,6 +495,7 @@ export const callTool = Effect.fn("arc.callTool")(
       )
     const result = yield* impl(r.args, {
       runId: r.runId,
+      taskId: r.taskId ?? r.runId,
       tenant: r.tenant,
       idempotencyKey: r.idempotencyKey,
       ...(r.jobId ? { jobId: r.jobId } : {})

@@ -27,9 +27,12 @@ export const ResultSchema = Schema.Union([
  * `header`: the server hands that HTTP header to its API, which does the work once per key; the platform derives the key
  * from the run and what is sent, so asking for the same write again in one run is the same write. Declare it only once
  * a repeated call has been seen to do the work once: a server that ignores the header would be retried into two writes.
+ * `ledger`: the server cannot tell a repeat, so the platform does: it claims the write before sending it and keeps the
+ * answer. A repeat gets that answer and nothing is sent; one whose answer never came is left to a person.
  */
 export const IdempotencySchema = Schema.Union([
   Schema.Literal("none"),
+  Schema.Literal("ledger"),
   Schema.Struct({ argument: Schema.NonEmptyString }),
   Schema.Struct({ header: Schema.Literal("Idempotency-Key") })
 ])
@@ -76,7 +79,10 @@ export const McpToolSchema = Schema.Struct({
     return t.idempotency === undefined ? undefined : `${t.name}: only a write says how a repeat is handled`
   }
   if (t.idempotency === undefined) return `${t.name}: a write must say how a repeat is handled (idempotency)`
-  if (t.idempotency !== "none" && "argument" in t.idempotency && Object.hasOwn(t.parameters, t.idempotency.argument)) {
+  if (
+    typeof t.idempotency === "object" && "argument" in t.idempotency &&
+    Object.hasOwn(t.parameters, t.idempotency.argument)
+  ) {
     return `${t.name}: ${t.idempotency.argument} is filled by the platform, so it is not a parameter`
   }
   return undefined

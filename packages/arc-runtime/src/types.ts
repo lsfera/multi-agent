@@ -25,6 +25,8 @@ export type Proposal = typeof ProposalSchema.Type
 
 export interface ToolContext {
   runId: string
+  /** The run the task started as: a member's lead, else the run itself. What a write is done once within. */
+  taskId?: string | undefined
   tenant: string
   idempotencyKey: string
   /** The job the run was started from, when it was: credentials bound to it (or its team) apply. */

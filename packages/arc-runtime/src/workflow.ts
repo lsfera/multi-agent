@@ -541,6 +541,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
           pinned,
           ...(trial ? { trial: true } : {}),
           ...(replay ? { replaying: true } : {}),
+          ...(parent ? { taskId: parent.runId } : {}),
           ...depth
         })
         // Stopping a lead must not leave a member's write half known, so it is waited for, and said.

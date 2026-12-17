@@ -172,6 +172,14 @@ export function createApp(rawDeps: Deps) {
     const body = await json(c)
     return reportsRun(c, body, svc.ingestEvent(body))
   })
+  ingest.post("/writes/claim", async (c) => {
+    const body = await json(c)
+    return respond(c, Effect.andThen(svc.bodyWithinTenant(c.get("scope"), body), svc.claimWrite(body)))
+  })
+  ingest.post("/writes/done", async (c) => {
+    const body = await json(c)
+    return reportsTenant(c, body, svc.completeWrite(body))
+  })
   ingest.post("/bindings/resolve", async (c) => {
     const body = await json(c)
     return respond(c, Effect.andThen(svc.bodyWithinTenant(c.get("scope"), body), svc.resolveBinding(body)))

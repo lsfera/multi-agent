@@ -33,7 +33,29 @@ export class McpSetupError extends Data.TaggedError("McpSetupError")<{
   }
 }
 
-export type CallFailure = "timeout" | "server_error" | "bad_result" | "unbound_tenant" | "disconnected" | "no_key"
+export type CallFailure =
+  | "timeout"
+  | "server_error"
+  | "bad_result"
+  | "unbound_tenant"
+  | "disconnected"
+  | "no_key"
+  /** The ledger could not be asked, so nothing was sent. */
+  | "no_ledger"
+  /** This write was sent before and no answer is recorded: it may or may not have happened. */
+  | "in_doubt"
+
+/**
+ * Where the platform remembers the writes of servers that cannot. `claim` is atomic: of two asking for one key, one
+ * gets `claimed` and may send it.
+ */
+export interface WriteLedger {
+  claim(w: { tenant: string; key: string; runId: string; tool: string }): Effect.Effect<
+    { state: "claimed" } | { state: "done"; result: Record<string, unknown> } | { state: "pending" },
+    unknown
+  >
+  done(w: { tenant: string; key: string; result: Record<string, unknown> }): Effect.Effect<void, unknown>
+}
 
 const secretValue = (server: string, secrets: SecretStore, name: string) =>
   requireSecret(secrets, name).pipe(
@@ -98,19 +120,21 @@ const keyArgument = (tool: ServedTool) =>
  * What leaves for one call: the model's arguments, the reviewed and the platform's own values over them, and the key
  * headers. Everything here is the same on every attempt of a call, the first included.
  */
-export const outgoing = (tool: ServedTool, args: Args, runId: string, idempotencyKey: string) => {
+export const outgoing = (tool: ServedTool, args: Args, server: string, taskId: string, idempotencyKey: string) => {
   const sent = { ...args, ...tool.fixed }
+  // Of the task and what is sent, not of the step: the same write asked again later is still one write.
+  const writeKey = canonicalHash({ taskId, server, tool: tool.remoteName, payload: sent })
   const argument = keyArgument(tool)
   const header = typeof tool.idempotency === "object" && "header" in tool.idempotency
     ? tool.idempotency.header
     : undefined
   return {
+    writeKey,
     arguments: argument === undefined ? sent : { ...sent, [argument]: idempotencyKey },
     headers: {
       // The same on every retry of one call, so the API can tell a repeat from a second write.
       ...(tool.sideEffect === "write" ? { [IDEMPOTENCY_HEADER]: idempotencyKey } : {}),
-      // Of the run and the payload, not of the step: the same write asked again later in the run is still one write.
-      ...(header === undefined ? {} : { [header]: canonicalHash({ runId, tool: tool.remoteName, payload: sent }) })
+      ...(header === undefined ? {} : { [header]: writeKey })
     }
   }
 }
@@ -267,6 +291,8 @@ export const mcpCatalog = (options: {
    * server run by someone else, which may be down when a worker starts. The same checks run when it connects.
    */
   lazy?: boolean
+  /** For writes declared `ledger`. Without one they are not made. */
+  ledger?: WriteLedger
 }) =>
   Effect.gen(function*() {
     const { manifest, secrets } = options
@@ -283,10 +309,11 @@ export const mcpCatalog = (options: {
 
     const call = (
       tool: ServedTool,
-      { tenant, jobId, runId, idempotencyKey }: {
+      { tenant, jobId, runId, taskId, idempotencyKey }: {
         tenant: string
         jobId?: string | undefined
         runId: string
+        taskId?: string | undefined
         idempotencyKey: string
       },
       args: Args
@@ -300,8 +327,18 @@ export const mcpCatalog = (options: {
           : undefined
         if (options.callKey && !key) return yield* Effect.fail<CallFailure>("no_key")
         const client = yield* s.get.pipe(Effect.mapError((): CallFailure => "disconnected"))
-        const request = outgoing(tool, args, runId, idempotencyKey)
+        const request = outgoing(tool, args, manifest.server.id, taskId ?? runId, idempotencyKey)
         const headers = { ...request.headers, ...(key ? { [KEY_HEADER]: key } : {}) }
+        const ledger = tool.idempotency === "ledger" ? options.ledger : undefined
+        if (tool.idempotency === "ledger") {
+          if (!ledger) return yield* Effect.fail<CallFailure>("no_ledger")
+          const claim = yield* ledger.claim({ tenant, key: request.writeKey, runId, tool: tool.name }).pipe(
+            Effect.mapError((): CallFailure => "no_ledger")
+          )
+          // Nothing is sent: the model is told it was made before, not made again.
+          if (claim.state === "done") return { ...claim.result, already_done: true }
+          if (claim.state === "pending") return yield* Effect.fail<CallFailure>("in_doubt")
+        }
         const result = yield* Effect.tryPromise({
           try: (signal) =>
             client.callTool(
@@ -318,7 +355,10 @@ export const mcpCatalog = (options: {
               ? "timeout"
               : "disconnected"
         }).pipe(Effect.tapError((e) => e === "disconnected" ? s.drop(client) : Effect.void))
-        return yield* decodeResult(tool.result, result)
+        const decoded = yield* decodeResult(tool.result, result)
+        // Made, whether or not this is heard: a write left unrecorded is in doubt for a repeat, never sent again.
+        if (ledger) yield* ledger.done({ tenant, key: request.writeKey, result: decoded }).pipe(Effect.ignore)
+        return decoded
       }).pipe(
         Effect.timeoutOrElse({ duration: timeoutOf(tool), orElse: () => Effect.fail<CallFailure>("timeout") })
       )

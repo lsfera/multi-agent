@@ -115,7 +115,23 @@ export const reportFits = (known: Run, report: Run) =>
   known.tenant === report.tenant &&
   (!ENDED_STATUSES.includes(known.status) || (known.status === report.status && known.outcome === report.outcome))
 
+/** A write the platform remembers for a server that cannot (see arc-mcp's `WriteLedger`). */
+export interface LedgerWrite {
+  tenant: string
+  key: string
+  runId: string
+  tool: string
+}
+export type LedgerClaim =
+  | { state: "claimed" }
+  | { state: "done"; result: Record<string, unknown> }
+  | { state: "pending" }
+
 export interface Store {
+  /** Claims a write's key, once: atomic, and a claim is never given up. */
+  claimWrite(w: LedgerWrite): Effect.Effect<LedgerClaim, Unavailable>
+  /** Keeps the answer of a claimed write. The first answer stays. */
+  completeWrite(tenant: string, key: string, result: Record<string, unknown>): Effect.Effect<void, Unavailable>
   listRuns(tenant: TenantId): Effect.Effect<ReadonlyArray<Run>, Unavailable>
   getRun(id: RunId): Effect.Effect<Run | undefined, Unavailable>
   /**
@@ -401,6 +417,22 @@ export class MemoryStore implements Store {
       this.audit.push(entry)
     })
   listRunEvents = (runId: RunId) => Effect.sync(() => [...this.events.values()].filter((e) => e.runId === runId))
+  private readonly writes = new Map<string, { result?: Record<string, unknown> }>()
+  claimWrite = (w: LedgerWrite) =>
+    Effect.sync((): LedgerClaim => {
+      const id = JSON.stringify([w.tenant, w.key])
+      const found = this.writes.get(id)
+      if (!found) {
+        this.writes.set(id, {})
+        return { state: "claimed" }
+      }
+      return found.result ? { state: "done", result: found.result } : { state: "pending" }
+    })
+  completeWrite = (tenant: string, key: string, result: Record<string, unknown>) =>
+    Effect.sync(() => {
+      const found = this.writes.get(JSON.stringify([tenant, key]))
+      if (found && !found.result) found.result = result
+    })
   appendRunEvent = (e: RunEvent) =>
     Effect.sync(() => {
       if (!this.events.has(e.id)) this.events.set(e.id, e)

@@ -50,7 +50,7 @@ describe("an idempotency key sent as a header", () => {
     await send("b", "r1", 1)
     await send("a", "r2", 1)
     const [first, again, words, run] = server.keys
-    expect(first).toBe(canonicalHash({ runId: "r1", tool: "search", payload: { query: "a" } }))
+    expect(first).toBe(canonicalHash({ taskId: "r1", server: "fake", tool: "search", payload: { query: "a" } }))
     expect(again).toBe(first)
     expect(new Set([first, words, run]).size).toBe(3)
   })

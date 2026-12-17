@@ -268,6 +268,19 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     expect(await run(store.listIntegrations(other))).toHaveLength(1)
   })
 
+  it("claims a write once, per tenant, and keeps its first answer", async () => {
+    const { store } = await make()
+    const [tenant, other] = [tenantOf(), tenantOf()]
+    const write = { tenant, key: id(), runId: id(), tool: "pay.write" }
+    const both = await Promise.all([run(store.claimWrite(write)), run(store.claimWrite(write))])
+    expect(both.map((c) => c.state).sort()).toEqual(["claimed", "pending"])
+    expect(await run(store.claimWrite({ ...write, tenant: other }))).toEqual({ state: "claimed" })
+    await run(store.completeWrite(tenant, write.key, { text: "first" }))
+    await run(store.completeWrite(tenant, write.key, { text: "second" }))
+    expect(await run(store.claimWrite(write))).toEqual({ state: "done", result: { text: "first" } })
+    expect(await run(store.claimWrite({ ...write, tenant: other }))).toEqual({ state: "pending" })
+  })
+
   it("round-trips runs, keeps tenants apart and orders newest first", async () => {
     const { store } = await make()
     const t = tenantOf(), other = tenantOf()

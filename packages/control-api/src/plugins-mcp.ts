@@ -66,9 +66,10 @@ export const loadPluginCatalog = (root: string, secrets: SecretStore) =>
           yield* core.checkArgs(tool.descriptor, q.args).pipe(
             Effect.mapError((e) => new BadRequest({ reason: e.message }))
           )
-          return yield* tool.impl(q.args, { runId: "try", tenant: q.tenant, idempotencyKey: "try" }).pipe(
-            Effect.mapError((cause) => new Unavailable({ cause }))
-          )
+          return yield* tool.impl(q.args, { runId: "try", taskId: "try", tenant: q.tenant, idempotencyKey: "try" })
+            .pipe(
+              Effect.mapError((cause) => new Unavailable({ cause }))
+            )
         }))
     }
     return catalog

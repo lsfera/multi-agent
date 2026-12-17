@@ -58,6 +58,8 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
             })).pipe(Effect.ignore)
         )
       ),
+    claimWrite: (w) => inner.claimWrite(w), // nothing the console shows
+    completeWrite: (t, k, r) => inner.completeWrite(t, k, r),
     listRunEvents: (id) => inner.listRunEvents(id),
     appendRunEvent: (e) =>
       inner.appendRunEvent(e).pipe(

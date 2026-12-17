@@ -7,6 +7,7 @@ export { type DataSourceCatalog, loadDataSources, noDataSources } from "./data-s
 export { createHookApp, type HookDeps, hookRunId, verifySignature } from "./hooks"
 export { approvalId, jobId, runId, tenantId } from "./ids"
 export { decodeJob, type Job, jobHash, jobHash as jobHashForTest, JobSchema, loadJobs } from "./jobs"
+export { controlApiLedger } from "./ledger-client"
 export { controlApiLimits, fetchLimits } from "./limits-client"
 export { migrate, type Migration, migrations, poolQueryable, storePool } from "./migrations"
 export { type ClaimsToUser, directoryMapping, discover, type Discovery, groupsMapping, OidcAuthenticator } from "./oidc"

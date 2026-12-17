@@ -3,7 +3,7 @@ import { dbCatalog, type Source } from "@agent-platform/arc-db"
 import { type AgentSpec, specHash, type ToolCatalog } from "@agent-platform/arc-llm"
 import { connectionFor, decodeIntegration, type LoadedEntry, mcpCatalog } from "@agent-platform/arc-mcp"
 import { canonicalHash, ToolFailed } from "@agent-platform/arc-runtime"
-import { fetchBinding, fetchDatabases, fetchGrants } from "@agent-platform/control-api"
+import { controlApiLedger, fetchBinding, fetchDatabases, fetchGrants } from "@agent-platform/control-api"
 import { Data, Effect, Option } from "effect"
 import {
   type ControlApi,
@@ -253,6 +253,7 @@ export const serveOffer = (
           manifest,
           connections: { [o.tenant]: yield* connectionFor(loaded, o.tenant, { url: offer.url, keySecret }) },
           secrets: o.secrets,
+          ledger: controlApiLedger(o.apiUrl, o.ingestToken),
           lazy: true
         })
         // Every call first checks that the grant still stands as it was: a revoked server is not called again.

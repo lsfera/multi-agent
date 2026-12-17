@@ -104,7 +104,31 @@ too). The write is then retried like any idempotent one.
   into two writes. Until then use `"none"`.
 - An API keeps keys for a limited time (Stripe: 24 hours or more), and the run record shows the platform's own call key,
   not this hash.
-- No entry uses it yet. [Unverified] Whether Stripe's MCP server passes the header on: its page does not say.
+- No entry uses it yet. **Stripe's MCP server does not pass it on** (seen in a sandbox, 2026-12-17): `PostCustomers` sent
+  twice with one key, and once more with the same key and another name, made three customers and no error. Its writes
+  would be `"ledger"`, below, or `"none"`.
+
+### A write the platform remembers (`ledger`)
+
+```json
+"idempotency": "ledger"
+```
+
+For a server that cannot tell a repeat: it takes no key, or drops the one it is sent. A key cannot be made to work
+from the client side alone, so the client keeps a ledger of its own (the control API, table `write_ledger`):
+
+1. The key is the `sha256` of the task (the run, or a team member's lead run), the server, its tool and the arguments
+   as sent.
+2. Right before sending, the client **claims** the key. The claim is atomic and is never given up.
+3. It sends, then keeps the answer under the key.
+4. A later call with that key sends nothing: with an answer kept it gets that answer, marked `already_done`; with none
+   it fails as in doubt, and the run is escalated to a person.
+
+So a write is sent **at most once per task**, and a retry is safe: it either learns the answer or stops. It is not
+exactly once. A write whose answer was lost stays in doubt, and only a person can find out whether it happened: nothing
+reads the server back (Stripe's redacts the metadata such a check would read). A ledger that does not answer means
+nothing is sent. Two identical writes that are both meant cannot be made in one task. The ledger keeps the answers,
+which are content, with no expiry yet.
 
 ### Fixed arguments and slow reads
 

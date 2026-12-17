@@ -201,6 +201,20 @@ export const migrations: readonly Migration[] = [
     version: 16,
     name: "the lead of a member's run",
     statements: [`ALTER TABLE runs ADD COLUMN IF NOT EXISTS parent text`]
+  },
+  {
+    version: 17,
+    name: "writes remembered for servers that cannot",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS write_ledger (
+     tenant text NOT NULL,
+     key text NOT NULL,
+     run_id text NOT NULL,
+     tool text NOT NULL,
+     result jsonb,
+     claimed_at timestamptz NOT NULL DEFAULT now(),
+     PRIMARY KEY (tenant, key))`
+    ]
   }
 ]
 

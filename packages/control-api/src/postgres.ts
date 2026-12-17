@@ -5,6 +5,8 @@ import type {
   AgentTestRef,
   DefinitionVersion,
   JobDefinition,
+  LedgerClaim,
+  LedgerWrite,
   ReleaseTest,
   Store,
   StoredVersion,
@@ -248,6 +250,36 @@ export class PostgresStore implements Store {
       catch: (cause) => new Unavailable({ cause })
     })
   }
+
+  claimWrite = (w: LedgerWrite) =>
+    this.q(
+      "INSERT INTO write_ledger (tenant, key, run_id, tool) VALUES ($1,$2,$3,$4) ON CONFLICT (tenant, key) DO NOTHING RETURNING key",
+      [w.tenant, w.key, w.runId, w.tool]
+    ).pipe(
+      Effect.flatMap((made) =>
+        made.length > 0
+          ? Effect.succeed<LedgerClaim>({ state: "claimed" })
+          : this.q("SELECT result FROM write_ledger WHERE tenant = $1 AND key = $2", [w.tenant, w.key]).pipe(
+            Effect.flatMap(
+              Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({
+                result: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))
+              })))
+            ),
+            Effect.mapError((cause) => new Unavailable({ cause })),
+            Effect.map(([row]): LedgerClaim =>
+              row?.result ? { state: "done", result: row.result } : { state: "pending" }
+            )
+          )
+      )
+    )
+  completeWrite = (tenant: string, key: string, result: Record<string, unknown>) =>
+    Effect.asVoid(
+      this.q("UPDATE write_ledger SET result = $3::jsonb WHERE tenant = $1 AND key = $2 AND result IS NULL", [
+        tenant,
+        key,
+        JSON.stringify(result)
+      ])
+    )
 
   listRuns = (tenant: TenantId) =>
     this.q("SELECT * FROM runs WHERE tenant = $1 ORDER BY started_at DESC", [tenant]).pipe(

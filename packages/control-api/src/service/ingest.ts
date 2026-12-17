@@ -26,6 +26,23 @@ export const ingestAudit = Effect.fn("api.ingestAudit")((body: unknown) =>
 export const ingestEvent = Effect.fn("api.ingestEvent")((body: unknown) =>
   Effect.flatMap(parse(RunEventSchema, body), (e) => store((s) => s.appendRunEvent(e)))
 )
+const ClaimBody = Schema.Struct({
+  tenant: Schema.NonEmptyString,
+  key: Schema.NonEmptyString,
+  runId: Schema.NonEmptyString,
+  tool: Schema.NonEmptyString
+})
+const DoneBody = Schema.Struct({
+  tenant: Schema.NonEmptyString,
+  key: Schema.NonEmptyString,
+  result: Schema.Record(Schema.String, Schema.Unknown)
+})
+export const claimWrite = Effect.fn("api.claimWrite")((body: unknown) =>
+  Effect.flatMap(parse(ClaimBody, body), (w) => store((s) => s.claimWrite(w)))
+)
+export const completeWrite = Effect.fn("api.completeWrite")((body: unknown) =>
+  Effect.flatMap(parse(DoneBody, body), (w) => store((s) => s.completeWrite(w.tenant, w.key, w.result)))
+)
 export const ingestApproval = Effect.fn("api.ingestApproval")((body: unknown) =>
   Effect.flatMap(parse(ApprovalSchema, body), (a) => Effect.asVoid(store((s) => s.insertApprovalIfAbsent(a)))) // retries must not reopen a decided approval
 )
