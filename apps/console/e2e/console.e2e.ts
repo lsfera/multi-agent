@@ -770,3 +770,13 @@ test("the theme follows the system until the person chooses, and the choice is k
   await picker.selectOption("system")
   await expect.poll(background).toBe("rgb(17, 21, 27)")
 })
+
+test("a theme chosen in one tab reaches the others", async ({ context, page }) => {
+  await page.goto("/")
+  const other = await context.newPage()
+  await other.goto("/")
+  await expect(other.getByLabel("Theme")).toHaveValue("system")
+  await page.getByLabel("Theme").selectOption("dark")
+  await expect(other.getByLabel("Theme")).toHaveValue("dark")
+  await expect(other.locator("html")).toHaveAttribute("data-theme", "dark")
+})

@@ -8,6 +8,7 @@
   --muted: light-dark(#64707f, #9aa6b5);
   --border: light-dark(#dde1e7, #2d3542);
   --border-soft: light-dark(#eef0f3, #262d38);
+  --grid: light-dark(#e7e7e7, #2a323e);
   --border-control: light-dark(#c3cad4, #4a5466);
   --accent: light-dark(#1f5eff, #2f66e8);
   --link: light-dark(#1f5eff, #82a9ff);
@@ -125,7 +126,7 @@ button.tl-row:hover, button.tl-row:focus-visible { background: var(--hover); }
 .tl-axis .tl-track { height: 1rem; border-bottom: 1px solid var(--border-control); }
 .tl-tick { position: absolute; top: 0; font-size: .72rem; color: var(--muted); transform: translateX(-50%); white-space: nowrap; }
 .tl-tick:first-child { transform: none; }
-.tl-grid { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--border-soft); }
+.tl-grid { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--grid); }
 .tl-bar { position: absolute; top: .3rem; height: .65rem; min-width: 3px; border-radius: 3px; }
 .tl-open { opacity: .65; }
 .tl-dot { position: absolute; top: .37rem; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 2px var(--surface); }
@@ -174,3 +175,4 @@ tr.member td:first-child { padding-left: 1.75rem; }
 .card > label > select, .card > label > input[type=number] { font-weight: 400; }
 /* Fields take the theme's colours, not the browser's own grey. */
 input:not([type=checkbox]):not([type=radio]), select, textarea { background: var(--surface); color: var(--text); }
+input:disabled, select:disabled, textarea:disabled { opacity: .45; cursor: default; }
