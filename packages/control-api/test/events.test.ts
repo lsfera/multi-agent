@@ -110,6 +110,24 @@ describe("the hub of change events", () => {
     expect(gone.heard).toEqual([])
   })
 
+  it("is told to read the jobs again when a test starts and when a run ends, not while it goes on", async () => {
+    const hub = new ChangeHub()
+    const { hear, heard } = listener()
+    hub.subscribe(acme, hear)
+    const inner: Store = new MemoryStore()
+    const store = withChangeEvents({
+      ...inner,
+      upsertRun: () => Effect.succeed(true),
+      insertTestRun: () => Effect.void
+    }, hub)
+    await Effect.runPromise(store.insertTestRun({ tenant: acme } as never))
+    expect(heard.splice(0)).toEqual(["jobs"])
+    await Effect.runPromise(store.upsertRun({ tenant: acme, status: "running" } as never))
+    expect(heard.splice(0)).toEqual(["runs"])
+    await Effect.runPromise(store.upsertRun({ tenant: acme, status: "succeeded" } as never))
+    expect(heard).toEqual(["runs", "jobs"])
+  })
+
   it("is told when an agent or a job made in the console is changed, or a release tested", async () => {
     const hub = new ChangeHub()
     const { hear, heard } = listener()
