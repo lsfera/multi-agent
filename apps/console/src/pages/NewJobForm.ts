@@ -49,12 +49,11 @@ const NewJobFormModel = Schema.Struct({
   inputs: Schema.Array(Pair),
   expected: Schema.Array(Pair),
   manual: Schema.Boolean,
-  a2a: Schema.NullOr(Schema.Struct({
-    clients: Schema.Array(Schema.String),
-    input: Schema.Record(Schema.String, FieldType),
-    ratePerMinute: Schema.Number,
-    maxConcurrent: Schema.Number
-  })),
+  called: Schema.Boolean,
+  clients: Schema.Array(Schema.String),
+  callFields: Schema.Array(Schema.Struct({ name: Schema.String, type: FieldType })),
+  callRate: Schema.String,
+  callTogether: Schema.String,
   repeat: Repeat,
   every: Schema.String,
   cron: Schema.String,
@@ -87,6 +86,14 @@ const NewJobFormMessage = UiSchema.TaggedEnum({
   RemovedExpected: { index: Schema.Number },
   AddedExpected: {},
   ToggledManual: { on: Schema.Boolean },
+  ToggledCalled: { on: Schema.Boolean },
+  ToggledClient: { client: Schema.String, on: Schema.Boolean },
+  UpdatedCallName: Indexed,
+  ChoseCallType: { index: Schema.Number, type: FieldType },
+  RemovedCallField: { index: Schema.Number },
+  AddedCallField: {},
+  UpdatedCallRate: { value: Schema.String },
+  UpdatedCallTogether: { value: Schema.String },
   ChoseRepeat: { repeat: Repeat },
   UpdatedEvery: { value: Schema.String },
   UpdatedCron: { value: Schema.String },
@@ -113,8 +120,10 @@ const NewJobFormEvents = UiSchema.TaggedEnum({ Closed: {} })
 const scheduled = (m: NewJobFormModel) =>
   m.repeat === "every" ? m.every !== "" : m.repeat === "cron" ? m.cron !== "" && m.timezone !== "" : false
 const hooked = (m: NewJobFormModel) => m.hook && m.eventType !== "" && m.secret !== "" && unique(m.fields)
+const callable = (m: NewJobFormModel) => m.called && m.clients.length > 0 && unique(m.callFields)
 const complete = (m: NewJobFormModel) =>
-  m.id !== "" && m.name !== "" && m.agentId !== "" && (m.manual || m.a2a !== null || scheduled(m) || hooked(m)) &&
+  m.id !== "" && m.name !== "" && m.agentId !== "" && (m.manual || callable(m) || scheduled(m) || hooked(m)) &&
+  (!m.called || callable(m)) &&
   (!m.hook || hooked(m)) && (m.repeat === "none" || scheduled(m)) && unique(m.inputs) && unique(m.expected)
 
 /** The job the form describes, as the control API takes it. */
@@ -125,8 +134,16 @@ const jobOf = (m: NewJobFormModel): NewJob => ({
   agentId: m.agentId,
   input: Object.fromEntries(m.inputs.map((f) => [f.name.trim(), f.value])),
   manual: m.manual,
-  // Not edited here yet: kept as it is.
-  ...(m.a2a ? { a2a: m.a2a } : {}),
+  ...(m.called
+    ? {
+      a2a: {
+        clients: m.clients,
+        input: Object.fromEntries(m.callFields.map((f) => [f.name.trim(), f.type])),
+        ratePerMinute: Number(m.callRate),
+        maxConcurrent: Number(m.callTogether)
+      }
+    }
+    : {}),
   ...(m.repeat === "every" ? { schedule: { every: m.every, overlap: m.overlap } } : {}),
   ...(m.repeat === "cron" ? { schedule: { cron: m.cron, timezone: m.timezone, overlap: m.overlap } } : {}),
   ...(m.hook
@@ -165,7 +182,11 @@ export const NewJobForm = Html.component({
       inputs: j ? pairs(j.input) : [{ name: "question", value: "" }],
       expected: j?.test ? pairs(j.test.expect) : [],
       manual: j?.manual ?? true,
-      a2a: j?.a2a ?? null,
+      called: j?.a2a !== undefined,
+      clients: [...(j?.a2a?.clients ?? [])],
+      callFields: j?.a2a ? Object.entries(j.a2a.input).map(([name, type]) => ({ name, type })) : [],
+      callRate: String(j?.a2a?.ratePerMinute ?? 60),
+      callTogether: String(j?.a2a?.maxConcurrent ?? 3),
       repeat: j?.schedule?.cron ? "cron" : j?.schedule?.every ? "every" : "none",
       every: j?.schedule?.every ?? "",
       cron: j?.schedule?.cron ?? "",
@@ -195,7 +216,8 @@ export const NewJobForm = Html.component({
         agentId,
         inputs: (inputs) => inputs.every((f) => !f.value) ? [] : inputs,
         repeat: "none",
-        hook: false
+        hook: false,
+        called: false
       })
     },
     UpdatedInputName: ($, { index, value }) =>
@@ -210,6 +232,16 @@ export const NewJobForm = Html.component({
     RemovedExpected: ($, { index }) => $.evolve({ expected: (l) => without(l, index) }),
     AddedExpected: ($) => $.evolve({ expected: (l) => [...l, { name: "", value: "" }] }),
     ToggledManual: ($, { on }) => $.evolve({ manual: on }),
+    ToggledCalled: ($, { on }) => $.evolve({ called: on }),
+    ToggledClient: ($, { client, on }) =>
+      $.evolve({ clients: (l) => on ? [...l.filter((x) => x !== client), client] : l.filter((x) => x !== client) }),
+    UpdatedCallName: ($, { index, value }) =>
+      $.evolve({ callFields: (l) => at(l, index, (f) => ({ ...f, name: value })) }),
+    ChoseCallType: ($, { index, type }) => $.evolve({ callFields: (l) => at(l, index, (f) => ({ ...f, type })) }),
+    RemovedCallField: ($, { index }) => $.evolve({ callFields: (l) => without(l, index) }),
+    AddedCallField: ($) => $.evolve({ callFields: (l) => [...l, { name: "", type: "string" as const }] }),
+    UpdatedCallRate: ($, { value }) => $.evolve({ callRate: value }),
+    UpdatedCallTogether: ($, { value }) => $.evolve({ callTogether: value }),
     ChoseRepeat: ($, { repeat }) => $.evolve({ repeat }),
     UpdatedEvery: ($, { value }) => $.evolve({ every: value }),
     UpdatedCron: ($, { value }) => $.evolve({ cron: value }),
@@ -411,6 +443,61 @@ export const NewJobForm = Html.component({
           )
         )
       ),
+      !talks && h.label(
+        h.input.attr("type", "checkbox").checked(m.called)
+          .on("change", ({ checked }) => NewJobFormMessage.ToggledCalled({ on: checked })),
+        " Can be called over A2A"
+      ),
+      m.called && h.fieldset.attr("aria-label", "calls").children(
+        h.legend("Calls from other agents"),
+        h.p.class("muted").children(
+          "Served on the webhook port at ",
+          h.code(`/a2a/${m.id || "<id>"}`),
+          ", once a manager admits the job. Every write in such a run waits for a person here."
+        ),
+        ...[
+          ...definitions?.a2aClients ?? [],
+          ...m.clients.filter((c) => !definitions?.a2aClients.includes(c))
+        ].map((c) =>
+          h.label.key(c).children(
+            h.input.attr("type", "checkbox").checked(m.clients.includes(c))
+              .on("change", ({ checked }) => NewJobFormMessage.ToggledClient({ client: c, on: checked })),
+            ` ${c}`
+          )
+        ),
+        definitions?.a2aClients.length === 0 && h.p.class("muted").children(
+          "This tenant has no A2A clients: they are listed in scopes.json (a2aClients)."
+        ),
+        h.p.class("muted").children("Fields a call gives the run. Anything else it sends is dropped."),
+        ...m.callFields.map((f, i) =>
+          h.div.key(String(i)).class("row").children(
+            h.input.attr("aria-label", `call field ${i + 1} name`).value(f.name)
+              .on("input", ({ value }) => NewJobFormMessage.UpdatedCallName({ index: i, value })),
+            h.select.attr("aria-label", `call field ${i + 1} type`).value(f.type)
+              .on("change", ({ value }) => {
+                const type = fieldTypeOf(value)
+                return type === undefined ? undefined : NewJobFormMessage.ChoseCallType({ index: i, type })
+              })
+              .children(FIELD_TYPES.map((t) => h.option.key(t).attr("value", t).children(t))),
+            button("Remove", NewJobFormMessage.RemovedCallField({ index: i }))
+          )
+        ),
+        button("Add call field", NewJobFormMessage.AddedCallField()),
+        h.div.class("row").children(
+          h.label(
+            "At most ",
+            h.input.attr("aria-label", "calls a minute").value(m.callRate)
+              .on("input", ({ value }) => NewJobFormMessage.UpdatedCallRate({ value })),
+            " calls a minute from each"
+          ),
+          h.label(
+            "and ",
+            h.input.attr("aria-label", "called runs at once").value(m.callTogether)
+              .on("input", ({ value }) => NewJobFormMessage.UpdatedCallTogether({ value })),
+            " runs at once"
+          )
+        )
+      ),
       m.error !== null && h.p.class("error").attr("role", "alert").children(m.error),
       h.div.class("row", "wrapping").children(
         h.button.class("primary").attr("type", "button").disabled(!complete(m) || h.isRunning(SaveJob))
@@ -421,7 +508,10 @@ export const NewJobForm = Html.component({
           !m.id && "an id",
           !m.name && "a name",
           !m.agentId && "an agent",
-          !m.manual && m.repeat === "none" && !m.hook && "a way to start it (by hand, a schedule or a webhook)",
+          !m.manual && m.repeat === "none" && !m.hook && !m.called &&
+          "a way to start it (by hand, a schedule, a webhook or another agent)",
+          m.called && m.clients.length === 0 && "which clients may call it",
+          m.called && !unique(m.callFields) && "a different name for each call field",
           m.repeat === "every" && m.every === "" && "how often it repeats",
           m.repeat === "cron" && m.cron === "" && "a cron line",
           m.repeat === "cron" && m.timezone === "" && "a timezone",

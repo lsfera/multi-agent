@@ -404,6 +404,13 @@ test("agents and jobs made in the console: a tenant admin writes them and a mana
   await hook.getByLabel("Checked with the secret").selectOption("hook-acme-stripe") // scopes.json, hookSecrets
   await hook.getByRole("button", { name: "Add event field" }).click()
   await hook.getByLabel("event field 1 name").fill("client_reference_id")
+  // And by another platform's agents.
+  await job.getByLabel("Can be called over A2A").check()
+  await expect(job.getByRole("button", { name: "Save job" })).toBeDisabled() // no client named
+  const calls = job.getByLabel("calls", { exact: true })
+  await calls.getByLabel("ordering-platform").check() // scopes.json, a2aClients
+  await calls.getByRole("button", { name: "Add call field" }).click()
+  await calls.getByLabel("call field 1 name").fill("sku")
   await job.getByRole("button", { name: "Save job" }).click()
   await expect(job).toContainText("the hour must be from 0 to 23") // checked before Temporal sees it
   await job.getByLabel("cron line").fill("0 9 * * 1-5")
@@ -420,6 +427,7 @@ test("agents and jobs made in the console: a tenant admin writes them and a mana
   const card = page.getByLabel("job daily-stock")
   await expect(card).toContainText("Say which items are out of stock.")
   await expect(card).toContainText("stock.listItems")
+  await expect(card).toContainText("called by the agents ordering-platform with sku (string)")
   await expect(card).toContainText("question: What is out of stock?")
   await expect(card).toContainText(/Test: the answer holds\s*answer: I-1/)
   await card.getByRole("button", { name: "Admit to catalog" }).click()

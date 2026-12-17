@@ -223,7 +223,7 @@ served on the hook port beside the webhooks. The plan and what is not built yet:
 - **Task states.** Running or waiting for approval is `working`; then `completed` (with the answer), `rejected` (a
   person or policy said no), `canceled` or `failed`. The task's status message is our own word for it, so
   `escalated` or `parked` is not lost. A client reads and cancels only its own tasks, also once the admission is gone; taking it off `clients`, or
-  removing `a2a` from the job, ends that access. A run that ended without reporting it is `failed` (`escalated`).
+  removing `a2a` from the job, ends that access. In the console, the job form sets all of this. A run that ended without reporting it is `failed` (`escalated`).
 - **Bounds.** `metadata.hops` (1 if absent) is refused above 3, and the run starts that deep; `metadata.maxTokens` lowers
   the run's token limit, never raises it. Rate and concurrent runs are limited per job, counted in one API
   process.

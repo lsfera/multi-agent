@@ -1,6 +1,7 @@
 import {
   AgentSpecDataSchema,
   AgentTestViewSchema,
+  DefinitionsViewSchema,
   SavedAgentSchema,
   SkillViewSchema,
   ToolChoiceSchema
@@ -288,6 +289,7 @@ const fieldTypeOf = (v: string) => v === "string" || v === "number" || v === "bo
 const Field = Schema.Struct({ name: Schema.String, type: FieldType, description: Schema.String })
 type Field = typeof Field.Type
 
+const PeersSchema = DefinitionsViewSchema.fields.peers
 const ONE_HOUR = 3_600_000
 
 /** Where a tool comes from, in the words of the console's pages. */
@@ -303,6 +305,7 @@ const AgentFormModel = Schema.Struct({
   instructions: Schema.String,
   chosen: Schema.Array(Schema.String),
   team: Schema.Array(Schema.String),
+  peers: Schema.Array(Schema.String),
   skills: Schema.Array(Schema.String),
   fields: Schema.Array(Field),
   provider: Schema.String,
@@ -322,6 +325,7 @@ const AgentFormMessage = UiSchema.TaggedEnum({
   ToggledConversation: { on: Schema.Boolean },
   ToggledTool: { tool: Schema.String, on: Schema.Boolean },
   ToggledMember: { agent: Schema.String, on: Schema.Boolean },
+  ToggledPeer: { peer: Schema.String, on: Schema.Boolean },
   ToggledSkill: { skill: Schema.String, on: Schema.Boolean },
   UpdatedFieldName: { index: Schema.Number, value: Schema.String },
   ChoseFieldType: { index: Schema.Number, type: FieldType },
@@ -348,7 +352,7 @@ const completeOf = (m: AgentFormModel) => {
 
 /** The spec the form describes. What the form does not show is kept as it was: a token budget, an enum on a field. */
 const specOf = (m: AgentFormModel, initial: AgentSpecData | null): AgentSpecData => {
-  const { conversation: _, team: __, skills: ___, ...kept } = initial ?? {}
+  const { conversation: _, team: __, skills: ___, peers: ____, ...kept } = initial ?? {}
   return {
     ...kept,
     id: m.id,
@@ -359,6 +363,7 @@ const specOf = (m: AgentFormModel, initial: AgentSpecData | null): AgentSpecData
     ...(m.conversation ? { conversation: true } : {}),
     tools: m.chosen,
     ...(m.team.length > 0 ? { team: m.team } : {}),
+    ...(m.peers.length > 0 ? { peers: m.peers } : {}),
     ...(m.skills.length > 0 ? { skills: m.skills } : {}),
     output: Object.fromEntries(
       m.fields.map((
@@ -370,9 +375,9 @@ const specOf = (m: AgentFormModel, initial: AgentSpecData | null): AgentSpecData
   }
 }
 
-/** Who could be in a team: not one that leads one, or talks with a person. */
+/** Who could be in a team: not one that leads one, asks peers, or talks with a person. */
 const membersOf = (agents: ReadonlyArray<{ readonly spec: AgentSpecData }>) =>
-  agents.map((a) => a.spec).filter((s) => !s.team && !s.conversation)
+  agents.map((a) => a.spec).filter((s) => !s.team && !s.peers && !s.conversation)
 
 /** A new agent, or `initial` changed: saving that makes a new version, and whatever admitted the old one is stale. */
 const AgentForm = Html.component({
@@ -382,6 +387,7 @@ const AgentForm = Html.component({
     /** The agents made here that could be in this one's team. */
     members: Schema.Array(AgentSpecDataSchema),
     skills: Schema.Array(SkillViewSchema),
+    peers: PeersSchema,
     initial: Schema.NullOr(AgentSpecDataSchema)
   }),
   model: AgentFormModel,
@@ -397,6 +403,7 @@ const AgentForm = Html.component({
       instructions: s?.instructions ?? "",
       chosen: s ? [...s.tools] : [],
       team: [...(s?.team ?? [])],
+      peers: [...(s?.peers ?? [])],
       skills: [...(s?.skills ?? [])],
       fields: s ? fieldsOf(s) : [{ name: "answer", type: "string", description: "The answer" }],
       provider: s?.model.provider ?? "",
@@ -418,6 +425,8 @@ const AgentForm = Html.component({
       $.evolve({ chosen: (c) => on ? [...c.filter((x) => x !== tool), tool] : c.filter((x) => x !== tool) }),
     ToggledMember: ($, { agent, on }) =>
       $.evolve({ team: (t) => on ? [...t.filter((x) => x !== agent), agent] : t.filter((x) => x !== agent) }),
+    ToggledPeer: ($, { on, peer }) =>
+      $.evolve({ peers: (l) => on ? [...l.filter((x) => x !== peer), peer] : l.filter((x) => x !== peer) }),
     ToggledSkill: ($, { on, skill }) =>
       $.evolve({ skills: (l) => on ? [...l.filter((x) => x !== skill), skill] : l.filter((x) => x !== skill) }),
     UpdatedFieldName: ($, { index, value }) =>
@@ -525,10 +534,35 @@ const AgentForm = Html.component({
         ...members.map((a) =>
           h.label.key(a.id).children(
             h.input.attr("type", "checkbox").checked(m.team.includes(a.id))
-              .disabled(!m.team.includes(a.id) && m.team.length >= 5)
+              .disabled(!m.team.includes(a.id) && m.team.length + m.peers.length >= 5)
               .on("change", ({ checked }) => AgentFormMessage.ToggledMember({ agent: a.id, on: checked })),
             ` ${a.id} `,
             h.span.class("muted").children(a.description)
+          )
+        )
+      ),
+      (h.props.peers.length > 0 || m.peers.length > 0) && h.fieldset.class("choices").children(
+        h.legend("Peers, on other platforms"),
+        h.p.class("muted").children(
+          "It may hand them tasks as it does a team, 5 of both in all. What it writes in a task leaves this platform."
+        ),
+        ...[
+          ...h.props.peers,
+          ...m.peers.filter((id) => !h.props.peers.some((p) => p.id === id)).map((id) => ({
+            id,
+            description: "not one of the tenant's peers any more: untick it to save",
+            host: "",
+            classification: ""
+          }))
+        ].map((p) =>
+          h.label.key(p.id).children(
+            h.input.attr("type", "checkbox").checked(m.peers.includes(p.id))
+              .disabled(!m.peers.includes(p.id) && m.team.length + m.peers.length >= 5)
+              .on("change", ({ checked }) => AgentFormMessage.ToggledPeer({ peer: p.id, on: checked })),
+            ` ${p.id} `,
+            h.span.class("muted").children(
+              p.host ? `${p.description} (${p.host}, may be sent ${p.classification} content)` : p.description
+            )
           )
         )
       ),
@@ -617,6 +651,7 @@ const AgentCard = Html.component({
     tools: Schema.Array(ToolChoiceSchema),
     members: Schema.Array(AgentSpecDataSchema),
     skills: Schema.Array(SkillViewSchema),
+    peers: PeersSchema,
     canChange: Schema.Boolean,
     canTry: Schema.Boolean
   }),
@@ -652,6 +687,7 @@ const AgentCard = Html.component({
           tools,
           members: h.props.members.filter((o) => o.id !== a.id),
           skills: h.props.skills,
+          peers: h.props.peers,
           initial: a.spec
         },
         onEmit: { Closed: () => AgentCardMessage.ClosedEditor() }
@@ -671,9 +707,9 @@ const AgentCard = Html.component({
           a.spec.model.provider ?? ""
         } ${a.spec.model.id} · up to ${a.spec.limits.maxSteps} steps · ${a.spec.riskTier}${
           a.spec.team ? ` · leads ${a.spec.team.join(", ")}` : ""
-        }${a.spec.conversation ? " · talks with a person" : ""} · created by ${a.createdBy}${
-          a.updatedBy ? ` · changed by ${a.updatedBy}` : ""
-        } · version ${short(a.version)}`
+        }${a.spec.peers ? ` · asks ${a.spec.peers.join(", ")}` : ""}${
+          a.spec.conversation ? " · talks with a person" : ""
+        } · created by ${a.createdBy}${a.updatedBy ? ` · changed by ${a.updatedBy}` : ""} · version ${short(a.version)}`
       ),
       h.div.class("wrap").children(a.spec.instructions),
       h.div.class("muted").children(`Tools: ${a.spec.tools.join(", ")}`),
@@ -745,6 +781,7 @@ export const AgentsPage = Html.component({
                   tools: view.tools,
                   members: membersOf(view.agents),
                   skills: view.skills,
+                  peers: view.peers,
                   canChange: view.canCreate,
                   canTry: view.canTry
                 }
@@ -754,7 +791,13 @@ export const AgentsPage = Html.component({
               .on("click", AgentsPageMessage.ClickedNew()).children("New agent"),
             m.adding && AgentForm(h, {
               key: "new",
-              props: { tools: view.tools, members: membersOf(view.agents), skills: view.skills, initial: null },
+              props: {
+                tools: view.tools,
+                members: membersOf(view.agents),
+                skills: view.skills,
+                peers: view.peers,
+                initial: null
+              },
               onEmit: { Closed: () => AgentsPageMessage.ClosedForm() }
             })
           )

@@ -4,7 +4,7 @@
     "llm.anthropic.apiKey": { "secret": "llm-default", "allowOverride": true }
   },
   "tenants": {
-    "acme": { "teams": ["support"], "secrets": ["llm-acme", "llm-acme-support", "db-acme-staff", "db-acme-billing", "stripe-mcp-acme"], "databases": ["shop"], "skills": ["refunds", "failed-payments", "licence-seats", "customer-replies"], "apiKeys": { "api-acme-parcels": ["api.parcels.example"], "stripe-acme": ["api.stripe.com"] }, "hookSecrets": ["hook-acme-stripe"] },
+    "acme": { "teams": ["support"], "secrets": ["llm-acme", "llm-acme-support", "db-acme-staff", "db-acme-billing", "stripe-mcp-acme"], "databases": ["shop"], "skills": ["refunds", "failed-payments", "licence-seats", "customer-replies"], "apiKeys": { "api-acme-parcels": ["api.parcels.example"], "stripe-acme": ["api.stripe.com"] }, "hookSecrets": ["hook-acme-stripe"], "a2aClients": { "ordering-platform": "a2a-acme-ordering" } },
     "globex": { "teams": [], "secrets": ["llm-globex"] }
   }
 }

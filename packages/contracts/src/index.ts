@@ -300,7 +300,14 @@ export const RunEventSchema = Schema.Union([
   Schema.Struct({
     ...recorded,
     kind: Schema.Literal("delegation"),
-    tasks: Schema.Array(Schema.Struct({ agent: Schema.String, task: Schema.String, runId: Schema.String })),
+    tasks: Schema.Array(Schema.Struct({
+      agent: Schema.String,
+      task: Schema.String,
+      /** The member's run; for a peer, what names the request. */
+      runId: Schema.String,
+      /** A task for a peer: an agent elsewhere, with no run here. */
+      peer: Schema.optional(Schema.Boolean)
+    })),
     decision: Schema.Literals(["allow", "deny", "require_approval"])
   }),
   /** How a task asked of a peer (an agent elsewhere) ended, or that it was given up on. */
@@ -308,6 +315,8 @@ export const RunEventSchema = Schema.Union([
     ...recorded,
     kind: Schema.Literal("peer"),
     peer: Schema.String,
+    /** Which task of the delegation it was: its `runId` there. */
+    call: Schema.String,
     taskId: Schema.String,
     status: Schema.String,
     output: Schema.optional(Schema.Record(Schema.String, Schema.Unknown))

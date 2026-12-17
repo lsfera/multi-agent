@@ -253,7 +253,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
     const call = { agentId: agent.id, tenant: input.tenant, peer: t.agent, pinned }
     const ended = async (taskId: string, status: RunOutcome, output?: Record<string, unknown>) => {
       try {
-        await act.peerEnded({ step, peer: t.agent, taskId, status, output })
+        await act.peerEnded({ step, peer: t.agent, call: t.runId, taskId, status, output })
       } catch (e) {
         if (isCancellation(e)) throw e
         // The peer may have acted and it could not be written down: a person looks.
