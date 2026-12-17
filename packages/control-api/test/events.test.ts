@@ -110,7 +110,7 @@ describe("the hub of change events", () => {
     expect(gone.heard).toEqual([])
   })
 
-  it("is told when an agent or a job made in the console is changed", async () => {
+  it("is told when an agent or a job made in the console is changed, or a release tested", async () => {
     const hub = new ChangeHub()
     const { hear, heard } = listener()
     hub.subscribe(acme, hear)
@@ -118,10 +118,22 @@ describe("the hub of change events", () => {
     const store = withChangeEvents({
       ...inner,
       updateAgentDefinition: () => Effect.succeed(true),
-      updateJobDefinition: () => Effect.succeed(true)
+      updateJobDefinition: () => Effect.succeed(true),
+      insertReleaseTest: () => Effect.void
     }, hub)
     await Effect.runPromise(store.updateAgentDefinition({ tenant: acme } as never))
     await Effect.runPromise(store.updateJobDefinition({ tenant: acme } as never))
-    expect(heard).toEqual(["agents", "jobs"])
+    await Effect.runPromise(store.insertReleaseTest({ tenant: acme } as never))
+    expect(heard).toEqual(["agents", "jobs", "jobs"])
+
+    // A change that did not take effect is not announced.
+    const lost = withChangeEvents({
+      ...inner,
+      updateAgentDefinition: () => Effect.succeed(false),
+      updateJobDefinition: () => Effect.succeed(false)
+    }, hub)
+    await Effect.runPromise(lost.updateAgentDefinition({ tenant: acme } as never))
+    await Effect.runPromise(lost.updateJobDefinition({ tenant: acme } as never))
+    expect(heard).toHaveLength(3)
   })
 })
