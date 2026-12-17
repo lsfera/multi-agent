@@ -179,7 +179,9 @@ const said = (h: Html.H<ChatRunMessage>, item: Item, runActive: boolean, decidin
           h.button.attr("type", "button").disabled(deciding)
             .on("click", ChatRunMessage.Decided({ approvalId: a.id, approved: false })).children("Reject")
         ),
-        pending && a.canDecide !== true && h.span.class("muted").children("Waiting for someone who may approve it."),
+        pending && a.canDecide !== true && h.span.class("muted").children(
+          "You cannot approve this. Someone else with the approver role can, on the Approvals page."
+        ),
         a?.status === "approved" && h.span.class("muted").children(`Confirmed by ${a.decidedBy ?? ""}`),
         a?.status === "rejected" && h.span.class("muted").children(`Rejected by ${a.decidedBy ?? ""}`),
         a?.status === "pending" && !runActive && h.span.class("muted").children("Nobody confirmed it: it was not run.")
