@@ -101,6 +101,12 @@ export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: 
       ready: registered.some((a) => a.id === d.id && a.specHash === specHash(d.spec))
     })),
     agentIds: [...new Set([...made.map((d) => d.id), ...registered.map((a) => a.id)])].sort(),
+    chatAgentIds: [
+      ...new Set([
+        ...made.filter((d) => d.spec.conversation === true).map((d) => d.id),
+        ...registered.filter((a) => a.conversation === true).map((a) => a.id)
+      ])
+    ].sort(),
     // A skill's source offers no tool, so none of these comes from one.
     tools: tools.flatMap((t) =>
       t.source.kind === "skill" || t.source.kind === "peer" ? [] : [{

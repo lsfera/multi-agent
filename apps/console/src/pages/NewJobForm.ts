@@ -233,13 +233,17 @@ export const NewJobForm = Html.component({
       const named = {
         agentId,
         name,
-        ...($.model.ownId ? {} : { id: freeId(slug(name), jobIds($.queries.jobs)) }),
+        ...($.model.ownId ? {} : { id: freeId(slug(name) || agentId, jobIds($.queries.jobs)) }),
         ...($.model.ownDescription ? {} : { description: spec?.description ?? "" })
       }
       // What a person wants is said when they start a chat, so there is nothing to fill in here.
-      const chats = AsyncResult.isSuccess(definitions) &&
-        definitions.value.agents.some((a) => a.id === agentId && a.spec.conversation === true)
-      if (!chats) return $.evolve(named)
+      const chatting = AsyncResult.isSuccess(definitions) ? definitions.value.chatAgentIds : []
+      if (!chatting.includes(agentId)) {
+        // Back from an agent that talks, which took the question away.
+        return chatting.includes($.model.agentId) && $.model.inputs.length === 0
+          ? $.evolve({ ...named, inputs: [{ name: "question", value: DEFAULT_QUESTION }] })
+          : $.evolve(named)
+      }
       return $.evolve({
         ...named,
         inputs: (inputs) => inputs.every((f) => !f.value || f.value === DEFAULT_QUESTION) ? [] : inputs,
@@ -305,7 +309,7 @@ export const NewJobForm = Html.component({
   view: (h, m) => {
     const initial = h.props.initial
     const definitions = AsyncResult.isSuccess(h.queries.definitions) ? h.queries.definitions.value : undefined
-    const talks = definitions?.agents.some((a) => a.id === m.agentId && a.spec.conversation === true) === true
+    const talks = definitions?.chatAgentIds.includes(m.agentId) === true
     const button = (text: string, message: typeof NewJobFormMessage.Type) =>
       h.button.attr("type", "button").on("click", message).children(text)
     return h.div.class("card").attr("aria-label", initial ? `edit job ${initial.id}` : "new job").children(

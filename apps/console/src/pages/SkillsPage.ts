@@ -9,6 +9,9 @@ import { DEFAULT_SKILL_TEXT } from "../forms"
 import { short } from "../short"
 import { ConfirmButton, failureText, Loading, Missing, Problem } from "../ui"
 
+/** Text a person wrote: the template as it stands says nothing an agent could follow. */
+const written = (text: string) => text.trim() !== "" && text.trim() !== DEFAULT_SKILL_TEXT.trim()
+
 const SkillFormMessage = UiSchema.TaggedEnum({
   UpdatedId: { value: Schema.String },
   UpdatedDescription: { value: Schema.String },
@@ -45,7 +48,7 @@ const SkillForm = Html.component({
     UpdatedText: ($, { value }) => $.evolve({ text: value }),
     ClickedSave: ($) => {
       const { description, id, text } = $.model
-      return !id || !description.trim() || !text.trim() ? $.model : $.evolve({ error: null }).run(
+      return !id || !description.trim() || !written(text) ? $.model : $.evolve({ error: null }).run(
         SaveSkill.make({ skill: { id, description, text }, existing: $.props.initial !== null }).pipe(Command.match({
           onSuccess: () => SkillFormMessage.SucceededSaveSkill(),
           onFailure: (e) => SkillFormMessage.Failed({ reason: e.message })
@@ -58,7 +61,7 @@ const SkillForm = Html.component({
   },
   view: (h, m) => {
     const { initial } = h.props
-    const complete = m.id !== "" && m.description.trim() !== "" && m.text.trim() !== ""
+    const complete = m.id !== "" && m.description.trim() !== "" && written(m.text)
     return h.div.class("card").attr("aria-label", initial ? `edit skill ${initial.id}` : "new skill").children(
       initial !== null && h.p.class("muted").children(
         "Saving makes a new version. A job whose agent reads this skill leaves the catalog until a manager admits it "
@@ -84,7 +87,11 @@ const SkillForm = Html.component({
         h.button.class("primary").attr("type", "button").disabled(!complete || h.isRunning(SaveSkill))
           .on("click", SkillFormMessage.ClickedSave()).children(initial ? "Save changes" : "Save skill"),
         h.button.attr("type", "button").on("click", SkillFormMessage.ClickedCancel()).children("Cancel"),
-        Missing(h, [!m.id && "an id", !m.description.trim() && "when to read it", !m.text.trim() && "instructions"])
+        Missing(h, [
+          !m.id && "an id",
+          !m.description.trim() && "when to read it",
+          !written(m.text) && "your own instructions"
+        ])
       )
     )
   }
@@ -183,7 +190,7 @@ export const SkillsPage = Html.component({
             view.canCreate && !m.adding && h.button.class("primary").attr("type", "button")
               .on("click", SkillsPageMessage.ClickedNew()).children("New skill"),
             m.adding && SkillForm(h, {
-              key: "new",
+              key: "form:new",
               props: { initial: null },
               onEmit: { Closed: () => SkillsPageMessage.ClosedForm() }
             }),

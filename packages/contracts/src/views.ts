@@ -192,6 +192,8 @@ export const DefinitionsViewSchema = Schema.Struct({
   agents: list(SavedAgentSchema),
   /** Every agent a job may name. */
   agentIds: list(Schema.String),
+  /** Those of them that talk with a person, wherever they were made. */
+  chatAgentIds: list(Schema.String),
   /** What an agent may be given. */
   tools: list(ToolChoiceSchema),
   skills: list(SkillViewSchema),

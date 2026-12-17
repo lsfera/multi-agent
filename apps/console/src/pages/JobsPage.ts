@@ -471,7 +471,7 @@ export const JobsPage = Html.component({
       admin && !m.adding && h.button.class("primary").attr("type", "button")
         .on("click", JobsPageMessage.ClickedNewJob()).children("New job"),
       m.adding && NewJobForm(h, {
-        key: "new",
+        key: "form:new",
         props: { initial: null },
         onEmit: { Closed: () => JobsPageMessage.ClosedNewJob() }
       }),

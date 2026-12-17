@@ -341,6 +341,8 @@ describe("jobs made in the console", () => {
     const t = await setup()
     await t.addIntegration()
     await t.createAgent({ conversation: true })
+    // The job form is told, so that it gives such a job no question of its own.
+    expect((await t.view()).chatAgentIds).toContain("stock-helper")
     expect(await t.reason(await t.createJob({ input: {} })))
       .toBe("an agent that talks with a person is started by hand only")
   })

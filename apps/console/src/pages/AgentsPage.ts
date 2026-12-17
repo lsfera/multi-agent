@@ -272,7 +272,7 @@ const TryForm = Html.component({
             .children(sending ? "Starting…" : "Start trial"),
           !complete && Missing(
             h,
-            talks ? ["a first message"] : [
+            [
               !names.every(Boolean) && "a name for each input",
               new Set(names).size !== names.length && "different names"
             ]
@@ -382,9 +382,16 @@ const freeName = (name: string, taken: ReadonlyArray<string>) => {
   return n === "" ? name : `${name} ${n}`
 }
 
-/** The model of the agent last listed that names its provider: what this tenant is likely to use again. */
-const suggestedModel = (agents: ReadonlyArray<{ readonly spec: AgentSpecData }>) => {
-  const last = agents.map((a) => a.spec.model).filter((m) => m.provider !== undefined).at(-1)
+/** The model of the agent saved last that names its provider: what this tenant is likely to use again. */
+const suggestedModel = (
+  agents: ReadonlyArray<
+    { readonly spec: AgentSpecData; readonly createdAt: string; readonly updatedAt?: string | undefined }
+  >
+) => {
+  const saved = (a: { readonly createdAt: string; readonly updatedAt?: string | undefined }) =>
+    a.updatedAt ?? a.createdAt
+  const last = [...agents].sort((a, b) => saved(a).localeCompare(saved(b)))
+    .map((a) => a.spec.model).filter((m) => m.provider !== undefined).at(-1)
   return last?.provider === undefined ? DEFAULT_MODEL : { provider: last.provider, id: last.id }
 }
 
@@ -795,7 +802,7 @@ export const AgentsPage = Html.component({
             view.canCreate && !m.adding && h.button.class("primary").attr("type", "button")
               .on("click", AgentsPageMessage.ClickedNew()).children("New agent"),
             m.adding && AgentForm(h, {
-              key: "new",
+              key: "form:new",
               props: {
                 tools: view.tools,
                 members: membersOf(view.agents),
