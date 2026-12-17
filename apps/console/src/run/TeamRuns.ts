@@ -19,11 +19,24 @@ export const TeamRuns = Html.component({
   init: () => ({}),
   update: { Noop: ($) => $.model },
   view: (h) => {
-    const tasks = h.props.events.flatMap((e) => e.kind === "delegation" && e.decision === "allow" ? e.tasks : [])
-    if (tasks.length === 0) return h.div()
+    const all = h.props.events.flatMap((e) => e.kind === "delegation" && e.decision === "allow" ? e.tasks : [])
+    if (all.length === 0) return h.div()
+    const tasks = all.filter((t) => !t.peer)
+    const elsewhere = all.filter((t) => t.peer)
+    const ended = h.props.events.flatMap((e) => e.kind === "peer" ? [e] : [])
     const runs = AsyncResult.isSuccess(h.queries.runs) ? h.queries.runs.value : []
     return h.div(
-      h.h4("Team"),
+      elsewhere.length > 0 && h.div.key("peers").children(
+        h.h4("Asked of peers"),
+        elsewhere.map((task) => {
+          const answer = ended.find((e) => e.call === task.runId)
+          return h.div.key(task.runId).class("card").attr("aria-label", `peer task ${task.runId}`).children(
+            h.div(h.strong(task.agent), " ", Badge(h, answer?.status ?? "waiting")),
+            h.div.class("wrap", "muted").children(task.task)
+          )
+        })
+      ),
+      tasks.length > 0 && h.h4.key("team").children("Team"),
       tasks.map((task) => {
         const run = runs.find((r) => r.id === task.runId)
         return h.div.key(task.runId).class("card").attr("aria-label", `member run ${task.runId}`).children(

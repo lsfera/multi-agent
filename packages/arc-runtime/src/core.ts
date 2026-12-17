@@ -381,7 +381,8 @@ export const authorizeDelegation = Effect.fn("arc.authorizeDelegation")(
       })
       if (answer !== "allow") decision = answer
     }
-    yield* record({ kind: "delegation", step: r.step, tasks: r.tasks.map((t) => ({ ...t })), decision })
+    const tasks = r.tasks.map((t) => ({ ...t, ...(agent.peers?.includes(t.agent) ? { peer: true } : {}) }))
+    yield* record({ kind: "delegation", step: r.step, tasks, decision })
     return decision
   }
 )
@@ -444,6 +445,7 @@ export const peerEnded = Effect.fn("arc.peerEnded")(
   function*(r: {
     step: number
     peer: string
+    call: string
     taskId: string
     status: string
     output?: Record<string, unknown> | undefined
@@ -453,6 +455,7 @@ export const peerEnded = Effect.fn("arc.peerEnded")(
       kind: "peer",
       step: r.step,
       peer: r.peer,
+      call: r.call,
       taskId: r.taskId,
       status: r.status,
       ...(r.output ? { output: recordedObject(r.output) } : {})

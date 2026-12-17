@@ -6,8 +6,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { tenantId } from "../src/ids"
+import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController } from "../src/index"
 import type { Scopes } from "../src/scopes"
 import { usablePeers } from "../src/service/sources"
+import type { DefinitionsView } from "../src/types"
 
 const peer: Peer = {
   id: "stock",
@@ -58,5 +60,56 @@ describe("a tenant's peers", () => {
     for (const bad of [missing, { ...peer, token: "x" }, { ...peer, id: "other" }, { ...peer, card: "ftp://x" }]) {
       await expect(read(bad)).rejects.toThrow("peer stock")
     }
+  })
+})
+
+describe("an agent made in the console with peers", () => {
+  const spec = (over: object = {}) => ({
+    id: "orders",
+    name: "Orders",
+    description: "Orders",
+    riskTier: "standard",
+    instructions: "Ask the peer.",
+    tools: [],
+    peers: ["stock"],
+    output: { answer: { type: "string", description: "The answer" } },
+    limits: { maxSteps: 4, approvalTimeoutMs: 60_000 },
+    model: { provider: "ollama", id: "stand-in" },
+    ...over
+  })
+
+  it("names only peers the tenant has, and is in no team", async () => {
+    const devAuth = new DevAuthenticator("test-secret", demoUsers)
+    const app = createApp({
+      store: new MemoryStore(),
+      auth: devAuth,
+      devAuth,
+      controller: new RecordingController(),
+      peers: { list: () => [peer] },
+      scopes: scopes({
+        peers: ["stock"],
+        apiKeys: { "a2a-stock": ["stock.example.com"] },
+        a2aClients: { ordering: "a2a-ordering" }
+      })
+    })
+    const call = (method: string, path: string, body?: unknown) =>
+      app.request(path, {
+        method,
+        headers: { authorization: `Bearer ${devAuth.issue("carol")}`, "content-type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) })
+      })
+    const create = async (over: object = {}) => {
+      const res = await call("POST", "/api/definitions/agents", spec(over))
+      return res.status === 200 ? "ok" : (await res.json() as { error: string }).error
+    }
+    const view = await (await call("GET", "/api/definitions")).json() as DefinitionsView
+    expect(view.peers).toEqual([
+      { id: "stock", description: peer.description, host: "stock.example.com", classification: "internal" }
+    ])
+    expect(view.a2aClients).toEqual(["ordering"])
+    expect(await create({ peers: ["elsewhere"] })).toBe("elsewhere is not one of this tenant's peers")
+    expect(await create()).toBe("ok")
+    expect(await create({ id: "lead", peers: undefined, team: ["orders"] }))
+      .toBe("orders asks peers, so it cannot be in a team")
   })
 })

@@ -1,3 +1,4 @@
+import { peerHost } from "@agent-platform/arc-a2a/peers"
 import { type AgentSpec, decodeSpec, specHash, specProblem } from "@agent-platform/arc-llm"
 import { Slug } from "@agent-platform/arc-mcp"
 import type { JobId, TenantId } from "@agent-platform/contracts"
@@ -17,6 +18,7 @@ import {
   keepVersion,
   MAX_MESSAGE,
   parse,
+  PeersTag,
   reconcileSchedules,
   require_,
   requireSkillsServed,
@@ -25,7 +27,8 @@ import {
   store,
   tenantJobs,
   tenantSkills,
-  tenantSources
+  tenantSources,
+  usablePeers
 } from "./service"
 import type { AgentDefinition, JobDefinition, SkillDefinition } from "./store"
 import type { Agent, DefinitionKind, DefinitionsView, User, VersionInfo } from "./types"
@@ -111,7 +114,14 @@ export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: 
     ),
     canCreate: yield* allowed(user, "definitions/write", ref(user, "-")),
     canTry: yield* allowed(user, "agents/try", ref(user, "-")),
-    hookSecrets: [...((yield* ScopesTag).tenants[user.tenant]?.hookSecrets ?? [])]
+    hookSecrets: [...((yield* ScopesTag).tenants[user.tenant]?.hookSecrets ?? [])],
+    peers: usablePeers(user.tenant, yield* ScopesTag, yield* PeersTag).map((p) => ({
+      id: p.id,
+      description: p.description,
+      host: peerHost(p.card) ?? "",
+      classification: p.classification
+    })),
+    a2aClients: Object.keys((yield* ScopesTag).tenants[user.tenant]?.a2aClients ?? {})
   } satisfies DefinitionsView
 })
 
@@ -149,9 +159,14 @@ const teamProblem = (
     if (!member) return `${id} is not an agent made in the console, so it cannot be in a team made here`
     if (member.team) return `${id} leads a team, so it cannot be in one`
     if (member.conversation) return `${id} talks with a person, so it cannot be in a team`
+    if (member.peers) return `${id} asks peers, so it cannot be in a team`
     members.push(member)
   }
   const all = [lead, ...members]
+  // What a member reads reaches the lead, which writes the peer's task.
+  if (lead.peers && all.some((a) => a.tools.some((t) => restricted.has(t)))) {
+    return `${lead.id} asks peers: neither it nor its team may hold a restricted tool`
+  }
   const low = all.find((a) => a.riskTier === "low_trust")
   // The lead too: what it reads, it can write into a member's task.
   const holder = all.find((a) => a.tools.some((t) => restricted.has(t)))
@@ -176,8 +191,13 @@ const checkedSpec = (tenant: TenantId, body: unknown) =>
     const teams = [...specs.values()].filter((s) => s.team && (s.id === spec.id || s.team.includes(spec.id)))
     const known = new Set((yield* tenantSkills(tenant)).map((s) => s.skill.id))
     const unknown = spec.skills?.find((id) => !known.has(id))
-    // Only agents in files ask peers: the console has no way yet to show what that sends where.
-    const problem = (spec.peers ? "an agent made here cannot have peers" : undefined) ?? agentLimits(spec) ?? twice ??
+    const reachable = new Set(usablePeers(tenant, yield* ScopesTag, yield* PeersTag).map((p) => p.id))
+    const stranger = spec.peers?.find((id) => !reachable.has(id))
+    // One without a team is not looked at by teamProblem.
+    const restrictedHere = spec.peers && !spec.team && spec.tools.some((t) => restricted.has(t))
+    const problem = agentLimits(spec) ?? twice ??
+      (stranger === undefined ? undefined : `${stranger} is not one of this tenant's peers`) ??
+      (restrictedHere ? "an agent that asks peers may hold no restricted tool" : undefined) ??
       (unknown === undefined ? undefined : `${unknown} is not one of this tenant's skills`) ??
       specProblem(spec, (name) => tools.find((t) => t.name === name)?.parameters) ??
       teams.map((t) => teamProblem(t, specs, restricted)).find((p) => p !== undefined)

@@ -109,6 +109,7 @@ export const AgentSpecDataSchema = Schema.Struct({
   tools: Schema.Array(Schema.String),
   skills: Schema.optional(Schema.Array(Schema.String)),
   team: Schema.optional(Schema.Array(Schema.String)),
+  peers: Schema.optional(Schema.Array(Schema.String)),
   output: Schema.Record(
     Schema.String,
     Schema.Struct({
@@ -195,6 +196,15 @@ export const DefinitionsViewSchema = Schema.Struct({
   tools: list(ToolChoiceSchema),
   skills: list(SkillViewSchema),
   canCreate: Schema.Boolean,
+  /** The agents elsewhere an agent may be given (peer-catalog, and scopes.json `peers`). */
+  peers: list(Schema.Struct({
+    id: Schema.String,
+    description: Schema.String,
+    host: Schema.String,
+    classification: Schema.String
+  })),
+  /** Who a job made here may let call it over A2A (scopes.json `a2aClients`). */
+  a2aClients: list(Schema.String),
   /** The secrets a webhook of a job made here may be checked with (scopes.json `hookSecrets`). */
   hookSecrets: list(Schema.String),
   /** May run an agent as a trial (`agents/try`). */
