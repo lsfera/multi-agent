@@ -218,6 +218,7 @@ describe("hook ingress: validation", () => {
 
 describe("hook ingress: throttling and parallelism", () => {
   it("throttles per hook with Retry-After, and refills over time", async () => {
+    await setup([SECRET], { push: { ...base.push, maxConcurrent: 10 } })
     expect((await post(event({ id: "a" }))).status).toBe(202)
     expect((await post(event({ id: "b" }))).status).toBe(202)
     const limited = await post(event({ id: "c" }))
@@ -233,6 +234,19 @@ describe("hook ingress: throttling and parallelism", () => {
       expect((await post(event(), signed(JSON.stringify(event()), { secret: "wrong" }))).status).toBe(401)
     }
     expect((await post(event({ id: "a" }))).status).toBe(202)
+  })
+
+  it("counts a run from the moment it is started, so events arriving together keep to the cap", async () => {
+    await setup([SECRET], { push: { ...base.push, ratePerMinute: 100 } })
+    // No worker has reported anything yet.
+    const answers = await Promise.all(["a", "b", "c", "d"].map((id) => post(event({ id }))))
+    expect(answers.map((r) => r.status).sort()).toEqual([202, 202, 429, 429])
+    expect(controller.started).toHaveLength(2)
+    // One already taken is acknowledged again, full or not.
+    const taken = ["a", "b", "c", "d"][answers.findIndex((r) => r.status === 202)]!
+    const again = await post(event({ id: taken }))
+    expect(again.status).toBe(202)
+    expect(await again.json()).toMatchObject({ duplicate: true })
   })
 
   it("caps runs in progress: over the cap the hook answers 429 until one finishes", async () => {
