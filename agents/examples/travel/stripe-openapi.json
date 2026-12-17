@@ -1,12 +1,27 @@
 {
   "openapi": "3.0.0",
   "info": {
-    "title": "Stripe API (one operation)",
+    "title": "Stripe API (two operations)",
     "version": "2026-11-17",
-    "description": "Cut down by hand from Stripe's published OpenAPI description (github.com/stripe/openapi) to the one operation the travel demo uses and the fields it can set. Stripe's own is over the 1 MiB an administrator may upload."
+    "description": "Cut down by hand from Stripe's published OpenAPI description (github.com/stripe/openapi) to the two operations the travel demo uses and the fields it can set. Stripe's own is over the 1 MiB an administrator may upload."
   },
   "servers": [{ "url": "https://api.stripe.com/" }],
   "paths": {
+    "/v1/checkout/sessions/{session}": {
+      "get": {
+        "operationId": "GetCheckoutSessionsSession",
+        "summary": "Retrieves a Checkout Session object.",
+        "parameters": [
+          {
+            "name": "session",
+            "in": "path",
+            "required": true,
+            "description": "The Checkout Session's id, as it was returned when it was made.",
+            "schema": { "type": "string", "maxLength": 5000 }
+          }
+        ]
+      }
+    },
     "/v1/checkout/sessions": {
       "post": {
         "operationId": "PostCheckoutSessions",
