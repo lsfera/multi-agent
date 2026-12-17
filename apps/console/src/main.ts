@@ -10,6 +10,7 @@ import { queriesLayer } from "./api/queries"
 import { Oidc, sessionLayer } from "./api/session"
 import { App } from "./App"
 import { AppRoute } from "./routes"
+import { ChooseTheme, chosenTheme, showTheme } from "./theme"
 import "./styles.css"
 
 // The browser entry: the platform's Layers, and the way back from the organization's sign-in, which has to be
@@ -31,7 +32,12 @@ const Console = (signInError: string | null) =>
   Layer.mergeAll(
     BrowserHost.mount(
       App.pipe(Component.provide(
-        Layer.mergeAll(queriesLayer, commandsLayer, sessionLayer.pipe(Layer.provide(Oidc.layerBrowser)))
+        Layer.mergeAll(
+          queriesLayer,
+          commandsLayer,
+          ChooseTheme.layer,
+          sessionLayer.pipe(Layer.provide(Oidc.layerBrowser))
+        )
       )),
       Effect.map(Router.props(AppRoute), ({ route }) => ({
         route,
@@ -45,6 +51,9 @@ const Console = (signInError: string | null) =>
     Layer.provide(BrowserRouter.layerHash({ routes: AppRoute })),
     Layer.provide(Layer.mergeAll(Session, Reactivity.layer))
   )
+
+// Before anything is drawn, so that a chosen theme does not flash the other one.
+showTheme(chosenTheme())
 
 finishSignIn.pipe(
   Effect.flatMap((signInError) => Layer.launch(Console(signInError))),

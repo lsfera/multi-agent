@@ -20,6 +20,7 @@ import { SettingsPage } from "./pages/SettingsPage"
 import { SkillsPage } from "./pages/SkillsPage"
 import { AppRoute } from "./routes"
 import { RunView } from "./run/RunView"
+import { ThemePicker } from "./theme"
 import { Now, Problem } from "./ui"
 
 // ---- Signing in ----
@@ -90,7 +91,8 @@ const Login = Html.component({
             h.button.class("primary")
               .disabled(h.isRunning(StartOidcSignIn))
               .on("click", LoginMessage.ClickedOrganizationSignIn())
-              .children("Sign in with your organization account")
+              .children("Sign in with your organization account"),
+            ThemePicker(h, { key: "theme" })
           )
           : h.div.class("login", "card").children(
             h.h2("Sign in (dev only)"),
@@ -103,7 +105,8 @@ const Login = Html.component({
                   .on("click", LoginMessage.ClickedDevUser({ userId: u.id }))
                   .children(`${u.displayName} · ${u.tenant}`)
               )
-              : null
+              : null,
+            ThemePicker(h, { key: "theme" })
           )
     })
 })
@@ -160,6 +163,7 @@ const Shell = Html.component({
           ])
         ),
         h.span.class("muted").children(`${user.displayName} · ${user.tenant}`),
+        ThemePicker(h, { key: "theme" }),
         h.button.on("click", ShellMessage.ClickedSignOut()).children("Sign out")
       ),
       h.main.class(wide && "wide").children(

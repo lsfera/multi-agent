@@ -751,3 +751,22 @@ test("skills: a tenant admin writes one, an agent reads it, and a manager sees w
   await skill.getByRole("button", { name: "Click again to delete this skill" }).click()
   await expect(skill).toHaveCount(0)
 })
+
+test("the theme follows the system until the person chooses, and the choice is kept", async ({ page }) => {
+  const background = () => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)
+  await page.emulateMedia({ colorScheme: "dark" })
+  await page.goto("/")
+  const picker = page.getByLabel("Theme")
+  await expect(picker).toHaveValue("system")
+  expect(await background()).toBe("rgb(17, 21, 27)")
+  await picker.selectOption("light")
+  await expect.poll(background).toBe("rgb(246, 247, 249)")
+  await page.reload()
+  await expect(picker).toHaveValue("light")
+  expect(await background()).toBe("rgb(246, 247, 249)")
+  // The same choice, in the header once signed in.
+  await signIn(page, "Carol (tenant admin)")
+  await expect(picker).toHaveValue("light")
+  await picker.selectOption("system")
+  await expect.poll(background).toBe("rgb(17, 21, 27)")
+})
