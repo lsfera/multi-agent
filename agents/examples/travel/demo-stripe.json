@@ -84,7 +84,7 @@
             },
             {
               "field": "success_url",
-              "value": "http://localhost:5173/"
+              "value": "http://localhost:8899/paid"
             }
           ],
           "keep": [
@@ -94,6 +94,12 @@
             "currency",
             "status"
           ]
+        },
+        {
+          "id": "GetCheckoutSessionsSession",
+          "description": "Whether a payment page was paid, by its id.",
+          "classification": "internal",
+          "keep": ["id", "status", "payment_status", "amount_total", "currency"]
         }
       ]
     }

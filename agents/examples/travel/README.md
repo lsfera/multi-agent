@@ -50,7 +50,7 @@ pnpm --filter @agent-platform/worker demo-test ../../agents/examples/travel/demo
 The same chat can make a real payment page with Stripe instead of the made-up invoice. It calls Stripe's own API, which
 the platform takes as it is: no code, only choices in an integration ([`demo-stripe.json`](demo-stripe.json)).
 
-- **Integration `stripe`**: one operation, `POST /v1/checkout/sessions`, from [`stripe-openapi.json`](stripe-openapi.json),
+- **Integration `stripe`**: two operations, `POST /v1/checkout/sessions` and the read of one session, from [`stripe-openapi.json`](stripe-openapi.json),
   a cut of Stripe's published description (theirs is over the 1 MiB upload limit). The body is form encoded. The agent
   gives three values: `flight`, `amount` in dollars (sent in cents) and `email`. Mode, currency, quantity and the
   return address are fixed. The agent sees only the session's id, link, total, currency and status.
@@ -61,6 +61,10 @@ the platform takes as it is: no code, only choices in an integration ([`demo-str
 
 Then run `pnpm demo travel-stripe` (or pick **Demo: travel chat with Stripe** in Run and Debug), and chat as before
 (approve as Alice). The link opens Stripe's hosted page; pay with a test card such as `4242 4242 4242 4242`.
+
+After paying, Stripe returns you to a page of the made-up API (`http://localhost:8899/paid`). Go back to the chat and
+write that you have paid: the agent reads the session from Stripe and says whether it is paid. The chat does not change by
+itself, and checking a payment books nothing.
 
 ### Paid, then booked: Stripe starts a run
 
@@ -76,7 +80,21 @@ books the flight. Nobody starts it by hand.
 - **Once only:** the event id names the run, so an event Stripe sends again starts nothing; the API also books a payment
   once, whatever key a request carries.
 
-To receive Stripe's events on your machine, use the [Stripe CLI](https://docs.stripe.com/stripe-cli):
+Stripe cannot reach your machine by itself. Use either a tunnel or the Stripe CLI; each has its own signing secret.
+
+**With [ngrok](https://ngrok.com)**, so that Stripe calls the webhook itself:
+
+1. With the demo running, run `ngrok http 8788` on your machine. Port 8788 takes webhooks only: the console's API is not
+   on it. If ngrok cannot connect, check that your editor forwards 8788 from the dev container.
+2. In Stripe's dashboard, in the same sandbox as your key, add a webhook endpoint with the URL
+   `https://<your ngrok address>/hooks/travel-paid` and the event `checkout.session.completed`.
+3. Put that endpoint's signing secret (`whsec_...`) in `.env` as `SECRET_HOOK_ACME_STRIPE` and start the demo again.
+
+If the ngrok address changes, change the endpoint's URL. When no run appears, the endpoint's deliveries in Stripe show
+the answer: 401 is a signing secret that does not match, 404 a wrong path or a job not yet admitted, 503 a secret that
+was not loaded.
+
+**With the [Stripe CLI](https://docs.stripe.com/stripe-cli)**, which forwards the events without a tunnel:
 
 ```sh
 stripe listen --events checkout.session.completed --forward-to localhost:8788/hooks/travel-paid

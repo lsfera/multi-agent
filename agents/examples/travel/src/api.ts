@@ -224,6 +224,13 @@ export const travelApi = () => {
       const made = await once(request, makeBooking)
       return send(response, made.status, made.body)
     }
+    // Where Stripe's page sends the traveller back to. It says nothing about the payment: anyone can open this address.
+    if (request.method === "GET" && url.pathname === "/paid") {
+      return void response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(
+        "<!doctype html><title>Back to your chat</title><h1>You are back from Stripe</h1>"
+          + "<p>Close this tab, return to your chat and write: <strong>I have paid</strong>.</p>"
+      )
+    }
     const shown = request.method === "GET" ? /^\/invoices\/(INV-\d+)$/.exec(url.pathname) : null
     if (shown?.[1]) {
       const found = invoices.get(shown[1])
