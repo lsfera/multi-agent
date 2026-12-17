@@ -86,7 +86,7 @@ const listTools = (server: string, client: Client) =>
   })
 
 interface InputSchema {
-  properties?: Record<string, { type?: unknown }>
+  properties?: Record<string, { type?: unknown; enum?: unknown }>
   required?: readonly string[]
 }
 
@@ -102,8 +102,17 @@ const parameterProblem = (tool: ServedTool, schema: InputSchema): string | undef
     if (type === undefined) return `parameter ${name} is not one the server takes`
     if ((type === "integer" ? "number" : type) !== p.type) return `parameter ${name} has another type on the server`
   }
+  for (const [name, value] of Object.entries(tool.fixed ?? {})) {
+    const property = properties[name]
+    if (property?.type === undefined) return `fixed argument ${name} is not one the server takes`
+    const fits = property.type === "integer" ? Number.isInteger(value) : typeof value === property.type
+    if (!fits) return `fixed argument ${name} has another type on the server`
+    if (Array.isArray(property.enum) && !property.enum.includes(value)) {
+      return `fixed argument ${name} is not a value the server takes`
+    }
+  }
   for (const name of schema.required ?? []) {
-    if (name === key) continue
+    if (name === key || Object.hasOwn(tool.fixed ?? {}, name)) continue
     const p = tool.parameters[name]
     if (!p || p.required === false) return `the server requires ${name}`
   }
@@ -210,6 +219,7 @@ const descriptorOf = (t: ServedTool): ToolDescriptor => ({
   parameters: t.parameters,
   ...(t.summaryFields ? { summaryFields: t.summaryFields } : {}),
   ...(t.amountField ? { amountField: t.amountField } : {}),
+  ...(t.timeoutSeconds === undefined ? {} : { timeoutMs: t.timeoutSeconds * 1000 }),
   ...(t.sideEffect !== "write" ? {} : t.idempotency === "none" ? { atMostOnce: true } : { idempotent: true })
 })
 
@@ -235,7 +245,8 @@ export const mcpCatalog = (options: {
 }) =>
   Effect.gen(function*() {
     const { manifest, secrets } = options
-    const timeout = Math.min(options.timeoutMs ?? CALL_TIMEOUT_MS, CALL_TIMEOUT_MS)
+    const usual = Math.min(options.timeoutMs ?? CALL_TIMEOUT_MS, CALL_TIMEOUT_MS)
+    const timeoutOf = (tool: ServedTool) => tool.timeoutSeconds === undefined ? usual : tool.timeoutSeconds * 1000
     const sessions = new Map(
       yield* Effect.forEach(
         Object.entries(options.connections),
@@ -251,6 +262,7 @@ export const mcpCatalog = (options: {
       args: Args
     ) =>
       Effect.gen(function*() {
+        const timeout = timeoutOf(tool)
         const s = sessions.get(tenant)
         if (!s) return yield* Effect.fail<CallFailure>("unbound_tenant")
         const key = options.callKey
@@ -268,10 +280,12 @@ export const mcpCatalog = (options: {
             client.callTool(
               {
                 name: tool.remoteName,
-                // The platform's own value last, so no argument of the model's can stand in for the key.
-                arguments: typeof tool.idempotency === "object"
-                  ? { ...args, [tool.idempotency.argument]: idempotencyKey }
-                  : { ...args }
+                // The reviewed and the platform's own values last, so no argument of the model's can stand in for one.
+                arguments: {
+                  ...args,
+                  ...tool.fixed,
+                  ...(typeof tool.idempotency === "object" ? { [tool.idempotency.argument]: idempotencyKey } : {})
+                }
               },
               { signal, timeout, headers }
             ),
@@ -283,7 +297,9 @@ export const mcpCatalog = (options: {
               : "disconnected"
         }).pipe(Effect.tapError((e) => e === "disconnected" ? s.drop(client) : Effect.void))
         return yield* decodeResult(tool.result, result)
-      }).pipe(Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.fail<CallFailure>("timeout") }))
+      }).pipe(
+        Effect.timeoutOrElse({ duration: timeoutOf(tool), orElse: () => Effect.fail<CallFailure>("timeout") })
+      )
 
     const catalog: Record<string, ToolCatalog[string]> = {}
     for (const tool of manifest.tools) {

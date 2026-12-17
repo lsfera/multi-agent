@@ -144,6 +144,10 @@ const InstallSteps = Html.component({
                   : t.atMostOnce
                   ? ", changes something and cannot be repeated safely"
                   : ", changes something"
+              }${
+                t.fixed
+                  ? `; always sends ${Object.entries(t.fixed).map(([k, v]) => `${k}=${String(v)}`).join(", ")}`
+                  : ""
               })`
             )
           )

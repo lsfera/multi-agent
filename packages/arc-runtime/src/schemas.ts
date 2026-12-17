@@ -140,6 +140,8 @@ export const ToolDescriptorSchema = Schema.Struct({
   idempotent: Schema.optional(Schema.Boolean),
   /** A write its system cannot tell from a repeat: called once, never retried, and its approval is never waived. */
   atMostOnce: Schema.optional(Schema.Boolean),
+  /** How long one call may take, for a read slower than the usual (workflow.ts). */
+  timeoutMs: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(30_000))),
   /** Argument names shown to approvers and reported on the run (ids and amounts only, never free text). */
   summaryFields: Schema.optional(Schema.Array(Schema.String)),
   /** Argument holding the amount (money, quantity) that policy rules and approvals look at. */

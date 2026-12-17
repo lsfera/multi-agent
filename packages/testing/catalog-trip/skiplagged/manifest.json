@@ -1,0 +1,48 @@
+{
+  "server": {
+    "id": "skiplagged",
+    "name": "@skiplagged/mcp",
+    "version": "0.0.4"
+  },
+  "tools": [
+    {
+      "name": "skiplagged.searchFlights",
+      "remoteName": "sk_flights_search",
+      "inputSchemaDigest": "sha256:9890024b1534319c75fddf8c160a8a7149b2a3f9baee6a395d052b61599c575a",
+      "description": "Real cash fares on the open market for one route and date, cheapest first. For comparison only: these flights cannot be invoiced.",
+      "sideEffect": "read",
+      "classification": "public",
+      "capability": "travel.read",
+      "parameters": {
+        "origin": {
+          "type": "string",
+          "description": "IATA code of the departure airport or city"
+        },
+        "destination": {
+          "type": "string",
+          "description": "IATA code of the arrival airport or city"
+        },
+        "departureDate": {
+          "type": "string",
+          "description": "YYYY-MM-DD"
+        },
+        "fareClass": {
+          "type": "string",
+          "description": "economy (the default), premium, business or first",
+          "required": false
+        }
+      },
+      "fixed": {
+        "includeHiddenCity": false,
+        "includeVirtualInterlining": false,
+        "currency": "AUD",
+        "sort": "price",
+        "limit": 3
+      },
+      "timeoutSeconds": 20,
+      "result": {
+        "kind": "text"
+      }
+    }
+  ]
+}

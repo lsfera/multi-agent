@@ -30,6 +30,9 @@ export const IdempotencySchema = Schema.Union([
   Schema.Struct({ argument: Schema.NonEmptyString })
 ])
 
+/** A value the reviewer sets for an argument of the server's. */
+const FixedValue = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean])
+
 export const McpToolSchema = Schema.Struct({
   /** Name in our catalog, the one a spec lists. */
   name: ToolName,
@@ -46,6 +49,12 @@ export const McpToolSchema = Schema.Struct({
   capability: Schema.NonEmptyString,
   parameters: Schema.Record(Schema.String, ParamSpecSchema),
   summaryFields: Schema.optional(Schema.Array(Schema.String)),
+  /** Sent with every call as written here. The model is not told of them and cannot change them. */
+  fixed: Schema.optional(Schema.Record(Schema.String, FixedValue)),
+  /**
+   * How long one call may take, for a read of a server slower than the usual 4 seconds. A write keeps the usual time.
+   */
+  timeoutSeconds: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(30))),
   result: ResultSchema
 }).check(Schema.makeFilter((t) => {
   // As the registry holds every tool to: found when the entry is read, not when a worker registers its agents.
@@ -53,6 +62,12 @@ export const McpToolSchema = Schema.Struct({
     if (t.parameters[t.amountField]?.type !== "number") return `${t.name}: amountField names a number parameter`
     if (!t.summaryFields?.includes(t.amountField)) return `${t.name}: amountField must be in summaryFields`
   }
+  const twice = Object.keys(t.fixed ?? {}).find((name) =>
+    Object.hasOwn(t.parameters, name) ||
+    (typeof t.idempotency === "object" && t.idempotency.argument === name)
+  )
+  if (twice !== undefined) return `${t.name}: ${twice} is fixed, so it is neither a parameter nor the key`
+  if (t.sideEffect === "write" && t.timeoutSeconds !== undefined) return `${t.name}: only a read may take longer`
   if (t.sideEffect !== "write") {
     return t.idempotency === undefined ? undefined : `${t.name}: only a write says how a repeat is handled`
   }

@@ -3,10 +3,11 @@
   "name": "Fare searcher",
   "description": "Finds the cheapest flight of an allowed cabin for one route and date",
   "riskTier": "standard",
-  "instructions": "You search flights for one traveller. Use searchFlights for the route and date you are given, and pick the cheapest flight of the cabin asked for. You may use convertTime to say when it leaves in the destination's time zone. Finish with the flight's id, airline, cabin, departure time and price exactly as returned. Say what you could not check.",
+  "instructions": "You search flights for one traveller. Use searchFlights for the route and date you are given, and pick the cheapest flight of the cabin asked for. You may use convertTime to say when it leaves in the destination's time zone. Then, once, look up the same route and date with skiplagged.searchFlights, using IATA codes, and report its cheapest price as a comparison. Those flights are not ours to sell: never give one as the flight chosen, and never put a name in a search. Finish with the flight's id, airline, cabin, departure time and price exactly as returned. Say what you could not check.",
   "tools": [
     "travel.searchFlights",
-    "time.convertTime"
+    "time.convertTime",
+    "skiplagged.searchFlights"
   ],
   "output": {
     "answer": {

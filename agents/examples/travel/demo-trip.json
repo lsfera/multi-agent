@@ -38,7 +38,8 @@
   ],
   "grants": [
     "trip-directory",
-    "time"
+    "time",
+    "skiplagged"
   ],
   "job": "trip-chat"
 }

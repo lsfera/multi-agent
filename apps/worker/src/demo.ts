@@ -1,7 +1,7 @@
 import { storePool } from "@agent-platform/control-api"
 import { type ChildProcess, spawn } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -195,6 +195,8 @@ const mcpServers = async (): Promise<Record<string, string>> => {
     await writeFile(join(catalog, id, "entry.json"), JSON.stringify({ ...entry, hosted: { url } }))
     await writeFile(join(catalog, id, "manifest.json"), await readFile(join(tripCatalogRoot, id, "manifest.json")))
   }
+  // A public server, reached at its reviewed address: nothing to start.
+  await cp(join(tripCatalogRoot, "skiplagged"), join(catalog, "skiplagged"), { recursive: true })
   return { CATALOG_DIR: catalog }
 }
 

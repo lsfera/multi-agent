@@ -82,11 +82,32 @@ A hosted entry has `hosted` instead of `image`, `config` and `auth`:
   stale, and the worker connects with the new one within seconds.
 - A grant is ready at once, and removing it takes it away at once: the installer never sees hosted grants.
 - Connecting checks what it checks for an installed server: name, version, tools and their input schema digests.
-- [Unverified] No hosted server outside the tests has been connected yet. Servers that sign in with OAuth rather than a
-  key (Stripe's, among others) are not covered.
+- Servers that sign in with OAuth rather than a key (Stripe's, among others) are not covered.
 
 A worker or control API that is not on the Compose network needs a published port:
 `mcp-catalog install <id> --publish 5055` (bound to 127.0.0.1), then `MCP_URL=http://localhost:5055/mcp`.
+
+### Fixed arguments and slow reads
+
+A manifest tool may set arguments itself, and give a read more time:
+
+```json
+"fixed": { "includeHiddenCity": false, "limit": 3 },
+"timeoutSeconds": 20
+```
+
+- `fixed` is sent with every call. The model is not told of these arguments, and its own value for one is overwritten.
+  Each must be an argument the server takes, of that type (and in its list of values, when it gives one), and not also a
+  parameter or the idempotency argument. The catalog page shows them to whoever grants. The run record holds the model's
+  arguments only: the fixed ones are in the entry's version.
+- `timeoutSeconds` (at most 30) replaces the 4 seconds of one call, for a read only; a write keeps the usual time. It is
+  still tried three times, so a server that hangs costs up to three times as long.
+
+### The public server of the trip demo
+
+`packages/testing/catalog-trip/skiplagged` is Skiplagged's public server: real fares, no key, to compare prices with.
+The live demo (`pnpm demo trip`) grants it; the CI trip test never dials it. CI has a job that does not block a merge and
+checks that it still matches its manifest and answers (`MCP_PUBLIC=on`). Its terms of service have not been reviewed.
 
 ## Authentication
 

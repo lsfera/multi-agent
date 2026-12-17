@@ -331,7 +331,9 @@ beforeAll(async () => {
 
   // The reviewed entries as they are, at the addresses the containers got.
   const catalog = await folder()
-  for (const [id, url] of [["trip-directory", directory.url], ["time", clock.url]] as const) {
+  // The public server of the live demo is not called here: nothing listens at the address it gets, and it is never dialled.
+  const at = [["trip-directory", directory.url], ["time", clock.url], ["skiplagged", "http://127.0.0.1:9/mcp"]] as const
+  for (const [id, url] of at) {
     await mkdir(join(catalog, id))
     const entry = JSON.parse(await readFile(join(tripCatalogRoot, id, "entry.json"), "utf8"))
     await writeFile(join(catalog, id, "entry.json"), JSON.stringify({ ...entry, hosted: { url } }))

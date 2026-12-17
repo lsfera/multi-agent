@@ -30,6 +30,7 @@ const info = ({ entry, manifest, hash }: LoadedEntry): PluginInfo => ({
     description: t.description,
     sideEffect: t.sideEffect,
     ...(t.idempotency === "none" ? { atMostOnce: true } : {}),
+    ...(t.fixed ? { fixed: t.fixed } : {}),
     classification: t.classification,
     capability: t.capability,
     parameters: t.parameters as PluginInfo["tools"][number]["parameters"]

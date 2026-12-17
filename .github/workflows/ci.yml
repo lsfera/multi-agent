@@ -55,6 +55,20 @@ jobs:
       - name: Tests
         run: pnpm -r test
 
+  public-mcp:
+    name: Public MCP server still matches its review (not blocking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Someone else runs that server: a failure here is something to look at, never a reason to hold a change.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @agent-platform/arc-mcp exec vitest run test/public.test.ts
+        env:
+          MCP_PUBLIC: "on"
+
   e2e:
     name: Console browser e2e (Playwright)
     runs-on: ubuntu-latest

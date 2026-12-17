@@ -44,6 +44,18 @@ const once = proxyActivities<Pick<RuntimeActivities, "callTool">>({
   retry: { maximumAttempts: 1 }
 })
 
+// A read that says it is slower than the usual: the same retries, with its own time and a second to report in.
+const slow = (timeoutMs: number) =>
+  proxyActivities<Pick<RuntimeActivities, "callTool">>({
+    startToCloseTimeout: timeoutMs + 1000,
+    retry: {
+      initialInterval: "50 milliseconds",
+      backoffCoefficient: 1,
+      maximumAttempts: 3,
+      nonRetryableErrorTypes: ["PolicyViolation"]
+    }
+  })
+
 // Model calls are slow and cost money: a longer timeout and a gentler backoff, and a refusal or invalid output is never retried.
 const think = proxyActivities<Pick<RuntimeActivities, "nextStep">>({
   startToCloseTimeout: "2 minutes",
@@ -515,7 +527,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
 
       try {
         // The key is stable across retries and worker crashes, so a repeated write is the same write.
-        const call = () => (tool.atMostOnce ? once : act).callTool({
+        const call = () => (tool.atMostOnce ? once : tool.timeoutMs ? slow(tool.timeoutMs) : act).callTool({
           agentId: agent.id,
           tool: tool.name,
           args: proposal.args,

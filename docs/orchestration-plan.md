@@ -185,3 +185,9 @@ may not have (its `search-flight` takes plain strings for origin, destination an
 - `pnpm -r typecheck`, `pnpm -r test`, `pnpm lint`, `pnpm format:check`, `just check` (CI), console e2e in T2.
 - The trip scenario above passes in CI (scripted) and is run live with `pnpm demo trip`.
 - By hand: chat with `trip-desk`, approve both invoices, open each member run from its page.
+
+## After T4: a public server (Skiplagged, in place of Kiwi.com)
+
+Kiwi.com reports no version, which a manifest requires. Skiplagged takes its place, with two additions it needed: fixed
+arguments (it offers hidden-city fares unless told not to) and a longer time for a slow read (a search took 7 to 8
+seconds). See `docs/mcp.md`. Not yet asked of the live model.

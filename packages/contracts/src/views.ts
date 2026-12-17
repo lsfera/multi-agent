@@ -69,6 +69,8 @@ export const ToolInfoSchema = Schema.Struct({
   capability: Schema.String,
   idempotent: Schema.optional(Schema.Boolean),
   atMostOnce: Schema.optional(Schema.Boolean),
+  /** Arguments the reviewed entry sets on every call. */
+  fixed: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   summaryFields: Schema.optional(list(Schema.String)),
   amountField: Schema.optional(Schema.String)
 })
@@ -368,6 +370,7 @@ export const PluginToolInfoSchema = Schema.Struct({
   sideEffect: Schema.Literals(["none", "read", "write"]),
   /** A write that cannot be repeated safely. */
   atMostOnce: Schema.optional(Schema.Boolean),
+  fixed: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   classification: Schema.String,
   capability: Schema.String,
   parameters: Schema.Record(

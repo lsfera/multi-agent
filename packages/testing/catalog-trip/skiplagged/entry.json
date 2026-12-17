@@ -1,0 +1,21 @@
+{
+  "id": "skiplagged",
+  "title": "Skiplagged flight search",
+  "publisher": "Skiplagged",
+  "description": "Real cash fares for one route and date, to compare prices with.",
+  "license": "Terms of service not reviewed",
+  "source": {
+    "kind": "manual",
+    "url": "https://skiplagged.github.io/mcp/"
+  },
+  "version": "0.0.4",
+  "hosted": {
+    "url": "https://mcp.skiplagged.com/mcp"
+  },
+  "assessment": [
+    "A public server run by someone else, with no key. It can change or be down at any time.",
+    "It is sent what the model writes as origin, destination and date; nothing stops a model writing other text there.",
+    "Hidden-city and self-transfer fares are switched off by fixed arguments.",
+    "Its terms of service have not been reviewed: its terms page refused an automated request."
+  ]
+}
