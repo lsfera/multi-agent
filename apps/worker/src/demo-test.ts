@@ -3,10 +3,12 @@ import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { type Call, signIn } from "./client"
+import { setUpIntegration } from "./demo-integration"
 
 // A demo as a test, against a running control API (dev sign-in) and generic worker: adds the integration as the tenant
 // admin, then as the manager tests the job's release on the platform (a trial run, compared there with what the job's
-// test expects) and admits it if it passed. A step already done is left as it is. A job that holds a conversation is
+// test expects) and admits it if it passed. A step already done is left as it is; a saved integration that lacks what the demo wants, or says it
+// differently (an earlier version, or another demo's with the same id), is replaced. A job that holds a conversation is
 // only set up and admitted: a person has it, in the console's Chat. Needs what the demo needs: its API and its model.
 //   pnpm --filter @agent-platform/worker demo-test [demo.json]
 
@@ -61,14 +63,6 @@ const until = async <T>(what: string, check: () => Promise<T | undefined>): Prom
     await new Promise((resolve) => setTimeout(resolve, 1000))
   }
   throw new Error(`gave up waiting for ${what}${last}`)
-}
-
-const addIntegration = async (admin: Call, wanted: Integration) => {
-  const { documentUrl: _, documentFile: __, ...integration } = wanted
-  const { integrations } = await admin<{ integrations: Array<{ id: string }> }>("/api/integrations")
-  if (integrations.some((i) => i.id === integration.id)) return console.log(`integration ${integration.id}: there`)
-  await admin("/api/integrations", { ...integration, document: await documentOf(wanted) })
-  console.log(`integration ${integration.id}: added`)
 }
 
 const jobOf = async (manager: Call, id = demo.job) => {
@@ -130,7 +124,10 @@ const grant = async (admin: Call, id: string) => {
 }
 
 const admin = await until("the control API", () => signIn("carol"))
-for (const integration of integrations) await addIntegration(admin, integration)
+for (const { documentUrl, documentFile, ...integration } of integrations) {
+  const document = await documentOf({ ...integration, documentUrl, documentFile })
+  console.log(`integration ${integration.id}: ${await setUpIntegration(admin, { ...integration, document })}`)
+}
 for (const id of demo.grants ?? []) await grant(admin, id)
 const manager = await signIn("mia")
 const served = (agentId: string) =>

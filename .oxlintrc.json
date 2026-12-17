@@ -38,7 +38,8 @@
         "**/e2e/**",
         "packages/control-api/src/{app,server,hooks}.ts",
         "packages/arc-runtime/src/activities.ts",
-        "agents/examples/triage/src/spec.ts"
+        "agents/examples/triage/src/spec.ts",
+        "apps/worker/src/demo-integration.ts"
       ],
       "rules": { "eslint/no-restricted-properties": "off" }
     },

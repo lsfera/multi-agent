@@ -127,27 +127,8 @@ const addressOf = (raw: string) => {
   return { base: url.origin + url.pathname.replace(/\/+$/, ""), host: url.hostname }
 }
 
-const audit = (user: User, what: string, ts: string) =>
-  store((s) => s.appendAudit({ runId: "-", ts, step: "integration", outcome: `${user.tenant} ${what} by ${user.id}` }))
-
-export const createIntegration = Effect.fn("api.createIntegration")(function*(user: User, body: unknown) {
-  yield* require_(user, "integrations/write", ref(user, "-"))
-  const q = yield* parse(CreateBody, body)
-  // A release holds each source of an agent's tools under its id, so an integration cannot take the id of a catalog
-  // server or a data source.
-  if ((yield* PluginsTag).list().some((p) => p.id === q.id)) {
-    return yield* Effect.fail(new Conflict({ reason: "a catalog server already has this id" }))
-  }
-  if ((yield* DataSourcesTag).list().some((d) => d.id === q.id)) {
-    return yield* Effect.fail(new Conflict({ reason: "a data source already has this id" }))
-  }
-  const address = addressOf(q.baseUrl)
-  if (!address) {
-    return yield* Effect.fail(new BadRequest({ reason: "the base URL must be a plain http or https address" }))
-  }
-  if (q.subscription && !permitted(yield* keysOf(user.tenant), q.subscription.secret, address.host)) {
-    return yield* Effect.fail(new BadRequest({ reason: `this secret may not be sent to ${address.host}` }))
-  }
+/** The tools a request asks for: what is saved, apart from who saved it and when. */
+const definitionOf = Effect.fnUntraced(function*(q: typeof CreateBody.Type, baseUrl: string) {
   const api = yield* invalid(readOpenApi(q.document))
   const chosen = yield* invalid(chooseOperations(api, { only: q.operations.map((o) => o.id) }))
   const said = new Map(q.operations.map((o) => [o.id, o]))
@@ -172,15 +153,53 @@ export const createIntegration = Effect.fn("api.createIntegration")(function*(us
   }
   const definition = yield* invalid(decodeIntegration({
     id: q.id,
-    baseUrl: address.base,
+    baseUrl,
     ...(subscription ? { subscription } : {}),
     tools
   }))
+  return { title: api.title.slice(0, 100), definition }
+})
+
+/**
+ * What saving this request would offer, without saving it or asking who may: for a tool that has to tell whether what
+ * is saved is still what it wants.
+ */
+export const draftIntegration = Effect.fn("api.draftIntegration")(function*(body: unknown) {
+  const q = yield* parse(CreateBody, body)
+  const address = addressOf(q.baseUrl)
+  if (!address) {
+    return yield* Effect.fail(new BadRequest({ reason: "the base URL must be a plain http or https address" }))
+  }
+  return (yield* definitionOf(q, address.base)).definition
+})
+
+const audit = (user: User, what: string, ts: string) =>
+  store((s) => s.appendAudit({ runId: "-", ts, step: "integration", outcome: `${user.tenant} ${what} by ${user.id}` }))
+
+export const createIntegration = Effect.fn("api.createIntegration")(function*(user: User, body: unknown) {
+  yield* require_(user, "integrations/write", ref(user, "-"))
+  const q = yield* parse(CreateBody, body)
+  // A release holds each source of an agent's tools under its id, so an integration cannot take the id of a catalog
+  // server or a data source.
+  if ((yield* PluginsTag).list().some((p) => p.id === q.id)) {
+    return yield* Effect.fail(new Conflict({ reason: "a catalog server already has this id" }))
+  }
+  if ((yield* DataSourcesTag).list().some((d) => d.id === q.id)) {
+    return yield* Effect.fail(new Conflict({ reason: "a data source already has this id" }))
+  }
+  const address = addressOf(q.baseUrl)
+  if (!address) {
+    return yield* Effect.fail(new BadRequest({ reason: "the base URL must be a plain http or https address" }))
+  }
+  if (q.subscription && !permitted(yield* keysOf(user.tenant), q.subscription.secret, address.host)) {
+    return yield* Effect.fail(new BadRequest({ reason: `this secret may not be sent to ${address.host}` }))
+  }
+  const { title, definition } = yield* definitionOf(q, address.base)
   const at = yield* nowIso
   const saved: ApiIntegration = {
     tenant: user.tenant,
     id: definition.id,
-    title: api.title.slice(0, 100),
+    title,
     baseUrl: definition.baseUrl,
     ...(q.subscription ? { subscription: q.subscription } : {}),
     tools: definition.tools,
@@ -203,7 +222,7 @@ export const createIntegration = Effect.fn("api.createIntegration")(function*(us
   yield* keepVersion(user.tenant, user.id, integrationVersion(saved))
   if (!(yield* store((s) => s.insertIntegration(saved)))) return yield* Effect.fail(taken)
   const key = q.subscription ? `key ${q.subscription.secret}` : "no key"
-  yield* audit(user, `${saved.id} created (${tools.length} operations of ${address.host}, ${key})`, at)
+  yield* audit(user, `${saved.id} created (${definition.tools.length} operations of ${address.host}, ${key})`, at)
   yield* reconcileSchedules // a job whose API changed is out of the catalog until admitted again
   return { ok: true }
 })
