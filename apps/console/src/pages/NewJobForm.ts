@@ -5,8 +5,15 @@ import { AsyncResult } from "effect/reactivity"
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { SaveJob, saveJob } from "../api/commands"
-import { GetDefinitions } from "../api/queries"
+import { GetDefinitions, GetJobs } from "../api/queries"
+import { DEFAULT_QUESTION, freeId, slug, titleOf } from "../forms"
 import { Missing } from "../ui"
+
+/** What an event is usually called, for each way a webhook may be signed. */
+const EVENT_TYPE = { stripe: "checkout.session.completed", cloudevents: "com.example.ticket.created" } as const
+
+const jobIds = (jobs: AsyncResult.AsyncResult<ReadonlyArray<{ readonly id: string }>, unknown>) =>
+  AsyncResult.isSuccess(jobs) ? jobs.value.map((j) => j.id) : []
 
 const OVERLAPS = ["skip", "buffer_one", "allow_all"] as const
 const Overlap = Schema.Literals(OVERLAPS)
@@ -43,8 +50,11 @@ const without = <A>(list: ReadonlyArray<A>, index: number) => list.filter((_, i)
 
 const NewJobFormModel = Schema.Struct({
   id: Schema.String,
+  ownId: Schema.Boolean,
   name: Schema.String,
+  ownName: Schema.Boolean,
   description: Schema.String,
+  ownDescription: Schema.Boolean,
   agentId: Schema.String,
   inputs: Schema.Array(Pair),
   expected: Schema.Array(Pair),
@@ -170,7 +180,7 @@ export const NewJobForm = Html.component({
   model: NewJobFormModel,
   message: NewJobFormMessage,
   events: NewJobFormEvents,
-  queries: { definitions: { query: GetDefinitions, args: () => ({}) } }
+  queries: { definitions: { query: GetDefinitions, args: () => ({}) }, jobs: { query: GetJobs, args: () => ({}) } }
 }).make({
   init: ($) => {
     const j = $.props.initial
@@ -179,7 +189,11 @@ export const NewJobForm = Html.component({
       name: j?.name ?? "",
       description: j?.description ?? "",
       agentId: j?.agentId ?? "",
-      inputs: j ? pairs(j.input) : [{ name: "question", value: "" }],
+      // Until a person writes the id, the name or the description themselves, they follow the agent picked.
+      ownId: j !== null,
+      ownName: j !== null,
+      ownDescription: j !== null,
+      inputs: j ? pairs(j.input) : [{ name: "question", value: DEFAULT_QUESTION }],
       expected: j?.test ? pairs(j.test.expect) : [],
       manual: j?.manual ?? true,
       called: j?.a2a !== undefined,
@@ -188,13 +202,13 @@ export const NewJobForm = Html.component({
       callRate: String(j?.a2a?.ratePerMinute ?? 60),
       callTogether: String(j?.a2a?.maxConcurrent ?? 3),
       repeat: j?.schedule?.cron ? "cron" : j?.schedule?.every ? "every" : "none",
-      every: j?.schedule?.every ?? "",
-      cron: j?.schedule?.cron ?? "",
+      every: j?.schedule?.every ?? "1d",
+      cron: j?.schedule?.cron ?? "0 9 * * 1-5",
       timezone: j?.schedule?.timezone ?? here,
       overlap: overlapOf(j?.schedule?.overlap),
       hook: j?.push !== undefined,
       format: j?.push?.format ?? "stripe",
-      eventType: j?.push?.eventType ?? "",
+      eventType: j?.push?.eventType ?? EVENT_TYPE.stripe,
       secret: j?.push?.secret ?? "",
       fields: j?.push ? Object.entries(j.push.input).map(([name, type]) => ({ name, type })) : [],
       rate: String(j?.push?.ratePerMinute ?? 60),
@@ -203,18 +217,32 @@ export const NewJobForm = Html.component({
     }
   },
   update: {
-    UpdatedId: ($, { value }) => $.evolve({ id: value }),
-    UpdatedName: ($, { value }) => $.evolve({ name: value }),
-    UpdatedDescription: ($, { value }) => $.evolve({ description: value }),
+    UpdatedId: ($, { value }) => $.evolve({ id: value, ownId: true }),
+    UpdatedName: ($, { value }) =>
+      $.model.ownId
+        ? $.evolve({ name: value, ownName: true })
+        : $.evolve({ name: value, ownName: true, id: freeId(slug(value), jobIds($.queries.jobs)) }),
+    UpdatedDescription: ($, { value }) => $.evolve({ description: value, ownDescription: true }),
     PickedAgent: ($, { agentId }) => {
       const definitions = $.queries.definitions
+      // A job starts out called after its agent, under an id no job has.
+      const spec = AsyncResult.isSuccess(definitions)
+        ? definitions.value.agents.find((a) => a.id === agentId)?.spec
+        : undefined
+      const name = $.model.ownName ? $.model.name : spec?.name ?? titleOf(agentId)
+      const named = {
+        agentId,
+        name,
+        ...($.model.ownId ? {} : { id: freeId(slug(name), jobIds($.queries.jobs)) }),
+        ...($.model.ownDescription ? {} : { description: spec?.description ?? "" })
+      }
       // What a person wants is said when they start a chat, so there is nothing to fill in here.
       const chats = AsyncResult.isSuccess(definitions) &&
         definitions.value.agents.some((a) => a.id === agentId && a.spec.conversation === true)
-      if (!chats) return $.evolve({ agentId })
+      if (!chats) return $.evolve(named)
       return $.evolve({
-        agentId,
-        inputs: (inputs) => inputs.every((f) => !f.value) ? [] : inputs,
+        ...named,
+        inputs: (inputs) => inputs.every((f) => !f.value || f.value === DEFAULT_QUESTION) ? [] : inputs,
         repeat: "none",
         hook: false,
         called: false
@@ -248,7 +276,12 @@ export const NewJobForm = Html.component({
     UpdatedTimezone: ($, { value }) => $.evolve({ timezone: value }),
     ChoseOverlap: ($, { overlap }) => $.evolve({ overlap }),
     ToggledHook: ($, { on }) => $.evolve({ hook: on }),
-    ChoseFormat: ($, { format }) => $.evolve({ format }),
+    // The event type follows the format until a person writes their own.
+    ChoseFormat: ($, { format }) =>
+      $.evolve({
+        format,
+        eventType: (t) => t === EVENT_TYPE.stripe || t === EVENT_TYPE.cloudevents ? EVENT_TYPE[format] : t
+      }),
     UpdatedEventType: ($, { value }) => $.evolve({ eventType: value }),
     ChoseSecret: ($, { value }) => $.evolve({ secret: value }),
     UpdatedFieldName: ($, { index, value }) =>
@@ -280,6 +313,14 @@ export const NewJobForm = Html.component({
         "Saving makes a new release: the job leaves the catalog, and its schedule stops, until a manager admits it again."
       ),
       h.label(
+        "Agent ",
+        h.select.value(m.agentId).on("change", ({ value }) => NewJobFormMessage.PickedAgent({ agentId: value }))
+          .children(
+            h.option.key("").attr("value", "").children("choose"),
+            ...(definitions?.agentIds ?? []).map((a) => h.option.key(a).attr("value", a).children(a))
+          )
+      ),
+      h.label(
         "Id ",
         h.input.attr("placeholder", "daily-stock").value(m.id).disabled(initial !== null)
           .on("input", ({ value }) => NewJobFormMessage.UpdatedId({ value }))
@@ -288,14 +329,6 @@ export const NewJobForm = Html.component({
       h.label(
         "Description ",
         h.input.value(m.description).on("input", ({ value }) => NewJobFormMessage.UpdatedDescription({ value }))
-      ),
-      h.label(
-        "Agent ",
-        h.select.value(m.agentId).on("change", ({ value }) => NewJobFormMessage.PickedAgent({ agentId: value }))
-          .children(
-            h.option.key("").attr("value", "").children("choose"),
-            ...(definitions?.agentIds ?? []).map((a) => h.option.key(a).attr("value", a).children(a))
-          )
       ),
       h.fieldset(
         h.legend("What every run is given"),

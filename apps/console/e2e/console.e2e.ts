@@ -369,11 +369,16 @@ test("agents and jobs made in the console: a tenant admin writes them and a mana
   await nav.getByRole("link", { name: "Agents" }).click()
   await page.getByRole("button", { name: "New agent" }).click()
   const agent = page.getByLabel("new agent", { exact: true })
+  const save = agent.getByRole("button", { name: "Save agent" })
+  // A new agent comes filled in, so it can be saved as it stands.
+  await expect(agent.getByLabel("Id", { exact: true })).toHaveValue("assistant")
+  await expect(agent.getByLabel("Name", { exact: true })).toHaveValue("Assistant")
+  await expect(save).toBeEnabled()
   await agent.getByLabel("Id", { exact: true }).fill("stock-helper")
   await agent.getByLabel("Name", { exact: true }).fill("Stock helper")
+  await agent.getByLabel("Instructions").fill("")
+  await expect(save).toBeDisabled() // no instructions
   await agent.getByLabel("Instructions").fill("Say which items are out of stock.")
-  const save = agent.getByRole("button", { name: "Save agent" })
-  await expect(save).toBeDisabled() // no tool, no model yet
   await agent.getByRole("checkbox", { name: /stock\.listItems/ }).check()
   await agent.getByLabel("Model provider").selectOption("ollama")
   await agent.getByLabel("Model", { exact: true }).fill("stand-in")
@@ -385,9 +390,13 @@ test("agents and jobs made in the console: a tenant admin writes them and a mana
   await nav.getByRole("link", { name: "Jobs" }).click()
   await page.getByRole("button", { name: "New job" }).click()
   const job = page.getByLabel("new job", { exact: true })
+  // Picking the agent names the job after it and asks something of it.
+  await job.getByLabel("Agent").selectOption("stock-helper")
+  await expect(job.getByLabel("Id", { exact: true })).toHaveValue("stock-helper")
+  await expect(job.getByLabel("Name", { exact: true })).toHaveValue("Stock helper")
+  await expect(job.getByLabel("input 1 value")).toHaveValue("What needs attention today?")
   await job.getByLabel("Id", { exact: true }).fill("daily-stock")
   await job.getByLabel("Name", { exact: true }).fill("Daily stock")
-  await job.getByLabel("Agent").selectOption("stock-helper")
   await job.getByLabel("input 1 value").fill("What is out of stock?")
   await job.getByRole("button", { name: "Add expected field" }).click()
   await expect(job.getByRole("button", { name: "Save job" })).toBeDisabled() // a field without a name
@@ -628,6 +637,8 @@ test("skills: a tenant admin writes one, an agent reads it, and a manager sees w
   const form = page.getByLabel("new skill", { exact: true })
   await form.getByLabel("Id").fill("desk-tone")
   await form.getByLabel("When to read it").fill("Writing to a customer")
+  await expect(form.getByLabel("Instructions")).toHaveValue(/What never to do/) // a text to start from
+  await form.getByLabel("Instructions").fill("")
   await expect(form.getByRole("button", { name: "Save skill" })).toBeDisabled()
   await form.getByLabel("Instructions").fill("Sign as the support desk.")
   await form.getByRole("button", { name: "Save skill" }).click()

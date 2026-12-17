@@ -12,6 +12,7 @@ import { Command, UiSchema, View } from "effect/ui"
 import { Html, HtmlFiles } from "effect/ui/html"
 import { CreateIntegration, DeleteIntegration, PreviewIntegration } from "../api/commands"
 import { GetIntegrations } from "../api/queries"
+import { slug } from "../forms"
 import { short } from "../short"
 import { ConfirmButton, failureText, Loading, Problem } from "../ui"
 import { type BodyField, defaultChoices, type FieldChoice, keepOf, payloadOf } from "./bodyChoices"
@@ -396,7 +397,13 @@ const IntegrationWizard = Html.component({
       )
     },
     SucceededPreview: ($, { document, preview }) =>
-      $.evolve({ read: { document, preview }, baseUrl: preview.suggestedBaseUrl ?? "", chosen: [], said: {} }),
+      $.evolve({
+        read: { document, preview },
+        id: (id) => id || slug(preview.title),
+        baseUrl: preview.suggestedBaseUrl ?? "",
+        chosen: [],
+        said: {}
+      }),
     UpdatedId: ($, { value }) => $.evolve({ id: value }),
     UpdatedBaseUrl: ($, { value }) => $.evolve({ baseUrl: value }),
     ToggledOperation: ($, { on, op }) =>
