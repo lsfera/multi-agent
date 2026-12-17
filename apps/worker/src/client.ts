@@ -5,7 +5,7 @@ import { Client, Connection } from "@temporalio/client"
 export const apiUrl = process.env.CONTROL_API_URL ?? "http://localhost:8787"
 
 /** Sends one request as a signed-in user; the control API authorizes it as for the console. */
-export type Call = <T>(path: string, body?: unknown, method?: "GET" | "POST") => Promise<T>
+export type Call = <T>(path: string, body?: unknown, method?: "GET" | "POST" | "DELETE") => Promise<T>
 
 const send = async <T>(path: string, init: RequestInit): Promise<T> => {
   const res = await fetch(`${apiUrl}${path}`, init)
