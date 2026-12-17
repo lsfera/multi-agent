@@ -62,11 +62,12 @@ const propose = (raw: unknown) =>
         input: asked.input,
         step: asked.step,
         history: [...asked.history],
-        assigned: asked.assigned
+        assigned: asked.assigned,
+        startedAt: asked.date
       })
     }).pipe(
       Effect.provide(
-        LlmBrain([spec], catalog, { members: asked.team ?? [] }).pipe(
+        LlmBrain([spec], catalog, { members: asked.team ?? [], skills: asked.skills ?? [] }).pipe(
           Layer.provide(Layer.succeed(ModelGateway, recorded))
         )
       ),

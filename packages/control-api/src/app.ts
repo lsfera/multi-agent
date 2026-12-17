@@ -27,6 +27,7 @@ import type { Job } from "./jobs"
 import type { PluginCatalog } from "./plugins"
 import type { Scopes } from "./scopes"
 import * as svc from "./service"
+import type { SkillCatalog } from "./skills"
 import type { Store } from "./store"
 import type { User } from "./types"
 
@@ -46,6 +47,7 @@ export interface Deps {
   plugins?: PluginCatalog
   /** The data sources in git (db-catalog). Without it no tenant has one. */
   dataSources?: DataSourceCatalog
+  skills?: SkillCatalog
   /** Shared secret of the installer, the only process that reads and reports installs. */
   installerToken?: string
   /** One credential for every tenant's workers: development only. A deployment gives each tenant its own (below). */
@@ -188,6 +190,7 @@ export function createApp(rawDeps: Deps) {
   ingest.get("/limits", (c) => readsTenant(c, svc.workerLimits))
   ingest.get("/integrations", (c) => readsTenant(c, integrations.workerIntegrations))
   ingest.get("/databases", (c) => readsTenant(c, svc.workerDatabases))
+  ingest.get("/skills", (c) => readsTenant(c, svc.workerSkills))
   ingest.get("/definitions/agents", (c) => readsTenant(c, definitions.workerAgentDefinitions))
   app.route("/internal", ingest)
 

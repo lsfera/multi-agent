@@ -20,6 +20,7 @@ import {
   reconcileSchedules,
   require_,
   ScopesTag,
+  SkillsTag,
   store,
   tenantJobs,
   tenantSources
@@ -71,14 +72,17 @@ export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: 
       ready: registered.some((a) => a.id === d.id && a.specHash === specHash(d.spec))
     })),
     agentIds: [...new Set([...made.map((d) => d.id), ...registered.map((a) => a.id)])].sort(),
-    tools: tools.map((t) => ({
-      name: t.name,
-      description: t.description,
-      classification: t.classification,
-      ...(t.writes ? { writes: true } : {}),
-      source: t.source.kind,
-      sourceId: t.source.id
-    })),
+    // A skill's source offers no tool, so none of these comes from one.
+    tools: tools.flatMap((t) =>
+      t.source.kind === "skill" ? [] : [{
+        name: t.name,
+        description: t.description,
+        classification: t.classification,
+        ...(t.writes ? { writes: true } : {}),
+        source: t.source.kind,
+        sourceId: t.source.id
+      }]
+    ),
     canCreate: yield* allowed(user, "definitions/write", ref(user, "-")),
     canTry: yield* allowed(user, "agents/try", ref(user, "-")),
     hookSecrets: [...((yield* ScopesTag).tenants[user.tenant]?.hookSecrets ?? [])]
@@ -144,7 +148,11 @@ const checkedSpec = (tenant: TenantId, body: unknown) =>
     const restricted = new Set(tools.filter((t) => t.classification === "restricted").map((t) => t.name))
     // Its own team, and every team it is in: a change to a member must not break what a lead was saved with.
     const teams = [...specs.values()].filter((s) => s.team && (s.id === spec.id || s.team.includes(spec.id)))
+    const has = new Set((yield* ScopesTag).tenants[tenant]?.skills ?? [])
+    const known = new Set((yield* SkillsTag).list().flatMap((s) => has.has(s.id) ? [s.id] : []))
+    const unknown = spec.skills?.find((id) => !known.has(id))
     const problem = agentLimits(spec) ?? twice ??
+      (unknown === undefined ? undefined : `${unknown} is not one of this tenant's skills`) ??
       specProblem(spec, (name) => tools.find((t) => t.name === name)?.parameters) ??
       teams.map((t) => teamProblem(t, specs, restricted)).find((p) => p !== undefined)
     return problem ? yield* bad(problem) : spec
@@ -436,7 +444,8 @@ const KindSchema = Schema.Literals([
   "release",
   "test",
   "data_source",
-  "catalog_entry"
+  "catalog_entry",
+  "skill"
 ])
 
 /** Whoever may read the thing may read its versions. */

@@ -1,6 +1,8 @@
 import type { AgentDeclaration, ToolDescriptor, ToolImpl } from "@agent-platform/arc-runtime"
-import { ASK_TOOL, canonicalHash, DELEGATE_TOOL, MAX_TASKS } from "@agent-platform/arc-runtime"
+import { ASK_TOOL, canonicalHash, DELEGATE_TOOL, MAX_TASKS, READ_SKILL_TOOL } from "@agent-platform/arc-runtime"
 import { Data, Effect, Schema } from "effect"
+
+export const MAX_SKILLS = 10
 
 // An agent spec is data: what the agent is for, which catalog tools it may use, what it must return, and its budgets.
 // It carries no code and no policy attributes. Tool attributes (side effect, classification, capability, idempotency)
@@ -20,6 +22,14 @@ export const OutputFieldSchema = Schema.Struct({
   required: Schema.optional(Schema.Boolean)
 })
 
+/** A skill as a model is given it: what it is for, and the text it follows once it has read it. */
+export const SkillSchema = Schema.Struct({
+  id: Schema.NonEmptyString,
+  description: Schema.NonEmptyString,
+  text: Schema.NonEmptyString
+})
+export type Skill = typeof SkillSchema.Type
+
 export const AgentSpecSchema = Schema.Struct({
   id: Schema.NonEmptyString,
   name: Schema.NonEmptyString,
@@ -34,6 +44,10 @@ export const AgentSpecSchema = Schema.Struct({
   /** The ids of the agents this one may hand tasks to. Set: it is a lead. */
   team: Schema.optional(
     Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_TASKS))
+  ),
+  /** Skills it may read (skills/<id>). A skill gives instructions only: no tool and no permission. */
+  skills: Schema.optional(
+    Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_SKILLS))
   ),
   /** What `finish_run` must contain. Validated before the run succeeds. */
   output: Schema.Record(Schema.String, OutputFieldSchema),
@@ -55,6 +69,17 @@ export const AgentSpecSchema = Schema.Struct({
 })
 export type AgentSpec = typeof AgentSpecSchema.Type
 export type OutputField = typeof OutputFieldSchema.Type
+
+/** `read_skill` for an agent with these skills: a read, so it is checked and recorded as any other. */
+export const skillReader = (skills: readonly string[]): ToolDescriptor => ({
+  name: READ_SKILL_TOOL,
+  description: "Read one of your skills before doing what it covers.",
+  sideEffect: "read",
+  classification: "public",
+  capability: "skills.read",
+  parameters: { id: { type: "string", enum: [...skills], description: "Which skill" } },
+  summaryFields: ["id"]
+})
 
 /** The dependencies a spec draws from: each entry is a connector (descriptor plus implementation). */
 export type ToolCatalog = Readonly<Record<string, { descriptor: ToolDescriptor; impl: ToolImpl }>>
@@ -81,7 +106,7 @@ export const specProblem = (
 ): string | undefined => {
   const seen = new Set<string>()
   for (const name of spec.tools) {
-    if (name === FINISH_TOOL || name === ASK_TOOL || name === DELEGATE_TOOL) return `${name} is reserved`
+    if ([FINISH_TOOL, ASK_TOOL, DELEGATE_TOOL, READ_SKILL_TOOL].includes(name)) return `${name} is reserved`
     if (!NAME.test(name)) return `tool name ${name} is not usable by a model`
     const params = paramsOf(name)
     if (!params) return `tool ${name} is not in the catalog`
@@ -89,6 +114,7 @@ export const specProblem = (
     if (params.includes(NOTE_PARAM)) return `tool ${name} uses the reserved ${NOTE_PARAM}`
     seen.add(name)
   }
+  if (new Set(spec.skills).size !== (spec.skills?.length ?? 0)) return "a skill is listed twice"
   if (spec.team?.includes(spec.id)) return "an agent cannot be in its own team"
   if (new Set(spec.team).size !== (spec.team?.length ?? 0)) return "a team member is listed twice"
   for (const [field, f] of Object.entries(spec.output)) {
@@ -121,6 +147,11 @@ export const compileSpec = (
       tools.push(entry.descriptor)
       impls[name] = entry.impl
     }
+    if (spec.skills) {
+      tools.push(skillReader(spec.skills))
+      // The result only says which: the text comes from the reviewed copy, in the instructions (prompt.ts).
+      impls[READ_SKILL_TOOL] = (args) => Effect.succeed({ loaded: String(args.id) })
+    }
     const declaration: AgentDeclaration = {
       id: spec.id,
       name: spec.name,
@@ -128,6 +159,7 @@ export const compileSpec = (
       riskTier: spec.riskTier,
       ...(spec.conversation ? { conversation: true } : {}),
       ...(spec.team ? { team: spec.team } : {}),
+      ...(spec.skills ? { skills: spec.skills } : {}),
       specHash: specHash(spec),
       tools,
       limits: { ...spec.limits, maxRepairs: spec.limits.maxRepairs ?? DEFAULT_MAX_REPAIRS }

@@ -16,10 +16,12 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 - `apps/worker`: generic worker for every spec in `agents/specs` and every agent made in the console, with tools from console API integrations, the tenant's data sources (`db-catalog`) and its granted catalog servers (no code per scenario; `docs/agent-spec.md`). Catalog servers are connected at their first call, so one that is down fails its own calls only. It re-reads spec files every few seconds, keeping the last good set while one is broken.
 - `apps/installer`: installs granted servers with Docker, apart from the web API (own token, `INSTALLER_TOKEN`); also the `mcp-catalog` command.
 - `apps/box`: one stateless LLM step over HTTP, in a `FROM scratch` image (`docs/box.md`); the generic worker uses it when `BOX_URL` is set. It holds no tools, policy or keys; its contract and client are `arc-llm/src/box.ts`.
+- `skills/<id>/SKILL.md`: instructions an agent reads on demand (`skills` in its spec, listed per tenant in `scopes.json`; `docs/agent-spec.md`). Followed as operator instructions, so reviewed as such.
 - `mcp-catalog/<id>/`: reviewed server entries. `config/scopes.json`: levels, teams and permitted secret names (`docs/config-scopes.md`).
 - `agents/examples/triage`: use case 02 = LLM-driven ticket triage: a JSON spec plus catalog connectors, no workflow or brain code.
 - `agents/examples/holidays`: use case 04 = a job over a real public API on the generic worker: runbook and `demo.json` (spec in `agents/specs`); the "Demo: holidays test" launch runs and checks it.
 - `agents/examples/staff`: use case 03 = staff questions over a private database (`arc-db`), login per job: a spec in `agents/specs` on the generic worker, no code (the package only tests the spec).
+- `agents/examples/support`: use case 06 = skills: two agents on the shop database that share company rules in `skills/` (specs in `agents/specs`; the package only tests them).
 - `agents/examples/refund`: use case 01 = declaration + domain tools + brain + mocks + scenario tests.
 - `agents/examples/travel`: use case 05 = a chat that plans a trip over a made-up API with one write (`demo.json`, spec in `agents/specs`); the "Demo: travel chat" launch sets it up. `demo-stripe.json` pays through Stripe's own API in test mode instead (`SECRET_STRIPE_ACME` in `.env`, "Demo: travel chat with Stripe").
 - `packages/testing`: the real services tests start in containers (`startPostgres`, `startTemporal`, `startDex`).

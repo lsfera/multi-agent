@@ -1,9 +1,9 @@
 import type { SecretStore } from "@agent-platform/arc-config"
 import { dbCatalog, type Source } from "@agent-platform/arc-db"
-import { type AgentSpec, specHash, type ToolCatalog } from "@agent-platform/arc-llm"
+import { type AgentSpec, type Skill, specHash, type ToolCatalog } from "@agent-platform/arc-llm"
 import { decodeIntegration, type LoadedEntry } from "@agent-platform/arc-mcp"
 import { canonicalHash } from "@agent-platform/arc-runtime"
-import { fetchBinding, fetchDatabases, fetchGrants, serveGrant } from "@agent-platform/control-api"
+import { fetchBinding, fetchDatabases, fetchGrants, fetchSkills, serveGrant } from "@agent-platform/control-api"
 import { Effect, Option } from "effect"
 import {
   type ControlApi,
@@ -46,10 +46,21 @@ export type Offer =
     readonly keySecret?: string | undefined
   }
 
-/** The repository's data sources and catalog entries as this worker read them at startup. */
+  | {
+    readonly kind: "skill"
+    /** `skill:<id>`: a skill's id may be a source's too. */
+    readonly id: string
+    readonly version: string
+    /** None: an agent reads a skill because its spec names it. */
+    readonly tools: ReadonlySet<string>
+    readonly skill: Skill
+  }
+
+/** The repository's data sources, catalog entries and skills as this worker read them at startup. */
 export interface LocalCatalogs {
   readonly databases: readonly Source[]
   readonly catalog: readonly LoadedEntry[]
+  readonly skills?: readonly Skill[]
 }
 
 /** A saved integration as an offer. One that cannot be served offers nothing, and says so when an agent needs it. */
@@ -127,7 +138,20 @@ export const offersNow = (api: ControlApi, local: LocalCatalogs) =>
           ]
         })
     ).pipe(Effect.map((all) => all.flat()))
-    return { offers: [...apis, ...databases, ...catalog], notes, differs }
+    const skills = (yield* fetchSkills(api.apiUrl, api.ingestToken, api.tenant)).flatMap((s): Offer[] => {
+      const skill = local.skills?.find((l) => l.id === s.id)
+      if (!skill) {
+        notes.push(`skill ${s.id} is not in this worker's skills folder`)
+        return []
+      }
+      if (canonicalHash(skill) !== s.version) {
+        notes.push(`skill ${s.id} differs from the control API's: run both from the same skills folder`)
+        differs.add(`skill:${s.id}`)
+        return []
+      }
+      return [{ kind: "skill", id: `skill:${s.id}`, version: s.version, tools: new Set<string>(), skill }]
+    })
+    return { offers: [...apis, ...databases, ...catalog, ...skills], notes, differs }
   })
 
 /**
@@ -192,6 +216,16 @@ export const plan = (
       }
       uses.push(found)
     }
+    for (const id of reason ? [] : spec.skills ?? []) {
+      const skill = offers.find((o) => o.kind === "skill" && o.skill.id === id)
+      if (skill) uses.push(skill)
+      else {
+        reason = differs.has(`skill:${id}`)
+          ? `this worker's copy of the skill "${id}" differs from the control API's: run both from the same commit`
+          : `the tenant has no skill "${id}": add it to the tenant's skills in scopes.json`
+        break
+      }
+    }
     if (reason) {
       skipped.push({ agent: spec.id, reason })
       continue
@@ -221,7 +255,9 @@ export const versionOf = (p: { ready: ReadonlyArray<AgentSpec>; needed: Readonly
 /** The version of each source an agent's tools come from, by id: what every run records and is held to. */
 export const versionsFor = (spec: AgentSpec, needed: ReadonlyArray<Offer>) =>
   Object.fromEntries(
-    needed.filter((o) => spec.tools.some((t) => o.tools.has(t))).map((o) => [o.id, o.version])
+    needed.filter((o) =>
+      o.kind === "skill" ? spec.skills?.includes(o.skill.id) : spec.tools.some((t) => o.tools.has(t))
+    ).map((o) => [o.id, o.version])
   )
 
 /** One offer's tools, for as long as the scope lives. */
@@ -231,6 +267,9 @@ export const serveOffer = (
 ) =>
   Effect.gen(function*() {
     switch (offer.kind) {
+      case "skill":
+        // No tool of its own: the agent's `read_skill` comes from its spec, and the text goes to the brain.
+        return {} satisfies ToolCatalog
       case "api":
         return yield* serveIntegration(offer.saved, o)
       case "database":

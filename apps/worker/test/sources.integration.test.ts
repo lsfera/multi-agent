@@ -1,5 +1,5 @@
 // The customer's own data without code: the generic worker serves the shop database of db-catalog/, with a login per
-// job, and a hosted MCP server granted in the console. The control API on a real Postgres, the worker on a real Temporal
+// job, a hosted MCP server granted in the console, and a skill of skills/. The control API on a real Postgres, the worker on a real Temporal
 // server, the shop database seeded as docs/database.md says, the MCP server a real one over HTTP. Only the model is
 // scripted. Needs Docker.
 import { staticSecrets } from "@agent-platform/arc-config"
@@ -14,6 +14,7 @@ import {
   DevAuthenticator,
   loadDataSources,
   loadPluginCatalog,
+  loadSkillCatalog,
   poolQueryable,
   PostgresStore,
   type RunDetail,
@@ -42,6 +43,10 @@ const listen = (server: Server) =>
     })
   )
 
+const SKILL_TEXT = "Always name the oldest ticket first."
+/** What the model was told on each step of the agent with a skill. */
+const told: string[] = []
+
 // Answers as an OpenAI-compatible model would. The staff agent looks at the open tickets, then the refunds, then
 // answers; the knowledge base agent searches once, then answers.
 const model = createServer((request, response) => {
@@ -52,7 +57,12 @@ const model = createServer((request, response) => {
       m.content
     ) as [string, string]
     const steps = user.match(/^\d+\. /gm)?.length ?? 0
-    const [name, args]: [string, Record<string, unknown>] = system.includes("Search the knowledge base")
+    if (system.includes("Your skills:")) told.push(system)
+    const [name, args]: [string, Record<string, unknown>] = system.includes("Your skills:")
+      ? steps === 0
+        ? ["read_skill", { id: "ticket-answers" }]
+        : ["finish_run", { answer: system.includes(SKILL_TEXT) ? "read it" : "did not" }]
+      : system.includes("Search the knowledge base")
       ? steps === 0 ? ["hosted-kb__search", { query: "billing" }] : ["finish_run", { answer: "See A-1" }]
       : steps === 0
       ? ["shop__open_tickets", { customerId: "C-1" }]
@@ -109,12 +119,30 @@ const kbAgent = {
   model: { provider: "ollama", id: "stand-in" }
 }
 
+const skilledAgent = {
+  id: "ticket-helper",
+  name: "Ticket helper",
+  description: "Answers about tickets",
+  riskTier: "standard",
+  instructions: "Answer the question about tickets.",
+  tools: [],
+  skills: ["ticket-answers"],
+  output: { answer: { type: "string", description: "The answer" } },
+  limits: { maxSteps: 4, approvalTimeoutMs: 60_000 },
+  model: { provider: "ollama", id: "stand-in" }
+}
+
 const auth = new DevAuthenticator("test", demoUsers)
 const scopes: Scopes = {
   levels: ["organization", "tenant", "job"],
   organization: {},
   tenants: {
-    acme: { teams: [], secrets: ["db-acme-staff", "db-acme-billing", "hosted-kb-acme"], databases: ["shop"] }
+    acme: {
+      teams: [],
+      secrets: ["db-acme-staff", "db-acme-billing", "hosted-kb-acme"],
+      databases: ["shop"],
+      skills: ["ticket-answers"]
+    }
   }
 }
 const secretEnv = ["SECRET_DB_ACME_STAFF", "SECRET_DB_ACME_BILLING", "SECRET_HOSTED_KB_ACME"]
@@ -128,6 +156,17 @@ let connection: Connection
 let kb: Awaited<ReturnType<typeof serveHttp>>
 let agents = ""
 let catalog = ""
+let skills = ""
+/** What the API holds of skills/: replaced to stand for a restart after an edit. */
+let skillCatalog: Awaited<ReturnType<typeof loaded>>
+const loaded = () => Effect.runPromise(loadSkillCatalog(skills))
+const writeSkill = (id: string, text: string) =>
+  mkdir(join(skills, id), { recursive: true }).then(() =>
+    writeFile(
+      join(skills, id, "SKILL.md"),
+      `---\nname: ${id}\ndescription: How to answer about tickets\n---\n${text}\n`
+    )
+  )
 let worker: Fiber.Fiber<unknown, unknown>
 
 const call = async (who: string, method: string, path: string, body?: unknown) => {
@@ -188,6 +227,12 @@ beforeAll(async () => {
     JSON.stringify({ ...staff, model: { provider: "ollama", id: "stand-in" } })
   )
 
+  skills = await mkdtemp(join(tmpdir(), "skills-"))
+  await writeSkill("ticket-answers", SKILL_TEXT)
+  // In the folder, and listed for no tenant.
+  await writeSkill("other-tenants", "Not for acme.")
+  skillCatalog = await loaded()
+
   pool = new pg.Pool({ connectionString: await postgres.database(), max: 5 })
   // pool.end() returns before its connections have closed, so the server stopping at teardown ends them.
   pool.on("error", () => {})
@@ -206,6 +251,7 @@ beforeAll(async () => {
     ingestToken: "ingest",
     scopes,
     jobs,
+    skills: { list: () => skillCatalog.list() },
     dataSources: await Effect.runPromise(loadDataSources(dbCatalogRoot)),
     plugins: await Effect.runPromise(loadPluginCatalog(catalog, staticSecrets({ "hosted-kb-acme": ["the-key"] })))
   })
@@ -222,6 +268,7 @@ beforeAll(async () => {
     INGEST_TOKEN: "ingest",
     AGENTS_DIR: agents,
     CATALOG_DIR: catalog,
+    SKILLS_DIR: skills,
     // The test database speaks plain text on this machine.
     DB_ALLOW_PLAINTEXT: "on",
     OLLAMA_URL: await listen(model)
@@ -247,7 +294,7 @@ afterAll(async () => {
   await connection?.close()
   await pool?.end()
   for (const name of secretEnv) delete process.env[name]
-  await Promise.all([agents, catalog].filter(Boolean).map((d) => rm(d, { recursive: true, force: true })))
+  await Promise.all([agents, catalog, skills].filter(Boolean).map((d) => rm(d, { recursive: true, force: true })))
   await Promise.all([postgres?.stop(), temporal?.stop()])
 }, 60_000)
 
@@ -327,5 +374,42 @@ describe("a hosted catalog server", () => {
     await ok("carol", "DELETE", "/api/plugins/hosted-kb/grant")
     expect((await ok("carol", "GET", "/api/plugins"))[0].grant).toBeUndefined()
     expect((await jobOf("kb-check")).admission.status).toBe("stale")
+  }, 180_000)
+})
+
+describe("a skill of skills/", () => {
+  it("is named to the model, followed only once read, and is part of the release", async () => {
+    const refused = await call("carol", "POST", "/api/definitions/agents", {
+      ...skilledAgent,
+      skills: ["other-tenants"]
+    })
+    expect(refused).toMatchObject({ status: 400 })
+    expect(JSON.stringify(refused.body)).toContain("not one of this tenant's skills")
+
+    await ok("carol", "POST", "/api/definitions/agents", skilledAgent)
+    await ok("carol", "POST", "/api/definitions/jobs", {
+      id: "ticket-answer",
+      name: "Answer about tickets",
+      agentId: skilledAgent.id,
+      input: { question: "oldest?" },
+      manual: true
+    })
+    await admit("ticket-answer")
+    const { admission } = await jobOf("ticket-answer")
+    const hash = admission.versions.integrations["skill:ticket-answers"]
+    const kept = await ok("mia", "GET", `/api/definitions/versions/skill/${encodeURIComponent(hash)}`)
+    expect(JSON.stringify(kept)).toContain(SKILL_TEXT)
+
+    const done = await runJob("ticket-answer")
+    expect(told[0]).toContain("ticket-answers: How to answer about tickets")
+    expect(told[0]).not.toContain(SKILL_TEXT)
+    expect(told[0]).toContain(`This run started on ${done.run.startedAt.slice(0, 10)}`)
+    expect(told[1]).toContain(SKILL_TEXT)
+    expect(resultOf(done, "read_skill")).toMatchObject({ ok: true, result: { loaded: "ticket-answers" } })
+
+    // Edited and the API started again: another release, until a manager admits it.
+    await writeSkill("ticket-answers", "Name the newest ticket first.")
+    skillCatalog = await loaded()
+    expect((await jobOf("ticket-answer")).admission.status).toBe("stale")
   }, 180_000)
 })

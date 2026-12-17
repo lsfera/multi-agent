@@ -9,7 +9,7 @@ import {
 } from "@agent-platform/arc-runtime"
 import { Clock, Effect, Layer, Option, Schema } from "effect"
 import { modelCall, traceRequest, traceResponse } from "./brain"
-import type { AgentSpec, ToolCatalog } from "./spec"
+import { type AgentSpec, type Skill, SkillSchema, type ToolCatalog } from "./spec"
 
 // The contract of the box (docs/box.md), used by the box and by whoever asks it, and the Brain that asks it.
 
@@ -35,7 +35,11 @@ export const InvocationSchema = Schema.Struct({
   /** For a lead: who its team is. */
   team: Schema.optional(Schema.Array(Schema.Struct({ id: Schema.String, description: Schema.String }))),
   /** The run is a member's. */
-  assigned: Schema.optional(Schema.Boolean)
+  assigned: Schema.optional(Schema.Boolean),
+  /** For a spec with skills: each of them, with the text. */
+  skills: Schema.optional(Schema.Array(SkillSchema)),
+  /** The day the run began. It goes among the instructions, so nothing but a date is taken. */
+  date: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/)))
 })
 
 const JsonObject = Schema.Record(Schema.String, Schema.Unknown)
@@ -111,6 +115,8 @@ export const BoxBrain = (
     url: URL
     /** Asked of the box for a spec that names no provider, so the box cannot put one of its own in its place. */
     defaultProvider: string
+    /** The text of the skills these specs name. */
+    skills?: ReadonlyArray<Skill>
   }
 ) => {
   const byId = new Map(specs.map((s) => [s.id, s]))
@@ -132,7 +138,11 @@ export const BoxBrain = (
           ...(spec.team
             ? { team: spec.team.map((id) => ({ id, description: byId.get(id)?.description ?? "" })) }
             : {}),
-          ...(ctx.assigned ? { assigned: true } : {})
+          ...(ctx.assigned ? { assigned: true } : {}),
+          ...(ctx.startedAt ? { date: ctx.startedAt.slice(0, 10) } : {}),
+          ...(spec.skills
+            ? { skills: (box.skills ?? []).filter((s) => spec.skills?.includes(s.id)) }
+            : {})
         }
         return Effect.gen(function*() {
           const started = yield* Clock.currentTimeMillis

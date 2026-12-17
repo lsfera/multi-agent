@@ -1,0 +1,22 @@
+{
+  "name": "@agent-platform/support-example",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Skills: two support agents that share company rules they read only when a ticket needs them (DRAFT).",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@agent-platform/arc-config": "workspace:*",
+    "@agent-platform/arc-db": "workspace:*",
+    "@agent-platform/arc-llm": "workspace:*",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

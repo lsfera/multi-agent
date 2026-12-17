@@ -1,6 +1,13 @@
 export { createApp, type Deps } from "./app"
 export { type Authenticator, demoUsers, DevAuthenticator } from "./auth"
-export { fetchAgentDefinitions, fetchBinding, fetchDatabases, fetchGrants, fetchIntegrations } from "./bindings-client"
+export {
+  fetchAgentDefinitions,
+  fetchBinding,
+  fetchDatabases,
+  fetchGrants,
+  fetchIntegrations,
+  fetchSkills
+} from "./bindings-client"
 export { createTemporalController, RecordingController, type RunController } from "./controller"
 export type { ScheduledJob } from "./controller"
 export { type DataSourceCatalog, loadDataSources, noDataSources } from "./data-sources"
@@ -19,6 +26,7 @@ export { keepAgentRegistered } from "./registration"
 export { httpReporter, postAgentRegistration, registerAgent, storeReporterLayer } from "./reporter"
 export { loadScopes, noScopes, resolve as resolveScope, type Scopes, ScopesSchema } from "./scopes"
 export { serveGrant } from "./serve-grant"
+export { loadSkillCatalog, noSkills, type SkillCatalog } from "./skills"
 export { MemoryStore, seedDemo, type Store } from "./store"
 export { TokenBuckets } from "./throttle"
 export * from "./types"

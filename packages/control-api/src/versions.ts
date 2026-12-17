@@ -1,5 +1,5 @@
 import { type Source, SourceSchema } from "@agent-platform/arc-db"
-import { type AgentSpec, AgentSpecSchema, specHash } from "@agent-platform/arc-llm"
+import { type AgentSpec, AgentSpecSchema, type Skill, SkillSchema, specHash } from "@agent-platform/arc-llm"
 import { type CatalogContent, CatalogContentSchema } from "@agent-platform/arc-mcp"
 import { canonicalHash, ClassificationSchema } from "@agent-platform/arc-runtime"
 import {
@@ -45,6 +45,7 @@ export type Version =
   | { kind: "test"; hash: string; name: string; content: AgentTest }
   | { kind: "data_source"; hash: string; name: string; content: Source }
   | { kind: "catalog_entry"; hash: string; name: string; content: CatalogContent }
+  | { kind: "skill"; hash: string; name: string; content: Skill }
 export type ReleaseVersion = Extract<Version, { kind: "release" }>
 
 // The saved integration's own schemas, so a stored version reads back with every field it was saved with.
@@ -82,7 +83,8 @@ export const StoredVersionSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("release"), content: ReleaseSchema, ...stored }),
   Schema.Struct({ kind: Schema.Literal("test"), content: AgentTestSchema, ...stored }),
   Schema.Struct({ kind: Schema.Literal("data_source"), content: SourceSchema, ...stored }),
-  Schema.Struct({ kind: Schema.Literal("catalog_entry"), content: CatalogContentSchema, ...stored })
+  Schema.Struct({ kind: Schema.Literal("catalog_entry"), content: CatalogContentSchema, ...stored }),
+  Schema.Struct({ kind: Schema.Literal("skill"), content: SkillSchema, ...stored })
 ])
 
 export const agentVersion = (spec: AgentSpec): Version => ({
@@ -105,6 +107,14 @@ export const releaseVersion = (jobId: string, release: Release): ReleaseVersion 
   hash: canonicalHash(release),
   name: jobId,
   content: release
+})
+
+/** A skill as reviewed. Its name is kept apart from a source's, which may share its id: `skill:<id>`. */
+export const skillVersion = (skill: Skill): Version => ({
+  kind: "skill",
+  hash: canonicalHash(skill),
+  name: `skill:${skill.id}`,
+  content: skill
 })
 
 /** A data source as reviewed in db-catalog/: its queries are what its tools run. */

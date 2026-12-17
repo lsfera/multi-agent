@@ -15,7 +15,15 @@ import {
 import { Clock, Effect, Layer, Option, Schema } from "effect"
 import { type Credential, ModelGateway, type ModelRequest, type ModelResponse, requestKey } from "./model"
 import { buildRequest, type Member, wireName } from "./prompt"
-import { type AgentSpec, FINISH_TOOL, NOTE_PARAM, type ToolCatalog, validateOutput } from "./spec"
+import {
+  type AgentSpec,
+  FINISH_TOOL,
+  NOTE_PARAM,
+  type Skill,
+  skillReader,
+  type ToolCatalog,
+  validateOutput
+} from "./spec"
 
 const MAX_NOTE_CHARS = 500
 
@@ -110,6 +118,8 @@ export const LlmBrain = (
     ) => Effect.Effect<Credential, BrainFailed>
     /** Who the members of a team are, when `specs` does not hold them (the box is given one spec and this). */
     members?: ReadonlyArray<Member>
+    /** The text of the skills these specs name. */
+    skills?: ReadonlyArray<Skill>
   } = {}
 ) =>
   Layer.effect(
@@ -136,7 +146,16 @@ export const LlmBrain = (
               team.push({ id, description: member.description })
             }
           }
+          const skills: Skill[] = []
+          for (const id of spec.skills ?? []) {
+            const skill = options.skills?.find((s) => s.id === id)
+            // An agent without one of its skills would be told less than it was admitted with.
+            if (!skill) return yield* Effect.fail(fatal(`no skill ${id}`))
+            skills.push(skill)
+          }
           const request = buildRequest({
+            skills,
+            date: ctx.startedAt?.slice(0, 10),
             spec,
             descriptors,
             input: ctx.input,
@@ -222,7 +241,8 @@ export const LlmBrain = (
           }
           // Map the wire name back. A name outside the spec stays as it is: the workflow denies unknown tools.
           const wire = res.call.name
-          const tool = descriptors.find((d) => wireName(d.name) === wire)?.name ?? wire
+          const offered = spec.skills ? [...descriptors, skillReader(spec.skills)] : descriptors
+          const tool = offered.find((d) => wireName(d.name) === wire)?.name ?? wire
           if (!Object.values(input).every(isScalar)) {
             return invalid("arguments must be strings, numbers or booleans", tool)
           }

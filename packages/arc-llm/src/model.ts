@@ -53,7 +53,10 @@ const sortKeys = (v: unknown): unknown =>
 
 /** Stable identity of a request: the key recordings are stored under. Any change to prompt, tools or model changes it. */
 export const requestKey = (req: ModelRequest): string =>
-  createHash("sha256").update(JSON.stringify(sortKeys(req))).digest("hex").slice(0, 32)
+  createHash("sha256").update(
+    // The day a run started is left out, so a recording answers the same request on any later day.
+    JSON.stringify(sortKeys({ ...req, system: req.system.replace(/(This run started on )\d{4}-\d{2}-\d{2}/, "$1-") }))
+  ).digest("hex").slice(0, 32)
 
 /** Serves each request from the gateway named by its provider, or the default. An unknown provider fails closed (non-retryable). */
 export const routingGateway = (

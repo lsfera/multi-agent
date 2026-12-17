@@ -1,0 +1,61 @@
+import { Data, Effect, Schema } from "effect"
+import { readdir, readFile } from "node:fs/promises"
+import { join } from "node:path"
+import { parse } from "yaml"
+import { type Skill, SkillSchema } from "./spec"
+
+// A skill is a folder in skills/ with a SKILL.md: front matter (`name`, `description`) and the text a model is given
+// once it reads it. Only that file is used: agents run no code. Its text is followed as instructions, so reviewing it
+// is the sign-off. Kept apart from the package's index, so what only builds prompts (the box) reads no files.
+
+/** The repository's own skills. */
+export const skillsRoot = new URL("../../../skills", import.meta.url).pathname
+
+const MAX_SKILL_BYTES = 16 * 1024
+const ID = /^[a-z0-9][a-z0-9-]{0,62}$/
+
+export class InvalidSkill extends Data.TaggedError("InvalidSkill")<{
+  readonly skill: string
+  readonly reason: string
+}> {
+  override get message() {
+    return `${this.skill}: ${this.reason}`
+  }
+}
+
+const FrontMatter = Schema.Struct({ name: Schema.String, description: Schema.NonEmptyString })
+const DOCUMENT = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/
+
+export const loadSkill = (root: string, id: string) =>
+  Effect.gen(function*() {
+    const bad = (reason: string) => new InvalidSkill({ skill: id, reason })
+    if (!ID.test(id)) return yield* Effect.fail(bad("not a skill id (lower case letters, digits and dashes)"))
+    const raw = yield* Effect.tryPromise({
+      try: () => readFile(join(root, id, "SKILL.md"), "utf8"),
+      catch: () => bad("cannot read SKILL.md")
+    })
+    if (Buffer.byteLength(raw) > MAX_SKILL_BYTES) return yield* Effect.fail(bad("SKILL.md is larger than 16 KB"))
+    const [, head, body] = DOCUMENT.exec(raw) ?? []
+    if (head === undefined || body === undefined) {
+      return yield* Effect.fail(bad("SKILL.md starts with front matter between two --- lines"))
+    }
+    const parsed = yield* Effect.try({ try: () => parse(head) as unknown, catch: () => bad("bad front matter") })
+    const front = yield* Schema.decodeUnknownEffect(FrontMatter)(parsed).pipe(Effect.mapError((e) => bad(e.message)))
+    if (front.name !== id) return yield* Effect.fail(bad("name differs from the folder name"))
+    return yield* Schema.decodeUnknownEffect(SkillSchema)({
+      id,
+      description: front.description,
+      text: body.trim()
+    }).pipe(Effect.mapError((e) => bad(e.message)))
+  })
+
+/** Every skill under a root: its folders. A file beside them, such as a README, is not one. */
+export const loadSkills = (root: string) =>
+  Effect.gen(function*() {
+    const ids = yield* Effect.tryPromise({
+      try: async () =>
+        (await readdir(root, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name).sort(),
+      catch: () => new InvalidSkill({ skill: root, reason: "cannot read the folder of skills (SKILLS_DIR)" })
+    })
+    return yield* Effect.forEach(ids, (id): Effect.Effect<Skill, InvalidSkill> => loadSkill(root, id))
+  })

@@ -33,9 +33,14 @@ import { keptTestsFor } from "./tests"
 
 const NO_GRANTS: JobGrants = { view: [], edit: [], run: [] }
 
-/** The sources an agent's tools come from: saved API integrations, data sources and catalog servers. */
-const readBy = (agent: Agent | undefined, sources: readonly ToolSource[]) =>
-  sourcesRead((agent?.tools ?? []).map((t) => t.name), sources)
+/** The sources an agent reads: those its tools come from (integrations, data sources, catalog servers) and its skills. */
+const readBy = (agent: Agent | undefined, sources: readonly ToolSource[]) => {
+  const skills = new Set(agent?.skills ?? [])
+  return [
+    ...sourcesRead((agent?.tools ?? []).map((t) => t.name), sources),
+    ...sources.filter((s) => s.skill !== undefined && skills.has(s.skill))
+  ]
+}
 
 const versionsBy = (versions: readonly Version[]) => Object.fromEntries(versions.map((v) => [v.name, v.hash]))
 

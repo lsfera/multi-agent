@@ -1,0 +1,9 @@
+{
+  "id": "support-payment-reply",
+  "tenant": "acme",
+  "name": "Reply: Ben's ticket",
+  "description": "A draft reply to Ben Okafor's open ticket.",
+  "agentId": "support-reply",
+  "input": { "question": "Draft a reply to Ben Okafor's open ticket." },
+  "manual": true
+}

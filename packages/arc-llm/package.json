@@ -6,6 +6,7 @@
   "description": "Spec-driven LLM agents on the arc runtime: agent spec, provider-neutral model gateway (live, record, replay), LLM brain. DRAFT.",
   "exports": {
     ".": "./src/index.ts",
+    "./skills": "./src/skills.ts",
     "./anthropic": "./src/anthropic.ts"
   },
   "scripts": {
@@ -16,7 +17,8 @@
     "@agent-platform/arc-runtime": "workspace:*",
     "@agent-platform/contracts": "workspace:*",
     "@anthropic-ai/sdk": "^1.21.0",
-    "effect": "4.2.1"
+    "effect": "4.2.1",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
