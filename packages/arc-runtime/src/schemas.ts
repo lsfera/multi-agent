@@ -164,6 +164,8 @@ export const AgentDeclarationSchema = Schema.Struct({
   tools: Schema.Array(ToolDescriptorSchema),
   /** The agents this one may hand tasks to. Set: it is a lead. */
   team: Schema.optional(Schema.Array(Schema.NonEmptyString)),
+  /** The agents elsewhere it may ask. Their versions are with its sources' (`integrations`, as `peer:<id>`). */
+  peers: Schema.optional(Schema.Array(Schema.NonEmptyString)),
   /** The skills it may read. Their versions are with its sources' (`integrations`, as `skill:<id>`). */
   skills: Schema.optional(Schema.Array(Schema.NonEmptyString)),
   /** The versions of those agents, as a run of the lead found them. Its member runs are held to them. */

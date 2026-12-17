@@ -1,6 +1,7 @@
-// One platform calls another's admitted job over A2A, end to end: the control API and its hook port over HTTP on a real
-// Postgres, the generic worker on a real Temporal server, and the travel demo's API. The caller is the A2A client; the
-// write it causes waits for a person of the called platform. Only the model is scripted. Needs Docker.
+// One platform calls another's admitted job over A2A, end to end: each with its own control API on a real Postgres and
+// generic worker on a real Temporal server, and the travel demo's API. The called platform (B) holds the job and its
+// hook port; the calling one (A) has agents that name it as a peer. The write a call causes waits for a person of B.
+// Only the model is scripted. Needs Docker.
 import { a2aClient, type A2aTask } from "@agent-platform/arc-a2a"
 import { staticSecrets } from "@agent-platform/arc-config"
 import {
@@ -10,14 +11,16 @@ import {
   decodeJob,
   demoUsers,
   DevAuthenticator,
+  loadPeerCatalog,
   poolQueryable,
   PostgresStore
 } from "@agent-platform/control-api"
 import { type Postgres, startPostgres, startTemporal, type Temporal } from "@agent-platform/testing"
 import { travelApi } from "@agent-platform/travel-example"
 import { serve } from "@hono/node-server"
+import { Client, Connection } from "@temporalio/client"
 import { ConfigProvider, Effect, Fiber } from "effect"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -53,9 +56,24 @@ const model = createServer((request, response) => {
   let body = ""
   request.on("data", (d) => (body += d))
   request.on("end", () => {
-    const user = (JSON.parse(body) as { messages: Array<{ content: string }> }).messages[1]!.content
-    const { flightId, amount } = JSON.parse(/kind="task_input">(.*?)<\/untrusted_data>/.exec(user)![1]!)
-    const [name, args] = /^1\. /m.test(user)
+    const [system, user] = (JSON.parse(body) as { messages: Array<{ content: string }> }).messages.map((m) =>
+      m.content
+    ) as [string, string]
+    const input = JSON.parse(/kind="task_input">(.*?)<\/untrusted_data>/.exec(user)![1]!)
+    const { flightId, amount } = input
+    const acted = /^1\. /m.test(user)
+    // An agent of platform A hands the whole of its input to the peer it is told to, and says what came back.
+    const peer = /Ask the peer (\w+)\./.exec(system)?.[1]
+    const answered = () => {
+      const found = /kind="tool_result" step="1">(.*?)<\/untrusted_data>/.exec(user)
+      const [result] = JSON.parse(found![1]!).results
+      return { answer: `${result.status}: ${result.output?.answer ?? "nothing"}` }
+    }
+    const [name, args] = peer
+      ? acted
+        ? ["finish_run", answered()]
+        : ["delegate", { tasks: [{ agent: peer, task: JSON.stringify({ flightId, amount }) }] }]
+      : acted
       ? ["finish_run", { answer: `invoice for ${flightId}` }]
       : ["travel__createInvoice", { note_to_self: "as asked", flightId, amount, travellerName: "Ana" }]
     response.setHeader("content-type", "application/json")
@@ -219,6 +237,243 @@ const decide = async (client: Awaited<ReturnType<typeof caller>>, task: A2aTask,
 }
 const state = (client: Awaited<ReturnType<typeof caller>>, id: string) =>
   expect.poll(async () => (await client.get(id)).state, { timeout: 60_000 })
+
+// ---- Platform A: agents that ask platform B ----
+
+const QUEUE_A = "a2a-caller"
+/** One peer per way it can go: a patient one, one given up on after 3 s, and one that is not there. */
+const PEERS = [["billing", 120], ["hasty", 3], ["gone", 60]] as const
+
+let callerApp: ReturnType<typeof createApp>
+let callerApi: Awaited<ReturnType<typeof served>>
+let callerWorker: Fiber.Fiber<unknown, unknown>
+let callerPool: pg.Pool
+let connection: Connection
+let temporalClient: Client
+let peerDir = ""
+let callerAgents = ""
+
+const startCaller = async () => {
+  callerPool = new pg.Pool({ connectionString: await postgres.database(), max: 5 })
+  callerPool.on("error", () => {})
+  const store = new PostgresStore(poolQueryable(callerPool))
+  await Effect.runPromise(store.ensureSchema())
+
+  peerDir = await mkdtemp(join(tmpdir(), "peers-"))
+  callerAgents = await mkdtemp(join(tmpdir(), "a2a-caller-"))
+  for (const [id, timeoutSeconds] of PEERS) {
+    const url = id === "gone" ? "http://127.0.0.1:9" : hook.url
+    await mkdir(join(peerDir, id))
+    await writeFile(
+      join(peerDir, id, "peer.json"),
+      JSON.stringify({
+        id,
+        card: `${url}/a2a/invoicing/.well-known/agent-card.json`,
+        skill: "invoicing",
+        secret: "a2a-acme-billing",
+        description: "Invoices a flight",
+        classification: "internal",
+        capability: "billing.ask",
+        timeoutSeconds
+      })
+    )
+    await writeFile(
+      join(callerAgents, `ask-${id}.spec.json`),
+      JSON.stringify({
+        id: `ask-${id}`,
+        name: `Asks ${id}`,
+        description: "Has a flight invoiced elsewhere",
+        riskTier: "standard",
+        instructions: `Ask the peer ${id}.`,
+        tools: [],
+        peers: [id],
+        output: { answer: { type: "string", description: "The answer" } },
+        limits: { maxSteps: 4, approvalTimeoutMs: 60_000 },
+        model: { provider: "ollama", id: "stand-in" }
+      })
+    )
+  }
+  callerApp = createApp({
+    store,
+    auth,
+    devAuth: auth,
+    controller: await createTemporalController(temporal.address, QUEUE_A),
+    ingestToken: "ingest",
+    jobs: [
+      await Effect.runPromise(decodeJob({
+        id: "order",
+        tenant: "acme",
+        name: "Order",
+        description: "Has a flight invoiced by the other platform",
+        agentId: "ask-billing",
+        input: { flightId: FLIGHT, amount: price },
+        manual: true
+      }))
+    ],
+    peers: await Effect.runPromise(loadPeerCatalog(peerDir)),
+    scopes: {
+      levels: ["organization", "tenant"],
+      organization: {},
+      tenants: {
+        acme: {
+          teams: [],
+          secrets: [],
+          peers: PEERS.map(([id]) => id),
+          apiKeys: { "a2a-acme-billing": ["127.0.0.1"] }
+        }
+      }
+    } as never
+  })
+  callerApi = await served(callerApp.fetch)
+  process.env.SECRET_A2A_ACME_BILLING = "ordering-token" // secrets come from the process's environment
+  const env = {
+    TEMPORAL_ADDRESS: temporal.address,
+    TASK_QUEUE: QUEUE_A,
+    CONTROL_API_URL: callerApi.url,
+    INGEST_TOKEN: "ingest",
+    AGENTS_DIR: callerAgents,
+    PEER_CATALOG_DIR: peerDir,
+    OLLAMA_URL: `http://127.0.0.1:${(model.address() as { port: number }).port}`
+  }
+  callerWorker = Effect.runFork(
+    program.pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env })))
+  )
+  connection = await Connection.connect({ address: temporal.address })
+  temporalClient = new Client({ connection })
+}
+
+const ask = (peer: string, workflowId: string, extra: Record<string, unknown> = {}) =>
+  temporalClient.workflow.start("agentRun", {
+    taskQueue: `${QUEUE_A}.acme`,
+    workflowId,
+    args: [{
+      agentId: `ask-${peer}`,
+      tenant: "acme",
+      requester: "dave",
+      input: { flightId: FLIGHT, amount: price },
+      ...extra
+    }]
+  })
+const callerDetail = async (runId: string) => {
+  const response = await callerApp.request(`/api/runs/${runId}`, {
+    headers: { authorization: `Bearer ${auth.issue("dave")}` }
+  })
+  return await response.json() as any
+}
+/** The task A's run was given by B, as A noted it. */
+const taskOfRun = async (runId: string) => {
+  let id: string | undefined
+  await vi.waitFor(async () => {
+    id = (await callerDetail(runId)).audit?.find((a: { step: string }) => a.step.startsWith("peer:"))?.outcome.slice(5)
+    expect(id).toBeDefined()
+  }, { timeout: 60_000, interval: 200 })
+  return id!
+}
+/** Decides on B what A's run waits for. */
+const decideOnB = async (taskId: string, approved: boolean) => {
+  let id: string | undefined
+  await vi.waitFor(async () => {
+    id = (await ok("dave", "GET", `/api/runs/${taskId}`)).approvals?.find((a: any) => a.status === "pending")?.id
+    expect(id).toBeDefined()
+  }, { timeout: 60_000, interval: 200 })
+  await ok("alice", "POST", `/api/approvals/${id}/decision`, { approved })
+}
+const statusOnB = async (taskId: string) => (await ok("dave", "GET", `/api/runs/${taskId}`)).run.status
+
+describe("an agent asking a peer on another platform", () => {
+  beforeAll(startCaller, 600_000)
+  afterAll(async () => {
+    if (callerWorker) await Effect.runPromise(Fiber.interrupt(callerWorker))
+    callerApi?.server.close()
+    delete process.env.SECRET_A2A_ACME_BILLING
+    await callerApp?.dispose()
+    await connection?.close()
+    await callerPool?.end()
+    await Promise.all([peerDir, callerAgents].map((d) => d && rm(d, { recursive: true, force: true })))
+  }, 120_000)
+
+  it("waits while B's write waits for a person of B, then has B's answer", async () => {
+    travel.invoices.clear()
+    const run = await ask("billing", "ask-1")
+    const task = await taskOfRun("ask-1")
+    expect(travel.invoices.size).toBe(0)
+    await decideOnB(task, true)
+    expect(await run.result()).toMatchObject({
+      status: "succeeded",
+      output: { answer: `succeeded: invoice for ${FLIGHT}` }
+    })
+    expect(travel.invoices.size).toBe(1)
+    const { events } = await callerDetail("ask-1")
+    expect(events.find((e: any) => e.kind === "delegation")).toMatchObject({ tasks: [{ agent: "billing" }] })
+    expect(events.find((e: any) => e.kind === "peer"))
+      .toMatchObject({ peer: "billing", taskId: task, status: "succeeded" })
+  }, 180_000)
+
+  it("runs as a job of A, admitted with the peer it asks", async () => {
+    travel.invoices.clear()
+    const asked = async (who: string, method: string, path: string, body?: unknown) => {
+      const response = await callerApp.request(path, {
+        method,
+        headers: { authorization: `Bearer ${auth.issue(who)}`, "content-type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) })
+      })
+      const answer = await response.json() as any
+      expect(response.status, `${path}: ${JSON.stringify(answer)}`).toBe(200)
+      return answer
+    }
+    const view = async () => (await asked("mia", "GET", "/api/jobs")).find((j: { id: string }) => j.id === "order")
+    await vi.waitFor(async () => expect((await view()).agent?.name).toBe("Asks billing"), { timeout: 60_000 })
+    await asked("mia", "POST", "/api/jobs/order/admit", {
+      release: (await view()).release,
+      view: ["operator"],
+      edit: [],
+      run: ["operator"]
+    })
+    const { runId } = await asked("dave", "POST", "/api/jobs/order/run", {})
+    await decideOnB(await taskOfRun(runId), true)
+    await vi.waitFor(async () => expect((await callerDetail(runId)).run.status).toBe("succeeded"), { timeout: 60_000 })
+    expect(travel.invoices.size).toBe(1)
+  }, 180_000)
+
+  it("is told when B rejects", async () => {
+    travel.invoices.clear()
+    const run = await ask("billing", "ask-2")
+    await decideOnB(await taskOfRun("ask-2"), false)
+    expect(await run.result()).toMatchObject({ output: { answer: "rejected: nothing" } })
+    expect(travel.invoices.size).toBe(0)
+  }, 180_000)
+
+  it("tells B to stop when its own run is stopped", async () => {
+    travel.invoices.clear()
+    const run = await ask("billing", "ask-3")
+    const task = await taskOfRun("ask-3")
+    await vi.waitFor(async () => expect(await statusOnB(task)).toBe("waiting_approval"), { timeout: 60_000 })
+    await run.signal("kill")
+    expect(await run.result()).toMatchObject({ status: "cancelled" })
+    await vi.waitFor(async () => expect(await statusOnB(task)).toBe("cancelled"), { timeout: 60_000 })
+    expect(travel.invoices.size).toBe(0)
+  }, 180_000)
+
+  it("gives up after the peer's time, for a person to look, and tells B to stop", async () => {
+    travel.invoices.clear()
+    const run = await ask("hasty", "ask-4")
+    const task = await taskOfRun("ask-4")
+    expect(await run.result()).toMatchObject({ status: "escalated" })
+    await vi.waitFor(async () => expect(await statusOnB(task)).toBe("cancelled"), { timeout: 60_000 })
+    expect(travel.invoices.size).toBe(0)
+  }, 180_000)
+
+  it("ends for a person to look when the peer cannot be reached", async () => {
+    const run = await ask("gone", "ask-5")
+    expect(await run.result()).toMatchObject({ status: "escalated" })
+  }, 180_000)
+
+  it("in a trial, asks nobody", async () => {
+    const run = await ask("billing", "ask-6", { trial: {} })
+    expect(await run.result()).toMatchObject({ status: "would_write" })
+    expect((await callerDetail("ask-6")).audit.map((a: { step: string }) => a.step)).not.toContain("peer:billing")
+  }, 180_000)
+})
 
 describe("another platform calling an admitted job", () => {
   it("waits while its write waits for a person here, then gets the answer; a repeat makes no second run", async () => {

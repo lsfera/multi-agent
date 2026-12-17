@@ -72,6 +72,8 @@ export type DefinitionKind =
   | "data_source"
   /** A catalog server's reviewed entry, manifest and configuration, as it was when a release first read it. */
   | "catalog_entry"
+  /** A peer of peer-catalog/, as it was when a release first read it. */
+  | "peer"
   | "skill"
 
 export type VersionInfo = typeof VersionInfoSchema.Type

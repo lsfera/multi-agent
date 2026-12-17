@@ -14,6 +14,7 @@
     "trip-check": "tsx src/trip-check.ts"
   },
   "dependencies": {
+    "@agent-platform/arc-a2a": "workspace:*",
     "@agent-platform/arc-config": "workspace:*",
     "@agent-platform/arc-db": "workspace:*",
     "@agent-platform/arc-llm": "workspace:*",
@@ -25,7 +26,6 @@
     "effect": "4.2.1"
   },
   "devDependencies": {
-    "@agent-platform/arc-a2a": "workspace:*",
     "@agent-platform/box": "workspace:*",
     "@agent-platform/testing": "workspace:*",
     "@agent-platform/travel-example": "workspace:*",

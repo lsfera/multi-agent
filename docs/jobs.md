@@ -227,6 +227,25 @@ served on the hook port beside the webhooks. The plan and what is not built yet:
   the run's token limit, never raises it. Rate and concurrent runs are limited per job, counted in one API
   process.
 
+## Asking a peer
+
+An agent asks another platform's job with `delegate`, as it asks a member of its team.
+
+- **A peer** is `peer-catalog/<id>/peer.json` (`PEER_CATALOG_DIR`), reviewed in git: the card's address, the skill it
+  must offer, the name of the secret with our token, what the model is told, a classification, a capability and a
+  timeout. All are required ([peer-catalog/README.md](../peer-catalog/README.md)).
+- **A tenant has it** when `scopes.json` lists it in `peers` and permits its secret for that host in `apiKeys`. The
+  token goes to the card's host and no other, over TLS unless the host is this machine or in `REST_INTERNAL_HOSTS`.
+- **The call.** The task is sent as data when the model wrote a JSON object, else as text, then read until it ends,
+  waiting 1 s, 2 s, 4 s and so on up to 5 minutes. Its answer is data, as a member's is. A repeat of the same step is
+  the same task there. The record holds what was asked and what came back.
+- **Fail closed.** A peer that is not reached, fails in a way it does not explain, or takes longer than its timeout ends
+  the run `escalated`; it is told to stop. Stopping our run stops its task. A trial stops before asking. An agent with
+  peers may hold no `restricted` tool.
+- **Policy** decides each peer asked, by its classification and capability. A member of a team cannot have peers.
+- **Versions.** The peer is part of the release, so a change to it makes a job's admission stale. What the other
+  platform does behind its address is not pinned.
+
 ## Scheduled input: pull and push [Unverified, awaiting Luca]
 
 Luca: scheduled input can be in pull or push mode, and pull mode needs connectors to be developed or adopted. Today a job has

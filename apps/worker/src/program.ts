@@ -1,3 +1,4 @@
+import { loadPeers, peersRoot } from "@agent-platform/arc-a2a/peers"
 import { configProvider, secretsProvider } from "@agent-platform/arc-config"
 import { dbCatalogRoot, loadSource, sourceIds } from "@agent-platform/arc-db"
 import {
@@ -33,6 +34,7 @@ import {
 import { TelemetryLive } from "@agent-platform/telemetry"
 import { Config, Data, Effect, Layer, Option, Redacted, Ref } from "effect"
 import type { ControlApi } from "./integrations"
+import { a2aPeers } from "./peers"
 import {
   type LocalCatalogs,
   type Offer,
@@ -52,7 +54,8 @@ import { loadSpecs } from "./specs"
 // are read again every few seconds too, so an edited file needs no restart; one that cannot be read keeps the last
 // good set. db-catalog and mcp-catalog are read at startup. Configuration:
 // TEMPORAL_ADDRESS, TASK_QUEUE, CONTROL_API_URL, INGEST_TOKEN, TENANT, AGENTS_DIR (default agents/specs),
-// DB_CATALOG_DIR (default db-catalog), CATALOG_DIR (default mcp-catalog), SKILLS_DIR (default skills), DB_ALLOW_PLAINTEXT (off: verified TLS to
+// DB_CATALOG_DIR (default db-catalog), CATALOG_DIR (default mcp-catalog), SKILLS_DIR (default skills), PEER_CATALOG_DIR
+// (default peer-catalog), DB_ALLOW_PLAINTEXT (off: verified TLS to
 // databases only), REST_INTERNAL_HOSTS (none). A spec picks its model with model.provider: `ollama` (OLLAMA_URL), `anthropic`
 // (ANTHROPIC_API_KEY) or `openai` (OPENAI_BASE_URL, OPENAI_API_KEY); without one, MODEL_PROVIDER (default anthropic).
 // BOX_URL (none): every model step is run by the box there (docs/box.md), and the model settings above are not used.
@@ -89,7 +92,9 @@ const localCatalogs = Effect.gen(function*() {
   const dbRoot = yield* Config.String("DB_CATALOG_DIR").pipe(Config.withDefault(dbCatalogRoot))
   const mcpRoot = yield* Config.String("CATALOG_DIR").pipe(Config.withDefault(catalogRoot))
   const skillDir = yield* Config.String("SKILLS_DIR").pipe(Config.withDefault(skillsRoot))
+  const peerDir = yield* Config.String("PEER_CATALOG_DIR").pipe(Config.withDefault(peersRoot))
   const local: LocalCatalogs = {
+    peers: yield* loadPeers(peerDir),
     skills: yield* loadSkills(skillDir),
     databases: yield* Effect.forEach(yield* sourceIds(dbRoot), (id) => loadSource(dbRoot, id)),
     catalog: yield* Effect.forEach(yield* entryIds(mcpRoot), (id) => loadEntry(mcpRoot, id))
@@ -253,14 +258,18 @@ export const program = Effect.scoped(Effect.gen(function*() {
         registrations.push({ ...served, ...source, spec, tenant: api.tenant })
       }
       const skills = now.needed.flatMap((o) => o.kind === "skill" ? [o.skill] : [])
+      const asked = now.needed.flatMap((o) => o.kind === "peer" ? [o.peer] : [])
       const services = runtimeLayer({
+        peers: a2aPeers(asked, secrets, internalHosts),
         tenant: api.tenant,
         registry,
         policy: CedarPolicyLive,
         limits: controlApiLimits(api.apiUrl, api.ingestToken),
         brain: Option.isSome(boxUrl)
-          ? BoxBrain(ready, catalog, { url: boxUrl.value, defaultProvider, skills })
-          : LlmBrain(ready, catalog, { skills }).pipe(Layer.provide(Layer.succeed(ModelGateway, gateway))),
+          ? BoxBrain(ready, catalog, { url: boxUrl.value, defaultProvider, skills, peers: asked })
+          : LlmBrain(ready, catalog, { skills, peers: asked }).pipe(
+            Layer.provide(Layer.succeed(ModelGateway, gateway))
+          ),
         reporter: reporterLayerFromPromises(httpReporter(api.apiUrl, api.ingestToken))
       })
       for (const registration of registrations) {

@@ -117,6 +117,8 @@ export const BoxBrain = (
     defaultProvider: string
     /** The text of the skills these specs name. */
     skills?: ReadonlyArray<Skill>
+    /** What the peers these specs name are. */
+    peers?: ReadonlyArray<{ readonly id: string; readonly description: string }>
   }
 ) => {
   const byId = new Map(specs.map((s) => [s.id, s]))
@@ -135,8 +137,16 @@ export const BoxBrain = (
           input: ctx.input,
           step: ctx.step,
           history: ctx.history,
-          ...(spec.team
-            ? { team: spec.team.map((id) => ({ id, description: byId.get(id)?.description ?? "" })) }
+          ...(spec.team || spec.peers
+            ? {
+              team: [
+                ...(spec.team ?? []).map((id) => ({ id, description: byId.get(id)?.description ?? "" })),
+                ...(spec.peers ?? []).map((id) => ({
+                  id,
+                  description: box.peers?.find((p) => p.id === id)?.description ?? ""
+                }))
+              ]
+            }
             : {}),
           ...(ctx.assigned ? { assigned: true } : {}),
           ...(ctx.startedAt ? { date: ctx.startedAt.slice(0, 10) } : {}),

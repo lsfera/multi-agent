@@ -1,9 +1,17 @@
+import type { Peer } from "@agent-platform/arc-a2a/peers"
 import type { SecretStore } from "@agent-platform/arc-config"
 import { dbCatalog, type Source } from "@agent-platform/arc-db"
 import { type AgentSpec, type Skill, specHash, type ToolCatalog } from "@agent-platform/arc-llm"
 import { decodeIntegration, type LoadedEntry } from "@agent-platform/arc-mcp"
 import { canonicalHash } from "@agent-platform/arc-runtime"
-import { fetchBinding, fetchDatabases, fetchGrants, fetchSkills, serveGrant } from "@agent-platform/control-api"
+import {
+  fetchBinding,
+  fetchDatabases,
+  fetchGrants,
+  fetchPeers,
+  fetchSkills,
+  serveGrant
+} from "@agent-platform/control-api"
 import { Effect, Option } from "effect"
 import {
   type ControlApi,
@@ -55,9 +63,19 @@ export type Offer =
     readonly tools: ReadonlySet<string>
     readonly skill: Skill
   }
+  | {
+    readonly kind: "peer"
+    /** `peer:<id>`. */
+    readonly id: string
+    readonly version: string
+    /** None: an agent asks a peer because its spec names it. */
+    readonly tools: ReadonlySet<string>
+    readonly peer: Peer
+  }
 
 /** The repository's data sources, catalog entries and skills as this worker read them at startup. */
 export interface LocalCatalogs {
+  readonly peers?: readonly Peer[]
   readonly databases: readonly Source[]
   readonly catalog: readonly LoadedEntry[]
   readonly skills?: readonly Skill[]
@@ -152,7 +170,16 @@ export const offersNow = (api: ControlApi, local: LocalCatalogs) =>
       }
       return [{ kind: "skill", id: `skill:${s.id}`, version: s.version, tools: new Set<string>(), skill }]
     })
-    return { offers: [...apis, ...databases, ...catalog, ...skills], notes, differs }
+    const peers = (yield* fetchPeers(api.apiUrl, api.ingestToken, api.tenant)).flatMap((p): Offer[] => {
+      const peer = local.peers?.find((l) => l.id === p.id)
+      if (!peer || canonicalHash(peer) !== p.version) {
+        notes.push(`peer ${p.id} differs from the control API's: run both from the same peer-catalog`)
+        differs.add(`peer:${p.id}`)
+        return []
+      }
+      return [{ kind: "peer", id: `peer:${p.id}`, version: p.version, tools: new Set<string>(), peer }]
+    })
+    return { offers: [...apis, ...databases, ...catalog, ...skills, ...peers], notes, differs }
   })
 
 /**
@@ -160,12 +187,16 @@ export const offersNow = (api: ControlApi, local: LocalCatalogs) =>
  * `all` only makes the reason say which of the two it was.
  */
 export const withWholeTeams = (ready: ReadonlyArray<AgentSpec>, all: ReadonlyArray<AgentSpec>) => {
-  const own = new Set(ready.filter((s) => !s.team).map((s) => s.id))
+  const own = new Set(ready.filter((s) => !s.team && !s.peers).map((s) => s.id))
   const left: Array<{ agent: string; reason: string }> = []
   const served = ready.filter((spec) => {
     const missing = spec.team?.find((id) => !own.has(id))
     if (missing === undefined) return true
-    const why = all.some((s) => s.id === missing && s.team) ? "leads a team of its own" : "is not served"
+    const why = all.some((s) => s.id === missing && s.team)
+      ? "leads a team of its own"
+      : all.some((s) => s.id === missing && s.peers)
+      ? "asks peers of its own"
+      : "is not served"
     left.push({ agent: spec.id, reason: `its team member ${missing} ${why}` })
     return false
   })
@@ -227,6 +258,16 @@ export const plan = (
         break
       }
     }
+    for (const id of reason ? [] : spec.peers ?? []) {
+      const peer = offers.find((o) => o.kind === "peer" && o.peer.id === id)
+      if (peer) uses.push(peer)
+      else {
+        reason = differs.has(`peer:${id}`)
+          ? `this worker's copy of the peer "${id}" differs from the control API's: run both from the same commit`
+          : `the tenant has no peer "${id}": add it to the tenant's peers and apiKeys in scopes.json`
+        break
+      }
+    }
     if (reason) {
       skipped.push({ agent: spec.id, reason })
       continue
@@ -257,7 +298,11 @@ export const versionOf = (p: { ready: ReadonlyArray<AgentSpec>; needed: Readonly
 export const versionsFor = (spec: AgentSpec, needed: ReadonlyArray<Offer>) =>
   Object.fromEntries(
     needed.filter((o) =>
-      o.kind === "skill" ? spec.skills?.includes(o.skill.id) : spec.tools.some((t) => o.tools.has(t))
+      o.kind === "skill"
+        ? spec.skills?.includes(o.skill.id)
+        : o.kind === "peer"
+        ? spec.peers?.includes(o.peer.id)
+        : spec.tools.some((t) => o.tools.has(t))
     ).map((o) => [o.id, o.version])
   )
 
@@ -268,6 +313,8 @@ export const serveOffer = (
 ) =>
   Effect.gen(function*() {
     switch (offer.kind) {
+      case "peer":
+      // No tool either: the agent hands it tasks with `delegate`, and `peers.ts` calls it.
       case "skill":
         // No tool of its own: the agent's `read_skill` comes from its spec, and the text goes to the brain.
         return {} satisfies ToolCatalog

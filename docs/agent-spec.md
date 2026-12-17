@@ -152,6 +152,12 @@ its own. Design and limits: [orchestration-plan.md](orchestration-plan.md).
 
 `agents/specs/trip-desk.spec.json` and its three members are one; `apps/worker/test/trip.integration.test.ts` runs them.
 
+## Peers: agents elsewhere
+
+An agent with `"peers": ["stock"]` may hand tasks to agents on another platform, or on this one, over A2A: they are
+listed with its team in `delegate`, 5 ids in all. [jobs.md](jobs.md#asking-a-peer) says what a peer is and how a call
+goes. Only agents in files can have peers for now; the console form does not offer them yet.
+
 ## Decisions in this slice (reading, easy to change)
 
 1. **Each step is a fresh prompt** built from the task input and the runtime's recorded tool calls. No replayed assistant

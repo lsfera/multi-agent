@@ -197,6 +197,13 @@ const send = (
     )
     const hops = meta.hops ?? 1
     if (request.messageId.length > 200) return yield* bad("the messageId is longer than 200 characters")
+    const runId = runIdOf(caller, request.messageId)
+    // A repeat is answered before anything else: it starts nothing, and the caller may have lost the first answer,
+    // so it must not be told no whatever became of the admission or the limits since.
+    if (yield* store((s) => s.getRun(runId))) {
+      yield* following(caller)
+      return yield* taskOf(yield* ownRun(caller, runId))
+    }
     const now = yield* admitted(job)
     if (!(yield* isClientAllowed(client, "a2a/call", resource(job, a2a, now.admitted), hops))) {
       return yield* bad(
@@ -205,10 +212,6 @@ const send = (
           : "this job takes no calls now: it needs a manager's admission"
       )
     }
-    const runId = runIdOf(caller, request.messageId)
-    // A repeat is answered before the limits: it starts nothing.
-    if (yield* store((s) => s.getRun(runId))) return yield* taskOf(yield* ownRun(caller, runId))
-
     const nowMs = yield* Clock.currentTimeMillis
     if (buckets.take(`a2a:${job.id}:${client}`, a2a.ratePerMinute, nowMs) > 0) {
       return yield* bad("rate limit: try again shortly")

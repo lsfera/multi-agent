@@ -24,6 +24,7 @@ import { type ApiError, BadRequest, NotFound, statusOf } from "./errors"
 import { ChangeHub, withChangeEvents } from "./events"
 import * as integrations from "./integrations"
 import type { Job } from "./jobs"
+import type { PeerCatalog } from "./peers"
 import type { PluginCatalog } from "./plugins"
 import type { Scopes } from "./scopes"
 import * as svc from "./service"
@@ -48,6 +49,8 @@ export interface Deps {
   /** The data sources in git (db-catalog). Without it no tenant has one. */
   dataSources?: DataSourceCatalog
   skills?: SkillCatalog
+  /** The peers in git (peer-catalog). Without it no tenant has one. */
+  peers?: PeerCatalog
   /** Shared secret of the installer, the only process that reads and reports installs. */
   installerToken?: string
   /** One credential for every tenant's workers: development only. A deployment gives each tenant its own (below). */
@@ -191,6 +194,7 @@ export function createApp(rawDeps: Deps) {
   ingest.get("/integrations", (c) => readsTenant(c, integrations.workerIntegrations))
   ingest.get("/databases", (c) => readsTenant(c, svc.workerDatabases))
   ingest.get("/skills", (c) => readsTenant(c, svc.workerSkills))
+  ingest.get("/peers", (c) => readsTenant(c, svc.workerPeers))
   ingest.get("/definitions/agents", (c) => readsTenant(c, definitions.workerAgentDefinitions))
   app.route("/internal", ingest)
 

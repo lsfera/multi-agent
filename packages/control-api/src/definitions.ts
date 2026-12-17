@@ -100,7 +100,7 @@ export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: 
     agentIds: [...new Set([...made.map((d) => d.id), ...registered.map((a) => a.id)])].sort(),
     // A skill's source offers no tool, so none of these comes from one.
     tools: tools.flatMap((t) =>
-      t.source.kind === "skill" ? [] : [{
+      t.source.kind === "skill" || t.source.kind === "peer" ? [] : [{
         name: t.name,
         description: t.description,
         classification: t.classification,
@@ -590,7 +590,8 @@ const KindSchema = Schema.Literals([
   "test",
   "data_source",
   "catalog_entry",
-  "skill"
+  "skill",
+  "peer"
 ])
 
 /** Whoever may read the thing may read its versions. */

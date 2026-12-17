@@ -21,6 +21,9 @@ import { type A2ARequestHandler, JsonRpcTransportHandler, ServerCallContext } fr
 
 export const PROTOCOL_VERSION: string = A2A_PROTOCOL_VERSION
 
+/** Did the peer itself say no to the request? Then nothing was started by it. */
+export const isRefusal = (e: unknown): boolean => e instanceof RequestMalformedError
+
 export type A2aState = "working" | "completed" | "canceled" | "rejected" | "failed"
 
 export const ENDED: ReadonlySet<A2aState> = new Set(["completed", "canceled", "rejected", "failed"])
@@ -207,9 +210,19 @@ const fromTask = (task: Task): A2aTask => {
  * `fetchImpl` also lets the caller check where each request goes.
  */
 export const a2aClient = async (
-  { cardUrl, fetchImpl = fetch, token }: { cardUrl: string; token: string; fetchImpl?: typeof fetch }
+  { cardUrl, fetchImpl = fetch, skill, token }: {
+    cardUrl: string
+    token: string
+    /** The skill the card must offer. */
+    skill?: string
+    fetchImpl?: typeof fetch
+  }
 ) => {
+  const { origin } = new URL(cardUrl)
   const authorized = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    // The card says where to call: an address elsewhere would be sent the token.
+    const to = new URL(input instanceof Request ? input.url : input)
+    if (to.origin !== origin) return Promise.reject(new Error("the peer's card points to another host"))
     const headers = new Headers(init?.headers)
     headers.set("authorization", `Bearer ${token}`)
     // A redirect would take the token to wherever it points.
@@ -220,14 +233,22 @@ export const a2aClient = async (
     cardResolver: new DefaultAgentCardResolver({ fetchImpl: authorized })
   }))
   const client = await factory.createFromUrl(cardUrl, "")
+  if (skill !== undefined && !(await client.getAgentCard()).skills.some((s) => s.id === skill)) {
+    throw new Error(`the peer's card does not offer the skill ${skill}`)
+  }
   return {
-    send: async (request: A2aSend & { readonly data: Record<string, unknown> }): Promise<A2aTask> => {
+    send: async (
+      request: {
+        readonly messageId: string
+        readonly metadata: Record<string, unknown>
+      } & ({ readonly data: Record<string, unknown> } | { readonly text: string })
+    ): Promise<A2aTask> => {
       const answer = await client.sendMessage({
         tenant: "",
         message: Message.fromJSON({
           messageId: request.messageId,
           role: "ROLE_USER",
-          parts: [{ data: request.data }],
+          parts: ["data" in request ? { data: request.data } : { text: request.text }],
           metadata: request.metadata
         }),
         configuration: undefined,

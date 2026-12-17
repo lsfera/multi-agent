@@ -268,6 +268,9 @@ importers:
 
   apps/worker:
     dependencies:
+      '@agent-platform/arc-a2a':
+        specifier: workspace:*
+        version: link:../../packages/arc-a2a
       '@agent-platform/arc-config':
         specifier: workspace:*
         version: link:../../packages/arc-config
@@ -296,9 +299,6 @@ importers:
         specifier: 4.2.1
         version: 4.2.1
     devDependencies:
-      '@agent-platform/arc-a2a':
-        specifier: workspace:*
-        version: link:../../packages/arc-a2a
       '@agent-platform/box':
         specifier: workspace:*
         version: link:../box

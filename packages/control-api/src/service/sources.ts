@@ -1,14 +1,23 @@
+import { peerHost } from "@agent-platform/arc-a2a/peers"
 import type { TenantId } from "@agent-platform/contracts"
 import { Effect } from "effect"
 import type { DataSourceCatalog } from "../data-sources"
 import { Conflict } from "../errors"
+import type { PeerCatalog } from "../peers"
 import type { PluginCatalog } from "../plugins"
 import type { Scopes } from "../scopes"
 import type { SkillCatalog } from "../skills"
 import type { SkillDefinition } from "../store"
 import type { ApiIntegration, Grant } from "../types"
-import { catalogEntryVersion, dataSourceVersion, integrationVersion, skillVersion, type Version } from "../versions"
-import { DataSourcesTag, PluginsTag, ScopesTag, SkillsTag, store } from "./core"
+import {
+  catalogEntryVersion,
+  dataSourceVersion,
+  integrationVersion,
+  peerVersion,
+  skillVersion,
+  type Version
+} from "../versions"
+import { DataSourcesTag, PeersTag, PluginsTag, ScopesTag, SkillsTag, store } from "./core"
 
 // Where an agent's tools come from, for one tenant: the API integrations saved in the console, the data sources of
 // db-catalog/ the tenant has (scopes.json `databases`), and the catalog servers granted to it. Each is a source with an
@@ -17,7 +26,7 @@ import { DataSourcesTag, PluginsTag, ScopesTag, SkillsTag, store } from "./core"
 // saved before a source with its id was added to git is not offered, and the API refuses to start when a data source
 // and a catalog server share one.
 
-export type SourceKind = "api" | "database" | "catalog" | "skill"
+export type SourceKind = "api" | "database" | "catalog" | "skill" | "peer"
 
 /** A tool as the console offers it, and what checking a spec needs of it. */
 export interface OfferedTool {
@@ -40,6 +49,8 @@ export interface ToolSource {
   readonly keySlots: readonly string[]
   /** For a skill: its id. It offers no tool; an agent reads it because its declaration names it. */
   readonly skill?: string
+  /** For a peer: its id. It offers no tool either. */
+  readonly peer?: string
 }
 
 const apiSource = (i: ApiIntegration): ToolSource => ({
@@ -65,6 +76,7 @@ export interface SourceInputs {
   readonly plugins: PluginCatalog
   readonly grants: readonly Grant[]
   readonly skills: SkillCatalog
+  readonly peers: PeerCatalog
   /** The tenant's skills written in the console. */
   readonly madeSkills: readonly SkillDefinition[]
 }
@@ -90,6 +102,16 @@ export const usableSkills = (
       origin: "console" as const
     }))
   ]
+}
+
+/**
+ * The peers a tenant's agents may ask: listed for it (scopes.json `peers`), with the token permitted for the card's
+ * host (`apiKeys`).
+ */
+export const usablePeers = (tenant: TenantId, scopes: Scopes, catalog: PeerCatalog) => {
+  const given = new Set(scopes.tenants[tenant]?.peers ?? [])
+  const keys = scopes.tenants[tenant]?.apiKeys ?? {}
+  return catalog.list().filter((p) => given.has(p.id) && keys[p.secret]?.includes(peerHost(p.card) ?? ""))
 }
 
 /** The same, read through the API's services. */
@@ -154,7 +176,15 @@ export const sourcesOf = (tenant: TenantId, i: SourceInputs): readonly ToolSourc
     keySlots: [],
     tools: []
   }))
-  return [...apis, ...databases, ...catalog, ...skills]
+  const peers = usablePeers(tenant, i.scopes, i.peers).map((p): ToolSource => ({
+    kind: "peer",
+    id: `peer:${p.id}`,
+    peer: p.id,
+    version: peerVersion(p),
+    keySlots: [],
+    tools: []
+  }))
+  return [...apis, ...databases, ...catalog, ...skills, ...peers]
 }
 
 /** The tenant's sources, read through the API's services. */
@@ -166,6 +196,7 @@ export const tenantSources = Effect.fn("api.tenantSources")(function*(tenant: Te
     plugins: yield* PluginsTag,
     grants: yield* store((s) => s.listGrants()),
     skills: yield* SkillsTag,
+    peers: yield* PeersTag,
     madeSkills: yield* store((s) => s.listSkillDefinitions(tenant))
   })
 })
@@ -202,6 +233,14 @@ export const ambiguousTools = (sources: readonly ToolSource[]): ReadonlyMap<stri
   for (const s of sources) for (const t of s.tools) by.set(t.name, [...(by.get(t.name) ?? []), s])
   return new Map([...by].filter(([, offering]) => offering.length > 1))
 }
+
+/** For a worker: the peers the tenant may ask, and their versions. */
+export const workerPeers = Effect.fn("api.workerPeers")(function*(tenant: TenantId) {
+  return usablePeers(tenant, yield* ScopesTag, yield* PeersTag).map((p) => ({
+    id: p.id,
+    version: peerVersion(p).hash
+  }))
+})
 
 /**
  * For a worker: the tenant's skills and their versions. One in git it compares with its own copy of skills/; one

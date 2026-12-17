@@ -247,6 +247,12 @@ const eventContent = (h: H, e: RunEvent) => {
           t
         ) => [h.p.class("muted").children(`${t.agent}, run `, h.code(t.runId)), h.p.class("wrap").children(t.task)])
       ]
+    case "peer":
+      return [
+        retry,
+        h.p.class("muted").children(`${e.peer}, task `, h.code(e.taskId)),
+        ...(e.output ? [Json(h, e.output)] : [])
+      ]
     case "would_write":
       return [
         retry,

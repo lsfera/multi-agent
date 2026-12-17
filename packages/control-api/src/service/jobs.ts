@@ -44,9 +44,12 @@ const NO_GRANTS: JobGrants = { view: [], edit: [], run: [] }
 /** The sources an agent reads: those its tools come from (integrations, data sources, catalog servers) and its skills. */
 const readBy = (agent: Agent | undefined, sources: readonly ToolSource[]) => {
   const skills = new Set(agent?.skills ?? [])
+  const peers = new Set(agent?.peers ?? [])
   return [
     ...sourcesRead((agent?.tools ?? []).map((t) => t.name), sources),
-    ...sources.filter((s) => s.skill !== undefined && skills.has(s.skill))
+    ...sources.filter((s) =>
+      (s.skill !== undefined && skills.has(s.skill)) || (s.peer !== undefined && peers.has(s.peer))
+    )
   ]
 }
 

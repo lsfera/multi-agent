@@ -133,6 +133,8 @@ export const AgentRegistrationSchema = Schema.Struct({
   integrations: Schema.optional(Schema.Record(Schema.String, Schema.NonEmptyString)),
   /** The agents it may hand tasks to. Set: it is a lead. */
   team: Schema.optional(Schema.Array(Schema.NonEmptyString)),
+  /** The agents elsewhere it may ask. */
+  peers: Schema.optional(Schema.Array(Schema.NonEmptyString)),
   /** The skills it may read. */
   skills: Schema.optional(Schema.Array(Schema.NonEmptyString)),
   /** Set for an agent made in the console: the API ignores it once that agent is deleted. */
@@ -300,6 +302,15 @@ export const RunEventSchema = Schema.Union([
     kind: Schema.Literal("delegation"),
     tasks: Schema.Array(Schema.Struct({ agent: Schema.String, task: Schema.String, runId: Schema.String })),
     decision: Schema.Literals(["allow", "deny", "require_approval"])
+  }),
+  /** How a task asked of a peer (an agent elsewhere) ended, or that it was given up on. */
+  Schema.Struct({
+    ...recorded,
+    kind: Schema.Literal("peer"),
+    peer: Schema.String,
+    taskId: Schema.String,
+    status: Schema.String,
+    output: Schema.optional(Schema.Record(Schema.String, Schema.Unknown))
   }),
   /** Something said in a conversation: by the agent to the person, or by the person to the agent. */
   Schema.Struct({

@@ -89,6 +89,8 @@ export const AgentSchema = Schema.Struct({
   integrations: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   /** The agents it may hand tasks to. Set: it is a lead. */
   team: Schema.optional(Schema.Array(Schema.String)),
+  /** The agents elsewhere it may ask. */
+  peers: Schema.optional(Schema.Array(Schema.String)),
   skills: Schema.optional(Schema.Array(Schema.String)),
   /** "console": made in the console rather than in git. */
   source: Schema.optional(Schema.Literal("console")),

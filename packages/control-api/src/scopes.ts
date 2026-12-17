@@ -39,6 +39,11 @@ export const ScopesSchema = Schema.Struct({
       secrets: Schema.Array(SecretName),
       /** Data sources (db-catalog ids) this tenant has: each gets a `db.<id>.url` slot. */
       databases: Schema.optional(Schema.Array(Schema.NonEmptyString)),
+      /**
+       * Peers (peer-catalog ids) its agents may ask. The token of each must also be in `apiKeys` with the host of its
+       * card, so it is sent nowhere else.
+       */
+      peers: Schema.optional(Schema.Array(Schema.NonEmptyString)),
       /** Skills (skills/ ids) its agents may be given. */
       skills: Schema.optional(Schema.Array(Schema.NonEmptyString)),
       /**

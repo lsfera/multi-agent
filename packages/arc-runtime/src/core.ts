@@ -24,6 +24,7 @@ import {
   Limits,
   ModelCalls,
   Notifier,
+  Peers,
   Policy,
   Recorder,
   Registry,
@@ -150,7 +151,7 @@ export const startRun = Effect.fn("arc.startRun")(
   ): Effect.fn.Return<
     AgentDeclaration,
     InvalidRun | WrongTenant | ReportFailed | RecordFailed,
-    Registry | Reporter | ServedTenant | Recorder
+    Registry | Reporter | ServedTenant | Recorder | Peers
   > {
     const input = yield* Schema.decodeUnknownEffect(RunInputSchema)(raw).pipe(
       Effect.mapError((e) => new InvalidRun({ reason: `invalid run input: ${e.message}` }))
@@ -188,6 +189,15 @@ export const startRun = Effect.fn("arc.startRun")(
       requester: input.requester,
       input: recordedObject(input.input)
     })
+    if (agent.peers?.length) {
+      const peers = yield* Peers
+      const unknown = agent.peers.find((id) => !peers.describe(id))
+      if (unknown !== undefined) return yield* Effect.fail(new InvalidRun({ reason: `unknown peer ${unknown}` }))
+      // What an agent that asks elsewhere reads it could send there, so it holds nothing restricted.
+      if (agent.tools.some((t) => t.classification === "restricted")) {
+        return yield* Effect.fail(new InvalidRun({ reason: "an agent with peers may hold no restricted tool" }))
+      }
+    }
     if (!agent.team) return agent
     // Read once, here, so every member run of this run is held to one version of each member.
     const members = yield* Effect.forEach(agent.team, (id) =>
@@ -337,24 +347,106 @@ export const authorizeDelegation = Effect.fn("arc.authorizeDelegation")(
     const registry = yield* Registry
     const policy = yield* Policy
     const agent = yield* registry.agent(r.agentId)
-    const stranger = r.tasks.find((t) => !agent.team?.includes(t.agent))
+    const peers = yield* Peers
+    const stranger = r.tasks.find((t) => !agent.team?.includes(t.agent) && !agent.peers?.includes(t.agent))
     if (stranger) {
       return yield* Effect.fail(
         new InvalidArgs({ tool: DELEGATE_TOOL, reason: `${stranger.agent} is not in this agent's team` })
       )
     }
     yield* captureContent({ "arc.content.tool.arguments": r.tasks })
-    const decision = yield* policy.decide({
-      agent: { ...agent, capabilities: [...agentCapabilities(agent), DELEGATION.capability] },
-      tool: DELEGATION,
-      descriptorHash: descriptorHash(DELEGATION),
-      amount: 0,
-      amountCap: { capped: true, cap: 0 },
-      budgetRemainingPct: r.budgetRemainingPct,
-      depth: r.depth
-    })
+    const asked = [...new Set(r.tasks.map((t) => t.agent))]
+    // Its team is one question for policy; each peer asked is its own, as what may be sent to each differs.
+    const questions: ToolDescriptor[] = asked.some((id) => agent.team?.includes(id)) ? [DELEGATION] : []
+    for (const id of asked.filter((a) => agent.peers?.includes(a))) {
+      const peer = peers.describe(id)
+      if (!peer) return yield* Effect.fail(new InvalidRun({ reason: `unknown peer ${id}` }))
+      questions.push({ ...DELEGATION, classification: peer.classification, capability: peer.capability })
+    }
+    let decision: PolicyDecision = "allow"
+    for (const question of questions) {
+      const answer = yield* policy.decide({
+        agent: { ...agent, capabilities: [...agentCapabilities(agent), question.capability] },
+        tool: question,
+        descriptorHash: descriptorHash(question),
+        amount: 0,
+        amountCap: { capped: true, cap: 0 },
+        budgetRemainingPct: r.budgetRemainingPct,
+        depth: r.depth
+      })
+      if (answer !== "allow") decision = answer
+    }
     yield* record({ kind: "delegation", step: r.step, tasks: r.tasks.map((t) => ({ ...t })), decision })
     return decision
+  }
+)
+
+/** The run's agent may ask this peer: it names it, is the version the run started with, and serves this tenant. */
+const ownPeer = (r: { agentId: string; tenant: string; peer: string; pinned?: Pinned | undefined }) =>
+  Effect.gen(function*() {
+    yield* Effect.annotateCurrentSpan({ agentId: r.agentId, peer: r.peer })
+    yield* holdTo(r.agentId, r.pinned)
+    yield* ownTenant(r.tenant)
+    const registry = yield* Registry
+    const agent = yield* registry.agent(r.agentId)
+    const peers = yield* Peers
+    const described = peers.describe(r.peer)
+    if (!agent.peers?.includes(r.peer) || !described) {
+      return yield* Effect.fail(new InvalidRun({ reason: `${r.peer} is not a peer of this agent` }))
+    }
+    return { peers, described }
+  })
+
+interface PeerCall {
+  agentId: string
+  tenant: string
+  peer: string
+  pinned?: Pinned | undefined
+}
+
+/** Sending the same message again gives the same task, so this may be retried. */
+export const peerSend = Effect.fn("arc.peerSend")(
+  function*(r: PeerCall & { messageId: string; task: string; hops: number; maxTokens?: number | undefined }) {
+    const { described, peers } = yield* ownPeer(r)
+    const task = yield* peers.send({
+      peer: r.peer,
+      messageId: r.messageId,
+      task: r.task,
+      hops: r.hops,
+      maxTokens: r.maxTokens
+    })
+    return { ...task, timeoutMs: described.timeoutMs }
+  }
+)
+
+export const peerGet = Effect.fn("arc.peerGet")(function*(r: PeerCall & { taskId: string }) {
+  const { peers } = yield* ownPeer(r)
+  return yield* peers.get(r.peer, r.taskId)
+})
+
+export const peerCancel = Effect.fn("arc.peerCancel")(function*(r: PeerCall & { taskId: string }) {
+  const { peers } = yield* ownPeer(r)
+  return yield* peers.cancel(r.peer, r.taskId)
+})
+
+/** What a peer answered, or that we gave up on it, in the run's record. */
+export const peerEnded = Effect.fn("arc.peerEnded")(
+  function*(r: {
+    step: number
+    peer: string
+    taskId: string
+    status: string
+    output?: Record<string, unknown> | undefined
+  }) {
+    yield* captureContent({ "arc.content.tool.result": r.output })
+    yield* record({
+      kind: "peer",
+      step: r.step,
+      peer: r.peer,
+      taskId: r.taskId,
+      status: r.status,
+      ...(r.output ? { output: recordedObject(r.output) } : {})
+    })
   }
 )
 

@@ -92,7 +92,8 @@ const VersionKind = Schema.Literals([
   "test",
   "data_source",
   "catalog_entry",
-  "skill"
+  "skill",
+  "peer"
 ])
 const VersionMetaRow = Schema.Struct({
   tenant: TenantIdSchema,

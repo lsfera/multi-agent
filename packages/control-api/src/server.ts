@@ -1,3 +1,4 @@
+import { peersRoot } from "@agent-platform/arc-a2a/peers"
 import { configProvider, secretsProvider } from "@agent-platform/arc-config"
 import { dbCatalogRoot } from "@agent-platform/arc-db"
 import { skillsRoot } from "@agent-platform/arc-llm/skills"
@@ -14,6 +15,7 @@ import { createHookApp } from "./hooks"
 import { type Job, loadJobs } from "./jobs"
 import { poolQueryable, storePool } from "./migrations"
 import { directoryMapping, discover, groupsMapping, OidcAuthenticator } from "./oidc"
+import { loadPeerCatalog } from "./peers"
 import { loadPluginCatalog } from "./plugins-mcp"
 import { PostgresStore } from "./postgres"
 import { loadScopes } from "./scopes"
@@ -133,6 +135,8 @@ const main = Effect.scoped(Effect.gen(function*() {
 
   const skills = yield* loadSkillCatalog(yield* Config.String("SKILLS_DIR").pipe(Config.withDefault(skillsRoot)))
 
+  const peers = yield* loadPeerCatalog(yield* Config.String("PEER_CATALOG_DIR").pipe(Config.withDefault(peersRoot)))
+
   const app = yield* Effect.acquireRelease(
     Effect.sync(() =>
       createApp({
@@ -144,6 +148,7 @@ const main = Effect.scoped(Effect.gen(function*() {
         plugins,
         dataSources,
         skills,
+        peers,
         installerToken: tokens.installer,
         ...(tokens.ingest === undefined ? {} : { ingestToken: tokens.ingest }),
         ingestTokens: tokens.ingestTokens,
@@ -174,6 +179,7 @@ const main = Effect.scoped(Effect.gen(function*() {
       scopes,
       dataSources,
       skills,
+      peers,
       plugins,
       store: app.store,
       controller,

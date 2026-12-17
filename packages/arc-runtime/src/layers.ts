@@ -1,7 +1,18 @@
 import { Effect, Layer } from "effect"
 import { ReportFailed, ToolFailed } from "./errors"
 import type { AgentRegistry } from "./registry"
-import { Brain, Limits, Notifier, NotifierNone, Policy, Registry, Reporter, ServedTenant } from "./services"
+import {
+  Brain,
+  Limits,
+  Notifier,
+  NotifierNone,
+  Peers,
+  PeersNone,
+  Policy,
+  Registry,
+  Reporter,
+  ServedTenant
+} from "./services"
 import type { ApprovalRecord, Args, AuditRecord, RunEvent, RunUpdate, ToolContext } from "./types"
 
 /** Wires the services for one use case. Anything not supplied (the notifier) gets a no-op default. */
@@ -26,6 +37,7 @@ export function runtimeLayer<
   brain: Layer.Layer<Brain, E2, R2>
   reporter: Layer.Layer<Reporter, E3, R3>
   notifier?: Layer.Layer<Notifier, E4, R4>
+  peers?: Layer.Layer<Peers>
 }) {
   return Layer.mergeAll(
     Layer.succeed(Registry, s.registry),
@@ -34,7 +46,8 @@ export function runtimeLayer<
     s.limits,
     s.brain,
     s.reporter,
-    s.notifier ?? NotifierNone
+    s.notifier ?? NotifierNone,
+    s.peers ?? PeersNone
   )
 }
 

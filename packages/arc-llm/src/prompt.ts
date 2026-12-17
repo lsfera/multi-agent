@@ -176,7 +176,7 @@ export const modelTools = (spec: AgentSpec, descriptors: ReadonlyArray<ToolDescr
     description: d.description,
     inputSchema: paramSchema(d)
   })),
-  ...(spec.team ? [delegateTool(spec.team)] : []),
+  ...(spec.team || spec.peers ? [delegateTool([...spec.team ?? [], ...spec.peers ?? []])] : []),
   ...(spec.conversation ? [askTool] : []),
   { name: FINISH_TOOL, description: "Finish the job and report the result.", inputSchema: outputSchema(spec.output) }
 ]
