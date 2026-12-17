@@ -1,5 +1,5 @@
-import { Effect, Schema } from "effect"
-import { Command, Component, UiSchema } from "effect/ui"
+import { Effect, Schema, Stream } from "effect"
+import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 
 // Light or dark. The system's setting decides until a person chooses; the choice is kept in this browser.
@@ -25,6 +25,11 @@ export const showTheme = (theme: Theme) => {
   else document.documentElement.dataset["theme"] = theme
 }
 
+/** What is on the page: what was chosen, even where the browser could not keep it. */
+const shownTheme = () => themeOf(document.documentElement.dataset["theme"])
+
+const themeOf = (value: string | undefined): Theme => value === "light" || value === "dark" ? value : "system"
+
 export class ChooseTheme extends Command.Service<ChooseTheme>()("console/ChooseTheme", {
   args: { theme: Theme }
 }) {
@@ -40,9 +45,7 @@ export class ChooseTheme extends Command.Service<ChooseTheme>()("console/ChooseT
   ))
 }
 
-const ThemeMessage = UiSchema.TaggedEnum({ Picked: { value: Schema.String } })
-
-const themeOf = (value: string): Theme => value === "light" || value === "dark" ? value : "system"
+const ThemeMessage = UiSchema.TaggedEnum({ Picked: { value: Schema.String }, ChosenElsewhere: {} })
 
 /** The choice of light or dark, wherever the person is: on the sign-in card and in the header. */
 export const ThemePicker = Html.component({
@@ -50,10 +53,24 @@ export const ThemePicker = Html.component({
   model: Schema.Struct({ theme: Theme }),
   message: ThemeMessage
 }).make({
-  init: () => ({ theme: chosenTheme() }),
+  init: () => ({ theme: shownTheme() }),
   update: {
-    Picked: ($, { value }) => $.evolve({ theme: themeOf(value) }).run(ChooseTheme.make({ theme: themeOf(value) }))
+    Picked: ($, { value }) => $.evolve({ theme: themeOf(value) }).run(ChooseTheme.make({ theme: themeOf(value) })),
+    ChosenElsewhere: ($) => {
+      const theme = chosenTheme()
+      return $.evolve({ theme }).run(ChooseTheme.make({ theme }))
+    }
   },
+  // A choice made in another tab of this browser.
+  subscriptions: () => [
+    Subscription.make(
+      "theme",
+      Stream.fromEventListener<StorageEvent>(window, "storage").pipe(
+        Stream.filter((e) => e.key === KEY),
+        Stream.map(() => ThemeMessage.ChosenElsewhere())
+      )
+    )
+  ],
   view: (h, m) =>
     h.select.attr("aria-label", "Theme").value(m.theme)
       .on("change", ({ value }) => ThemeMessage.Picked({ value }))
