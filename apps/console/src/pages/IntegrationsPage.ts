@@ -12,7 +12,7 @@ import { Command, UiSchema, View } from "effect/ui"
 import { Html, HtmlFiles } from "effect/ui/html"
 import { CreateIntegration, DeleteIntegration, PreviewIntegration } from "../api/commands"
 import { GetIntegrations } from "../api/queries"
-import { slug } from "../forms"
+import { freeId, slug } from "../forms"
 import { short } from "../short"
 import { ConfirmButton, failureText, Loading, Problem } from "../ui"
 import { type BodyField, defaultChoices, type FieldChoice, keepOf, payloadOf } from "./bodyChoices"
@@ -138,6 +138,8 @@ const WizardModel = Schema.Struct({
   text: Schema.String,
   read: Schema.NullOr(Schema.Struct({ document: Schema.Unknown, preview: ApiPreviewSchema })),
   id: Schema.String,
+  /** A person wrote the name, so it no longer follows the document. */
+  ownId: Schema.Boolean,
   baseUrl: Schema.String,
   chosen: Schema.Array(Schema.String),
   said: Schema.Record(Schema.String, Said),
@@ -357,7 +359,8 @@ const BodyChoices = (
 /** From an OpenAPI document to the operations agents may call, step by step. */
 const IntegrationWizard = Html.component({
   name: "IntegrationWizard",
-  props: Schema.Struct({ keys: IntegrationsViewSchema.fields.keys }),
+  /** `taken`: the names integrations have. */
+  props: Schema.Struct({ keys: IntegrationsViewSchema.fields.keys, taken: Schema.Array(Schema.String) }),
   model: WizardModel,
   message: WizardMessage,
   events: WizardEvents
@@ -367,6 +370,7 @@ const IntegrationWizard = Html.component({
     text: "",
     read: null,
     id: "",
+    ownId: false,
     baseUrl: "",
     chosen: [],
     said: {},
@@ -399,12 +403,13 @@ const IntegrationWizard = Html.component({
     SucceededPreview: ($, { document, preview }) =>
       $.evolve({
         read: { document, preview },
-        id: (id) => id || slug(preview.title),
+        // Short, since it begins the name of every tool; until a person writes it, it follows the document.
+        id: $.model.ownId ? $.model.id : freeId(slug(preview.title).slice(0, 24).replace(/-+$/, ""), $.props.taken),
         baseUrl: preview.suggestedBaseUrl ?? "",
         chosen: [],
         said: {}
       }),
-    UpdatedId: ($, { value }) => $.evolve({ id: value }),
+    UpdatedId: ($, { value }) => $.evolve({ id: value, ownId: true }),
     UpdatedBaseUrl: ($, { value }) => $.evolve({ baseUrl: value }),
     ToggledOperation: ($, { on, op }) =>
       $.evolve({ chosen: (c) => on ? [...c.filter((x) => x !== op), op] : c.filter((x) => x !== op) }),
@@ -703,16 +708,16 @@ export const IntegrationsPage = Html.component({
               "No API integrations yet.",
               view.canCreate ? " Start with its OpenAPI 3 document in JSON: paste it or choose the file." : ""
             ),
-            ...view.integrations.map((integration) =>
-              IntegrationCard(h, { key: integration.id, props: { integration, canDelete: view.canCreate } })
-            ),
             view.canCreate && !m.adding && h.button.class("primary").attr("type", "button")
               .on("click", IntegrationsPageMessage.ClickedNew()).children("New API integration"),
             m.adding && IntegrationWizard(h, {
-              key: "wizard",
-              props: { keys: view.keys },
+              key: "form:wizard",
+              props: { keys: view.keys, taken: view.integrations.map((i) => i.id) },
               onEmit: { Closed: () => IntegrationsPageMessage.ClosedWizard() }
-            })
+            }),
+            ...view.integrations.map((integration) =>
+              IntegrationCard(h, { key: integration.id, props: { integration, canDelete: view.canCreate } })
+            )
           )
       })
     )

@@ -638,6 +638,7 @@ test("skills: a tenant admin writes one, an agent reads it, and a manager sees w
   await form.getByLabel("Id").fill("desk-tone")
   await form.getByLabel("When to read it").fill("Writing to a customer")
   await expect(form.getByLabel("Instructions")).toHaveValue(/What never to do/) // a text to start from
+  await expect(form.getByRole("button", { name: "Save skill" })).toBeDisabled() // not yet written
   await form.getByLabel("Instructions").fill("")
   await expect(form.getByRole("button", { name: "Save skill" })).toBeDisabled()
   await form.getByLabel("Instructions").fill("Sign as the support desk.")
