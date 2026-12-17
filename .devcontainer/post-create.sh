@@ -4,8 +4,13 @@ set -euo pipefail
 
 # mise manages tool versions (node, pnpm, just, kubectl, helm, k3d, opentofu ...)
 # [Unverified] pin: prefer a pinned mise release over piping the installer
-curl -fsSL https://mise.run | sh
+# Name lookups can fail in the first seconds of a new container: retry every download.
+fetch() { curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "$1"; }
+export -f fetch
 export PATH="$HOME/.local/bin:$PATH"
+if ! command -v mise >/dev/null 2>&1; then
+  fetch https://mise.run | sh
+fi
 mise trust
 mise install
 
@@ -18,11 +23,11 @@ mise install
 # release archive. Pinned: bump RTK_VERSION deliberately. [Unverified] v0.47.0 was the newest tag found.
 RTK_VERSION="${RTK_VERSION:-v0.47.0}"
 if ! command -v rtk >/dev/null 2>&1; then
-  RTK_VERSION="$RTK_VERSION" bash -c 'curl -fsSL "https://raw.githubusercontent.com/rtk-ai/rtk/refs/tags/${RTK_VERSION}/install.sh" | sh'
+  RTK_VERSION="$RTK_VERSION" bash -c 'set -o pipefail; fetch "https://raw.githubusercontent.com/rtk-ai/rtk/refs/tags/${RTK_VERSION}/install.sh" | sh'
 fi
 # The Claude Code hook for rtk is committed in .claude/settings.json; do not run `rtk init -g`.
 
 # TypeScript workspace
-[ -f pnpm-workspace.yaml ] && mise exec -- pnpm install || true
+if [ -f pnpm-workspace.yaml ]; then mise exec -- pnpm install; fi
 
 echo "Ready. Stand-ins are already running (dev depends on them). Try: just check"
