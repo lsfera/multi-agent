@@ -49,6 +49,12 @@ const NewJobFormModel = Schema.Struct({
   inputs: Schema.Array(Pair),
   expected: Schema.Array(Pair),
   manual: Schema.Boolean,
+  a2a: Schema.NullOr(Schema.Struct({
+    clients: Schema.Array(Schema.String),
+    input: Schema.Record(Schema.String, FieldType),
+    ratePerMinute: Schema.Number,
+    maxConcurrent: Schema.Number
+  })),
   repeat: Repeat,
   every: Schema.String,
   cron: Schema.String,
@@ -108,7 +114,7 @@ const scheduled = (m: NewJobFormModel) =>
   m.repeat === "every" ? m.every !== "" : m.repeat === "cron" ? m.cron !== "" && m.timezone !== "" : false
 const hooked = (m: NewJobFormModel) => m.hook && m.eventType !== "" && m.secret !== "" && unique(m.fields)
 const complete = (m: NewJobFormModel) =>
-  m.id !== "" && m.name !== "" && m.agentId !== "" && (m.manual || scheduled(m) || hooked(m)) &&
+  m.id !== "" && m.name !== "" && m.agentId !== "" && (m.manual || m.a2a !== null || scheduled(m) || hooked(m)) &&
   (!m.hook || hooked(m)) && (m.repeat === "none" || scheduled(m)) && unique(m.inputs) && unique(m.expected)
 
 /** The job the form describes, as the control API takes it. */
@@ -119,6 +125,8 @@ const jobOf = (m: NewJobFormModel): NewJob => ({
   agentId: m.agentId,
   input: Object.fromEntries(m.inputs.map((f) => [f.name.trim(), f.value])),
   manual: m.manual,
+  // Not edited here yet: kept as it is.
+  ...(m.a2a ? { a2a: m.a2a } : {}),
   ...(m.repeat === "every" ? { schedule: { every: m.every, overlap: m.overlap } } : {}),
   ...(m.repeat === "cron" ? { schedule: { cron: m.cron, timezone: m.timezone, overlap: m.overlap } } : {}),
   ...(m.hook
@@ -157,6 +165,7 @@ export const NewJobForm = Html.component({
       inputs: j ? pairs(j.input) : [{ name: "question", value: "" }],
       expected: j?.test ? pairs(j.test.expect) : [],
       manual: j?.manual ?? true,
+      a2a: j?.a2a ?? null,
       repeat: j?.schedule?.cron ? "cron" : j?.schedule?.every ? "every" : "none",
       every: j?.schedule?.every ?? "",
       cron: j?.schedule?.cron ?? "",

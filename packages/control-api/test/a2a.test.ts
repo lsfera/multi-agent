@@ -1,6 +1,7 @@
 import { a2aClient } from "@agent-platform/arc-a2a"
 import { staticSecrets } from "@agent-platform/arc-config"
 import { Effect } from "effect"
+import { createHash } from "node:crypto"
 import { describe, expect, it } from "vitest"
 import { runId } from "../src/ids"
 import {
@@ -261,5 +262,55 @@ describe("a job made in the console", () => {
     const client = await t.client("ordering-token", "stock-made")
     expect((await client.send(t.send())).state).toBe("working")
     expect(t.controller.started[0]).toMatchObject({ jobId: "stock-made", requester: "a2a:ordering" })
+  })
+})
+
+describe("what a review found", () => {
+  it("keeps a task from whoever takes its job's id in another tenant", async () => {
+    const t = await setup()
+    await t.admit()
+    const { id } = await (await t.client()).send(t.send())
+    const run = (await Effect.runPromise(t.store.getRun(runId(id))))!
+    // Same job id, client name and message id, another tenant: another task.
+    const theirs = `a2a-stock-check-${createHash("sha256").update("globex\0ordering\0m-1").digest("hex").slice(0, 32)}`
+    expect(id).not.toBe(theirs)
+    expect(run.tenant).toBe("acme")
+  })
+
+  it("gives up a task whose workflow ended without a report, and frees its place", async () => {
+    const t = await setup()
+    await t.admit()
+    const client = await t.client()
+    const first = await client.send(t.send("m-1"))
+    const second = await client.send(t.send("m-2"))
+    t.controller.closed.add(runId(first.id)).add(runId(second.id))
+    expect((await client.send(t.send("m-3"))).state).toBe("working")
+    expect(await client.get(first.id)).toMatchObject({ state: "failed", status: "escalated" })
+    await expect(client.cancel(second.id)).rejects.toThrow("has ended")
+  })
+
+  it("holds the limit of runs going for calls that arrive together", async () => {
+    const t = await setup()
+    await t.admit()
+    const client = await t.client()
+    const sent = await Promise.allSettled(["a", "b", "c", "d", "e"].map((id) => client.send(t.send(id))))
+    expect(sent.filter((s) => s.status === "fulfilled")).toHaveLength(2)
+    expect(t.controller.started).toHaveLength(2)
+  })
+
+  it("reads no more of a body than it takes, and records who cancelled", async () => {
+    const t = await setup()
+    await t.admit()
+    const res = await t.hooks.request("/a2a/stock-check", {
+      method: "POST",
+      headers: { authorization: "Bearer ordering-token", "a2a-version": "1.0" },
+      body: "x".repeat(70_000)
+    })
+    expect(res.status).toBe(413)
+    const client = await t.client()
+    const { id } = await client.send(t.send())
+    await client.cancel(id)
+    expect((await Effect.runPromise(t.store.listAudit(runId(id)))).map((a) => `${a.step} ${a.outcome}`))
+      .toContain("kill requested by a2a:ordering")
   })
 })

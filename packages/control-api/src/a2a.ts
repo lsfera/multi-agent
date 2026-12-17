@@ -6,7 +6,7 @@ import { createHash, timingSafeEqual } from "node:crypto"
 import { isClientAllowed } from "./authz"
 import { BadRequest, Conflict, NotFound, Unavailable } from "./errors"
 import { runId as makeRunId } from "./ids"
-import { inputFrom } from "./input"
+import { inputFrom, readCapped } from "./input"
 import { type Job, type JobA2a, jobHash } from "./jobs"
 import { answerOf } from "./release-test"
 import type { ApiServices } from "./service"
@@ -118,9 +118,14 @@ const resource = (job: Job, a2a: JobA2a, isAdmitted: boolean) => ({
   clients: a2a.clients
 })
 
-/** The run a message names: the same message from the same client is the same run. */
-const runIdOf = (jobId: string, client: string, messageId: string) =>
-  makeRunId(`a2a-${jobId}-${createHash("sha256").update(`${client}\0${messageId}`).digest("hex").slice(0, 32)}`)
+/**
+ * The run a message names: the same message from the same client is the same run. The tenant is part of it, as a
+ * deleted console job's id may be taken by another.
+ */
+const runIdOf = ({ client, job }: Caller, messageId: string) => {
+  const digest = createHash("sha256").update(`${job.tenant}\0${client}\0${messageId}`).digest("hex")
+  return makeRunId(`a2a-${job.id}-${digest.slice(0, 32)}`)
+}
 
 const isRunOf = (jobId: string, id: string) =>
   id.startsWith(`a2a-${jobId}-`) && /^[0-9a-f]{32}$/.test(id.slice(`a2a-${jobId}-`.length))
@@ -136,8 +141,28 @@ const stateOf = (run: Run): A2aTask["state"] =>
     ? "failed"
     : "working"
 
-const taskOf = (run: Run) =>
+/**
+ * The run as it stands. Its workflow can end without a report (it could not start, or was ended in Temporal), which
+ * would leave the task at work for ever and hold one of the job's places. Such a run is a person's to look at.
+ */
+const current = (run: Run) =>
   Effect.gen(function*() {
+    if (ENDED.has(stateOf(run)) || (yield* (yield* ControllerTag).isOpen(run.id))) return run
+    // It may have reported its end while we asked.
+    const read = yield* store((s) => s.getRun(run.id))
+    if (!read || ENDED.has(stateOf(read))) return read ?? run
+    const lost: Run = { ...read, status: "failed", outcome: "escalated" }
+    yield* store((s) => s.upsertRun(lost))
+    const ts = new Date(yield* Clock.currentTimeMillis).toISOString()
+    yield* store((s) =>
+      s.appendAudit({ runId: run.id, ts, step: "finish", outcome: "escalated: ended without a report" })
+    )
+    return lost
+  })
+
+const taskOf = (stored: Run) =>
+  Effect.gen(function*() {
+    const run = yield* current(stored)
     const state = stateOf(run)
     const output = state === "completed" ? answerOf(yield* store((s) => s.listRunEvents(run.id))) : undefined
     return {
@@ -160,11 +185,12 @@ const ownRun = ({ client, job }: Caller, id: string) =>
   })
 
 const send = (
-  { a2a, client, job }: Caller,
+  caller: Caller,
   request: Parameters<A2aOps["send"]>[0],
   buckets: TokenBuckets
 ) =>
   Effect.gen(function*() {
+    const { a2a, client, job } = caller
     const bad = (reason: string) => Effect.fail(new BadRequest({ reason }))
     const meta = yield* Schema.decodeUnknownEffect(Metadata)(request.metadata).pipe(
       Effect.mapError(() => new BadRequest({ reason: "hops and maxTokens are whole numbers above 0" }))
@@ -179,10 +205,9 @@ const send = (
           : "this job takes no calls now: it needs a manager's admission"
       )
     }
-    const runId = runIdOf(job.id, client, request.messageId)
-    const known = yield* store((s) => s.getRun(runId))
+    const runId = runIdOf(caller, request.messageId)
     // A repeat is answered before the limits: it starts nothing.
-    if (known) return yield* taskOf(known)
+    if (yield* store((s) => s.getRun(runId))) return yield* taskOf(yield* ownRun(caller, runId))
 
     const nowMs = yield* Clock.currentTimeMillis
     if (buckets.take(`a2a:${job.id}:${client}`, a2a.ratePerMinute, nowMs) > 0) {
@@ -196,10 +221,12 @@ const send = (
     if (!input) {
       return yield* bad(`send data with ${Object.entries(a2a.input).map(([k, t]) => `${k}: ${t}`).join(", ")}`)
     }
-    const running =
-      (yield* store((s) => s.listRuns(job.tenant))).filter((r) => isRunOf(job.id, r.id) && !ENDED.has(stateOf(r)))
-        .length
-    if (running >= a2a.maxConcurrent) return yield* bad("too many calls of this job are in progress")
+    const unended = (yield* store((s) => s.listRuns(job.tenant)))
+      .filter((r) => isRunOf(job.id, r.id) && !ENDED.has(stateOf(r)))
+    const going = unended.length < a2a.maxConcurrent
+      ? unended
+      : (yield* Effect.forEach(unended, current)).filter((r) => !ENDED.has(stateOf(r)))
+    if (going.length >= a2a.maxConcurrent) return yield* bad("too many calls of this job are in progress")
 
     const startedAt = new Date(nowMs).toISOString()
     const controller = yield* ControllerTag
@@ -240,7 +267,10 @@ const send = (
     return yield* run ? taskOf(run) : Effect.fail(new Unavailable({ cause: "the run was not kept" }))
   })
 
-/** Reading and cancelling need no admission, so a caller can still follow a task after the job changed. */
+/**
+ * Reading and cancelling need no admission, so a caller can still follow a task after the job changed. It does need the
+ * job to still name it: taking a client off the list, or the `a2a` block off the job, ends its access.
+ */
 const following = ({ a2a, client, job }: Caller) =>
   Effect.gen(function*() {
     if (!(yield* isClientAllowed(client, "a2a/follow", resource(job, a2a, false), 0))) {
@@ -264,29 +294,60 @@ const asRefusal = <A, E, R>(program: Effect.Effect<A, E, R>) =>
     })
   )
 
-const opsFor = (d: A2aDeps, caller: Caller, buckets: TokenBuckets): A2aOps => {
+/** What went wrong is for the operator's log; the caller is told only that it did. */
+const logFailure = (d: A2aDeps, jobId: string, cause: unknown) =>
+  d.api(Effect.logWarning(`a2a ${jobId}: a call failed`, cause)).catch(() => {})
+
+const opsFor = (d: A2aDeps, caller: Caller, buckets: TokenBuckets, inTurn: InTurn): A2aOps => {
   const run = async <A, E>(program: Effect.Effect<A, E, ApiServices>): Promise<A> => {
-    const out = await d.api(asRefusal(program))
+    let out
+    try {
+      out = await d.api(asRefusal(program))
+    } catch (e) {
+      await logFailure(d, caller.job.id, e)
+      throw new Error("temporarily unavailable")
+    }
     if ("refusal" in out) throw out.refusal
     return out.value
   }
   return {
-    send: (request) => run(send(caller, request, buckets)),
+    // One at a time for a job, so calls arriving together are counted against its limit.
+    send: (request) => inTurn(caller.job.id, () => run(send(caller, request, buckets))),
     get: (id) => run(following(caller).pipe(Effect.andThen(ownRun(caller, id)), Effect.flatMap(taskOf))),
     cancel: (id) =>
       run(Effect.gen(function*() {
         yield* following(caller)
         const found = yield* ownRun(caller, id)
         if (ENDED.has(stateOf(found))) return yield* Effect.fail(new Conflict({ reason: "the task has ended" }))
+        if (ENDED.has(stateOf(yield* current(found)))) {
+          return yield* Effect.fail(new Conflict({ reason: "the task has ended" }))
+        }
         yield* (yield* ControllerTag).kill(found.id)
+        const ts = new Date(yield* Clock.currentTimeMillis).toISOString()
+        yield* store((s) =>
+          s.appendAudit({ runId: found.id, ts, step: "kill", outcome: `requested by a2a:${caller.client}` })
+        )
         // Still working until the worker says it stopped.
         return yield* taskOf(found)
       }))
   }
 }
 
+type InTurn = <A>(key: string, work: () => Promise<A>) => Promise<A>
+
+/** Runs the work of one key after another. Within this process: several API instances could each let one more in. */
+const turns = (): InTurn => {
+  const last = new Map<string, Promise<unknown>>()
+  return (key, work) => {
+    const next = (last.get(key) ?? Promise.resolve()).then(work, work)
+    last.set(key, next.catch(() => {}))
+    return next
+  }
+}
+
 export function createA2aRoutes(d: A2aDeps) {
   const buckets = d.buckets ?? new TokenBuckets()
+  const inTurn = turns()
   const app = new Hono()
 
   /** The caller, or the answer that turns it away. An unknown job and a wrong token look the same. */
@@ -300,7 +361,8 @@ export function createA2aRoutes(d: A2aDeps) {
       if (found) return found
       c.header("www-authenticate", "Bearer")
       return c.json({ error: "unauthorized" }, 401)
-    } catch {
+    } catch (e) {
+      await logFailure(d, jobId, e)
       return c.json({ error: "temporarily unavailable" }, 503)
     }
   }
@@ -312,7 +374,7 @@ export function createA2aRoutes(d: A2aDeps) {
     const open = await d.api(Effect.gen(function*() {
       const now = yield* admitted(job)
       return yield* isClientAllowed(client, "a2a/call", resource(job, a2a, now.admitted), 1)
-    })).catch(() => undefined)
+    })).catch((e) => logFailure(d, job.id, e))
     if (open === undefined) return c.json({ error: "temporarily unavailable" }, 503)
     if (!open) return c.json({ error: "forbidden" }, 403)
     const base = (d.publicUrl ?? new URL(c.req.url).origin).replace(/\/$/, "")
@@ -328,15 +390,15 @@ export function createA2aRoutes(d: A2aDeps) {
   app.post("/a2a/:jobId", async (c) => {
     const caller = await callerOf(c, c.req.param("jobId"))
     if (caller instanceof Response) return caller
-    const text = await c.req.text()
-    if (Buffer.byteLength(text) > MAX_BODY) return c.json({ error: "payload too large" }, 413)
+    const text = await readCapped(c.req.raw, MAX_BODY)
+    if (text === "too_large") return c.json({ error: "payload too large" }, 413)
     let body: unknown
     try {
       body = JSON.parse(text)
     } catch {
       return c.json({ error: "not JSON" }, 400)
     }
-    return c.json(await serveRpc(opsFor(d, caller, buckets), body, c.req.header("a2a-version")) as never)
+    return c.json(await serveRpc(opsFor(d, caller, buckets, inTurn), body, c.req.header("a2a-version")) as never)
   })
   return app
 }
