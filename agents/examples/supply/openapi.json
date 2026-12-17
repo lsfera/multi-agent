@@ -1,0 +1,82 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Demo supply service (all of it made up)",
+    "version": "1"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8898"
+    }
+  ],
+  "paths": {
+    "/stock": {
+      "get": {
+        "operationId": "getStock",
+        "summary": "How many of a product are in the warehouse",
+        "parameters": [
+          {
+            "name": "sku",
+            "in": "query",
+            "required": true,
+            "description": "The product's code, for example BIKE-LIGHT",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/offers": {
+      "get": {
+        "operationId": "getOffer",
+        "summary": "The supplier's price and pack size for a product",
+        "parameters": [
+          {
+            "name": "sku",
+            "in": "query",
+            "required": true,
+            "description": "The product's code, for example BIKE-LIGHT",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/purchase-orders": {
+      "post": {
+        "operationId": "createPurchaseOrder",
+        "summary": "Order a product from its supplier",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "sku",
+                  "quantity",
+                  "amount"
+                ],
+                "properties": {
+                  "sku": {
+                    "type": "string",
+                    "description": "The product's code"
+                  },
+                  "quantity": {
+                    "type": "integer",
+                    "description": "A multiple of the supplier's pack size"
+                  },
+                  "amount": {
+                    "type": "number",
+                    "description": "quantity times the offer's unit price, exactly"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -7,7 +7,7 @@
 | A1 inbound | Built ([jobs.md](jobs.md#called-by-another-agent-a2a)). Client tokens are named in `scopes.json` (`a2aClients`), not in `service-tokens.ts`. The A2A test kit has not been run. |
 | A2 outbound | Built ([jobs.md](jobs.md#asking-a-peer)). Two platforms tested end to end on real Temporal and Postgres. |
 | A3 console | Built: peers in the agent form and on the admission page, a job's callers in the job form, tasks asked of peers on the run page. |
-| A4 supply scenario | Not started |
+| A4 supply scenario | Built: `pnpm demo supply` ([guide](../agents/examples/supply/README.md)). The demo's files are tested on two platforms. |
 
 Written 2026-12-17 and approved by Luca. Items marked [unverified] are not confirmed. Each iteration is its own branch
 from `main`, merged when CI is green.

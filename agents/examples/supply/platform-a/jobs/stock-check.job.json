@@ -1,0 +1,20 @@
+{
+  "tenant": "acme",
+  "input": {},
+  "id": "stock-check",
+  "name": "See to the stock for an order",
+  "description": "Called by the order desk over A2A",
+  "agentId": "stock-keeper",
+  "manual": false,
+  "a2a": {
+    "clients": [
+      "order-desk"
+    ],
+    "input": {
+      "sku": "string",
+      "quantity": "number"
+    },
+    "ratePerMinute": 30,
+    "maxConcurrent": 5
+  }
+}

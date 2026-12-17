@@ -1,0 +1,21 @@
+{
+  "name": "@agent-platform/supply-example",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Use case 07: two platforms whose agents reorder stock over A2A, over a made-up supply API with one write (DRAFT).",
+  "exports": {
+    ".": "./src/api.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "api": "tsx src/main.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

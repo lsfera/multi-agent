@@ -1,0 +1,23 @@
+{
+  "integration": {
+    "id": "supplier",
+    "documentFile": "../openapi.json",
+    "baseUrl": "http://localhost:8898",
+    "operations": [
+      {
+        "id": "getOffer",
+        "description": "The supplier's unit price and pack size for a product.",
+        "classification": "internal"
+      },
+      {
+        "id": "createPurchaseOrder",
+        "description": "Order from the supplier. Changes something: a person approves it first.",
+        "classification": "internal",
+        "amountParam": "amount"
+      }
+    ]
+  },
+  "alsoAdmit": [
+    "replenish"
+  ]
+}

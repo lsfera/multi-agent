@@ -82,7 +82,15 @@ class AlreadyStarted extends Data.TaggedError("AlreadyStarted")<{}> {}
 /** Schedule calls run this many at a time. */
 const SCHEDULE_CONCURRENCY = 4
 
-const SCHEDULE_PREFIX = "job-"
+/**
+ * What this platform's schedules are called, so platforms that share a Temporal namespace (SCHEDULE_SCOPE) leave each
+ * other's alone: reconciling deletes every schedule of its own that no job wants.
+ */
+const schedulePrefix = (scope: string | undefined) => {
+  if (scope === undefined || scope === "") return "job-"
+  if (!/^[a-z][a-z0-9-]{0,39}$/.test(scope)) throw new Error(`not a schedule scope: ${scope}`)
+  return `@${scope}.job-`
+}
 const overlap = {
   skip: ScheduleOverlapPolicy.SKIP,
   buffer_one: ScheduleOverlapPolicy.BUFFER_ONE,
@@ -95,7 +103,8 @@ export const scheduleRequester = (jobId: JobId) => `schedule:${jobId}`
 const scheduleDefinition = (
   { job, approvalWaivers, release }: ScheduledJob,
   s: NonNullable<ScheduledJob["job"]["schedule"]>,
-  queueBase: string
+  queueBase: string,
+  prefix: string
 ) => {
   // A job is validated to have exactly one of cron or every; none is a fault here, not a schedule that never fires.
   const spec = s.cron !== undefined
@@ -109,7 +118,7 @@ const scheduleDefinition = (
       type: "startWorkflow" as const,
       workflowType: "agentRun",
       taskQueue: tenantQueue(queueBase, job.tenant),
-      workflowId: `${SCHEDULE_PREFIX}${job.id}`,
+      workflowId: `${prefix}${job.id}`,
       args: [{
         agentId: job.agentId,
         tenant: job.tenant,
@@ -126,7 +135,7 @@ const scheduleDefinition = (
 }
 
 /** `queueBase`: each tenant's runs go on `<queueBase>.<tenant>`, which only that tenant's workers poll. */
-const fromClient = (client: Client, queueBase: string): RunController => ({
+const fromClient = (client: Client, queueBase: string, prefix: string): RunController => ({
   deliverApproval: (runId, d) => attempt(() => client.workflow.getHandle(runId).signal("approval", d)),
   kill: (runId) => attempt(() => client.workflow.getHandle(runId).signal("kill")),
   isOpen: (runId) =>
@@ -162,14 +171,14 @@ const fromClient = (client: Client, queueBase: string): RunController => ({
     Effect.gen(function*() {
       const wanted = new Map<string, { scheduled: ScheduledJob; schedule: NonNullable<Job["schedule"]> }>(
         jobs.flatMap((j) =>
-          j.job.schedule ? [[`${SCHEDULE_PREFIX}${j.job.id}`, { scheduled: j, schedule: j.job.schedule }] as const] : []
+          j.job.schedule ? [[`${prefix}${j.job.id}`, { scheduled: j, schedule: j.job.schedule }] as const] : []
         )
       )
       // One job's schedule that cannot be set must not stop the others: each is tried, and the failures reported once
       // all are done (the caller tries again later).
       const failed: string[] = []
       yield* Effect.forEach(wanted, ([id, { scheduled, schedule }]) => {
-        const def = scheduleDefinition(scheduled, schedule, queueBase)
+        const def = scheduleDefinition(scheduled, schedule, queueBase, prefix)
         if (!def) {
           failed.push(scheduled.job.id)
           return Effect.logError(`job ${scheduled.job.id}: schedule has no cron or every`)
@@ -200,7 +209,7 @@ const fromClient = (client: Client, queueBase: string): RunController => ({
         return ids
       })
       yield* Effect.forEach(
-        found.filter((id) => id.startsWith(SCHEDULE_PREFIX) && !wanted.has(id)),
+        found.filter((id) => id.startsWith(prefix) && !wanted.has(id)),
         (id) => attempt(() => client.schedule.getHandle(id).delete()),
         { concurrency: SCHEDULE_CONCURRENCY, discard: true }
       )
@@ -211,7 +220,7 @@ const fromClient = (client: Client, queueBase: string): RunController => ({
   scheduleStates: (jobIds) =>
     Effect.forEach(jobIds, (id) =>
       Effect.tryPromise({
-        try: () => client.schedule.getHandle(`${SCHEDULE_PREFIX}${id}`).describe(),
+        try: () => client.schedule.getHandle(`${prefix}${id}`).describe(),
         catch: (cause) => cause instanceof ScheduleNotFoundError ? new NoSchedule() : new Unavailable({ cause })
       }).pipe(
         Effect.map((d): [string, ScheduleState][] => [[id, {
@@ -222,7 +231,7 @@ const fromClient = (client: Client, queueBase: string): RunController => ({
         Effect.catchTag("NoSchedule", () => Effect.succeed([])) // no schedule: no state
       ), { concurrency: SCHEDULE_CONCURRENCY }).pipe(Effect.map((pairs) => Object.fromEntries(pairs.flat()))),
   setSchedulePaused: (jobId, paused, note) => attempt(async () => {
-    const h = client.schedule.getHandle(`${SCHEDULE_PREFIX}${jobId}`)
+    const h = client.schedule.getHandle(`${prefix}${jobId}`)
     await (paused ? h.pause(note) : h.unpause(note))
   })
 })
@@ -230,22 +239,26 @@ const fromClient = (client: Client, queueBase: string): RunController => ({
 /** Scoped Temporal adapter: the connection is closed when the scope ends (graceful shutdown). */
 export const temporalControllerScoped = (
   address = process.env.TEMPORAL_ADDRESS ?? "localhost:7233",
-  queueBase = process.env.TASK_QUEUE ?? "agent-runs"
+  queueBase = process.env.TASK_QUEUE ?? "agent-runs",
+  scope = process.env.SCHEDULE_SCOPE
 ): Effect.Effect<RunController, Unavailable, Scope.Scope> =>
   Effect.gen(function*() {
     const connection = yield* Effect.acquireRelease(
       Effect.tryPromise({ try: () => Connection.connect({ address }), catch: (cause) => new Unavailable({ cause }) }),
       (c) => Effect.promise(() => c.close().catch(() => {})) // a finalizer never fails
     )
-    return fromClient(new Client({ connection }), queueBase)
+    const prefix = yield* Effect.try({ try: () => schedulePrefix(scope), catch: (cause) => new Unavailable({ cause }) })
+    return fromClient(new Client({ connection }), queueBase, prefix)
   })
 
 /** Temporal adapter, unscoped (tests): run id == workflow id; signals match the refund workflow ("approval", "kill"). */
 export async function createTemporalController(
   address = process.env.TEMPORAL_ADDRESS ?? "localhost:7233",
-  queueBase = process.env.TASK_QUEUE ?? "agent-runs"
+  queueBase = process.env.TASK_QUEUE ?? "agent-runs",
+  scope = process.env.SCHEDULE_SCOPE
 ): Promise<RunController> {
-  return fromClient(new Client({ connection: await Connection.connect({ address }) }), queueBase)
+  const prefix = schedulePrefix(scope)
+  return fromClient(new Client({ connection: await Connection.connect({ address }) }), queueBase, prefix)
 }
 
 export class RecordingController implements RunController {

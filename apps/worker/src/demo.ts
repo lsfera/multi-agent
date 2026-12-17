@@ -1,5 +1,6 @@
 import { storePool } from "@agent-platform/control-api"
 import { type ChildProcess, spawn } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -9,16 +10,66 @@ import { parseEnv } from "node:util"
 
 // One command per demo, instead of five launch configurations: the control API, the generic worker, the console, the
 // demo's own API when it has one, then the demo's setup (demo-test). Ctrl-C stops them all.
-//   pnpm demo <holidays|travel|travel-stripe|trip> [--fresh] [--memory]
+//   pnpm demo <holidays|travel|travel-stripe|trip|supply> [--fresh] [--memory]
 // Data is kept between restarts in a database of its own (platform_demo) next to the devcontainer's, unless --memory.
 // --fresh empties it first. Temporal is the devcontainer's, so schedules of admitted jobs are kept there too.
+// `supply` is two platforms, each with its own API, worker, console, database (platform_supply_a, _b) and task queue.
 
 const root = fileURLToPath(new URL("../../../", import.meta.url))
 
-interface Demo {
+/** One platform: its control API, generic worker and console. */
+interface Platform {
+  /** Told apart in the output when a demo has several. */
+  readonly name: string
+  /** What demo-test sets up on it. */
   readonly file: string
-  /** The made-up travel API on :8899. */
-  readonly travelApi: boolean
+  readonly apiPort: number
+  readonly hookPort: number
+  readonly consolePort: number
+  readonly database: string
+  /** For its API and its worker. */
+  readonly env: Readonly<Record<string, string>>
+}
+
+/** The one platform of most demos, on the usual ports. */
+const single = (file: string): ReadonlyArray<Platform> => [{
+  name: "",
+  file,
+  apiPort: 8787,
+  hookPort: 8788,
+  consolePort: 5173,
+  database: "platform_demo",
+  env: { JOBS_DIR: `${root}jobs` }
+}]
+
+const supply = `${root}agents/examples/supply`
+const supplyPlatform = (name: "a" | "b", ports: [number, number, number], env: Record<string, string>): Platform => ({
+  name,
+  file: `agents/examples/supply/platform-${name}/demo.json`,
+  apiPort: ports[0],
+  hookPort: ports[1],
+  consolePort: ports[2],
+  database: `platform_supply_${name}`,
+  env: {
+    AGENTS_DIR: `${supply}/platform-${name}/agents`,
+    JOBS_DIR: `${supply}/platform-${name}/jobs`,
+    SCOPES_FILE: `${supply}/platform-${name}/scopes.json`,
+    SKILLS_DIR: `${supply}/skills`,
+    // Two platforms on one Temporal: their own queues for runs, and their own schedules.
+    TASK_QUEUE: `supply-${name}`,
+    SCHEDULE_SCOPE: `supply-${name}`,
+    ...env
+  }
+})
+
+/** The tokens the two platforms call each other with: made anew at each start, never printed. */
+const supplyTokens = { SECRET_A2A_ACME_STOCK: randomUUID(), SECRET_A2A_ACME_PURCHASING: randomUUID() }
+
+interface Demo {
+  /** Set up in this order: one that another calls comes first. */
+  readonly platforms: ReadonlyArray<Platform>
+  /** The package of the made-up API the demo plays against. */
+  readonly fakeApi?: string
   /** Keys from the gitignored .env at the repository root, for the API and the worker. */
   readonly needs: ReadonlyArray<string>
   /** Starts the two third-party MCP servers in containers (needs Docker). */
@@ -27,21 +78,32 @@ interface Demo {
 }
 
 const DEMOS: Readonly<Record<string, Demo>> = {
+  supply: {
+    platforms: [
+      supplyPlatform("b", [8797, 8798, 5174], supplyTokens),
+      supplyPlatform("a", [8787, 8788, 5173], { ...supplyTokens, PEER_CATALOG_DIR: `${supply}/platform-a/peers` })
+    ],
+    fakeApi: "@agent-platform/supply-example",
+    needs: [],
+    then: [
+      "On platform A sign in as Bob and run \"A customer orders 40 bike lights\" from Jobs.",
+      "On platform B (http://localhost:5174) sign in as Alice and approve the purchase order."
+    ].join("\n")
+  },
   holidays: {
-    file: "agents/examples/holidays/demo.json",
-    travelApi: false,
+    platforms: single("agents/examples/holidays/demo.json"),
     needs: [],
     then: "The job ran once as a test; run it again from Jobs as Bob."
   },
   travel: {
-    file: "agents/examples/travel/demo.json",
-    travelApi: true,
+    platforms: single("agents/examples/travel/demo.json"),
+    fakeApi: "@agent-platform/travel-example",
     needs: [],
     then: "Sign in as Dave and open Chat; approve the invoice as Alice."
   },
   trip: {
-    file: "agents/examples/travel/demo-trip.json",
-    travelApi: true,
+    platforms: single("agents/examples/travel/demo-trip.json"),
+    fakeApi: "@agent-platform/travel-example",
     needs: [],
     servers: true,
     then: [
@@ -51,8 +113,8 @@ const DEMOS: Readonly<Record<string, Demo>> = {
     ].join("\n")
   },
   "travel-stripe": {
-    file: "agents/examples/travel/demo-stripe.json",
-    travelApi: true,
+    platforms: single("agents/examples/travel/demo-stripe.json"),
+    fakeApi: "@agent-platform/travel-example",
     needs: ["SECRET_STRIPE_ACME"],
     then: [
       "Sign in as Dave and open Chat; approve the payment page as Alice, then pay it with 4242 4242 4242 4242.",
@@ -86,8 +148,8 @@ if (missing.length > 0) {
   process.exit(2)
 }
 
-/** The demo's own database beside the devcontainer's: same server and login, database platform_demo. */
-const demoDatabase = async (): Promise<string | undefined> => {
+/** The demo's own database beside the devcontainer's: same server and login, another database. */
+const demoDatabase = async (name: string): Promise<string | undefined> => {
   if (memory) return undefined
   const given = process.env.DEMO_DATABASE_URL ?? process.env.DATABASE_URL
   if (!given) {
@@ -95,7 +157,8 @@ const demoDatabase = async (): Promise<string | undefined> => {
     return undefined
   }
   const url = new URL(given)
-  if (!process.env.DEMO_DATABASE_URL) url.pathname = "/platform_demo"
+  // DEMO_DATABASE_URL names the database of a demo with one platform; several need one each.
+  if (!process.env.DEMO_DATABASE_URL || name !== "platform_demo") url.pathname = `/${name}`
   const db = decodeURIComponent(url.pathname.slice(1))
   if (!/^[a-z_][a-z0-9_]{0,62}$/.test(db)) throw new Error(`not a database name this will make: ${db}`)
   const admin = new URL(url)
@@ -150,7 +213,7 @@ const start = (label: string, command: string[], env: Record<string, string>, on
       detached: true
     })
     children.push(child)
-    const prefix = `[${label}]`.padEnd(10)
+    const prefix = `[${label}]`.padEnd(12)
     for (const stream of [child.stdout, child.stderr]) {
       let rest = ""
       stream?.on("data", (chunk: Buffer) => {
@@ -200,28 +263,59 @@ const mcpServers = async (): Promise<Record<string, string>> => {
   return { CATALOG_DIR: catalog }
 }
 
-const databaseUrl = await demoDatabase()
+const databases: Array<string | undefined> = []
+for (const platform of demo.platforms) databases.push(await demoDatabase(platform.database))
 const servers = demo.servers ? await mcpServers() : {}
-const withKeys = { ...secrets }
-void start("api", ["--filter", "@agent-platform/control-api", "dev"], {
-  ...withKeys,
-  DATABASE_URL: databaseUrl ?? "",
-  ...servers,
-  JOBS_DIR: `${root}jobs`,
-  OTEL_EXPORTER_OTLP_ENDPOINT: ""
-})
-if (demo.travelApi) void start("travel", ["--filter", "@agent-platform/travel-example", "api"], {})
-void start("worker", ["--filter", "@agent-platform/worker", "start"], {
-  ...withKeys,
-  ...servers,
-  REST_INTERNAL_HOSTS: "localhost"
-})
-void start("console", ["--filter", "@agent-platform/console", "dev", "--strictPort"], {})
+const apiOf = (p: Platform) => `http://localhost:${p.apiPort}`
+const label = (part: string, p: Platform) => p.name ? `${part} ${p.name}` : part
 
-await ready("http://localhost:8787/auth/config")
-const setup = await start("setup", ["--filter", "@agent-platform/worker", "demo-test", `${root}${demo.file}`], {}, true)
+if (demo.fakeApi) void start("fake api", ["--filter", demo.fakeApi, "api"], {})
+for (const [i, p] of demo.platforms.entries()) {
+  void start(label("api", p), ["--filter", "@agent-platform/control-api", "dev"], {
+    ...secrets,
+    DATABASE_URL: databases[i] ?? "",
+    ...servers,
+    ...p.env,
+    PORT: String(p.apiPort),
+    HOOK_PORT: String(p.hookPort),
+    OTEL_EXPORTER_OTLP_ENDPOINT: ""
+  })
+  void start(label("worker", p), ["--filter", "@agent-platform/worker", "start"], {
+    ...secrets,
+    ...servers,
+    ...p.env,
+    CONTROL_API_URL: apiOf(p),
+    REST_INTERNAL_HOSTS: "localhost"
+  })
+  void start(label("console", p), [
+    "--filter",
+    "@agent-platform/console",
+    "dev",
+    "--port",
+    String(p.consolePort),
+    "--strictPort",
+    // Vite runs one dev server per project unless told otherwise, and each platform has its own.
+    ...(demo.platforms.length > 1 ? ["--bypass-lock"] : [])
+  ], { CONSOLE_API_URL: apiOf(p) })
+}
+
+// One at a time, in the order given: a platform is set up after those it calls.
+let failed = false
+for (const p of demo.platforms) {
+  await ready(`${apiOf(p)}/auth/config`)
+  const setup = await start(
+    label("setup", p),
+    ["--filter", "@agent-platform/worker", "demo-test", `${root}${p.file}`],
+    { CONTROL_API_URL: apiOf(p) },
+    true
+  )
+  failed ||= setup !== 0
+}
+const at = [...demo.platforms].reverse()
+  .map((p) => `${p.name ? `platform ${p.name.toUpperCase()} at ` : "at "}http://localhost:${p.consolePort}`)
+  .join(", ")
 console.log(
-  setup === 0
-    ? `\n${name} is ready at http://localhost:5173. ${demo.then}\nCtrl-C stops it all.`
-    : `\nthe setup of ${name} failed (see [setup] above); the rest keeps running. Ctrl-C stops it all.`
+  failed
+    ? `\nthe setup of ${name} failed (see [setup] above); the rest keeps running. Ctrl-C stops it all.`
+    : `\n${name} is ready ${at}. ${demo.then}\nCtrl-C stops it all.`
 )

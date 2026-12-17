@@ -30,8 +30,9 @@ const DemoSchema = Schema.Struct({
   integrations: Schema.optional(Schema.Array(IntegrationSchema)),
   /** Catalog servers to grant the tenant, with every tool of each. */
   grants: Schema.optional(Schema.Array(Schema.NonEmptyString)),
-  job: Schema.NonEmptyString,
-  /** Jobs started by something else (a webhook): admitted once their agent is served, with no test run. */
+  /** The job to test and admit; a demo of several jobs may name them all in alsoAdmit instead. */
+  job: Schema.optional(Schema.NonEmptyString),
+  /** Jobs admitted once their agent is served, with no test run: those started by something else, say. */
   alsoAdmit: Schema.optional(Schema.Array(Schema.NonEmptyString))
 })
 
@@ -65,7 +66,7 @@ const until = async <T>(what: string, check: () => Promise<T | undefined>): Prom
   throw new Error(`gave up waiting for ${what}${last}`)
 }
 
-const jobOf = async (manager: Call, id = demo.job) => {
+const jobOf = async (manager: Call, id: string) => {
   type Job = {
     id: string
     agentId: string
@@ -80,7 +81,7 @@ const jobOf = async (manager: Call, id = demo.job) => {
   return found
 }
 
-const admit = async (manager: Call, id = demo.job) => {
+const admit = async (manager: Call, id: string) => {
   if ((await jobOf(manager, id)).admission.status === "admitted") return console.log(`job ${id}: admitted`)
   // Refused while the worker has not yet picked up what was just added, so tried until it is.
   await until(`job ${id} to be admitted`, async () => {
@@ -97,15 +98,15 @@ const admit = async (manager: Call, id = demo.job) => {
 }
 
 /** Tests the job's release on the platform and waits for the result, which the manager also sees in the console. */
-const testRelease = async (manager: Call) => {
+const testRelease = async (manager: Call, id: string) => {
   // Refused while the worker has not yet picked up what was just added, so tried until it is.
   const { runId } = await until(
-    `job ${demo.job}'s release to be tested`,
-    () => manager<{ runId: string }>(`/api/jobs/${demo.job}/test`, undefined, "POST")
+    `job ${id}'s release to be tested`,
+    () => manager<{ runId: string }>(`/api/jobs/${id}/test`, undefined, "POST")
   )
-  console.log(`job ${demo.job}: testing in run ${runId}`)
-  return until(`the test of job ${demo.job} (is the worker running?)`, async () => {
-    const { releaseTest } = await jobOf(manager)
+  console.log(`job ${id}: testing in run ${runId}`)
+  return until(`the test of job ${id} (is the worker running?)`, async () => {
+    const { releaseTest } = await jobOf(manager, id)
     return releaseTest?.runId === runId && releaseTest.result !== "running" ? releaseTest : undefined
   })
 }
@@ -135,25 +136,26 @@ const served = (agentId: string) =>
     const agents = await admin<Array<{ id: string }>>("/api/agents")
     return agents.some((a) => a.id === agentId) || undefined
   })
-await served((await jobOf(manager)).agentId)
 for (const id of demo.alsoAdmit ?? []) {
   await served((await jobOf(manager, id)).agentId)
   await admit(manager, id)
 }
-const { chat, test } = await jobOf(manager)
-if (chat) {
-  await admit(manager)
-  console.log("\nREADY: open the console, sign in as Dave and open Chat.")
-} else if (!test) {
-  throw new Error(`job ${demo.job} has no test: give it one (test.expect)`)
-} else {
-  const { result, problems = [] } = await testRelease(manager)
+const testedThenAdmitted = async (id: string) => {
+  await served((await jobOf(manager, id)).agentId)
+  const { chat, test } = await jobOf(manager, id)
+  if (chat) {
+    await admit(manager, id)
+    return console.log("\nREADY: open the console, sign in as Dave and open Chat.")
+  }
+  if (!test) throw new Error(`job ${id} has no test: give it one (test.expect)`)
+  const { result, problems = [] } = await testRelease(manager, id)
   for (const problem of problems) console.log(`  ${problem}`)
   if (result === "pass") {
-    await admit(manager)
+    await admit(manager, id)
     console.log("\nPASS")
   } else {
     console.log(`\nFAIL (${result}): the release is not admitted`)
     process.exitCode = 1
   }
 }
+if (demo.job !== undefined) await testedThenAdmitted(demo.job)

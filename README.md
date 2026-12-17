@@ -12,7 +12,7 @@ Open the repository in the dev container, which provides PostgreSQL and Temporal
 
 ```sh
 pnpm install
-pnpm demo holidays    # or travel, travel-stripe, trip
+pnpm demo holidays    # or travel, travel-stripe, trip, supply
 ```
 
 `pnpm demo` starts the control API, the worker and the console (<http://localhost:5173>, with demo accounts), then sets
@@ -30,6 +30,7 @@ the demo's database first, `--memory` keeps nothing.
 | 04 | A job over a real public API | `holidays-assistant`: `holidays-italy` | [holidays](agents/examples/holidays/README.md) |
 | 05 | A chat that plans a trip and makes an invoice, or takes a Stripe payment | `travel-assistant`: `travel-chat`; `travel-stripe`: `travel-stripe-chat`; `travel-paid`: `travel-paid` | [travel](agents/examples/travel/README.md) |
 | 05 | A lead agent and its team arranging two people's trip (needs Docker) | `trip-desk` with `scout`, `fares`, `billing`: `trip-chat` | [travel, the team](agents/examples/travel/README.md#a-team-two-travellers-one-lead) |
+| 07 | Two platforms reorder stock: agents ask each other over A2A, and the purchase order is approved where it is made | A: `order-desk`, `stock-keeper`; B: `buyer` | [supply](agents/examples/supply/README.md) |
 
 Specs are in [`agents/specs`](agents/specs), jobs in [`jobs`](jobs).
 

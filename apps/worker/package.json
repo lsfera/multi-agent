@@ -27,6 +27,7 @@
   },
   "devDependencies": {
     "@agent-platform/box": "workspace:*",
+    "@agent-platform/supply-example": "workspace:*",
     "@agent-platform/testing": "workspace:*",
     "@agent-platform/travel-example": "workspace:*",
     "@hono/node-server": "^2.1.13",

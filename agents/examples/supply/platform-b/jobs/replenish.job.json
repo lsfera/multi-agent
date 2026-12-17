@@ -1,0 +1,20 @@
+{
+  "tenant": "acme",
+  "input": {},
+  "id": "replenish",
+  "name": "Buy what a warehouse is short of",
+  "description": "Called by another platform over A2A; the purchase order waits for a person here",
+  "agentId": "buyer",
+  "manual": false,
+  "a2a": {
+    "clients": [
+      "shop"
+    ],
+    "input": {
+      "sku": "string",
+      "quantity": "number"
+    },
+    "ratePerMinute": 30,
+    "maxConcurrent": 5
+  }
+}
