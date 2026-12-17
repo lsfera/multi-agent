@@ -16,9 +16,11 @@ export class ChangeHub {
     const set = this.listeners.get(tenant) ?? new Set()
     set.add(listener)
     this.listeners.set(tenant, set)
+    // A stream is taken off twice, when it is aborted and when its handler ends: by the second time the tenant may
+    // have a new set of listeners, which is not this one's to remove.
     return () => {
       set.delete(listener)
-      if (set.size === 0) this.listeners.delete(tenant)
+      if (set.size === 0 && this.listeners.get(tenant) === set) this.listeners.delete(tenant)
     }
   }
 
@@ -123,6 +125,10 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
       after(inner.insertAgentDefinition(d), (inserted) => {
         if (inserted) hub.publish(d.tenant, "agents")
       }),
+    updateAgentDefinition: (d) =>
+      after(inner.updateAgentDefinition(d), (won) => {
+        if (won) hub.publish(d.tenant, "agents")
+      }),
     deleteAgentDefinition: (t, id) => after(inner.deleteAgentDefinition(t, id), () => hub.publish(t, "agents")),
     deleteAgent: (t, id) => after(inner.deleteAgent(t, id), () => hub.publish(t, "agents")),
     // a test belongs to its agent; a test run is a run, and the run publishes itself
@@ -137,6 +143,11 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
       after(inner.insertJobDefinition(d), (inserted) => {
         if (inserted) hub.publish(d.tenant, "jobs")
       }),
+    updateJobDefinition: (d) =>
+      after(inner.updateJobDefinition(d), (won) => {
+        if (won) hub.publish(d.tenant, "jobs")
+      }),
+    insertReleaseTest: (t) => after(inner.insertReleaseTest(t), () => hub.publish(t.tenant, "jobs")),
     deleteJobDefinition: (t, id) => after(inner.deleteJobDefinition(t, id), () => hub.publish(t, "jobs")),
     insertVersion: (v) => inner.insertVersion(v), // no event: the pointer written after it publishes one
     getVersion: (t, k, h) => inner.getVersion(t, k, h),
