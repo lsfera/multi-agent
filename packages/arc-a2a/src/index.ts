@@ -1,0 +1,244 @@
+// The A2A protocol (spec 1.0, JSON-RPC binding), as much of it as the platform speaks: an agent card, SendMessage,
+// GetTask and CancelTask. No streaming and no push. This is the only package that imports @a2a-js/sdk; everything
+// else uses the narrow shapes here, so a change of protocol or library stays in one place. Nothing here decides who
+// may call: the server is given a caller's operations, and the caller has been authenticated already.
+
+import { A2A_PROTOCOL_VERSION, AgentCard, Message, Task } from "@a2a-js/sdk"
+import {
+  ClientFactory,
+  ClientFactoryOptions,
+  DefaultAgentCardResolver,
+  JsonRpcTransportFactory
+} from "@a2a-js/sdk/client"
+import {
+  RequestMalformedError,
+  TaskNotCancelableError,
+  TaskNotFoundError,
+  UnsupportedOperationError,
+  VersionNotSupportedError
+} from "@a2a-js/sdk/errors"
+import { type A2ARequestHandler, JsonRpcTransportHandler, ServerCallContext } from "@a2a-js/sdk/server"
+
+export const PROTOCOL_VERSION: string = A2A_PROTOCOL_VERSION
+
+export type A2aState = "working" | "completed" | "canceled" | "rejected" | "failed"
+
+export const ENDED: ReadonlySet<A2aState> = new Set(["completed", "canceled", "rejected", "failed"])
+
+/** A task as the platform sees it. `status`: its own word for how it stands, which says more than the state. */
+export interface A2aTask {
+  readonly id: string
+  readonly contextId: string
+  readonly state: A2aState
+  readonly status: string
+  /** What it answered, once it did. */
+  readonly output?: Record<string, unknown> | undefined
+  readonly at?: string | undefined
+}
+
+/** What a caller sends to start one. `messageId` names the request: the same one again is the same task. */
+export interface A2aSend {
+  readonly messageId: string
+  /** The one data part, or else the one text part. */
+  readonly data?: Record<string, unknown> | undefined
+  readonly text?: string | undefined
+  readonly metadata: Record<string, unknown>
+}
+
+export type RefusalKind = "invalid" | "not_found" | "not_cancelable"
+
+/** How an operation says no in the protocol's own terms. Anything else thrown is an internal error. */
+export class A2aRefusal extends Error {
+  constructor(readonly kind: RefusalKind, message: string) {
+    super(message)
+    this.name = "A2aRefusal"
+  }
+}
+
+export interface A2aOps {
+  send(request: A2aSend): Promise<A2aTask>
+  get(id: string): Promise<A2aTask>
+  cancel(id: string): Promise<A2aTask>
+}
+
+const STATE = {
+  working: "TASK_STATE_WORKING",
+  completed: "TASK_STATE_COMPLETED",
+  canceled: "TASK_STATE_CANCELED",
+  rejected: "TASK_STATE_REJECTED",
+  failed: "TASK_STATE_FAILED"
+} as const
+
+const toTask = (t: A2aTask) =>
+  Task.fromJSON({
+    id: t.id,
+    contextId: t.contextId,
+    status: { state: STATE[t.state], ...(t.at ? { timestamp: t.at } : {}) },
+    artifacts: t.output ? [{ artifactId: "result", name: "result", parts: [{ data: t.output }] }] : [],
+    metadata: { status: t.status }
+  })
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
+
+const refused = async <A>(run: () => Promise<A>): Promise<A> => {
+  try {
+    return await run()
+  } catch (e) {
+    if (!(e instanceof A2aRefusal)) throw e
+    if (e.kind === "not_found") throw new TaskNotFoundError(e.message)
+    if (e.kind === "not_cancelable") throw new TaskNotCancelableError(e.message)
+    throw new RequestMalformedError(e.message)
+  }
+}
+
+const unsupported = () => Promise.reject(new UnsupportedOperationError("this server does not do that"))
+
+const handlerFor = (ops: A2aOps): A2ARequestHandler =>
+  ({
+    sendMessage: (params: Parameters<A2ARequestHandler["sendMessage"]>[0]) =>
+      refused(async () => {
+        const message = params.message
+        if (!message?.messageId) throw new A2aRefusal("invalid", "a message with a messageId is needed")
+        if (message.taskId) throw new A2aRefusal("invalid", "a task takes no further messages")
+        const part = message.parts.length === 1 ? message.parts[0]?.content : undefined
+        if (part?.$case !== "data" && part?.$case !== "text") {
+          throw new A2aRefusal("invalid", "send one part, data or text")
+        }
+        if (part.$case === "data" && !isObject(part.value)) throw new A2aRefusal("invalid", "data is an object")
+        const task = await ops.send({
+          messageId: message.messageId,
+          ...(part.$case === "data" ? { data: part.value as Record<string, unknown> } : { text: part.value }),
+          metadata: { ...params.metadata, ...message.metadata }
+        })
+        return toTask(task)
+      }),
+    getTask: (params: { id: string }) => refused(async () => toTask(await ops.get(params.id))),
+    cancelTask: (params: { id: string }) => refused(async () => toTask(await ops.cancel(params.id))),
+    getAgentCard: unsupported,
+    getAuthenticatedExtendedAgentCard: unsupported,
+    // eslint-disable-next-line require-yield
+    sendMessageStream: async function*() {
+      throw new UnsupportedOperationError("this server does not stream")
+    },
+    // eslint-disable-next-line require-yield
+    resubscribe: async function*() {
+      throw new UnsupportedOperationError("this server does not stream")
+    },
+    listTasks: unsupported,
+    createTaskPushNotificationConfig: unsupported,
+    getTaskPushNotificationConfig: unsupported,
+    listTaskPushNotificationConfigs: unsupported,
+    deleteTaskPushNotificationConfig: unsupported
+  }) as unknown as A2ARequestHandler
+
+/** Answers one JSON-RPC request. `version` is the `A2A-Version` header: only 1.0 is spoken. */
+export const serveRpc = async (ops: A2aOps, body: unknown, version: string | undefined): Promise<object> => {
+  if (version !== PROTOCOL_VERSION) {
+    const id = isObject(body) && (typeof body.id === "string" || typeof body.id === "number") ? body.id : null
+    return {
+      jsonrpc: "2.0",
+      id,
+      error: JsonRpcTransportHandler.mapToJSONRPCError(
+        new VersionNotSupportedError(`send the header A2A-Version: ${PROTOCOL_VERSION}`)
+      )
+    }
+  }
+  const answer = await new JsonRpcTransportHandler(handlerFor(ops)).handle(
+    body as Record<string, unknown>,
+    new ServerCallContext({ requestedVersion: version })
+  )
+  if (Symbol.asyncIterator in answer) {
+    // A streaming method: ask for its first event, which is the refusal.
+    try {
+      await (answer as AsyncGenerator).next()
+    } catch (e) {
+      const id = isObject(body) && (typeof body.id === "string" || typeof body.id === "number") ? body.id : null
+      return { jsonrpc: "2.0", id, error: JsonRpcTransportHandler.mapToJSONRPCError(e) }
+    }
+    throw new Error("a stream was started")
+  }
+  return answer
+}
+
+/** The card of one skill, reached at `url` with a bearer token. */
+export const agentCard = (card: {
+  readonly name: string
+  readonly description: string
+  readonly url: string
+  readonly version: string
+  readonly skill: { readonly id: string; readonly name: string; readonly description: string }
+}): object =>
+  AgentCard.toJSON(AgentCard.fromJSON({
+    name: card.name,
+    description: card.description,
+    version: card.version,
+    supportedInterfaces: [{ url: card.url, protocolBinding: "JSONRPC", protocolVersion: PROTOCOL_VERSION }],
+    capabilities: { streaming: false, pushNotifications: false },
+    securitySchemes: { bearer: { httpAuthSecurityScheme: { scheme: "Bearer" } } },
+    securityRequirements: [{ schemes: { bearer: { list: [] } } }],
+    defaultInputModes: ["application/json", "text/plain"],
+    defaultOutputModes: ["application/json"],
+    skills: [{ ...card.skill, tags: ["job"] }]
+  })) as object
+
+const fromTask = (task: Task): A2aTask => {
+  const json = Task.toJSON(task) as {
+    id: string
+    contextId?: string
+    status?: { state?: string; timestamp?: string }
+    artifacts?: Array<{ parts?: Array<{ data?: unknown }> }>
+    metadata?: Record<string, unknown>
+  }
+  const state = (Object.keys(STATE) as A2aState[]).find((s) => STATE[s] === json.status?.state)
+  const data = json.artifacts?.flatMap((a) => a.parts ?? []).map((p) => p.data).find(isObject)
+  return {
+    id: json.id,
+    contextId: json.contextId ?? "",
+    // A state this side does not know (submitted, input required) is not an end.
+    state: state ?? "working",
+    status: typeof json.metadata?.status === "string" ? json.metadata.status : json.status?.state ?? "unknown",
+    ...(data ? { output: data } : {}),
+    ...(json.status?.timestamp ? { at: json.status.timestamp } : {})
+  }
+}
+
+/**
+ * A client of one peer: reads its card from `cardUrl` and calls it, sending the bearer token with every request.
+ * `fetchImpl` also lets the caller check where each request goes.
+ */
+export const a2aClient = async (
+  { cardUrl, fetchImpl = fetch, token }: { cardUrl: string; token: string; fetchImpl?: typeof fetch }
+) => {
+  const authorized = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const headers = new Headers(init?.headers)
+    headers.set("authorization", `Bearer ${token}`)
+    // A redirect would take the token to wherever it points.
+    return fetchImpl(input, { ...init, headers, redirect: "error" })
+  }) as typeof fetch
+  const factory = new ClientFactory(ClientFactoryOptions.createFrom(ClientFactoryOptions.default, {
+    transports: [new JsonRpcTransportFactory({ fetchImpl: authorized })],
+    cardResolver: new DefaultAgentCardResolver({ fetchImpl: authorized })
+  }))
+  const client = await factory.createFromUrl(cardUrl, "")
+  return {
+    send: async (request: A2aSend & { readonly data: Record<string, unknown> }): Promise<A2aTask> => {
+      const answer = await client.sendMessage({
+        tenant: "",
+        message: Message.fromJSON({
+          messageId: request.messageId,
+          role: "ROLE_USER",
+          parts: [{ data: request.data }],
+          metadata: request.metadata
+        }),
+        configuration: undefined,
+        metadata: undefined
+      })
+      if (!("status" in answer)) throw new Error("the peer answered with a message, not a task")
+      return fromTask(answer)
+    },
+    get: async (id: string): Promise<A2aTask> => fromTask(await client.getTask({ tenant: "", id })),
+    cancel: async (id: string): Promise<A2aTask> =>
+      fromTask(await client.cancelTask({ tenant: "", id, metadata: undefined }))
+  }
+}
+export type A2aClient = Awaited<ReturnType<typeof a2aClient>>

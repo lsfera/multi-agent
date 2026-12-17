@@ -312,6 +312,23 @@ export class PostgresStore implements Store {
       Effect.flatMap(runRows),
       Effect.map((rows) => rows[0] ? runFrom(rows[0]) : undefined)
     )
+  insertRunIfAbsent = (r: Run) =>
+    this.q(
+      `INSERT INTO runs (id, tenant, agent_id, status, outcome, started_at, requester, summary, trial, parent)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10) ON CONFLICT (id) DO NOTHING RETURNING id`,
+      [
+        r.id,
+        r.tenant,
+        r.agentId,
+        r.status,
+        r.outcome ?? null,
+        r.startedAt,
+        r.requester,
+        json(r.summary),
+        r.trial === true,
+        r.parent ?? null
+      ]
+    ).pipe(Effect.map((rows) => rows.length === 1))
   upsertRun = (r: Run) =>
     this.q(
       `INSERT INTO runs (id, tenant, agent_id, status, outcome, started_at, requester, summary, trial, parent)

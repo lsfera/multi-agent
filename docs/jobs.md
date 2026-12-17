@@ -90,7 +90,7 @@ input. Operators and managers can read these definitions; only the administrator
   (anything else; policy asks a person before each call, [mcp.md](mcp.md)), the queries of its data sources and the
   tools granted of catalog servers, which may read or write ([mcp.md](mcp.md)). It has bounds: 20 tools, 25 steps, 8000 characters of
   instructions, an approval wait of 7 days.
-- A job starts by hand, on a schedule, by a webhook, or a mix. A schedule repeats on an interval (`1m` to `365d`) or
+- A job starts by hand, on a schedule, by a webhook, by another agent ([A2A](#called-by-another-agent-a2a)), or a mix. A schedule repeats on an interval (`1m` to `365d`) or
   at set times: a cron line with a timezone. The line is checked before saving against a strict subset (five numeric
   fields, `*`, ranges, lists and steps; no names, `?`, `L` or `@daily`; no day of the month that none of the chosen
   months has), so a line Temporal would refuse is not saved. If Temporal refuses a schedule anyway, the other jobs'
@@ -197,6 +197,33 @@ saving something else under it, leaves the earlier versions readable.
   `Retry-After`), a concurrency cap and a body size cap. Hook runs are requested by `hook:<jobId>` and get no approval waivers:
   every write waits for a human.
 - `auto` trigger: dropped (Luca, 2026-12-13). Event-driven starts are the push mode in docs/job-input-modes.md.
+
+## Called by another agent (A2A)
+
+A job with an `a2a` block can be called by another agent, on this platform or another, over A2A 1.0 (JSON-RPC). It is
+served on the hook port beside the webhooks. The plan and what is not built yet: [a2a-plan.md](a2a-plan.md).
+
+```json
+"a2a": { "clients": ["ordering"], "input": { "sku": "string" }, "ratePerMinute": 60, "maxConcurrent": 3 }
+```
+
+- **Who may call.** `clients` names service identities of the tenant, `a2aClients` in `scopes.json`
+  (`{ "ordering": "<secret name>" }`); the token is that secret, sent as a bearer (`_NEXT` while rotating). The list
+  is part of the job, so a manager admits it with the release. Cedar `a2a/call` and `a2a/follow` decide each call. An
+  unknown job and a wrong token are both 401.
+- **Addresses.** Card `GET /a2a/<jobId>/.well-known/agent-card.json` (403 until admitted), calls `POST /a2a/<jobId>`:
+  `SendMessage`, `GetTask`, `CancelTask`. No streaming or push. Set `A2A_PUBLIC_URL` behind a proxy, or the card gives
+  the address the request came to.
+- **A call** starts a run of the admitted release, requested by `a2a:<client>`. A data part gives the declared fields
+  (others are dropped); a job with one string field also takes a text part. `SendMessage` answers at once with the task,
+  whatever the caller asks: it reads it again until it has ended. The same `messageId` from the same client is the same
+  task. A job whose agent talks with a person cannot be called.
+- **Writes** wait for approval here, by a person of this platform. A called run gets no approval waivers.
+- **Task states.** Running or waiting for approval is `working`; then `completed` (with the answer), `rejected` (a
+  person or policy said no), `canceled` or `failed`. The task's status message is our own word for it, so
+  `escalated` or `parked` is not lost. A client reads and cancels only its own tasks, also once the admission is gone.
+- **Bounds.** `metadata.hops` (1 if absent) is refused above 3, and the run starts that deep; `metadata.maxTokens` lowers
+  the run's token limit, never raises it. Rate and concurrent runs are limited per job.
 
 ## Scheduled input: pull and push [Unverified, awaiting Luca]
 

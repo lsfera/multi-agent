@@ -327,6 +327,17 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     })
   })
 
+  it("inserts a run once and leaves the one there as it is", async () => {
+    const { store } = await make()
+    const t = tenantOf(), other = tenantOf()
+    const first = mkRun(t)
+    await run(store.insertRunIfAbsent(first))
+    await run(store.upsertRun({ ...first, status: "succeeded", outcome: "succeeded" }))
+    await run(store.insertRunIfAbsent(first))
+    await run(store.insertRunIfAbsent({ ...first, tenant: other }))
+    expect(await run(store.getRun(first.id))).toMatchObject({ tenant: t, status: "succeeded" })
+  })
+
   it("only moves a run forward, in its own tenant, and says whether it wrote", async () => {
     const { store } = await make()
     const t = tenantOf(), other = tenantOf()

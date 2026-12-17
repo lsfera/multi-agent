@@ -46,6 +46,8 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
     ...inner,
     listRuns: (t) => inner.listRuns(t),
     getRun: (id) => inner.getRun(id),
+    insertRunIfAbsent: (r: Run) =>
+      after(inner.insertRunIfAbsent(r), (inserted) => inserted && hub.publish(r.tenant, "runs")),
     upsertRun: (r: Run) => after(inner.upsertRun(r), (written) => written && hub.publish(r.tenant, "runs")),
     listAudit: (id) => inner.listAudit(id),
     // an audit entry belongs to a run, and the run knows its tenant

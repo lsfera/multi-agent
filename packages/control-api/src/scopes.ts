@@ -52,7 +52,12 @@ export const ScopesSchema = Schema.Struct({
        * Secrets a webhook of a job made in the console may be checked with. A tenant admin picks one when making the
        * job, so without this list any secret could become a hook's: jobs in git name theirs in the file.
        */
-      hookSecrets: Schema.optional(Schema.Array(SecretName))
+      hookSecrets: Schema.optional(Schema.Array(SecretName)),
+      /**
+       * Who may call this tenant's jobs over A2A: client id to the secret that holds its bearer token. Which jobs each
+       * may call is the job's `a2a.clients`.
+       */
+      a2aClients: Schema.optional(Schema.Record(Schema.NonEmptyString, SecretName))
     })
   )
 })

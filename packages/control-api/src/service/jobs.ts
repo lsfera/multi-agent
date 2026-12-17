@@ -355,6 +355,12 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
           .flatMap((a) => a?.tools ?? [])
           .filter((t) => t.atMostOnce)
           .map((t) => t.name),
+        a2a: j.a2a && {
+          clients: [...j.a2a.clients],
+          input: j.a2a.input,
+          ratePerMinute: j.a2a.ratePerMinute,
+          maxConcurrent: j.a2a.maxConcurrent
+        },
         push: j.push && {
           format: j.push.format ?? "cloudevents",
           eventType: j.push.eventType,

@@ -315,6 +315,15 @@ export const JobViewSchema = Schema.Struct({
   }),
   /** The agent talks with a person: the job is started with a first message. */
   chat: Schema.Boolean,
+  /** Other agents that may call it (A2A): what a manager admits. */
+  a2a: Schema.optional(
+    Schema.Struct({
+      clients: list(Schema.String),
+      input: Schema.Record(Schema.String, Schema.Literals(["string", "number", "boolean"])),
+      ratePerMinute: Schema.Number,
+      maxConcurrent: Schema.Number
+    })
+  ),
   /** Write tools of the agent: the ones a manager may waive approval for. */
   writeTools: list(Schema.String),
   /** Write tools that cannot be repeated safely: a person approves every call, on a schedule too. */

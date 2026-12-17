@@ -25,6 +25,7 @@
     "effect": "4.2.1"
   },
   "devDependencies": {
+    "@agent-platform/arc-a2a": "workspace:*",
     "@agent-platform/box": "workspace:*",
     "@agent-platform/testing": "workspace:*",
     "@agent-platform/travel-example": "workspace:*",

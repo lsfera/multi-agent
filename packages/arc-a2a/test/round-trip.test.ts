@@ -1,0 +1,78 @@
+import { describe, expect, it } from "vitest"
+import { a2aClient, type A2aOps, A2aRefusal, agentCard, serveRpc } from "../src/index"
+
+const CARD = "http://peer.test/a2a/stock/.well-known/agent-card.json"
+const URL_ = "http://peer.test/a2a/stock"
+
+const sent: unknown[] = []
+const ops: A2aOps = {
+  send: async (r) => {
+    sent.push(r)
+    return { id: "task-1", contextId: "task-1", state: "working", status: "running" }
+  },
+  get: async (id) => {
+    if (id !== "task-1") throw new A2aRefusal("not_found", "no such task")
+    return { id, contextId: id, state: "completed", status: "succeeded", output: { inStock: 3 } }
+  },
+  cancel: async () => {
+    throw new A2aRefusal("not_cancelable", "it has ended")
+  }
+}
+
+/** The peer as a fetch function: what reaches it over the network in a deployment. */
+const seen: Array<{ url: string; authorization: string | null }> = []
+const peer = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+  const request = new Request(input, init)
+  seen.push({ url: request.url, authorization: request.headers.get("authorization") })
+  if (request.url === CARD) {
+    return Response.json(agentCard({
+      name: "Stock",
+      description: "Says what is in stock",
+      url: URL_,
+      version: "1",
+      skill: { id: "stock", name: "Stock", description: "Says what is in stock" }
+    }))
+  }
+  return Response.json(await serveRpc(ops, await request.json(), request.headers.get("a2a-version") ?? undefined))
+}) as typeof fetch
+
+describe("a standard client against the server", () => {
+  it("reads the card, sends a message and follows the task to its answer, with the token on every request", async () => {
+    const client = await a2aClient({ cardUrl: CARD, token: "t", fetchImpl: peer })
+    const task = await client.send({ messageId: "m-1", data: { sku: "A-1" }, metadata: { hops: 1 } })
+    expect(task).toMatchObject({ id: "task-1", state: "working", status: "running" })
+    expect(sent).toEqual([{ messageId: "m-1", data: { sku: "A-1" }, metadata: { hops: 1 } }])
+    expect(await client.get("task-1")).toMatchObject({ state: "completed", output: { inStock: 3 } })
+    expect(seen.every((r) => r.authorization === "Bearer t")).toBe(true)
+  })
+
+  it("is told in the protocol's words what was refused", async () => {
+    const client = await a2aClient({ cardUrl: CARD, token: "t", fetchImpl: peer })
+    await expect(client.get("another")).rejects.toThrow("no such task")
+    await expect(client.cancel("task-1")).rejects.toThrow("it has ended")
+  })
+})
+
+describe("the server", () => {
+  const rpc = (method: string, params: unknown, version: string | undefined = "1.0") =>
+    serveRpc(ops, { jsonrpc: "2.0", id: 1, method, params }, version) as Promise<
+      { error?: { code: number; message: string } }
+    >
+
+  it("speaks 1.0 only", async () => {
+    expect((await rpc("GetTask", { id: "task-1" }, "0.3")).error?.message).toContain("A2A-Version")
+    expect((await rpc("GetTask", { id: "task-1" }, "")).error).toBeDefined()
+  })
+
+  it("does not stream or list", async () => {
+    expect((await rpc("SendStreamingMessage", { message: { messageId: "m" } })).error).toBeDefined()
+    expect((await rpc("ListTasks", {})).error).toBeDefined()
+  })
+
+  it("takes one part, data or text", async () => {
+    const two = { message: { messageId: "m", role: "ROLE_USER", parts: [{ text: "a" }, { text: "b" }] } }
+    expect((await rpc("SendMessage", two)).error?.message).toContain("one part")
+    const listed = { message: { messageId: "m", role: "ROLE_USER", parts: [{ data: [1] }] } }
+    expect((await rpc("SendMessage", listed)).error?.message).toContain("data is an object")
+  })
+})

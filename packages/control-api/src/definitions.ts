@@ -317,6 +317,12 @@ const CreateJob = Schema.Struct({
     ratePerMinute: Schema.Number,
     maxConcurrent: Schema.Number
   })),
+  a2a: Schema.optional(Schema.Struct({
+    clients: Schema.Array(Schema.String),
+    input: Schema.Record(Schema.String, Schema.Literals(["string", "number", "boolean"])),
+    ratePerMinute: Schema.Number,
+    maxConcurrent: Schema.Number
+  })),
   test: Schema.optional(JobTestSchema)
 })
 
@@ -338,7 +344,22 @@ const jobLimits = (j: typeof CreateJob.Type): string | undefined => {
   const expected = Object.entries(j.test?.expect ?? {})
   if (expected.length > 20) return "no more than 20 expected fields"
   if (expected.some(([k, v]) => k.length > 60 || String(v).length > 2_000)) return "an expected field is too long"
-  if (!j.manual && !j.schedule && !j.push) return "choose how the job starts: by hand, on a schedule, by a webhook"
+  if (!j.manual && !j.schedule && !j.push && !j.a2a) {
+    return "choose how the job starts: by hand, on a schedule, by a webhook, by another agent"
+  }
+  if (j.a2a) {
+    const fields = Object.keys(j.a2a.input)
+    if (j.a2a.clients.length === 0 || j.a2a.clients.length > 10) return "name from 1 to 10 clients"
+    if (fields.length > 20) return "no more than 20 fields from a call"
+    if (fields.some((f) => !FIELD_NAME.test(f))) return "a field of a call is a name of letters, digits and _"
+    if (fields.some((f) => f in j.input)) return "a field of a call has the name of an input"
+    if (!Number.isInteger(j.a2a.ratePerMinute) || j.a2a.ratePerMinute < 1 || j.a2a.ratePerMinute > 600) {
+      return "a job takes from 1 to 600 calls a minute"
+    }
+    if (!Number.isInteger(j.a2a.maxConcurrent) || j.a2a.maxConcurrent < 1 || j.a2a.maxConcurrent > 50) {
+      return "a job has from 1 to 50 called runs going at once"
+    }
+  }
   const s = j.schedule
   if (s && (s.every === undefined) === (s.cron === undefined)) {
     return "repeat by an interval or by a cron line, not both"
@@ -390,7 +411,10 @@ const checkedJob = (user: User, body: unknown) =>
     }
     const talks = made.find((d) => d.id === job.agentId)?.spec.conversation === true ||
       registered.find((a) => a.id === job.agentId)?.conversation === true
-    if (talks && (job.schedule || job.push)) {
+    const callers = (yield* ScopesTag).tenants[user.tenant]?.a2aClients ?? {}
+    const stranger = job.a2a?.clients.find((c) => !(c in callers))
+    if (stranger !== undefined) return yield* bad(`${stranger} is not one of this tenant's A2A clients`)
+    if (talks && (job.schedule || job.push || job.a2a)) {
       return yield* bad("an agent that talks with a person is started by hand only")
     }
     // A hook's secret is one the tenant may use for hooks (scopes.json): a tenant admin must not pick just any.

@@ -281,7 +281,10 @@ describe("jobs made in the console", () => {
     for (
       const [over, said] of [
         [{ agentId: "nobody" }, "there is no agent nobody"],
-        [{ manual: false, schedule: undefined }, "choose how the job starts: by hand, on a schedule, by a webhook"],
+        [
+          { manual: false, schedule: undefined },
+          "choose how the job starts: by hand, on a schedule, by a webhook, by another agent"
+        ],
         [{ schedule: { every: "10s", overlap: "skip" } }, "repeat between every 1m and every 365d"],
         [{ schedule: { every: "400d", overlap: "skip" } }, "repeat between every 1m and every 365d"],
         [{ id: "Bad Id" }, "check the id, the name and the interval (for example 1h)"]

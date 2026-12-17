@@ -149,6 +149,8 @@ export interface Store {
    * Writes a run's report. Refused (false) when the run is another tenant's, or has ended and the report says
    * anything else: a run's status only moves forward, though the same last report sent again is taken.
    */
+  /** Keeps a run nothing has reported yet. False, and nothing changes, when there is one under this id. */
+  insertRunIfAbsent(run: Run): Effect.Effect<boolean, Unavailable>
   upsertRun(run: Run): Effect.Effect<boolean, Unavailable>
   listAudit(runId: RunId): Effect.Effect<ReadonlyArray<AuditEntry>, Unavailable>
   appendAudit(entry: AuditEntry): Effect.Effect<void, Unavailable>
@@ -437,6 +439,12 @@ export class MemoryStore implements Store {
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
   )
   getRun = (id: RunId) => Effect.sync(() => this.runs.get(id))
+  insertRunIfAbsent = (run: Run) =>
+    Effect.sync(() => {
+      if (this.runs.has(run.id)) return false
+      this.runs.set(run.id, run)
+      return true
+    })
   upsertRun = (run: Run) =>
     Effect.sync(() => {
       const known = this.runs.get(run.id)

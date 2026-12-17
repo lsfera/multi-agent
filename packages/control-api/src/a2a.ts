@@ -1,0 +1,342 @@
+import { type A2aOps, A2aRefusal, type A2aTask, agentCard, ENDED, serveRpc } from "@agent-platform/arc-a2a"
+import type { SecretStore } from "@agent-platform/arc-config"
+import { Clock, Effect, Redacted, Schema } from "effect"
+import { type Context, Hono } from "hono"
+import { createHash, timingSafeEqual } from "node:crypto"
+import { isClientAllowed } from "./authz"
+import { BadRequest, Conflict, NotFound, Unavailable } from "./errors"
+import { runId as makeRunId } from "./ids"
+import { inputFrom } from "./input"
+import { type Job, type JobA2a, jobHash } from "./jobs"
+import { answerOf } from "./release-test"
+import type { ApiServices } from "./service"
+import {
+  admissionStatus,
+  ControllerTag,
+  jobBindingsHash,
+  JobsTag,
+  releaseOf,
+  runRelease,
+  ScopesTag,
+  store,
+  tenantSources
+} from "./service"
+import { TokenBuckets } from "./throttle"
+import type { Run } from "./types"
+
+// Inbound A2A: another agent, on this platform or another, calls an admitted job as a skill. Served beside the hooks,
+// on their port: a caller is a service, not a console user. A job says which clients may call it (`a2a.clients`), a
+// manager admits that with the rest of the release, and each client proves who it is with a bearer token whose secret
+// name is in scopes.json (`a2aClients`). Every call is checked by Cedar. A task is a run: the caller reads only its
+// own, and the writes in it wait for approval here, on the platform that makes them.
+
+/** Runs a program with the API's services: its store, policy, jobs and scopes. */
+export type RunApi = <A>(program: Effect.Effect<A, unknown, ApiServices>) => Promise<A>
+
+export interface A2aDeps {
+  api: RunApi
+  secrets: SecretStore
+  /** Where callers reach this server, for the card's address. Unset: taken from the request. */
+  publicUrl?: string | undefined
+  buckets?: TokenBuckets
+}
+
+const MAX_BODY = 64 * 1024
+/** A chain longer than this is refused: what stops two agents calling each other for ever. */
+export const MAX_HOPS = 3
+
+const Metadata = Schema.Struct({
+  /** How many calls led here, this one included. A caller that does not say is one. */
+  hops: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))),
+  /** What the caller can spare: the run takes the smaller of this and its own limit. */
+  maxTokens: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0)))
+})
+
+/** The job a call names, if it takes calls. Git wins an id, as everywhere. */
+const findJob = (jobId: string) =>
+  Effect.gen(function*() {
+    const git = (yield* JobsTag).find((j) => j.id === jobId)
+    if (git) return git.a2a ? { job: git, a2a: git.a2a, fromConsole: false } : undefined
+    const made = (yield* store((s) => s.listAllJobDefinitions())).find((m) => m.id === jobId)?.job
+    return made?.a2a ? { job: made, a2a: made.a2a, fromConsole: true } : undefined
+  })
+
+const sha = (value: string) => createHash("sha256").update(value).digest()
+
+/**
+ * Which of the tenant's clients the bearer token is. Compared by hash, every secret, so the time taken says nothing
+ * of which matched or how far. A token two clients share names neither.
+ */
+const clientOf = (tenant: Job["tenant"], header: string | undefined, secrets: SecretStore) =>
+  Effect.gen(function*() {
+    const token = header?.startsWith("Bearer ") ? header.slice(7) : ""
+    const given = sha(token)
+    const clients = Object.entries((yield* ScopesTag).tenants[tenant]?.a2aClients ?? {})
+    const matched: string[] = []
+    for (const [client, secret] of clients) {
+      let ok = false
+      for (const value of yield* secrets.get(secret)) ok = timingSafeEqual(given, sha(Redacted.value(value))) || ok
+      if (ok) matched.push(client)
+    }
+    return token !== "" && matched.length === 1 ? matched[0] : undefined
+  })
+
+interface Caller {
+  readonly client: string
+  readonly job: Job
+  readonly a2a: JobA2a
+}
+
+/** The release in force, and whether the manager's admission is of it. */
+const admitted = (job: Job) =>
+  Effect.gen(function*() {
+    const admissions = yield* store((s) => s.listAdmissions(job.tenant))
+    const agents = yield* store((s) => s.listAgents(job.tenant))
+    const agent = agents.find((a) => a.id === job.agentId)
+    const sources = yield* tenantSources(job.tenant)
+    const bound = jobBindingsHash(
+      yield* ScopesTag,
+      yield* store((s) => s.listBindings(job.tenant)),
+      job,
+      agent,
+      sources,
+      agents
+    )
+    const status = admissionStatus(job, admissions.find((a) => a.jobId === job.id), agent, sources, agents, bound)
+    return {
+      // A conversation waits for a person, which a calling agent is not.
+      admitted: status === "admitted" && agent?.conversation !== true,
+      agent,
+      release: releaseOf(job, agent, sources, agents)
+    }
+  })
+
+const resource = (job: Job, a2a: JobA2a, isAdmitted: boolean) => ({
+  id: job.id,
+  tenant: job.tenant,
+  admitted: isAdmitted,
+  clients: a2a.clients
+})
+
+/** The run a message names: the same message from the same client is the same run. */
+const runIdOf = (jobId: string, client: string, messageId: string) =>
+  makeRunId(`a2a-${jobId}-${createHash("sha256").update(`${client}\0${messageId}`).digest("hex").slice(0, 32)}`)
+
+const isRunOf = (jobId: string, id: string) =>
+  id.startsWith(`a2a-${jobId}-`) && /^[0-9a-f]{32}$/.test(id.slice(`a2a-${jobId}-`.length))
+
+const stateOf = (run: Run): A2aTask["state"] =>
+  run.status === "cancelled" || run.outcome === "cancelled"
+    ? "canceled"
+    : run.outcome === "rejected" || run.outcome === "denied"
+    ? "rejected"
+    : run.status === "succeeded"
+    ? "completed"
+    : run.status === "failed"
+    ? "failed"
+    : "working"
+
+const taskOf = (run: Run) =>
+  Effect.gen(function*() {
+    const state = stateOf(run)
+    const output = state === "completed" ? answerOf(yield* store((s) => s.listRunEvents(run.id))) : undefined
+    return {
+      id: run.id,
+      contextId: run.id,
+      state,
+      status: run.outcome ?? run.status,
+      ...(output ? { output } : {}),
+      at: run.startedAt
+    } satisfies A2aTask
+  })
+
+/** The caller's own task of this job. Another's looks like one that does not exist. */
+const ownRun = ({ client, job }: Caller, id: string) =>
+  Effect.gen(function*() {
+    const run = isRunOf(job.id, id) ? yield* store((s) => s.getRun(makeRunId(id))) : undefined
+    return run && run.tenant === job.tenant && run.requester === `a2a:${client}`
+      ? run
+      : yield* Effect.fail(new NotFound())
+  })
+
+const send = (
+  { a2a, client, job }: Caller,
+  request: Parameters<A2aOps["send"]>[0],
+  buckets: TokenBuckets
+) =>
+  Effect.gen(function*() {
+    const bad = (reason: string) => Effect.fail(new BadRequest({ reason }))
+    const meta = yield* Schema.decodeUnknownEffect(Metadata)(request.metadata).pipe(
+      Effect.mapError(() => new BadRequest({ reason: "hops and maxTokens are whole numbers above 0" }))
+    )
+    const hops = meta.hops ?? 1
+    if (request.messageId.length > 200) return yield* bad("the messageId is longer than 200 characters")
+    const now = yield* admitted(job)
+    if (!(yield* isClientAllowed(client, "a2a/call", resource(job, a2a, now.admitted), hops))) {
+      return yield* bad(
+        hops > MAX_HOPS
+          ? `this call is ${hops} hops along: no more than ${MAX_HOPS}`
+          : "this job takes no calls now: it needs a manager's admission"
+      )
+    }
+    const runId = runIdOf(job.id, client, request.messageId)
+    const known = yield* store((s) => s.getRun(runId))
+    // A repeat is answered before the limits: it starts nothing.
+    if (known) return yield* taskOf(known)
+
+    const nowMs = yield* Clock.currentTimeMillis
+    if (buckets.take(`a2a:${job.id}:${client}`, a2a.ratePerMinute, nowMs) > 0) {
+      return yield* bad("rate limit: try again shortly")
+    }
+    // A text is the value of the one string a job takes, when it takes just that.
+    const [only, ...more] = Object.entries(a2a.input)
+    const data = request.data ??
+      (only && more.length === 0 && only[1] === "string" ? { [only[0]]: request.text } : undefined)
+    const input = data && inputFrom(a2a, data)
+    if (!input) {
+      return yield* bad(`send data with ${Object.entries(a2a.input).map(([k, t]) => `${k}: ${t}`).join(", ")}`)
+    }
+    const running =
+      (yield* store((s) => s.listRuns(job.tenant))).filter((r) => isRunOf(job.id, r.id) && !ENDED.has(stateOf(r)))
+        .length
+    if (running >= a2a.maxConcurrent) return yield* bad("too many calls of this job are in progress")
+
+    const startedAt = new Date(nowMs).toISOString()
+    const controller = yield* ControllerTag
+    const { started } = yield* controller.start(runId, {
+      agentId: job.agentId,
+      tenant: job.tenant,
+      requester: `a2a:${client}`,
+      input: { ...job.input, ...input },
+      jobId: job.id,
+      jobVersion: jobHash(job),
+      release: runRelease(now.release),
+      hops,
+      ...(meta.maxTokens === undefined ? {} : { maxTotalTokens: meta.maxTokens })
+    })
+    // Kept at once, so the task can be read before a worker has reported it. A report that came first stays.
+    yield* store((s) =>
+      s.insertRunIfAbsent({
+        id: runId,
+        tenant: job.tenant,
+        agentId: job.agentId,
+        status: "running",
+        startedAt,
+        requester: `a2a:${client}`,
+        summary: {}
+      })
+    )
+    if (started) {
+      yield* store((s) =>
+        s.appendAudit({
+          runId,
+          ts: startedAt,
+          step: "job.started",
+          outcome: `${job.id} by a2a:${client}, ${hops} ${hops === 1 ? "hop" : "hops"} along`
+        })
+      )
+    }
+    const run = yield* store((s) => s.getRun(runId))
+    return yield* run ? taskOf(run) : Effect.fail(new Unavailable({ cause: "the run was not kept" }))
+  })
+
+/** Reading and cancelling need no admission, so a caller can still follow a task after the job changed. */
+const following = ({ a2a, client, job }: Caller) =>
+  Effect.gen(function*() {
+    if (!(yield* isClientAllowed(client, "a2a/follow", resource(job, a2a, false), 0))) {
+      return yield* Effect.fail(new NotFound())
+    }
+  })
+
+/** The program's typed refusals, said as the protocol says them. */
+const asRefusal = <A, E, R>(program: Effect.Effect<A, E, R>) =>
+  program.pipe(
+    Effect.map((value) => ({ value })),
+    Effect.catch((e) => {
+      const refusal = e instanceof BadRequest
+        ? new A2aRefusal("invalid", e.reason)
+        : e instanceof NotFound
+        ? new A2aRefusal("not_found", "no such task")
+        : e instanceof Conflict
+        ? new A2aRefusal("not_cancelable", e.reason)
+        : undefined
+      return refusal ? Effect.succeed({ refusal }) : Effect.fail(e)
+    })
+  )
+
+const opsFor = (d: A2aDeps, caller: Caller, buckets: TokenBuckets): A2aOps => {
+  const run = async <A, E>(program: Effect.Effect<A, E, ApiServices>): Promise<A> => {
+    const out = await d.api(asRefusal(program))
+    if ("refusal" in out) throw out.refusal
+    return out.value
+  }
+  return {
+    send: (request) => run(send(caller, request, buckets)),
+    get: (id) => run(following(caller).pipe(Effect.andThen(ownRun(caller, id)), Effect.flatMap(taskOf))),
+    cancel: (id) =>
+      run(Effect.gen(function*() {
+        yield* following(caller)
+        const found = yield* ownRun(caller, id)
+        if (ENDED.has(stateOf(found))) return yield* Effect.fail(new Conflict({ reason: "the task has ended" }))
+        yield* (yield* ControllerTag).kill(found.id)
+        // Still working until the worker says it stopped.
+        return yield* taskOf(found)
+      }))
+  }
+}
+
+export function createA2aRoutes(d: A2aDeps) {
+  const buckets = d.buckets ?? new TokenBuckets()
+  const app = new Hono()
+
+  /** The caller, or the answer that turns it away. An unknown job and a wrong token look the same. */
+  const callerOf = async (c: Context, jobId: string): Promise<Caller | Response> => {
+    try {
+      const found = await d.api(Effect.gen(function*() {
+        const job = yield* findJob(jobId)
+        const client = job && (yield* clientOf(job.job.tenant, c.req.header("authorization"), d.secrets))
+        return job && client !== undefined ? { client, job: job.job, a2a: job.a2a } : undefined
+      }))
+      if (found) return found
+      c.header("www-authenticate", "Bearer")
+      return c.json({ error: "unauthorized" }, 401)
+    } catch {
+      return c.json({ error: "temporarily unavailable" }, 503)
+    }
+  }
+
+  app.get("/a2a/:jobId/.well-known/agent-card.json", async (c) => {
+    const caller = await callerOf(c, c.req.param("jobId"))
+    if (caller instanceof Response) return caller
+    const { a2a, client, job } = caller
+    const open = await d.api(Effect.gen(function*() {
+      const now = yield* admitted(job)
+      return yield* isClientAllowed(client, "a2a/call", resource(job, a2a, now.admitted), 1)
+    })).catch(() => undefined)
+    if (open === undefined) return c.json({ error: "temporarily unavailable" }, 503)
+    if (!open) return c.json({ error: "forbidden" }, 403)
+    const base = (d.publicUrl ?? new URL(c.req.url).origin).replace(/\/$/, "")
+    return c.json(agentCard({
+      name: job.name,
+      description: job.description ?? job.name,
+      url: `${base}/a2a/${job.id}`,
+      version: jobHash(job),
+      skill: { id: job.id, name: job.name, description: job.description ?? job.name }
+    }))
+  })
+
+  app.post("/a2a/:jobId", async (c) => {
+    const caller = await callerOf(c, c.req.param("jobId"))
+    if (caller instanceof Response) return caller
+    const text = await c.req.text()
+    if (Buffer.byteLength(text) > MAX_BODY) return c.json({ error: "payload too large" }, 413)
+    let body: unknown
+    try {
+      body = JSON.parse(text)
+    } catch {
+      return c.json({ error: "not JSON" }, 400)
+    }
+    return c.json(await serveRpc(opsFor(d, caller, buckets), body, c.req.header("a2a-version")) as never)
+  })
+  return app
+}
