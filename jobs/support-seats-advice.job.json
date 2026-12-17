@@ -1,0 +1,9 @@
+{
+  "id": "support-seats-advice",
+  "tenant": "acme",
+  "name": "Advice: Ada's ticket",
+  "description": "What company rules say about Ada Rossi's open ticket.",
+  "agentId": "support-advisor",
+  "input": { "question": "What applies to Ada Rossi's open ticket?" },
+  "manual": true
+}

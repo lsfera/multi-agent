@@ -3,9 +3,10 @@ import { Effect } from "effect"
 import type { DataSourceCatalog } from "../data-sources"
 import type { PluginCatalog } from "../plugins"
 import type { Scopes } from "../scopes"
+import type { SkillCatalog } from "../skills"
 import type { ApiIntegration, Grant } from "../types"
-import { catalogEntryVersion, dataSourceVersion, integrationVersion, type Version } from "../versions"
-import { DataSourcesTag, PluginsTag, ScopesTag, store } from "./core"
+import { catalogEntryVersion, dataSourceVersion, integrationVersion, skillVersion, type Version } from "../versions"
+import { DataSourcesTag, PluginsTag, ScopesTag, SkillsTag, store } from "./core"
 
 // Where an agent's tools come from, for one tenant: the API integrations saved in the console, the data sources of
 // db-catalog/ the tenant has (scopes.json `databases`), and the catalog servers granted to it. Each is a source with an
@@ -14,7 +15,7 @@ import { DataSourcesTag, PluginsTag, ScopesTag, store } from "./core"
 // saved before a source with its id was added to git is not offered, and the API refuses to start when a data source
 // and a catalog server share one.
 
-export type SourceKind = "api" | "database" | "catalog"
+export type SourceKind = "api" | "database" | "catalog" | "skill"
 
 /** A tool as the console offers it, and what checking a spec needs of it. */
 export interface OfferedTool {
@@ -35,6 +36,8 @@ export interface ToolSource {
    * what a manager admits, as a model key or database login is.
    */
   readonly keySlots: readonly string[]
+  /** For a skill: its id. It offers no tool; an agent reads it because its declaration names it. */
+  readonly skill?: string
 }
 
 const apiSource = (i: ApiIntegration): ToolSource => ({
@@ -59,6 +62,7 @@ export interface SourceInputs {
   readonly dataSources: DataSourceCatalog
   readonly plugins: PluginCatalog
   readonly grants: readonly Grant[]
+  readonly skills: SkillCatalog
 }
 
 /**
@@ -105,7 +109,16 @@ export const sourcesOf = (tenant: TenantId, i: SourceInputs): readonly ToolSourc
       }))
     }]
   })
-  return [...apis, ...databases, ...catalog]
+  const given = new Set(i.scopes.tenants[tenant]?.skills ?? [])
+  const skills = i.skills.list().filter((s) => given.has(s.id)).map((s): ToolSource => ({
+    kind: "skill",
+    id: `skill:${s.id}`,
+    skill: s.id,
+    version: skillVersion(s),
+    keySlots: [],
+    tools: []
+  }))
+  return [...apis, ...databases, ...catalog, ...skills]
 }
 
 /** The tenant's sources, read through the API's services. */
@@ -115,7 +128,8 @@ export const tenantSources = Effect.fn("api.tenantSources")(function*(tenant: Te
     scopes: yield* ScopesTag,
     dataSources: yield* DataSourcesTag,
     plugins: yield* PluginsTag,
-    grants: yield* store((s) => s.listGrants())
+    grants: yield* store((s) => s.listGrants()),
+    skills: yield* SkillsTag
   })
 })
 
@@ -134,6 +148,15 @@ export const ambiguousTools = (sources: readonly ToolSource[]): ReadonlyMap<stri
   for (const s of sources) for (const t of s.tools) by.set(t.name, [...(by.get(t.name) ?? []), s])
   return new Map([...by].filter(([, offering]) => offering.length > 1))
 }
+
+/** For a worker: the tenant's skills and their versions, which it compares with its own copy of skills/. */
+export const workerSkills = Effect.fn("api.workerSkills")(function*(tenant: TenantId) {
+  const has = new Set((yield* ScopesTag).tenants[tenant]?.skills ?? [])
+  return (yield* SkillsTag).list().filter((s) => has.has(s.id)).map((s) => ({
+    id: s.id,
+    version: skillVersion(s).hash
+  }))
+})
 
 /** For a worker: the tenant's data sources and their versions, which it compares with its own copy of db-catalog. */
 export const workerDatabases = Effect.fn("api.workerDatabases")(function*(tenant: TenantId) {

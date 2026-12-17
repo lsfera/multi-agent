@@ -72,6 +72,7 @@ export type DefinitionKind =
   | "data_source"
   /** A catalog server's reviewed entry, manifest and configuration, as it was when a release first read it. */
   | "catalog_entry"
+  | "skill"
 
 export type VersionInfo = typeof VersionInfoSchema.Type
 export type DefinitionsView = typeof DefinitionsViewSchema.Type

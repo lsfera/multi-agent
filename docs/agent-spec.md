@@ -96,6 +96,30 @@ the first answer is followed by the person's next question. (Checked with `qwen3
 said, not finished with. [Unverified] for other models.) Who may answer, what is recorded and the
 limits are in [run-record.md](run-record.md#chat). `agents/specs/travel-assistant.spec.json` is one.
 
+## The date
+
+A model is told the day its run started (UTC), so it can work out periods and deadlines. It is the run's start, not the
+current time, so a long conversation keeps the day it began. Model recordings leave the date out of their key.
+
+## Skills
+
+An agent with `"skills": ["<id>"]` (at most 10) may read know-how written once for several agents.
+
+- A skill is `skills/<id>/SKILL.md` (`SKILLS_DIR`): front matter with `name` (the folder's name) and `description`,
+  then the text, 16 KB at most. Only that file is used: agents run no code. A bad one stops the API and the worker at
+  startup. Both read the folder once, so a change needs a restart.
+- A tenant has the skills listed for it in `scopes.json` (`skills`). An agent cannot be saved with another, and a
+  worker does not serve an agent whose skill the tenant lacks or whose copy differs from the API's.
+- The model is told each skill's name and description and is offered `read_skill`, a read at capability
+  `skills.read`, checked and recorded like any other. Its result only says which was read. The text of a read skill is
+  added to the instructions from the worker's copy, so it is followed, and never arrives as tool data.
+- A skill gives no tool and changes no policy: a tool it mentions must still be in the agent's `tools`.
+- Each skill is a version (kind `skill`), held by releases and runs beside the sources' as `skill:<id>`: an edit makes
+  admissions stale.
+
+Not yet: making and editing skills in the console, and picking them in the agent form
+([skills-plan.md](skills-plan.md)).
+
 ## A lead and its team
 
 An agent with `"team": ["scout", "fares"]` (at most 5 ids) is offered one more tool, `delegate`: it hands up to 5 tasks

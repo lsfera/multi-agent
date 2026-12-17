@@ -2,6 +2,8 @@
 
 /** The tool a conversational agent asks the person with. Asking is not an action: it needs no policy and runs nothing. */
 export const ASK_TOOL = "ask_user"
+/** The built-in read by which an agent loads one of its skills. */
+export const READ_SKILL_TOOL = "read_skill"
 
 /** The tool a lead agent hands work to its team with. What it may do is checked by policy, as a read is. */
 export const DELEGATE_TOOL = "delegate"

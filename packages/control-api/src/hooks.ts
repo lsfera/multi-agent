@@ -9,6 +9,7 @@ import { type Job, jobHash, type JobPush } from "./jobs"
 import { noPlugins, type PluginCatalog } from "./plugins"
 import { noScopes, type Scopes } from "./scopes"
 import { admissionStatus, jobBindingsHash, releaseOf, runRelease, sourcesOf } from "./service"
+import { noSkills, type SkillCatalog } from "./skills"
 import type { Store } from "./store"
 import { TokenBuckets } from "./throttle"
 
@@ -36,6 +37,7 @@ export interface HookDeps {
   /** Where agents' tools come from besides saved integrations: a release holds their versions too. */
   dataSources?: DataSourceCatalog
   plugins?: PluginCatalog
+  skills?: SkillCatalog
   buckets?: TokenBuckets
   /** How to run a request's program. The server passes the API app's runner so hooks are traced too. */
   run?: <A>(program: Effect.Effect<A>) => Promise<A>
@@ -186,6 +188,7 @@ const handle = (
       integrations: yield* d.store.listIntegrations(job.tenant),
       scopes: d.scopes ?? noScopes,
       dataSources: d.dataSources ?? noDataSources,
+      skills: d.skills ?? noSkills,
       plugins: d.plugins ?? noPlugins,
       grants: yield* d.store.listGrants()
     })

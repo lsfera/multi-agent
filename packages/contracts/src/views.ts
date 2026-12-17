@@ -89,6 +89,7 @@ export const AgentSchema = Schema.Struct({
   integrations: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   /** The agents it may hand tasks to. Set: it is a lead. */
   team: Schema.optional(Schema.Array(Schema.String)),
+  skills: Schema.optional(Schema.Array(Schema.String)),
   /** "console": made in the console rather than in git. */
   source: Schema.optional(Schema.Literal("console")),
   limits: Schema.Struct({ maxSteps: Schema.Number, approvalTimeoutMs: Schema.Number })
@@ -104,6 +105,7 @@ export const AgentSpecDataSchema = Schema.Struct({
   conversation: Schema.optional(Schema.Boolean),
   instructions: Schema.String,
   tools: Schema.Array(Schema.String),
+  skills: Schema.optional(Schema.Array(Schema.String)),
   team: Schema.optional(Schema.Array(Schema.String)),
   output: Schema.Record(
     Schema.String,

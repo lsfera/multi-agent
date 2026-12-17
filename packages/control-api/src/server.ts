@@ -1,5 +1,6 @@
 import { configProvider, secretsProvider } from "@agent-platform/arc-config"
 import { dbCatalogRoot } from "@agent-platform/arc-db"
+import { skillsRoot } from "@agent-platform/arc-llm/skills"
 import { TelemetryLive } from "@agent-platform/telemetry"
 import { serve } from "@hono/node-server"
 import { Cause, Config, Effect, Exit, Fiber, Option, Redacted } from "effect"
@@ -17,6 +18,7 @@ import { loadPluginCatalog } from "./plugins-mcp"
 import { PostgresStore } from "./postgres"
 import { loadScopes } from "./scopes"
 import { MissingServiceTokens, resolveServiceTokens } from "./service-tokens"
+import { loadSkillCatalog } from "./skills"
 import { MemoryStore, seedDemo, type Store } from "./store"
 
 // DRAFT dev server: in-memory store, dev auth, demo data. Not a production entry point.
@@ -129,6 +131,8 @@ const main = Effect.scoped(Effect.gen(function*() {
     return yield* Effect.fail(new Unavailable({ cause: `${shared.id} is both a data source and a catalog server` }))
   }
 
+  const skills = yield* loadSkillCatalog(yield* Config.String("SKILLS_DIR").pipe(Config.withDefault(skillsRoot)))
+
   const app = yield* Effect.acquireRelease(
     Effect.sync(() =>
       createApp({
@@ -139,6 +143,7 @@ const main = Effect.scoped(Effect.gen(function*() {
         scopes,
         plugins,
         dataSources,
+        skills,
         installerToken: tokens.installer,
         ...(tokens.ingest === undefined ? {} : { ingestToken: tokens.ingest }),
         ingestTokens: tokens.ingestTokens,
@@ -168,6 +173,7 @@ const main = Effect.scoped(Effect.gen(function*() {
       jobs,
       scopes,
       dataSources,
+      skills,
       plugins,
       store: app.store,
       controller,

@@ -1,0 +1,62 @@
+# Agents talking to each other over A2A (PLAN)
+
+Written 2026-12-17 and approved by Luca. Items marked [unverified] are not confirmed. Each iteration is its own branch
+from `main`, merged when CI is green.
+
+## Context
+Agents need to communicate, e.g. order → inventory → replenishment. Today only a lead hands tasks to a team inside one
+deployment, one level deep. A2A (spec v1.0) adds the chain and reaches other platforms. Done means: **two platforms of
+ours**, the chain working end to end. Decided by Luca: inbound callers are **service identities**; what can be called is
+an **admitted job**; a write is approved **on the platform that performs it**.
+
+## Design
+```
+platform A                                    platform B
+order ──A2A──> inventory ────────A2A───────> replenishment ──> purchase order (approval here)
+```
+A **peer** is always reached over A2A, on the same platform or another. `team` (local child runs) is unchanged.
+
+**Calling**
+- Peer entry reviewed in git, `peer-catalog/<id>/peer.json` (card address, skill, secret name, description,
+  classification, capability, timeout; all required). Tenants get it in `config/scopes.json`; the secret is limited to
+  the peer's host by `apiKeys`. https, loopback or an allowed internal host.
+- Spec gets `peers: [id]`; the `delegate` tool lists members and peers (5 in total).
+- Workflow: send → poll with a growing timer (cap 5 min) → result as untrusted data; kill cancels. No `patched()`:
+  only agents with `peers` reach it. `messageId` = `<run>.<step>.<n>`, so a repeat returns the same task.
+- Fail closed: timeout or unreadable outcome ends the caller `escalated`; a trial stops at a peer call; an agent with
+  peers may hold no `restricted` tool.
+
+**Being called**
+- A job gets an `a2a` block beside `push` (allowed clients, input, rate and concurrency limits, all required), so a
+  manager admits **who may call**. No approval waivers. Conversation jobs are not exposed.
+- Served on the hook port, reusing `hooks.ts`. Bearer token per client and tenant (no dev default with OIDC); Cedar
+  `a2a/call` with allow and deny tests; a client reads only its own tasks.
+- Agent card, `SendMessage`, `GetTask`, `CancelTask`; no streaming or push.
+- Task = run: running or waiting → `WORKING`; succeeded → `COMPLETED`; cancelled → `CANCELED`; denied or rejected →
+  `REJECTED`; else `FAILED`, with our own status in metadata so `escalated` survives.
+
+**Bounds:** `hops` in metadata, refused above 3 and added to Cedar's `run_depth` (stops loops); the caller sends a token
+share, the peer takes the smaller of it and its own.
+
+## Iterations
+**A0.** Spike `@a2a-js/sdk` 1.3.0: spec 1.0, and serving from Hono without Express [both unverified]; else hand-write
+the operations. New `packages/arc-a2a`, the only importer (lint rule).
+**A1. Inbound.** `control-api/src/{hooks,jobs,scopes,server,service-tokens}.ts`, `policy/`, `docs/jobs.md`. Done when a
+standard client runs an admitted job, sees the approval pause and gets the result.
+**A2. Outbound.** Peer catalog, `peers`, workflow branch, versions.
+`arc-llm`, `arc-runtime/src/{workflow,core,activities,schemas}.ts`, `contracts`, `control-api`, `apps/worker`.
+Reuse the `delegate` branch, `authorizeDelegation`, `releaseOf`.
+**A3. Console.** Peer calls on the run page, peers in the agent form and admission, a job's clients.
+**A4. Supply scenario.** `agents/examples/supply` (made-up orders/stock/purchasing API, three agents, using skills if
+Plan 1 is done); `pnpm demo supply` starts two API + worker pairs with separate databases and task queues.
+
+## Verification
+- Real Temporal and Postgres, scripted model; test first for A1 and A2. The chain succeeds; A waits while B's purchase
+  order awaits approval; rejection reaches the order agent; a repeated send makes one run; kill on A cancels on B; B down
+  past the timeout escalates; wrong client, other tenant, unadmitted job and hop 4 are refused; over-cap order denied.
+- `pnpm -r typecheck`, `pnpm -r test`, `pnpm lint`, `pnpm format:check`, `just check`; the A2A test kit on A1
+  [unverified it fits this subset]. By hand: `pnpm demo supply`, approve on platform B.
+
+## Limits
+The caller pins the peer entry, not the other side's release; peers are added in git; polling can deliver a result up to
+5 minutes late; no trace across platforms; a third-party agent may ignore hops and budgets.

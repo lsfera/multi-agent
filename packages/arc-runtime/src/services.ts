@@ -44,6 +44,8 @@ export interface BrainContext {
   input: Args
   step: number
   history: StepRecord[]
+  /** When the run began (ISO 8601): the model is told the day, so it can work out periods and deadlines. */
+  startedAt?: string | undefined
   /** Absent for an agent without a spec, and for runs that began before pinning. */
   pinned?: Pinned | undefined
 }

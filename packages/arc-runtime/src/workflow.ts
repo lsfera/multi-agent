@@ -253,6 +253,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
           step,
           history,
           pinned,
+          startedAt,
           ...(parent ? { assigned: true } : {})
         })
       } catch (e) {

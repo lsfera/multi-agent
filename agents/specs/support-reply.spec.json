@@ -1,0 +1,12 @@
+{
+  "id": "support-reply",
+  "name": "Support reply writer",
+  "description": "Drafts the reply to a customer's open ticket, following company rules",
+  "riskTier": "low_trust",
+  "instructions": "Draft a reply to the customer's open ticket named in the task input. Nothing is sent: a colleague sends it.\n1. Find the customer, then read their open tickets and orders.\n2. Read the skill that covers the ticket, and the skill on how replies are written. Company rules are only in your skills: never state one you have not read.\n3. Call finish_run with the draft.\nIf no skill covers the ticket, draft a reply that only says a colleague will come back to them.",
+  "tools": ["shop.find_customer", "shop.customer_orders", "shop.open_tickets"],
+  "skills": ["refunds", "failed-payments", "licence-seats", "customer-replies"],
+  "output": { "reply": { "type": "string", "description": "The draft reply to the customer" } },
+  "limits": { "maxSteps": 9, "approvalTimeoutMs": 3600000, "maxTotalTokens": 80000 },
+  "model": { "provider": "ollama", "id": "qwen3.8:27b-mlx", "maxTokens": 4096 }
+}

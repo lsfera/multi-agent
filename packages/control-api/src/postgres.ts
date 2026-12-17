@@ -83,7 +83,16 @@ const ApprovalRow = Schema.Struct({
   decided_at: Schema.NullOr(Ts),
   reason: Schema.NullOr(Schema.String)
 })
-const VersionKind = Schema.Literals(["agent", "job", "integration", "release", "test", "data_source", "catalog_entry"])
+const VersionKind = Schema.Literals([
+  "agent",
+  "job",
+  "integration",
+  "release",
+  "test",
+  "data_source",
+  "catalog_entry",
+  "skill"
+])
 const VersionMetaRow = Schema.Struct({
   tenant: TenantIdSchema,
   kind: VersionKind,

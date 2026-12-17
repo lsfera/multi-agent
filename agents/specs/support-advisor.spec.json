@@ -1,0 +1,15 @@
+{
+  "id": "support-advisor",
+  "name": "Support advisor",
+  "description": "Tells a support colleague what company rules say about a customer's open ticket",
+  "riskTier": "low_trust",
+  "instructions": "Advise a support colleague on the question in the task input.\n1. Find the customer, then read their open tickets and orders.\n2. Read the skill that covers the ticket before you say what applies. Company rules are only in your skills: never state one you have not read.\n3. Call finish_run with what applies, the ids, dates and amounts it rests on, and what to do next.\nIf no skill covers it, say so and do not guess.",
+  "tools": ["shop.find_customer", "shop.customer_orders", "shop.open_tickets"],
+  "skills": ["refunds", "failed-payments", "licence-seats"],
+  "output": {
+    "advice": { "type": "string", "description": "What applies and what to do next" },
+    "skill": { "type": "string", "description": "The id of the skill the advice rests on, or none" }
+  },
+  "limits": { "maxSteps": 8, "approvalTimeoutMs": 3600000, "maxTotalTokens": 80000 },
+  "model": { "provider": "ollama", "id": "qwen3.8:27b-mlx", "maxTokens": 4096 }
+}

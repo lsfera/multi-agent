@@ -16,7 +16,7 @@ It is for any box, in any language: [box.v1.schema.json](../contracts/schema/box
 | Request | Answer |
 | --- | --- |
 | `GET /ping` | `200 {"status": "Healthy"}` |
-| `POST /invocations` with an `Invocation`: `{spec, tools, input, step, history, team?, assigned?}` | `200` and an `Answer`: `{proposal, call}` |
+| `POST /invocations` with an `Invocation`: `{spec, tools, input, step, history, team?, assigned?, skills?, date?}` | `200` and an `Answer`: `{proposal, call}` |
 
 `spec` is the agent spec, `tools` the descriptor of every tool it names, `history` the steps the runtime recorded. A lead (a spec with
 `team`) is sent `team`, the id and description of each member; a member's run is sent `assigned`.
@@ -35,7 +35,7 @@ own. Only its runtime may be able to reach it.
 The cases pin these, down to the wording of the prompt and of each `problem`. A change to any of them is a change of the
 contract: request hashes, recordings and traces depend on them.
 
-- **Tools** are offered in the spec's order, then `delegate` for a lead, `ask_user` for a conversation and
+- **Tools** are offered in the spec's order, then `read_skill` for an agent with skills, `delegate` for a lead, `ask_user` for a conversation and
   `finish_run`, each with `note_to_self` first. A `.` in a name is `__`
   to the model.
 - **Data in the prompt** is written as ECMAScript's `JSON.stringify` writes it (its spelling of numbers, number-like

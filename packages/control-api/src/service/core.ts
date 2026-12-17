@@ -10,6 +10,7 @@ import { BadRequest, Forbidden, type Unavailable } from "../errors"
 import type { Job } from "../jobs"
 import { noPlugins, type PluginCatalog } from "../plugins"
 import { noScopes, type Scopes } from "../scopes"
+import { noSkills, type SkillCatalog } from "../skills"
 import type { Store } from "../store"
 import type { Approval, User } from "../types"
 import type { Version } from "../versions"
@@ -24,6 +25,7 @@ export class ControllerTag extends Context.Service<ControllerTag, RunController>
 export class JobsTag extends Context.Service<JobsTag, readonly Job[]>()("api/Jobs") {}
 export class ScopesTag extends Context.Service<ScopesTag, Scopes>()("api/Scopes") {}
 export class PluginsTag extends Context.Service<PluginsTag, PluginCatalog>()("api/Plugins") {}
+export class SkillsTag extends Context.Service<SkillsTag, SkillCatalog>()("api/Skills") {}
 export class DataSourcesTag extends Context.Service<DataSourcesTag, DataSourceCatalog>()("api/DataSources") {}
 /**
  * One schedule reconcile at a time, so the last to run has read the latest state. `owed` stays set while schedules may
@@ -41,6 +43,7 @@ export type ApiServices =
   | ScopesTag
   | PluginsTag
   | DataSourcesTag
+  | SkillsTag
   | SchedulesTag
   | Cedar
 
@@ -53,6 +56,7 @@ export const apiLayer = <E>(
     scopes?: Scopes
     plugins?: PluginCatalog
     dataSources?: DataSourceCatalog
+    skills?: SkillCatalog
     cedar: Layer.Layer<Cedar, E>
   }
 ) =>
@@ -64,6 +68,7 @@ export const apiLayer = <E>(
     Layer.succeed(ScopesTag, d.scopes ?? noScopes),
     Layer.succeed(PluginsTag, d.plugins ?? noPlugins),
     Layer.succeed(DataSourcesTag, d.dataSources ?? noDataSources),
+    Layer.succeed(SkillsTag, d.skills ?? noSkills),
     Layer.effect(SchedulesTag, Effect.all({ lock: Semaphore.make(1), owed: Ref.make(false) })),
     d.cedar
   )
