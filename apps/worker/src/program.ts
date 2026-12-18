@@ -18,7 +18,6 @@ import { catalogRoot, entryIds, loadEntry, mergeCatalogs } from "@agent-platform
 import {
   AgentRegistry,
   CedarPolicyLive,
-  RegistryError,
   reporterLayerFromPromises,
   runtimeLayer,
   tenantQueue
@@ -250,10 +249,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
         const { declaration, impls } = yield* compileSpec(spec, catalog)
         // The versions of the sources its tools come from: every run records them and is held to them.
         const served = { ...declaration, integrations: versionsFor(spec, now.needed) }
-        yield* Effect.try({
-          try: () => registry.register(served, impls),
-          catch: (e) => e instanceof RegistryError ? e : new RegistryError({ reason: `cannot register ${spec.id}` })
-        })
+        yield* registry.add(served, impls)
         const source = now.fromConsole.has(spec.id) ? { source: "console" as const } : {}
         registrations.push({ ...served, ...source, spec, tenant: api.tenant })
       }

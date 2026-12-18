@@ -1,4 +1,4 @@
-import { Clock, Data, Effect } from "effect"
+import { Clock, Data, Effect, Option, Schema } from "effect"
 import { createHmac, timingSafeEqual } from "node:crypto"
 import { Unauthenticated, type Unavailable } from "./errors"
 import { tenantId } from "./ids"
@@ -45,6 +45,8 @@ export interface DevUser extends User {
   password?: never
 }
 
+const DevTokenSchema = Schema.Struct({ sub: Schema.String, exp: Schema.Number })
+
 /** Dev only: HMAC-signed bearer tokens for a fixed set of demo users. NOT for production. */
 export class DevAuthenticator implements Authenticator {
   constructor(private readonly secret: string, private readonly users: User[]) {}
@@ -77,9 +79,9 @@ export class DevAuthenticator implements Authenticator {
     const given = Buffer.from(sig)
     if (expected.length !== given.length || !timingSafeEqual(expected, given)) return undefined
     try {
-      const { sub, exp } = JSON.parse(Buffer.from(body, "base64url").toString()) as { sub: string; exp: number }
-      if (nowMs > exp) return undefined
-      return this.users.find((u) => u.id === sub)
+      const claims = Schema.decodeUnknownOption(DevTokenSchema)(JSON.parse(Buffer.from(body, "base64url").toString()))
+      if (Option.isNone(claims) || !(nowMs <= claims.value.exp)) return undefined // fail closed on a missing expiry
+      return this.users.find((u) => u.id === claims.value.sub)
     } catch {
       return undefined
     }

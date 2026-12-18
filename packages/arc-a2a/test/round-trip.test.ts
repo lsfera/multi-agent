@@ -59,6 +59,15 @@ describe("the server", () => {
       { error?: { code: number; message: string } }
     >
 
+  it.each([null, [], 5, "x", true])(
+    "answers a body that is not a request object (%j) with Invalid Request",
+    async (body) => {
+      const out = await serveRpc(ops, body, "1.0") as { id: unknown; error?: { code: number } }
+      expect(out.id).toBeNull()
+      expect(out.error?.code).toBe(-32600)
+    }
+  )
+
   it("speaks 1.0 only", async () => {
     expect((await rpc("GetTask", { id: "task-1" }, "0.3")).error?.message).toContain("A2A-Version")
     expect((await rpc("GetTask", { id: "task-1" }, "")).error).toBeDefined()

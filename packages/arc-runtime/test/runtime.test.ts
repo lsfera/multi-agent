@@ -49,6 +49,18 @@ describe("registry standards", () => {
   it("accepts a valid declaration", () => {
     expect(() => new AgentRegistry().register(ticketAgent, impls)).not.toThrow()
   })
+  it("add keeps a valid declaration and fails with a typed error for a bad one, throwing nothing", async () => {
+    const registry = new AgentRegistry()
+    await Effect.runPromise(registry.add(ticketAgent, impls))
+    expect(registry.list()).toHaveLength(1)
+    const twice = await Effect.runPromise(Effect.flip(registry.add(ticketAgent, impls)))
+    expect(twice).toBeInstanceOf(RegistryError)
+    expect(twice.reason).toMatch(/already registered/)
+    const bad = { ...ticketAgent, id: "y", tools: [read, { ...write, idempotent: false }] }
+    const refused = await Effect.runPromise(Effect.flip(registry.add(bad, impls)))
+    expect(refused.reason).toMatch(/must be idempotent/)
+    expect(registry.list()).toHaveLength(1)
+  })
   it("rejects a write tool that is not declared idempotent", () => {
     const bad = { ...ticketAgent, id: "x", tools: [read, { ...write, idempotent: false }] }
     expect(() => new AgentRegistry().register(bad, impls)).toThrow(RegistryError)

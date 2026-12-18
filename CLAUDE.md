@@ -49,7 +49,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 
 ## Effect-TS rules (decided)
 - TypeScript with Effect 4 (effect 4.2.1). Core logic is pure Effect programs; services are `Context.Service` classes provided by Layers; typed errors are `Data.TaggedError`; validate untrusted input with Effect Schema (`Schema.decodeUnknownEffect`, `Schema.Union([...])`, `Schema.Literals([...])`, `.check(...)` filters). Use `Effect.catch`, not v3 `catchAll`. Effect 4 docs ship in `node_modules/effect/ai-docs`; prefer them over memory.
-- Never default a missing or invalid value to something that weakens policy (for example an amount of 0): fail with a typed error. Registry lookups surface as typed failures, not throws inside programs. Decode untrusted bodies, never cast them.
+- Never default a missing or invalid value to something that weakens policy (for example an amount of 0): fail with a typed error. Registry lookups and `AgentRegistry.add` surface as typed failures, not throws inside programs (`register` throws, for declarations written in code: tests and examples). Decode untrusted bodies, never cast them.
 - Run effects only at the edges: HTTP handler (`respond` in control-api `edge/app.ts`), Temporal activity boundary (`createRuntimeActivities`), CLI/entrypoints. Never call `Effect.run*` inside core or service code.
 - Promise-based infrastructure is wrapped once at the edge (`toolFromPromise`, `reporterLayerFromPromises`, `io` in control-api).
 
