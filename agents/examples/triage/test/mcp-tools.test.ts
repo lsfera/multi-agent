@@ -5,12 +5,13 @@ import { INPUT_SCHEMA, serveHttp } from "@agent-platform/arc-mcp/testing"
 import { canonicalHash } from "@agent-platform/arc-runtime"
 import {
   createApp,
+  createTemporalController,
   demoUsers,
   DevAuthenticator,
   loadPluginCatalog,
-  MemoryStore,
-  RecordingController
+  MemoryStore
 } from "@agent-platform/control-api"
+import { startTemporal, type Temporal } from "@agent-platform/testing"
 import { Effect } from "effect"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
@@ -34,6 +35,7 @@ const manifest = {
   }]
 }
 
+let temporal: Temporal
 let kb: Awaited<ReturnType<typeof serveHttp>>
 let root = ""
 let api: Server
@@ -48,6 +50,7 @@ const asCarol = (method: string, path: string, body: unknown) =>
   })
 
 beforeAll(async () => {
+  temporal = await startTemporal()
   kb = await serveHttp({ token: "the-key" })
   root = await mkdtemp(join(tmpdir(), "triage-catalog-"))
   await mkdir(join(root, "hosted-kb"))
@@ -74,7 +77,7 @@ beforeAll(async () => {
     store: new MemoryStore(),
     auth,
     devAuth: auth,
-    controller: new RecordingController(),
+    controller: await createTemporalController(temporal.address),
     plugins: await Effect.runPromise(loadPluginCatalog(root, staticSecrets({}))),
     scopes: {
       levels: ["organization", "tenant"],
@@ -106,6 +109,7 @@ afterAll(async () => {
   delete process.env.SECRET_HOSTED_KB_ACME
   api?.close()
   await kb?.close()
+  await temporal?.stop()
   await rm(root, { recursive: true, force: true })
 })
 

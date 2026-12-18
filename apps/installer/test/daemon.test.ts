@@ -2,16 +2,16 @@ import { staticSecrets } from "@agent-platform/arc-config"
 import { dockerCli, loadEntry } from "@agent-platform/arc-mcp"
 import {
   createApp,
+  createTemporalController,
   demoUsers,
   DevAuthenticator,
   type Grant,
   poolQueryable,
   PostgresStore,
-  RecordingController,
   storePool,
   tenantId
 } from "@agent-platform/control-api"
-import { startPostgres, testCatalogRoot } from "@agent-platform/testing"
+import { startPostgres, startTemporal, testCatalogRoot } from "@agent-platform/testing"
 import { serve } from "@hono/node-server"
 import { Effect } from "effect"
 import type { AddressInfo } from "node:net"
@@ -21,6 +21,7 @@ import { tick } from "../src/daemon"
 // The real control API on a real Postgres, over HTTP, and the real Docker of this machine: the installer is run as it
 // runs in a deployment, and what it reported is read back from the API's own store.
 const postgres = await startPostgres()
+const temporal = await startTemporal()
 const pool = storePool(await postgres.database())
 const store = new PostgresStore(poolQueryable(pool))
 const devAuth = new DevAuthenticator("test-secret", demoUsers)
@@ -28,7 +29,7 @@ const app = createApp({
   store,
   auth: devAuth,
   devAuth,
-  controller: new RecordingController(),
+  controller: await createTemporalController(temporal.address),
   ingestToken: "ingest",
   installerToken: "installer-token"
 })
@@ -47,6 +48,7 @@ afterAll(async () => {
   server?.close()
   await pool.end()
   await postgres.stop()
+  await temporal.stop()
 })
 
 const now = "2026-12-18T10:00:00.000Z"
