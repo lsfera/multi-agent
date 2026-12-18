@@ -1,15 +1,8 @@
 import type { AgentSpec, Skill } from "@agent-platform/arc-llm"
-import {
-  type ApprovalId,
-  DEFAULT_AMOUNT_CAP,
-  type JobId,
-  type RunEvent,
-  type RunId,
-  type TenantId
-} from "@agent-platform/contracts"
+import { type ApprovalId, type JobId, type RunEvent, type RunId, type TenantId } from "@agent-platform/contracts"
 import { Effect } from "effect"
 import { Unavailable } from "./errors"
-import { approvalId, runId, tenantId } from "./ids"
+import { runId } from "./ids"
 import type { Job } from "./jobs"
 import type {
   Agent,
@@ -23,7 +16,7 @@ import type {
   Run,
   TenantSettings
 } from "./types"
-import { intact, type Version } from "./versions"
+import { type Version } from "./versions"
 
 /** An agent written in the console. `updatedBy` and `updatedAt`: the last time it was saved again. */
 export interface AgentDefinition {
@@ -246,4 +239,5 @@ export interface Store {
 
 export { seedDemo } from "./demo-data"
 export { MemoryStore } from "./memory-store"
+// Re-exported so importers keep one place. These modules import only types from this one: keep it so (no runtime cycle).
 export { ENDED_STATUSES, newestFirst, reportFits } from "./store-rules"
