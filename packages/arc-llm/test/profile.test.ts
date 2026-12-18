@@ -90,6 +90,47 @@ describe("the token profile of a run", () => {
     expect(runs.map((r) => r.map((p) => p.step))).toEqual([[1, 2, 3], [1, 2], [1]])
   })
 
+  it("keeps two runs of the same agent and task apart when their requests interleave", () => {
+    const a = run(3)
+    // The same agent and task, but another run: its first result is not the same.
+    const b = Array.from({ length: 3 }, (_, step) =>
+      buildRequest({
+        spec,
+        descriptors: [tool],
+        input: { id: "x", "q": "what <is> open?" },
+        step,
+        history: Array.from({ length: step }, (__, i) => ({ tool: "t.get", args: { id: `y${i}` }, result: big(2) }))
+      }))
+    const runs = groupRuns([a[0]!, b[0]!, a[1]!, b[1]!, b[2]!, a[2]!])
+    expect(runs.map((r) => r.map((p) => p.step))).toEqual([[1, 2, 3], [1, 2, 3]])
+    expect(runs.map((r) => r[2]!.history[0]!.callChars).sort()).toEqual([
+      profileRequest(a[2]!).history[0]!.callChars,
+      profileRequest(b[2]!).history[0]!.callChars
+    ].sort())
+  })
+
+  it("counts what the person said in a conversation as part of the run", async () => {
+    const talk = await Effect.runPromise(decodeSpec({ ...spec, conversation: true }))
+    const mk = (step: number) =>
+      buildRequest({
+        spec: talk,
+        descriptors: [],
+        input: { message: "hello there" },
+        step,
+        history: Array.from({ length: step }, () => ({
+          tool: "ask_user",
+          args: { message: "which?" },
+          result: { reply: "the red one" }
+        }))
+      })
+    const p = profileRequest(mk(2))
+    expect(p.said).toBeGreaterThan(0)
+    expect(p.history.map((h) => h.saidChars > 0)).toEqual([true, true])
+    const [run2] = groupRuns([mk(0), mk(1), mk(2)])
+    expect(run2).toHaveLength(3)
+    expect(profileRun(run2!).made).toBeGreaterThan(profileRequest(mk(0)).system + profileRequest(mk(0)).tools)
+  })
+
   it("counts what is sent against what was made, and what hiding old results would take away", () => {
     const [p] = groupRuns(run(6)).map(profileRun)
     expect(p!.steps).toBe(6)

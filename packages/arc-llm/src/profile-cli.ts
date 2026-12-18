@@ -10,9 +10,25 @@ if (files.length === 0) {
   console.error("usage: profile <requests.jsonl>...")
   process.exit(2)
 }
+let skipped = 0
 const requests = files.flatMap((f) =>
-  readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as ModelRequest)
+  readFileSync(f, "utf8").split("\n").filter(Boolean).flatMap((line) => {
+    try {
+      const r = JSON.parse(line) as Partial<ModelRequest>
+      if (
+        typeof r.system === "string" && typeof r.user === "string" && Array.isArray(r.tools) &&
+        typeof r.model === "string"
+      ) {
+        return [r as ModelRequest]
+      }
+    } catch {
+      // a line torn by two writers at once
+    }
+    skipped++
+    return []
+  })
 )
+if (skipped > 0) console.error(`Skipped ${skipped} lines that are not a request.`)
 const KEEP = Number(process.env.KEEP ?? 3)
 const runs = groupRuns(requests).map((r) => ({ run: r, profile: profileRun(r) }))
 const pct = (x: number) => `${Math.round(x * 100)}%`
@@ -32,7 +48,7 @@ console.log("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---
 const shown = runs.filter((r) => r.profile.steps >= 3)
 shown.forEach(({ run, profile }, i) => console.log(row(`${run[0]!.model} #${i + 1}`, profile)))
 const short = runs.length - shown.length
-if (short > 0) {
+if (short > 0 && runs.some((r) => r.profile.steps < 3 && r.profile.sent > 0)) {
   const one = runs.filter((r) => r.profile.steps < 3).map((r) => r.profile)
   console.log(
     `\n${short} runs of 1 or 2 steps (not listed): ${k(one.reduce((s, p) => s + p.sent, 0))} sent in all, ${
@@ -75,6 +91,13 @@ const measured = {
 console.log(
   `\nMeasured pieces (median, characters): system+tools ${measured.fixed}, task ${measured.task}, a call ${measured.call}, a note ${measured.note}, a result ${measured.result}, the lines around the history ${measured.tail}.`
 )
+// A piece that no run had cannot be projected: say so, and stop, rather than assume it is empty.
+const missing = ([["a result", measured.result], ["a note", measured.note], ["a call", measured.call]] as const)
+  .filter(([, n]) => n === 0).map(([name]) => name)
+if (all.length === 0 || missing.length > 0) {
+  console.log(`\nNo projection: these runs have no ${missing.join(", ") || "requests"} to measure it from.`)
+  process.exit(0)
+}
 const STEPS = [3, 5, 10, 20, 40]
 const results = [["small", 500], ["measured", measured.result], ["large", 4000]] as const
 const plans = [

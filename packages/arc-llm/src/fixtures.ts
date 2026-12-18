@@ -66,7 +66,7 @@ export const gatewayLayer = (mode: GatewayMode, dir: string, live?: ModelGateway
 
 /**
  * A model stand-in for tests: a function from request to response. `n` counts calls, from 0.
- * With TOKEN_PROFILE_FILE set, each request is also appended to that file as a line of JSON, for `pnpm --filter @agent-platform/arc-llm token-profile`
+ * With TOKEN_PROFILE_FILE set (an absolute path: tests run in their own package's folder), each request is also appended to that file as a line of JSON, for `pnpm --filter @agent-platform/arc-llm token-profile`
  * (docs/harness-efficiency.md, H0). Nothing else changes; without it nothing is written.
  */
 export const scriptedGateway = (f: (req: ModelRequest, n: number) => ModelResponse): ModelGatewayService => {
