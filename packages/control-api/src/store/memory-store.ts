@@ -352,6 +352,15 @@ export class MemoryStore implements Store {
     Effect.sync(() => {
       this.audit.push(entry)
     })
+  appendAuditOnce = (entry: AuditEntry, same: "entry" | "step") =>
+    Effect.sync(() => {
+      const there = this.audit.some((a) =>
+        a.runId === entry.runId && a.step === entry.step &&
+        (same === "step" || (a.ts === entry.ts && a.outcome === entry.outcome))
+      )
+      if (!there) this.audit.push(entry)
+      return !there
+    })
   listRunEvents = (runId: RunId) => Effect.sync(() => [...this.events.values()].filter((e) => e.runId === runId))
   private readonly writes = new Map<string, { result?: Record<string, unknown> }>()
   claimWrite = (w: LedgerWrite) =>

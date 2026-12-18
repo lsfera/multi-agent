@@ -61,9 +61,10 @@ later.
   Lengthen `MAX_DELIVERY_ATTEMPTS` if a handler can be down longer. [An earlier version counted a failure per nudge, so
   a busy API could have parked an event within seconds of a handler hiccup.]
 - **Decisions are not on the nudge.** The request that decides an approval tells the run itself; the timer sweep (10 s)
-  is for one that could not (Temporal down). A nudge would make the sweep walk the same decision while the request is
-  still delivering it, and both could write the audit entry. Fixing that properly means making `audited` atomic;
-  until then the sweep stays a timer.
+  is for one that could not (Temporal down). A nudge would only make the sweep do the request's work a second time.
+  The audit entries both write are atomic (`AuditStore.appendAuditOnce`: one writer per run and step, by an advisory
+  lock in PostgreSQL), so the two could not leave a duplicate entry now; the sweep stays a timer because a nudge buys
+  nothing there.
 - Removing delivered events (after a week) is its own timer, every minute, not part of each round.
 - Closing runs that lost their workflow (`reconcileRuns`) stays a timer, every minute: what it finds is an absence, and
   nothing writes when a report does not come.

@@ -71,9 +71,7 @@ const audited = Effect.fn("api.auditDecision")(function*(a: Approval) {
     step: "approval.decided",
     outcome: `${a.status} by ${a.decidedBy ?? ""}`
   }
-  const written = yield* store((s: AuditStore) => s.listAudit(a.runId))
-  if (written.some((e) => e.step === entry.step && e.ts === entry.ts && e.outcome === entry.outcome)) return
-  yield* store((s: AuditStore) => s.appendAudit(entry))
+  yield* store((s: AuditStore) => s.appendAuditOnce(entry, "entry"))
 })
 
 /**
@@ -96,7 +94,10 @@ const deliver = Effect.fn("api.deliverDecision")(function*(a: Approval) {
   if (told === "ended") {
     const ts = yield* nowIso
     yield* store((s: AuditStore) =>
-      s.appendAudit({ runId: a.runId, ts, step: "approval.undelivered", outcome: "the run had already ended" })
+      s.appendAuditOnce(
+        { runId: a.runId, ts, step: "approval.undelivered", outcome: "the run had already ended" },
+        "step"
+      )
     )
   }
   yield* store((s: ApprovalStore) => s.markDelivered(a.id))
