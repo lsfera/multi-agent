@@ -361,7 +361,7 @@ describe("jobs made in the console", () => {
     }])
     const early = await t.admit()
     expect([early.status, await t.reason(early)])
-      .toEqual([409, "the worker has not picked up the agent and its APIs as they are now: try again shortly"])
+      .toEqual([409, "agent stock-helper is not registered: is a worker serving it?"])
     await t.register({ instructions: "An older version." })
     expect((await t.admit()).status).toBe(409)
     await t.register()
