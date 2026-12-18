@@ -260,6 +260,8 @@ export function createApp(rawDeps: Deps) {
       let ended = false
       const end = () => {
         ended = true
+        streams.delete(end)
+        off() // at once: nothing is written to a closed stream while the heartbeat's sleep runs out
         void stream.close()
       }
       streams.add(end)

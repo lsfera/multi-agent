@@ -24,6 +24,24 @@ const status = async (url: string) => {
 }
 
 describe("stopping the API process", () => {
+  it("is stopped at once by a second signal, however long the drain", async () => {
+    const port = await freePort()
+    const { TEMPORAL_ADDRESS: _t, DATABASE_URL: _d, OIDC_ISSUER: _o, ...env } = process.env
+    child = spawn(process.execPath, ["--import", "tsx", "src/edge/server.ts"], {
+      env: { ...env, AUTH_MODE: "dev", PORT: String(port), HOOK_PORT: String(await freePort()), DRAIN_SECONDS: "60" },
+      stdio: "ignore"
+    })
+    const exited = new Promise<number | null>((resolve) => child!.once("exit", (code) => resolve(code)))
+    for (let i = 0; i < 150 && (await status(`http://127.0.0.1:${port}/readyz`)) !== 200; i++) await pause(200)
+    child.kill("SIGTERM")
+    await pause(300)
+    expect(await status(`http://127.0.0.1:${port}/readyz`)).toBe(503) // draining
+    const second = Date.now()
+    child.kill("SIGTERM")
+    expect(await exited).toBe(0)
+    expect(Date.now() - second).toBeLessThan(10_000)
+  }, 60_000)
+
   it("fails readiness at once, keeps answering while it drains, and exits when the drain is over", async () => {
     const port = await freePort()
     const hookPort = await freePort()
