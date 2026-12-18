@@ -28,10 +28,8 @@ export interface Command {
   env?: Record<string, string>
   stdin?: string
 }
-/** Runs `docker`. Tests replace it. */
-export type Docker = (command: Command) => Effect.Effect<string, InstallError>
-
-export const dockerCli: Docker = ({ step, args, env, stdin }) =>
+/** Runs `docker`. */
+export const dockerCli = ({ step, args, env, stdin }: Command): Effect.Effect<string, InstallError> =>
   Effect.callback<string, InstallError>((resume, signal) => {
     const child = execFile(
       "docker",
@@ -101,7 +99,6 @@ export interface InstallOptions {
   network: string
   /** Container that runs psql for the seed, and its superuser. */
   database: { container: string; user: string }
-  docker?: Docker
   /** Publish the server on 127.0.0.1 at this port, for callers that are not on the platform network. */
   publish?: number
   onStep?: (step: string) => Effect.Effect<void>
@@ -123,9 +120,9 @@ const resolveSecrets = (o: InstallOptions) =>
   })
 
 /** A container of ours with this name, or nothing. Another program's container is never touched. */
-const existing = (docker: Docker, name: string) =>
+const existing = (name: string) =>
   Effect.gen(function*() {
-    const found = yield* docker({
+    const found = yield* dockerCli({
       step: "inspect",
       args: ["ps", "-a", "--filter", `name=^/${name}$`, "--format", `{{.Names}}|{{.Label "${LABEL}"}}`]
     })
@@ -154,18 +151,17 @@ const tenantName = (tenant: string) =>
     Effect.mapError(() => new InstallError({ step: "tenant", reason: "not a usable tenant name" }))
   )
 
-export const uninstall = (id: string, tenant: string, docker: Docker = dockerCli) =>
+export const uninstall = (id: string, tenant: string) =>
   Effect.gen(function*() {
     const name = containerName(id, yield* tenantName(tenant))
-    if (!(yield* existing(docker, name))) return false
-    yield* docker({ step: "remove", args: ["rm", "-f", name] })
+    if (!(yield* existing(name))) return false
+    yield* dockerCli({ step: "remove", args: ["rm", "-f", name] })
     return true
   })
 
 export const install = (o: InstallOptions) =>
   Effect.gen(function*() {
     const { entry, manifest, config, seed, hash } = o.loaded
-    const docker = o.docker ?? dockerCli
     const step = (name: string) => o.onStep?.(name) ?? Effect.void
     const tenant = yield* tenantName(o.tenant)
     const name = containerName(entry.id, tenant)
@@ -185,7 +181,7 @@ export const install = (o: InstallOptions) =>
       authEnv.MCP_OIDC_AUDIENCE = connection.oauth.clientId
     }
     const secrets = yield* resolveSecrets(o)
-    const replacing = yield* existing(docker, name)
+    const replacing = yield* existing(name)
     // Otherwise the server fails to start, or refuses us, and all that shows is that it cannot be reached.
     if (connection.oauth) yield* checkIssuer({ ...connection.oauth, clientSecret })
 
@@ -198,7 +194,7 @@ export const install = (o: InstallOptions) =>
         }
         env[variable] = value
       }
-      yield* docker({
+      yield* dockerCli({
         step: "seed",
         args: [
           "exec",
@@ -237,15 +233,15 @@ export const install = (o: InstallOptions) =>
             },
             catch: () => new InstallError({ step: "build", reason: "cannot write the build context" })
           })
-          yield* docker({ step: "build", args: ["build", "-q", "-t", image, dir] })
+          yield* dockerCli({ step: "build", args: ["build", "-q", "-t", image, dir] })
         }),
       (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true }).catch(() => {}))
     )
     yield* step("image built from the pinned digest")
 
-    if (replacing) yield* docker({ step: "remove", args: ["rm", "-f", name] })
+    if (replacing) yield* dockerCli({ step: "remove", args: ["rm", "-f", name] })
     const env = { ...entry.env, ...secrets.env, ...authEnv }
-    yield* docker({
+    yield* dockerCli({
       step: "start",
       args: [
         "run",
@@ -270,7 +266,7 @@ export const install = (o: InstallOptions) =>
     // Installed means verified: connect exactly as a worker would. A server that fails is removed.
     yield* Effect.scoped(mcpCatalog({ manifest, connections: { [tenant]: connection }, secrets: o.secrets })).pipe(
       Effect.retry({ times: 10, schedule: Schedule.spaced("500 millis") }),
-      Effect.onError(() => docker({ step: "remove", args: ["rm", "-f", name] }).pipe(Effect.ignore))
+      Effect.onError(() => dockerCli({ step: "remove", args: ["rm", "-f", name] }).pipe(Effect.ignore))
     )
     yield* step("server matches the manifest")
     return { name, connection, hash }
