@@ -1,11 +1,11 @@
 import { decodeSpec, specHash } from "@agent-platform/arc-llm"
+import type { Agent, AgentRegistration, TenantId } from "@agent-platform/contracts"
 import { Effect, Ref } from "effect"
-import { nowIso } from "../clock"
-import { BadRequest } from "../errors"
-import { canonical } from "../jobs"
-import { toAgent } from "../reporter"
-import type { User } from "../types"
-import { agentVersion } from "../versions"
+import { nowIso } from "../domain/clock"
+import { BadRequest } from "../domain/errors"
+import { canonical } from "../domain/jobs"
+import type { User } from "../domain/types"
+import { agentVersion } from "../domain/versions"
 import { keepVersion, parse, require_, SchedulesTag, settingsRef, store } from "./core"
 import { IngestRegistrationSchema } from "./ingest"
 import { reconcileSchedules } from "./jobs"
@@ -47,3 +47,18 @@ export const ingestAgent = Effect.fn("api.ingestAgent")(function*(body: unknown)
   }
   if (changed || (yield* Ref.get(owed))) yield* reconcileSchedules
 })
+
+/** The registration shape (and the runtime's readonly declaration) as a stored agent, in plain copies. */
+export function toAgent({ tenant, spec: _, ...d }: Omit<AgentRegistration, "tenant"> & { tenant: TenantId }): Agent {
+  const tools = d.tools.map((t): Agent["tools"][number] => ({
+    ...t,
+    summaryFields: t.summaryFields && [...t.summaryFields]
+  }))
+  return {
+    ...d,
+    tenant,
+    tools,
+    limits: { maxSteps: d.limits.maxSteps, approvalTimeoutMs: d.limits.approvalTimeoutMs },
+    capabilities: d.capabilities ? [...d.capabilities] : [...new Set(d.tools.map((t) => t.capability))]
+  }
+}

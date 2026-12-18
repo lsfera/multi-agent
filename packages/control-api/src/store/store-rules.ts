@@ -1,4 +1,4 @@
-import type { Run } from "./types"
+import type { Run } from "../domain/types"
 
 /** A run has ended: nothing but the same last report again changes it. */
 export const ENDED_STATUSES: ReadonlyArray<Run["status"]> = ["succeeded", "failed", "cancelled"]

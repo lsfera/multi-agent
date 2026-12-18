@@ -1,7 +1,6 @@
 import { decodeSpec, specHash } from "@agent-platform/arc-llm"
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { tenantId } from "../src/ids"
 import {
   createApp,
   decodeJob,
@@ -11,8 +10,9 @@ import {
   MemoryStore,
   RecordingController,
   seedDemo
-} from "../src/index"
-import type { DefinitionsView, IntegrationsView, JobView } from "../src/types"
+} from "../src"
+import { tenantId } from "../src/domain/ids"
+import type { DefinitionsView, IntegrationsView, JobView } from "../src/domain/types"
 
 const agent = (over: Record<string, unknown> = {}) => ({
   id: "stock-helper",

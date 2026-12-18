@@ -1,9 +1,9 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { ChangeHub, type Topic, withChangeEvents } from "../src/events"
-import { tenantId } from "../src/ids"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src/index"
-import type { Store } from "../src/store"
+import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src"
+import { tenantId } from "../src/domain/ids"
+import { ChangeHub, type Topic, withChangeEvents } from "../src/edge/events"
+import type { Store } from "../src/store/store"
 
 function setup() {
   const store = new MemoryStore()

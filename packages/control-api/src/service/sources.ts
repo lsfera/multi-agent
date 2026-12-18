@@ -1,14 +1,13 @@
 import { peerHost } from "@agent-platform/arc-a2a/peers"
 import type { TenantId } from "@agent-platform/contracts"
 import { Effect } from "effect"
-import type { DataSourceCatalog } from "../data-sources"
-import { Conflict } from "../errors"
-import type { PeerCatalog } from "../peers"
-import type { PluginCatalog } from "../plugins"
-import type { Scopes } from "../scopes"
-import type { SkillCatalog } from "../skills"
-import type { SkillDefinition } from "../store"
-import type { ApiIntegration, Grant } from "../types"
+import type { DataSourceCatalog } from "../catalog/data-sources"
+import type { PeerCatalog } from "../catalog/peers"
+import type { PluginCatalog } from "../catalog/plugins"
+import type { SkillCatalog } from "../catalog/skills"
+import { Conflict } from "../domain/errors"
+import type { Scopes } from "../domain/scopes"
+import type { ApiIntegration, Grant } from "../domain/types"
 import {
   catalogEntryVersion,
   dataSourceVersion,
@@ -16,7 +15,8 @@ import {
   peerVersion,
   skillVersion,
   type Version
-} from "../versions"
+} from "../domain/versions"
+import type { SkillDefinition } from "../store/store"
 import { DataSourcesTag, PeersTag, PluginsTag, ScopesTag, SkillsTag, store } from "./core"
 
 // Where an agent's tools come from, for one tenant: the API integrations saved in the console, the data sources of

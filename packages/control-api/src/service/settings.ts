@@ -1,8 +1,8 @@
 import { AmountCapSchema, type TenantId } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
-import { nowIso } from "../clock"
-import { BadRequest } from "../errors"
-import type { TenantSettings, User } from "../types"
+import { nowIso } from "../domain/clock"
+import { BadRequest } from "../domain/errors"
+import type { TenantSettings, User } from "../domain/types"
 import { parse, require_, settingsRef, store } from "./core"
 
 // A setting left out keeps its value; a body that changes nothing names nothing.

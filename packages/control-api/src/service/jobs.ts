@@ -4,15 +4,14 @@ import { canonicalHash } from "@agent-platform/arc-runtime"
 import type { JobId, TenantId } from "@agent-platform/contracts"
 import { Effect, Ref, Schema, Semaphore } from "effect"
 import { createHash, randomUUID } from "node:crypto"
-import type { ResourceRef } from "../authz"
-import { nowIso } from "../clock"
-import type { ScheduledJob } from "../controller"
-import { BadRequest, Conflict, NotFound } from "../errors"
-import { runId as makeRunId } from "../ids"
-import { AdmitBodySchema, canonical, type Job, jobHash } from "../jobs"
-import { testResult } from "../release-test"
-import { isDbSlot, isLlmSlot, resolve, type Scopes } from "../scopes"
-import type { AdmissionStatus, Agent, Binding, JobAdmission, JobGrants, JobView, User } from "../types"
+import type { ResourceRef } from "../domain/authz"
+import { nowIso } from "../domain/clock"
+import type { ScheduledJob } from "../domain/controller"
+import { BadRequest, Conflict, NotFound } from "../domain/errors"
+import { runId as makeRunId } from "../domain/ids"
+import { AdmitBodySchema, canonical, type Job, jobHash } from "../domain/jobs"
+import { isDbSlot, isLlmSlot, resolve, type Scopes } from "../domain/scopes"
+import type { AdmissionStatus, Agent, Binding, JobAdmission, JobGrants, JobView, User } from "../domain/types"
 import {
   agentVersion,
   jobVersion,
@@ -21,7 +20,7 @@ import {
   releaseVersion,
   typedVersion,
   type Version
-} from "../versions"
+} from "../domain/versions"
 import {
   allowed,
   ControllerTag,
@@ -36,6 +35,7 @@ import {
   ScopesTag,
   store
 } from "./core"
+import { testResult } from "./release-test"
 import { sourcesRead, tenantSkills, tenantSources, type ToolSource, usablePeers } from "./sources"
 import { keptTestsFor } from "./tests"
 

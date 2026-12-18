@@ -13,10 +13,11 @@ import {
   toRun
 } from "@agent-platform/contracts"
 import { Effect, Layer, Schema } from "effect"
-import { nowIso } from "./clock"
-import { BadRequest, Unavailable } from "./errors"
-import type { Store } from "./store"
-import type { Agent, AuditEntry } from "./types"
+import { nowIso } from "../domain/clock"
+import { BadRequest, Unavailable } from "../domain/errors"
+import type { Agent, AuditEntry } from "../domain/types"
+import { toAgent } from "../service/agents"
+import type { Store } from "../store/store"
 
 // Adapters for the runtime's Reporter port. The report shapes come from the shared contracts.
 
@@ -38,21 +39,6 @@ export const storeReporterLayer = (store: Store): Layer.Layer<Reporter> => {
         (approval) => failed(Effect.asVoid(store.insertApprovalIfAbsent(approval)))
       )
   })
-}
-
-/** The registration shape (and the runtime's readonly declaration) as a stored agent, in plain copies. */
-export function toAgent({ tenant, spec: _, ...d }: Omit<AgentRegistration, "tenant"> & { tenant: TenantId }): Agent {
-  const tools = d.tools.map((t): Agent["tools"][number] => ({
-    ...t,
-    summaryFields: t.summaryFields && [...t.summaryFields]
-  }))
-  return {
-    ...d,
-    tenant,
-    tools,
-    limits: { maxSteps: d.limits.maxSteps, approvalTimeoutMs: d.limits.approvalTimeoutMs },
-    capabilities: d.capabilities ? [...d.capabilities] : [...new Set(d.tools.map((t) => t.capability))]
-  }
 }
 
 /** Makes an agent declaration visible in the console for a tenant (in-process: tests, single-process dev). */

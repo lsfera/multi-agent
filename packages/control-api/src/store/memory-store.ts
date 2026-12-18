@@ -7,8 +7,21 @@ import {
   type TenantId
 } from "@agent-platform/contracts"
 import { Effect } from "effect"
-import { Unavailable } from "./errors"
-import { runId } from "./ids"
+import { Unavailable } from "../domain/errors"
+import { runId } from "../domain/ids"
+import type {
+  Agent,
+  ApiIntegration,
+  Approval,
+  AuditEntry,
+  Binding,
+  DefinitionKind,
+  Grant,
+  JobAdmission,
+  Run,
+  TenantSettings
+} from "../domain/types"
+import { intact } from "../domain/versions"
 import type {
   AgentDefinition,
   AgentTestRef,
@@ -25,19 +38,6 @@ import type {
   VersionMeta
 } from "./store"
 import { ENDED_STATUSES, newestFirst, reportFits } from "./store-rules"
-import type {
-  Agent,
-  ApiIntegration,
-  Approval,
-  AuditEntry,
-  Binding,
-  DefinitionKind,
-  Grant,
-  JobAdmission,
-  Run,
-  TenantSettings
-} from "./types"
-import { intact } from "./versions"
 
 const bindingKey = (b: Pick<Binding, "tenant" | "level" | "scopeId" | "slot">) =>
   JSON.stringify([b.tenant, b.level, b.scopeId, b.slot])

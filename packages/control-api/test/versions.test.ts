@@ -10,9 +10,9 @@ import {
   MemoryStore,
   RecordingController,
   seedDemo
-} from "../src/index"
-import { jobHash } from "../src/jobs"
-import type { IntegrationsView, JobView, VersionInfo } from "../src/types"
+} from "../src"
+import { jobHash } from "../src/domain/jobs"
+import type { IntegrationsView, JobView, VersionInfo } from "../src/domain/types"
 
 const agent = (over: Record<string, unknown> = {}) => ({
   id: "stock-helper",

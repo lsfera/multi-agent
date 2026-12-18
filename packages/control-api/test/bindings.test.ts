@@ -1,6 +1,5 @@
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { tenantId } from "../src/ids"
 import {
   createApp,
   decodeJob,
@@ -12,8 +11,9 @@ import {
   type Scopes,
   ScopesSchema,
   seedDemo
-} from "../src/index"
-import type { Binding, ConfigView } from "../src/types"
+} from "../src"
+import { tenantId } from "../src/domain/ids"
+import type { Binding, ConfigView } from "../src/domain/types"
 
 const SLOT = "llm.anthropic.apiKey"
 const scopes: Scopes = {

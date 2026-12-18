@@ -8,7 +8,7 @@ import {
   TenantIdSchema
 } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
-import { Forbidden } from "../errors"
+import { Forbidden } from "../domain/errors"
 import { parse, store } from "./core"
 
 /** A registration as the control API takes it in: the tenant is checked and branded. */

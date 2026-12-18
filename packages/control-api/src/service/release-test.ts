@@ -1,4 +1,4 @@
-import type { Run, RunEvent } from "./types"
+import type { Run, RunEvent } from "../domain/types"
 
 // Whether a run gave the answer a job's test expects. Read from the run record, which is append-only, so a finished
 // test reads the same every time. Moved here from the worker's demo-test, which now asks the API.

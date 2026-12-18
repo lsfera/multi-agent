@@ -23,8 +23,8 @@ import {
   RecordingController,
   type Scopes,
   tenantId
-} from "../src/index"
-import type { DefinitionsView, JobView, PluginView } from "../src/types"
+} from "../src"
+import type { DefinitionsView, JobView, PluginView } from "../src/domain/types"
 
 const manifest = {
   server: { id: "hosted-kb", name: "fake", version: "1.0.0" },

@@ -1,7 +1,7 @@
 import { runTrace } from "@agent-platform/arc-runtime"
 import { Effect } from "effect"
+import type { AuditEntry } from "../domain/types"
 import type { Store } from "./store"
-import type { AuditEntry } from "./types"
 
 /** Store decorator: every audit entry that was stored is also logged, in the trace of the run it belongs to. */
 export function withAuditLog(inner: Store): Store {

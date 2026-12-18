@@ -3,13 +3,13 @@ import type { SecretStore } from "@agent-platform/arc-config"
 import { Clock, Data, Effect, Redacted, Schema } from "effect"
 import { type Context, Hono } from "hono"
 import { createHash, timingSafeEqual } from "node:crypto"
-import { isClientAllowed } from "./authz"
-import { BadRequest, Conflict, NotFound, Unavailable } from "./errors"
-import { runId as makeRunId } from "./ids"
-import { inputFrom, readCapped } from "./input"
-import { type Job, type JobA2a, jobHash } from "./jobs"
-import { answerOf } from "./release-test"
-import type { ApiServices } from "./service"
+import { isClientAllowed } from "../domain/authz"
+import { BadRequest, Conflict, NotFound, Unavailable } from "../domain/errors"
+import { runId as makeRunId } from "../domain/ids"
+import { inputFrom, readCapped } from "../domain/input"
+import { type Job, type JobA2a, jobHash } from "../domain/jobs"
+import type { Run } from "../domain/types"
+import type { ApiServices } from "../service"
 import {
   admissionStatus,
   ControllerTag,
@@ -20,9 +20,9 @@ import {
   ScopesTag,
   store,
   tenantSources
-} from "./service"
+} from "../service"
+import { answerOf } from "../service/release-test"
 import { TokenBuckets } from "./throttle"
-import type { Run } from "./types"
 
 // Inbound A2A: another agent, on this platform or another, calls an admitted job as a skill. Served beside the hooks,
 // on their port: a caller is a service, not a console user. A job says which clients may call it (`a2a.clients`), a

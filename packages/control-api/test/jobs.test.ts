@@ -5,9 +5,6 @@ import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { beforeEach, describe, expect, it } from "vitest"
-import { isAllowed as isAllowedEffect } from "../src/authz"
-import { Unavailable } from "../src/errors"
-import { jobId, runId, tenantId } from "../src/ids"
 import {
   createApp,
   decodeJob,
@@ -18,7 +15,10 @@ import {
   MemoryStore,
   RecordingController,
   seedDemo
-} from "../src/index"
+} from "../src"
+import { isAllowed as isAllowedEffect } from "../src/domain/authz"
+import { Unavailable } from "../src/domain/errors"
+import { jobId, runId, tenantId } from "../src/domain/ids"
 
 const job = (over: Record<string, unknown> = {}) => ({
   id: "refund-nightly",

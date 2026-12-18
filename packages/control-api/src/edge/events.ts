@@ -1,7 +1,7 @@
 import { RunIdSchema, type TenantId } from "@agent-platform/contracts"
 import { Effect, Option, Schema } from "effect"
-import { ENDED_STATUSES, type Store } from "./store"
-import type { Agent, Approval, AuditEntry, JobAdmission, Run, TenantSettings } from "./types"
+import type { Agent, Approval, AuditEntry, JobAdmission, Run, TenantSettings } from "../domain/types"
+import { ENDED_STATUSES, type Store } from "../store/store"
 
 // Live updates. A change event says only "something of this kind changed in your tenant": no data travels on the
 // stream, so the console re-reads through the normal API and Cedar still authorizes every byte it sees.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { authMode, listenHost, NoSignIn } from "../src/auth"
+import { authMode, listenHost, NoSignIn } from "../src/domain/auth"
 
 describe("where the API listens", () => {
   it("is this machine only with the demo accounts, unless API_HOST says otherwise", () => {

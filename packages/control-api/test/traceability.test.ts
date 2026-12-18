@@ -4,7 +4,7 @@ import { ConfigProvider, Layer } from "effect"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { describe, expect, it } from "vitest"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src/index"
+import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src"
 
 /** Keeps the log records posted to it, as an OTLP/HTTP collector would receive them. */
 const collector = async () => {

@@ -177,7 +177,7 @@ cannot use a database or a catalog MCP server, and API integrations fit only API
   The result is kept with the release: who, when, which run, pass or fail. Admission shows it. Lean: shown, not required.
 - `demo-test` then uses that instead of its own comparison.
 
-Where: `packages/control-api/src/definitions.ts` (update), `service/` (try, release test), `packages/arc-runtime/src/schemas.ts`
+Where: `packages/control-api/src/service/definitions.ts` (update), `service/` (try, release test), `packages/arc-runtime/src/schemas.ts`
 (`trial`), `workflow.ts`, `core.ts`, `packages/contracts` (outcome `would_write`: a contract change), `policy/`, console
 (`AgentsView`, `NewJobForm`, `JobsView`, `RunPage`).
 

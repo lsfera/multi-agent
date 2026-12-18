@@ -58,6 +58,20 @@
         }]
       }
     },
+    {
+      // The API's inner layers do not know its edges (HTTP, Temporal, sign-in): the edges call them, not the reverse.
+      "files": ["packages/control-api/src/{service,store,domain,catalog}/**"],
+      "rules": {
+        "eslint/no-restricted-imports": ["error", {
+          "patterns": [
+            { "group": ["@anthropic-ai/*"], "message": "Only packages/arc-llm/src/anthropic.ts imports the Anthropic SDK; go through ModelGateway." },
+            { "group": ["@modelcontextprotocol/*"], "message": "Only packages/arc-mcp speaks MCP; go through mcpCatalog." },
+            { "group": ["@a2a-js/*"], "message": "Only packages/arc-a2a speaks A2A; go through its client and server." },
+            { "group": ["**/edge/*", "../edge", "../edge/*", "./edge/*"], "message": "service, store, domain and catalog do not import edge: the edge (HTTP, Temporal, sign-in) calls them." }
+          ]
+        }]
+      }
+    },
     { "files": ["apps/worker/src/{demo,demo-integration,trip-check}.ts"], "rules": { "eslint/no-restricted-imports": "off" } },
     {
       // The edges, plus tests.
@@ -66,7 +80,7 @@
         "**/*.test.ts",
         "**/test/**",
         "**/e2e/**",
-        "packages/control-api/src/{app,server,hooks}.ts",
+        "packages/control-api/src/edge/{app,server,hooks}.ts",
         "packages/arc-runtime/src/activities.ts",
         "agents/examples/triage/src/spec.ts",
         "apps/worker/src/demo-integration.ts"

@@ -1,7 +1,6 @@
 import { Effect } from "effect"
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
-import { tenantId } from "../src/ids"
 import {
   createApp,
   decodeJob,
@@ -11,9 +10,10 @@ import {
   MemoryStore,
   RecordingController,
   seedDemo
-} from "../src/index"
-import type { ApiPreview, IntegrationsView, JobView } from "../src/types"
-import { integrationVersion } from "../src/versions"
+} from "../src"
+import { tenantId } from "../src/domain/ids"
+import type { ApiPreview, IntegrationsView, JobView } from "../src/domain/types"
+import { integrationVersion } from "../src/domain/versions"
 
 const document = {
   openapi: "3.0.3",

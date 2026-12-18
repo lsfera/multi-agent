@@ -1,9 +1,9 @@
 import { TenantIdSchema } from "@agent-platform/contracts"
 import { Effect, Option, Schema } from "effect"
 import { createRemoteJWKSet, errors as joseErrors, type JWTPayload, jwtVerify } from "jose"
-import type { Authenticator } from "./auth"
-import { Unauthenticated, Unavailable } from "./errors"
-import { type Role, roleNames, type User } from "./types"
+import type { Authenticator } from "../domain/auth"
+import { Unauthenticated, Unavailable } from "../domain/errors"
+import { type Role, roleNames, type User } from "../domain/types"
 
 // OpenID Connect authenticator: verifies an ID token (signature via the issuer's JWKS, issuer, audience = client id,
 // expiry) and maps its claims to a platform user. Fail closed: any problem is Unauthenticated, never a default user.

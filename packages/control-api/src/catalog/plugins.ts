@@ -1,7 +1,7 @@
 import type { CatalogContent } from "@agent-platform/arc-mcp"
 import type { Effect } from "effect"
-import type { BadRequest, Unavailable } from "./errors"
-import type { PluginInfo } from "./types"
+import type { BadRequest, Unavailable } from "../domain/errors"
+import type { PluginInfo } from "../domain/types"
 
 /** The catalog as the API needs it. The adapter over arc-mcp is plugins-mcp.ts; tests supply their own. */
 export interface PluginCatalog {

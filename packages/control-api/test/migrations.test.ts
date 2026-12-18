@@ -1,7 +1,7 @@
 import { startPostgres } from "@agent-platform/testing"
 import pg from "pg"
 import { afterAll, describe, expect, it, vi } from "vitest"
-import { migrate, type Migration, migrations, poolQueryable, type Queryable, storePool } from "../src/index"
+import { migrate, type Migration, migrations, poolQueryable, type Queryable, storePool } from "../src"
 
 const postgres = await startPostgres()
 const pools: pg.Pool[] = []
