@@ -5,20 +5,11 @@ import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { beforeEach, describe, expect, it } from "vitest"
-import {
-  createApp,
-  decodeJob,
-  demoUsers,
-  DevAuthenticator,
-  type Job,
-  loadJobs,
-  MemoryStore,
-  RecordingController,
-  seedDemo
-} from "../src"
+import { createApp, decodeJob, demoUsers, DevAuthenticator, type Job, loadJobs, MemoryStore, seedDemo } from "../src"
 import { isAllowed as isAllowedEffect } from "../src/domain/authz"
 import { Unavailable } from "../src/domain/errors"
 import { jobId, runId, tenantId } from "../src/domain/ids"
+import { freshTemporal } from "./support/temporal"
 
 const job = (over: Record<string, unknown> = {}) => ({
   id: "refund-nightly",
@@ -74,10 +65,10 @@ describe("job definitions", () => {
   })
 })
 
-function setup(jobs: Job[], store = new MemoryStore()) {
+async function setup(jobs: Job[], store = new MemoryStore(), temporal?: Awaited<ReturnType<typeof freshTemporal>>) {
   if (store.agents.length === 0) seedDemo(store, Date.now())
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
-  const controller = new RecordingController()
+  const { controller, probe } = temporal ?? await freshTemporal()
   const app = createApp({ store, auth: devAuth, devAuth, controller, jobs, ingestToken: "ingest" })
   const as = (userId: string) => ({
     authorization: `Bearer ${devAuth.issue(userId, Date.now())}`,
@@ -104,12 +95,12 @@ function setup(jobs: Job[], store = new MemoryStore()) {
       body: JSON.stringify({ ...agent, capabilities, ...over })
     })
   }
-  return { app, store, controller, as, call, admit, register }
+  return { app, store, controller, probe, as, call, admit, register }
 }
 const decoded = async (raw: unknown) => Effect.runPromise(decodeJob(raw))
 const grants = { view: ["operator", "approver"], edit: ["tenant_admin"], run: ["operator"] }
 let jobs: Job[]
-let t: ReturnType<typeof setup>
+let t: Awaited<ReturnType<typeof setup>>
 beforeEach(async () => {
   jobs = [
     await decoded(job()),
@@ -117,9 +108,11 @@ beforeEach(async () => {
     await decoded(job({ id: "sched-only", name: "S", manual: false })),
     await decoded(job({ id: "other-tenant", tenant: "globex" }))
   ]
-  t = setup(jobs)
+  t = await setup(jobs)
 })
-const lastSynced = (c: InstanceType<typeof RecordingController>) => (c.synced.at(-1) ?? []).map((j) => j.job.id)
+/** The jobs that have a schedule in Temporal: only an admitted job that runs on a schedule has one. */
+const scheduled = async (c: { probe: Awaited<ReturnType<typeof freshTemporal>>["probe"] }) =>
+  (await c.probe.schedules()).map((j) => j.jobId)
 
 describe("catalog admission", () => {
   it("keeps a job out of the catalog until a manager admits it: nobody but managers and tenant admins sees it, nobody runs it, no schedule exists", async () => {
@@ -133,7 +126,7 @@ describe("catalog admission", () => {
     ])
     expect((await (await t.call("GET", "", "carol")).json()).length).toBe(3)
     await t.app.ready()
-    expect(lastSynced(t.controller)).toEqual([])
+    expect(await scheduled(t)).toEqual([])
   })
 
   it("only a manager of the tenant admits, and the grants are validated", async () => {
@@ -164,26 +157,27 @@ describe("catalog admission", () => {
     expect((await t.call("POST", "/refund-nightly/run", "alice")).status).toBe(403)
     const ran = await t.call("POST", "/refund-nightly/run", "bob")
     expect(ran.status).toBe(200)
-    expect(t.controller.started.map((s) => s.requester)).toEqual(["bob"])
+    expect((await t.probe.started()).map((s) => s.requester)).toEqual(["bob"])
     expect(await t.store.listApprovals(tenantId("acme"), "pending").pipe(Effect.runPromise)).toHaveLength(1) // only the seeded one: the run itself needed none
 
     // edit (pause): tenant admins only
     const pause = (u: string, paused: boolean) => t.call("POST", "/refund-nightly/pause", u, { paused })
     expect((await pause("bob", true)).status).toBe(403)
     expect((await pause("carol", true)).status).toBe(200)
-    expect(t.controller.paused.get(jobId("refund-nightly"))).toBe(true)
+    expect((await t.probe.schedules()).find((j) => j.jobId === "refund-nightly")?.paused).toBe(true)
     expect((await pause("carol", false)).status).toBe(200)
     expect((await t.call("POST", "/manual-only/pause", "carol", { paused: true })).status).toBe(403) // not admitted
   })
 
   it("schedules exist only for admitted jobs; revoking removes them", async () => {
     await t.admit("refund-nightly", grants)
-    expect(lastSynced(t.controller)).toEqual(["refund-nightly"])
+    expect(await scheduled(t)).toEqual(["refund-nightly"])
     await t.admit("manual-only", grants)
-    expect(lastSynced(t.controller)).toEqual(["refund-nightly", "manual-only"])
+    // A job by hand has no schedule, admitted or not.
+    expect(await scheduled(t)).toEqual(["refund-nightly"])
     expect((await t.call("DELETE", "/refund-nightly/admit", "bob")).status).toBe(403)
     expect((await t.call("DELETE", "/refund-nightly/admit", "mia")).status).toBe(200)
-    expect(lastSynced(t.controller)).toEqual(["manual-only"])
+    expect(await scheduled(t)).toEqual([])
     expect((await t.call("POST", "/refund-nightly/run", "bob")).status).toBe(403)
     expect((await (await t.call("GET", "", "mia")).json())[0].admission.status).toBe("not_admitted")
   })
@@ -192,15 +186,15 @@ describe("catalog admission", () => {
     await t.admit("refund-nightly", grants)
     // The same database, a new deployment with a changed definition.
     const changed = await decoded(job({ input: { orderId: "order-2" } }))
-    const next = setup([changed, ...jobs.slice(1)], t.store)
+    const next = await setup([changed, ...jobs.slice(1)], t.store, t)
     await next.app.ready()
-    expect(lastSynced(next.controller)).toEqual([]) // the schedule is gone, not silently kept
+    expect(await scheduled(next)).toEqual([]) // the schedule is gone, not silently kept
     const mine = await (await next.call("GET", "", "mia")).json()
     expect(mine[0].admission.status).toBe("stale")
     expect((await next.call("POST", "/refund-nightly/run", "bob")).status).toBe(403)
     expect(await (await next.call("GET", "", "bob")).json()).toEqual([])
     await next.admit("refund-nightly", grants)
-    expect(lastSynced(next.controller)).toEqual(["refund-nightly"])
+    expect(await scheduled(next)).toEqual(["refund-nightly"])
     expect((await next.call("POST", "/refund-nightly/run", "bob")).status).toBe(200)
   })
 
@@ -216,11 +210,13 @@ describe("catalog admission", () => {
     t.store.agents = t.store.agents.map((a) => (a.id === "refund-agent" ? { ...a, specHash: "sha256:one" } : a))
     await t.admit("refund-nightly", grants)
     expect((await t.register()).status).toBe(200)
-    const syncs = t.controller.synced.length
+    const realSync = t.controller.syncSchedules
+    let syncs = 0
+    t.controller.syncSchedules = (j) => (syncs++, realSync(j))
     expect((await t.register()).status).toBe(200)
-    expect([t.controller.synced.length, lastSynced(t.controller)]).toEqual([syncs, ["refund-nightly"]])
+    expect([syncs, await scheduled(t)]).toEqual([0, ["refund-nightly"]])
     expect((await t.register({ specHash: "sha256:two" })).status).toBe(200)
-    expect([t.controller.synced.length, lastSynced(t.controller)]).toEqual([syncs + 1, []])
+    expect([syncs, await scheduled(t)]).toEqual([1, []])
   })
 
   it("checks schedules again on the next announcement when the check failed", async () => {
@@ -229,13 +225,15 @@ describe("catalog admission", () => {
     const working = t.controller.syncSchedules
     t.controller.syncSchedules = () => Effect.fail(new Unavailable({ cause: "temporal is down" }))
     expect((await t.register({ specHash: "sha256:two" })).status).toBe(500)
-    expect(lastSynced(t.controller)).toEqual(["refund-nightly"])
+    expect(await scheduled(t)).toEqual(["refund-nightly"])
     t.controller.syncSchedules = working
     expect((await t.register()).status).toBe(200) // nothing new to write, but the check is still owed
-    expect(lastSynced(t.controller)).toEqual([])
-    const syncs = t.controller.synced.length
+    expect(await scheduled(t)).toEqual([])
+    const realSync = t.controller.syncSchedules
+    let syncs = 0
+    t.controller.syncSchedules = (j) => (syncs++, realSync(j))
     await t.register()
-    expect(t.controller.synced.length).toBe(syncs)
+    expect(syncs).toBe(0)
   })
 
   it("never runs two schedule checks at once", async () => {
@@ -253,9 +251,9 @@ describe("catalog admission", () => {
 
   it("admission at startup: ready() restores schedules for admitted jobs", async () => {
     await t.admit("refund-nightly", grants)
-    const restarted = setup(jobs, t.store)
+    const restarted = await setup(jobs, t.store, t)
     await restarted.app.ready()
-    expect(lastSynced(restarted.controller)).toEqual(["refund-nightly"])
+    expect(await scheduled(restarted)).toEqual(["refund-nightly"])
   })
 
   it("a manager can waive human approval for named write tools of scheduled runs; manual runs never get the waiver", async () => {
@@ -264,24 +262,24 @@ describe("catalog admission", () => {
       waiveApproval: ["payments.refund"]
     })
     expect(waived.status).toBe(200)
-    expect(t.controller.synced.at(-1)).toEqual([{
-      job: expect.objectContaining({ id: "refund-nightly" }),
+    expect((await t.probe.schedules()).map((x) => x.args)).toEqual([expect.objectContaining({
+      jobId: "refund-nightly",
       approvalWaivers: ["payments.refund"],
       release: { id: expect.any(String) }
-    }])
+    })])
     const [view] = await (await t.call("GET", "", "mia")).json()
     expect(view).toMatchObject({ writeTools: ["payments.refund"], admission: { waivedTools: ["payments.refund"] } })
     expect((await t.call("POST", "/refund-nightly/run", "bob")).status).toBe(200)
-    expect(t.controller.started[0]).not.toHaveProperty("approvalWaivers") // a human is there to approve
+    expect((await t.probe.started())[0]).not.toHaveProperty("approvalWaivers") // a human is there to approve
     const steps = (await t.store.listAudit(runId("-")).pipe(Effect.runPromise)).map((a) => a.outcome).join("\n")
     expect(steps).toContain("approval waived for scheduled runs: payments.refund")
     // renewing without the waiver takes it away
     await t.admit("refund-nightly", grants)
-    expect(t.controller.synced.at(-1)).toEqual([{
-      job: expect.objectContaining({ id: "refund-nightly" }),
+    expect((await t.probe.schedules()).map((x) => x.args)).toEqual([expect.objectContaining({
+      jobId: "refund-nightly",
       approvalWaivers: [],
       release: { id: expect.any(String) }
-    }])
+    })])
   })
 
   it("refuses to waive approval for reads, unknown tools or what cannot be repeated safely", async () => {
@@ -313,14 +311,13 @@ describe("catalog admission", () => {
 
   it("lists schedule state with the job, only for admitted ones", async () => {
     await t.admit("refund-nightly", grants)
-    t.controller.states["refund-nightly"] = { paused: false, nextRuns: ["2026-12-13T01:00:00.000Z"] }
     const list = await (await t.call("GET", "", "mia")).json()
     expect(list[0].schedule).toMatchObject({
       cron: "0 2 * * *",
       timezone: "Europe/Rome",
       overlap: "skip",
       paused: false,
-      nextRuns: ["2026-12-13T01:00:00.000Z"]
+      nextRuns: [expect.any(String), expect.any(String), expect.any(String)]
     })
     expect((await t.app.request("/api/jobs")).status).toBe(401)
   })
@@ -331,7 +328,7 @@ describe("catalog admission", () => {
     expect((await t.call("POST", "/refund-nightly/run", "zed")).status).toBe(404)
     t.store.agents = []
     expect((await t.call("POST", "/refund-nightly/run", "bob")).status).toBe(409)
-    expect(t.controller.started).toEqual([])
+    expect(await t.probe.started()).toEqual([])
   })
 
   const listed = async () =>
@@ -355,9 +352,9 @@ describe("catalog admission", () => {
     specIs("sha256:one")
     await t.admit("refund-nightly", grants)
     const release = { id: (await listed()).release, agent: "sha256:one" }
-    expect(t.controller.synced.at(-1)![0]!.release).toEqual(release)
+    expect((await t.probe.schedules())[0]!.args.release).toEqual(release)
     await t.call("POST", "/refund-nightly/run", "bob")
-    expect(t.controller.started[0]).toMatchObject({ release })
+    expect((await t.probe.started())[0]).toMatchObject({ release })
   })
 
   it("treats an admission that names no release as stale", async () => {
@@ -371,7 +368,7 @@ describe("catalog admission", () => {
 
   it("admits the job's test with it: another expected answer needs a manager again", async () => {
     const tested = async (answer: string) =>
-      setup([await decoded(job({ test: { expect: { answer } } })), ...jobs.slice(1)], t.store)
+      setup([await decoded(job({ test: { expect: { answer } } })), ...jobs.slice(1)], t.store, t)
     const first = await tested("yes")
     await first.admit("refund-nightly", grants)
     const list = await (await first.call("GET", "", "mia")).json()
