@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect"
+import { Effect, Result, Schema } from "effect"
 import { createHash } from "node:crypto"
 import { RegistryError } from "./errors"
 import { AgentDeclarationSchema } from "./schemas"
@@ -34,47 +34,57 @@ interface Entry {
 export class AgentRegistry {
   private agents = new Map<string, Entry>()
 
-  /** Registration runs at startup, at the edge: it throws RegistryError so a bad declaration never starts. */
+  /**
+   * Adds an agent. A bad declaration is a typed failure, so it never starts and nothing throws.
+   * Checks are in `whyRefused`, a plain function, so `register` holds the same ones.
+   */
+  add(declaration: AgentDeclaration, impls: Record<string, ToolImpl>): Effect.Effect<this, RegistryError> {
+    const reason = this.whyRefused(declaration, impls)
+    return reason === undefined
+      ? Effect.sync(() => this.keep(declaration, impls))
+      : Effect.fail(new RegistryError({ reason }))
+  }
+
+  /** The same as `add`, for a declaration written in code (tests, examples): it throws RegistryError, so a bad one never starts. */
   register(declaration: AgentDeclaration, impls: Record<string, ToolImpl>): this {
-    try {
-      Schema.decodeUnknownSync(AgentDeclarationSchema)(declaration)
-    } catch (e) {
-      throw new RegistryError({ reason: `invalid declaration: ${(e as Error).message}` })
-    }
-    if (this.agents.has(declaration.id)) {
-      throw new RegistryError({ reason: `agent ${declaration.id} already registered` })
-    }
+    const reason = this.whyRefused(declaration, impls)
+    if (reason !== undefined) throw new RegistryError({ reason })
+    return this.keep(declaration, impls)
+  }
+
+  private keep(declaration: AgentDeclaration, impls: Record<string, ToolImpl>): this {
+    this.agents.set(declaration.id, { declaration, impls })
+    return this
+  }
+
+  /** Why a declaration cannot be added, or `undefined` when it can. */
+  private whyRefused(declaration: AgentDeclaration, impls: Record<string, ToolImpl>): string | undefined {
+    const decoded = Schema.decodeUnknownResult(AgentDeclarationSchema)(declaration)
+    if (Result.isFailure(decoded)) return `invalid declaration: ${decoded.failure.message}`
+    if (this.agents.has(declaration.id)) return `agent ${declaration.id} already registered`
     const names = new Set<string>()
     for (const t of declaration.tools) {
-      if (names.has(t.name)) throw new RegistryError({ reason: `duplicate tool ${t.name}` })
+      if (names.has(t.name)) return `duplicate tool ${t.name}`
       names.add(t.name)
-      if (!impls[t.name]) throw new RegistryError({ reason: `tool ${t.name} has no implementation` })
+      if (!impls[t.name]) return `tool ${t.name} has no implementation`
       if (t.sideEffect === "write" && !t.idempotent && !t.atMostOnce) {
-        throw new RegistryError({
-          reason:
-            `write tool ${t.name} must be idempotent (honor the idempotency key) or be called at most once, and say so`
-        })
+        return `write tool ${t.name} must be idempotent (honor the idempotency key) or be called at most once, and say so`
       }
       for (const f of [...(t.summaryFields ?? []), ...(t.amountField ? [t.amountField] : [])]) {
-        if (!(f in t.parameters)) {
-          throw new RegistryError({ reason: `tool ${t.name}: ${f} is used but not declared in parameters` })
-        }
+        if (!(f in t.parameters)) return `tool ${t.name}: ${f} is used but not declared in parameters`
       }
       if (t.amountField && t.parameters[t.amountField]?.type !== "number") {
-        throw new RegistryError({ reason: `tool ${t.name}: amountField ${t.amountField} must be a number parameter` })
+        return `tool ${t.name}: amountField ${t.amountField} must be a number parameter`
       }
       if (t.amountField && !(t.summaryFields ?? []).includes(t.amountField)) {
-        throw new RegistryError({
-          reason: `tool ${t.name}: amountField must also be in summaryFields so approvers see it`
-        })
+        return `tool ${t.name}: amountField must also be in summaryFields so approvers see it`
       }
     }
     for (const name of Object.keys(impls)) {
-      if (!names.has(name)) throw new RegistryError({ reason: `implementation ${name} has no descriptor` })
+      if (!names.has(name)) return `implementation ${name} has no descriptor`
     }
-    if (declaration.limits.maxSteps < 1) throw new RegistryError({ reason: "maxSteps must be at least 1" })
-    this.agents.set(declaration.id, { declaration, impls })
-    return this
+    if (declaration.limits.maxSteps < 1) return "maxSteps must be at least 1"
+    return undefined
   }
 
   /** An unknown agent is a typed failure, not a throw. */
