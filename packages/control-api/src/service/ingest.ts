@@ -9,6 +9,7 @@ import {
 } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
 import { Forbidden } from "../domain/errors"
+import type { ApprovalStore, AuditStore, LedgerStore, RunStore } from "../store/store"
 import { parse, store } from "./core"
 
 /** A registration as the control API takes it in: the tenant is checked and branded. */
@@ -18,13 +19,13 @@ export const IngestRegistrationSchema = Schema.Struct({ ...AgentRegistrationSche
 // A report the store refuses (another tenant's run, or a run that has ended and this says otherwise) is dropped, not
 // failed: the worker would only repeat it.
 export const ingestRun = Effect.fn("api.ingestRun")((body: unknown) =>
-  Effect.flatMap(parse(RunSchema, body), (run) => Effect.asVoid(store((s) => s.upsertRun(run))))
+  Effect.flatMap(parse(RunSchema, body), (run) => Effect.asVoid(store((s: RunStore) => s.upsertRun(run))))
 )
 export const ingestAudit = Effect.fn("api.ingestAudit")((body: unknown) =>
-  Effect.flatMap(parse(AuditEntrySchema, body), (e) => store((s) => s.appendAudit(e)))
+  Effect.flatMap(parse(AuditEntrySchema, body), (e) => store((s: AuditStore) => s.appendAudit(e)))
 )
 export const ingestEvent = Effect.fn("api.ingestEvent")((body: unknown) =>
-  Effect.flatMap(parse(RunEventSchema, body), (e) => store((s) => s.appendRunEvent(e)))
+  Effect.flatMap(parse(RunEventSchema, body), (e) => store((s: RunStore) => s.appendRunEvent(e)))
 )
 const ClaimBody = Schema.Struct({
   tenant: Schema.NonEmptyString,
@@ -38,13 +39,16 @@ const DoneBody = Schema.Struct({
   result: Schema.Record(Schema.String, Schema.Unknown)
 })
 export const claimWrite = Effect.fn("api.claimWrite")((body: unknown) =>
-  Effect.flatMap(parse(ClaimBody, body), (w) => store((s) => s.claimWrite(w)))
+  Effect.flatMap(parse(ClaimBody, body), (w) => store((s: LedgerStore) => s.claimWrite(w)))
 )
 export const completeWrite = Effect.fn("api.completeWrite")((body: unknown) =>
-  Effect.flatMap(parse(DoneBody, body), (w) => store((s) => s.completeWrite(w.tenant, w.key, w.result)))
+  Effect.flatMap(parse(DoneBody, body), (w) => store((s: LedgerStore) => s.completeWrite(w.tenant, w.key, w.result)))
 )
 export const ingestApproval = Effect.fn("api.ingestApproval")((body: unknown) =>
-  Effect.flatMap(parse(ApprovalSchema, body), (a) => Effect.asVoid(store((s) => s.insertApprovalIfAbsent(a)))) // retries must not reopen a decided approval
+  Effect.flatMap(
+    parse(ApprovalSchema, body),
+    (a) => Effect.asVoid(store((s: ApprovalStore) => s.insertApprovalIfAbsent(a)))
+  ) // retries must not reopen a decided approval
 )
 
 /**
@@ -68,6 +72,6 @@ export const bodyWithinTenant = Effect.fn("api.bodyWithinTenant")(function*(scop
 export const bodyWithinRun = Effect.fn("api.bodyWithinRun")(function*(scope: string | undefined, body: unknown) {
   if (scope === undefined) return
   const { runId } = yield* parse(RunOfBody, body)
-  const run = yield* store((s) => s.getRun(RunIdSchema.make(runId)))
+  const run = yield* store((s: RunStore) => s.getRun(RunIdSchema.make(runId)))
   if (run === undefined || run.tenant !== scope) return yield* Effect.fail(new Forbidden())
 })

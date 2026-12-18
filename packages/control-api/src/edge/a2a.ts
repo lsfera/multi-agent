@@ -22,6 +22,7 @@ import {
   tenantSources
 } from "../service"
 import { answerOf } from "../service/release-test"
+import type { AuditStore, ConfigStore, DefinitionStore, RunStore } from "../store/store"
 import { TokenBuckets } from "./throttle"
 
 // Inbound A2A: another agent, on this platform or another, calls an admitted job as a skill. Served beside the hooks,
@@ -57,7 +58,7 @@ const findJob = (jobId: string) =>
   Effect.gen(function*() {
     const git = (yield* JobsTag).find((j) => j.id === jobId)
     if (git) return git.a2a ? { job: git, a2a: git.a2a, fromConsole: false } : undefined
-    const made = (yield* store((s) => s.listAllJobDefinitions())).find((m) => m.id === jobId)?.job
+    const made = (yield* store((s: DefinitionStore) => s.listAllJobDefinitions())).find((m) => m.id === jobId)?.job
     return made?.a2a ? { job: made, a2a: made.a2a, fromConsole: true } : undefined
   })
 
@@ -90,13 +91,13 @@ interface Caller {
 /** The release in force, and whether the manager's admission is of it. */
 const admitted = (job: Job) =>
   Effect.gen(function*() {
-    const admissions = yield* store((s) => s.listAdmissions(job.tenant))
-    const agents = yield* store((s) => s.listAgents(job.tenant))
+    const admissions = yield* store((s: DefinitionStore) => s.listAdmissions(job.tenant))
+    const agents = yield* store((s: DefinitionStore) => s.listAgents(job.tenant))
     const agent = agents.find((a) => a.id === job.agentId)
     const sources = yield* tenantSources(job.tenant)
     const bound = jobBindingsHash(
       yield* ScopesTag,
-      yield* store((s) => s.listBindings(job.tenant)),
+      yield* store((s: ConfigStore) => s.listBindings(job.tenant)),
       job,
       agent,
       sources,
@@ -149,12 +150,12 @@ const current = (run: Run) =>
   Effect.gen(function*() {
     if (ENDED.has(stateOf(run)) || (yield* (yield* ControllerTag).isOpen(run.id))) return run
     // It may have reported its end while we asked.
-    const read = yield* store((s) => s.getRun(run.id))
+    const read = yield* store((s: RunStore) => s.getRun(run.id))
     if (!read || ENDED.has(stateOf(read))) return read ?? run
     const lost: Run = { ...read, status: "failed", outcome: "escalated" }
-    yield* store((s) => s.upsertRun(lost))
+    yield* store((s: RunStore) => s.upsertRun(lost))
     const ts = new Date(yield* Clock.currentTimeMillis).toISOString()
-    yield* store((s) =>
+    yield* store((s: AuditStore) =>
       s.appendAudit({ runId: run.id, ts, step: "finish", outcome: "escalated: ended without a report" })
     )
     return lost
@@ -164,7 +165,7 @@ const taskOf = (stored: Run) =>
   Effect.gen(function*() {
     const run = yield* current(stored)
     const state = stateOf(run)
-    const output = state === "completed" ? answerOf(yield* store((s) => s.listRunEvents(run.id))) : undefined
+    const output = state === "completed" ? answerOf(yield* store((s: RunStore) => s.listRunEvents(run.id))) : undefined
     return {
       id: run.id,
       contextId: run.id,
@@ -178,7 +179,7 @@ const taskOf = (stored: Run) =>
 /** The caller's own task of this job. Another's looks like one that does not exist. */
 const ownRun = ({ client, job }: Caller, id: string) =>
   Effect.gen(function*() {
-    const run = isRunOf(job.id, id) ? yield* store((s) => s.getRun(makeRunId(id))) : undefined
+    const run = isRunOf(job.id, id) ? yield* store((s: RunStore) => s.getRun(makeRunId(id))) : undefined
     return run && run.tenant === job.tenant && run.requester === `a2a:${client}`
       ? run
       : yield* Effect.fail(new NotFound())
@@ -201,7 +202,7 @@ const send = (
     const runId = runIdOf(caller, request.messageId)
     // A repeat is answered before anything else: it starts nothing, and the caller may have lost the first answer,
     // so it must not be told no whatever became of the admission or the limits since.
-    if (yield* store((s) => s.getRun(runId))) {
+    if (yield* store((s: RunStore) => s.getRun(runId))) {
       yield* following(caller)
       return yield* taskOf(yield* ownRun(caller, runId))
     }
@@ -225,7 +226,7 @@ const send = (
     if (!input) {
       return yield* bad(`send data with ${Object.entries(a2a.input).map(([k, t]) => `${k}: ${t}`).join(", ")}`)
     }
-    const unended = (yield* store((s) => s.listUnendedRuns()))
+    const unended = (yield* store((s: RunStore) => s.listUnendedRuns()))
       .filter((r) => r.tenant === job.tenant && isRunOf(job.id, r.id) && !ENDED.has(stateOf(r)))
     const going = unended.length < a2a.maxConcurrent
       ? unended
@@ -246,7 +247,7 @@ const send = (
       ...(meta.maxTokens === undefined ? {} : { maxTotalTokens: meta.maxTokens })
     })
     // Kept at once, so the task can be read before a worker has reported it. A report that came first stays.
-    yield* store((s) =>
+    yield* store((s: RunStore) =>
       s.insertRunIfAbsent({
         id: runId,
         tenant: job.tenant,
@@ -258,7 +259,7 @@ const send = (
       })
     )
     if (started) {
-      yield* store((s) =>
+      yield* store((s: AuditStore) =>
         s.appendAudit({
           runId,
           ts: startedAt,
@@ -267,7 +268,7 @@ const send = (
         })
       )
     }
-    const run = yield* store((s) => s.getRun(runId))
+    const run = yield* store((s: RunStore) => s.getRun(runId))
     return yield* run ? taskOf(run) : Effect.fail(new Unavailable({ cause: "the run was not kept" }))
   })
 
@@ -333,7 +334,7 @@ const opsFor = (d: A2aDeps, caller: Caller, buckets: TokenBuckets, inTurn: InTur
         }
         yield* (yield* ControllerTag).kill(found.id)
         const ts = new Date(yield* Clock.currentTimeMillis).toISOString()
-        yield* store((s) =>
+        yield* store((s: AuditStore) =>
           s.appendAudit({ runId: found.id, ts, step: "kill", outcome: `requested by a2a:${caller.client}` })
         )
         // Still working until the worker says it stopped.

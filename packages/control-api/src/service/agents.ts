@@ -6,13 +6,14 @@ import { BadRequest } from "../domain/errors"
 import { canonical } from "../domain/jobs"
 import type { User } from "../domain/types"
 import { agentVersion } from "../domain/versions"
+import type { AuditStore, DefinitionStore } from "../store/store"
 import { keepVersion, parse, require_, SchedulesTag, settingsRef, store } from "./core"
 import { IngestRegistrationSchema } from "./ingest"
 import { reconcileSchedules } from "./jobs"
 
 export const listAgents = Effect.fn("api.listAgents")(function*(user: User) {
   yield* require_(user, "agents/read", settingsRef(user))
-  return yield* store((s) => s.listAgents(user.tenant))
+  return yield* store((s: DefinitionStore) => s.listAgents(user.tenant))
 })
 
 /**
@@ -24,10 +25,10 @@ export const ingestAgent = Effect.fn("api.ingestAgent")(function*(body: unknown)
   const agent = toAgent(registration)
   // A worker that has not yet noticed a deletion must not bring the agent back.
   if (agent.source === "console") {
-    const made = yield* store((s) => s.listAgentDefinitions(agent.tenant))
+    const made = yield* store((s: DefinitionStore) => s.listAgentDefinitions(agent.tenant))
     if (!made.some((d) => d.id === agent.id)) return
   }
-  const known = (yield* store((s) => s.listAgents(agent.tenant))).find((a) => a.id === agent.id)
+  const known = (yield* store((s: DefinitionStore) => s.listAgents(agent.tenant))).find((a) => a.id === agent.id)
   const changed = !known || canonical(known) !== canonical(agent)
   const { owed } = yield* SchedulesTag
   if (changed) {
@@ -39,9 +40,9 @@ export const ingestAgent = Effect.fn("api.ingestAgent")(function*(body: unknown)
       yield* keepVersion(agent.tenant, "worker", agentVersion(spec))
     }
     yield* Ref.set(owed, true) // before the write, so a repeat still finishes the job if anything below fails
-    yield* store((s) => s.upsertAgent(agent))
+    yield* store((s: DefinitionStore) => s.upsertAgent(agent))
     const ts = yield* nowIso
-    yield* store((s) =>
+    yield* store((s: AuditStore) =>
       s.appendAudit({ runId: "-", ts, step: "agent.registered", outcome: `${agent.id} for ${agent.tenant}` })
     )
   }

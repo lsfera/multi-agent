@@ -25,4 +25,15 @@ export { TokenBuckets } from "./edge/throttle"
 export { draftIntegration } from "./service/integrations"
 export { migrate, type Migration, migrations, poolQueryable, storePool } from "./store/migrations"
 export { PostgresStore, type Queryable } from "./store/postgres"
-export { MemoryStore, seedDemo, type Store } from "./store/store"
+export {
+  type ApprovalStore,
+  type AuditStore,
+  type ConfigStore,
+  type DefinitionStore,
+  type LedgerStore,
+  MemoryStore,
+  type RunStore,
+  seedDemo,
+  type Store,
+  type VersionStore
+} from "./store/store"

@@ -12,7 +12,14 @@ import { runId as makeRunId } from "../domain/ids"
 import { everyMs, jobHash, JobSchema, JobTestSchema } from "../domain/jobs"
 import type { Agent, DefinitionKind, DefinitionsView, User, VersionInfo } from "../domain/types"
 import { agentVersion, jobVersion, skillVersion } from "../domain/versions"
-import type { AgentDefinition, JobDefinition, SkillDefinition } from "../store/store"
+import type {
+  AgentDefinition,
+  AuditStore,
+  DefinitionStore,
+  JobDefinition,
+  SkillDefinition,
+  VersionStore
+} from "../store/store"
 import {
   allowed,
   ambiguousTools,
@@ -43,7 +50,9 @@ const ref = (user: User, id: string): ResourceRef => ({ type: "Definition", id, 
 const DAY = 86_400_000
 
 const audit = (user: User, what: string, ts: string) =>
-  store((s) => s.appendAudit({ runId: "-", ts, step: "definition", outcome: `${user.tenant} ${what} by ${user.id}` }))
+  store((s: AuditStore) =>
+    s.appendAudit({ runId: "-", ts, step: "definition", outcome: `${user.tenant} ${what} by ${user.id}` })
+  )
 
 const bad = (reason: string) => Effect.fail(new BadRequest({ reason }))
 
@@ -74,10 +83,10 @@ const readersOf = (skill: string, made: ReadonlyArray<AgentDefinition>, register
 
 export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: User) {
   yield* require_(user, "definitions/read", ref(user, "-"))
-  const made = yield* store((s) => s.listAgentDefinitions(user.tenant))
-  const registered = yield* store((s) => s.listAgents(user.tenant))
+  const made = yield* store((s: DefinitionStore) => s.listAgentDefinitions(user.tenant))
+  const registered = yield* store((s: DefinitionStore) => s.listAgents(user.tenant))
   const { tools } = yield* offeredTools(user.tenant)
-  const written = yield* store((s) => s.listSkillDefinitions(user.tenant))
+  const written = yield* store((s: DefinitionStore) => s.listSkillDefinitions(user.tenant))
   const usable = yield* tenantSkills(user.tenant)
   return {
     skills: usable.map(({ skill, origin }) => {
@@ -190,7 +199,9 @@ const checkedSpec = (tenant: TenantId, body: unknown) =>
       const by = ambiguous.get(t)
       return by ? [`${t} is offered by both ${by.map((s) => `${s.kind} ${s.id}`).join(" and ")}`] : []
     })[0]
-    const specs = new Map((yield* store((s) => s.listAgentDefinitions(tenant))).map((d) => [d.id, d.spec]))
+    const specs = new Map(
+      (yield* store((s: DefinitionStore) => s.listAgentDefinitions(tenant))).map((d) => [d.id, d.spec])
+    )
     specs.set(spec.id, spec)
     const restricted = new Set(tools.filter((t) => t.classification === "restricted").map((t) => t.name))
     // Its own team, and every team it is in: a change to a member must not break what a lead was saved with.
@@ -216,16 +227,16 @@ export const createAgent = Effect.fn("api.createAgent")(function*(user: User, bo
   yield* require_(user, "definitions/write", ref(user, "-"))
   const spec = yield* checkedSpec(user.tenant, body)
   // An id a worker already registered belongs to an agent in git: the console one would never be served.
-  const registered = yield* store((s) => s.listAgents(user.tenant))
+  const registered = yield* store((s: DefinitionStore) => s.listAgents(user.tenant))
   const taken = new Conflict({ reason: "an agent with this id already exists" })
-  const written = yield* store((s) => s.listAgentDefinitions(user.tenant))
+  const written = yield* store((s: DefinitionStore) => s.listAgentDefinitions(user.tenant))
   if (registered.some((a) => a.id === spec.id) || written.some((d) => d.id === spec.id)) {
     return yield* Effect.fail(taken)
   }
   yield* keepVersion(user.tenant, user.id, agentVersion(spec))
   const at = yield* nowIso
   const made: AgentDefinition = { tenant: user.tenant, id: spec.id, spec, createdBy: user.id, createdAt: at }
-  if (!(yield* store((s) => s.insertAgentDefinition(made)))) return yield* Effect.fail(taken)
+  if (!(yield* store((s: DefinitionStore) => s.insertAgentDefinition(made)))) return yield* Effect.fail(taken)
   // The hash ties this entry to the runs of the agent, which carry it.
   yield* audit(user, `agent ${spec.id} created (${describe(spec)})`, at)
   return { ok: true }
@@ -239,15 +250,19 @@ export const updateAgent = Effect.fn("api.updateAgent")(function*(user: User, id
   yield* require_(user, "definitions/write", ref(user, id))
   const spec = yield* checkedSpec(user.tenant, body)
   if (spec.id !== id) return yield* bad("the id cannot change: make a new agent instead")
-  const saved = (yield* store((s) => s.listAgentDefinitions(user.tenant))).find((d) => d.id === id)
+  const saved = (yield* store((s: DefinitionStore) => s.listAgentDefinitions(user.tenant))).find((d) => d.id === id)
   if (!saved) {
-    const inGit = (yield* store((s) => s.listAgents(user.tenant))).some((a) => a.id === id)
+    const inGit = (yield* store((s: DefinitionStore) => s.listAgents(user.tenant))).some((a) => a.id === id)
     return yield* Effect.fail(inGit ? new Conflict({ reason: "this agent is defined in git" }) : new NotFound())
   }
   if (specHash(saved.spec) === specHash(spec)) return { ok: true }
   yield* keepVersion(user.tenant, user.id, agentVersion(spec))
   const at = yield* nowIso
-  if (!(yield* store((s) => s.updateAgentDefinition({ ...saved, spec, updatedBy: user.id, updatedAt: at })))) {
+  if (
+    !(yield* store((s: DefinitionStore) =>
+      s.updateAgentDefinition({ ...saved, spec, updatedBy: user.id, updatedAt: at })
+    ))
+  ) {
     return yield* Effect.fail(new NotFound()) // deleted meanwhile
   }
   yield* audit(user, `agent ${id} changed (${describe(spec)})`, at)
@@ -277,9 +292,9 @@ export const tryAgent = Effect.fn("api.tryAgent")(function*(user: User, id: stri
   const { input } = yield* parse(TryBody, body)
   const problem = inputProblem(input)
   if (problem) return yield* bad(problem)
-  const agent = (yield* store((s) => s.listAgents(user.tenant))).find((a) => a.id === id)
+  const agent = (yield* store((s: DefinitionStore) => s.listAgents(user.tenant))).find((a) => a.id === id)
   if (!agent) return yield* Effect.fail(new Conflict({ reason: "no worker serves this agent yet" }))
-  const saved = (yield* store((s) => s.listAgentDefinitions(user.tenant))).find((d) => d.id === id)
+  const saved = (yield* store((s: DefinitionStore) => s.listAgentDefinitions(user.tenant))).find((d) => d.id === id)
   if (saved && specHash(saved.spec) !== agent.specHash) {
     return yield* Effect.fail(
       new Conflict({ reason: "the worker has not picked up this version yet: try again shortly" })
@@ -297,13 +312,15 @@ export const tryAgent = Effect.fn("api.tryAgent")(function*(user: User, id: stri
     trial: agent.specHash ? { agent: agent.specHash } : {}
   })
   const at = yield* nowIso
-  yield* store((s) => s.appendAudit({ runId, ts: at, step: "trial.started", outcome: `${id} by ${user.id}` }))
+  yield* store((s: AuditStore) =>
+    s.appendAudit({ runId, ts: at, step: "trial.started", outcome: `${id} by ${user.id}` })
+  )
   return { runId }
 })
 
 export const deleteAgent = Effect.fn("api.deleteAgent")(function*(user: User, id: string) {
   yield* require_(user, "definitions/write", ref(user, id))
-  const made = yield* store((s) => s.listAgentDefinitions(user.tenant))
+  const made = yield* store((s: DefinitionStore) => s.listAgentDefinitions(user.tenant))
   if (!made.some((d) => d.id === id)) return yield* Effect.fail(new NotFound())
   const lead = made.find((d) => d.spec.team?.includes(id))
   if (lead) {
@@ -312,11 +329,13 @@ export const deleteAgent = Effect.fn("api.deleteAgent")(function*(user: User, id
   // Otherwise the agent could be written again under an admission that was given for this one.
   const job = (yield* tenantJobs(user.tenant)).find((j) => j.agentId === id)
   if (job) return yield* Effect.fail(new Conflict({ reason: `job ${job.id} uses this agent: delete that job first` }))
-  yield* store((s) => s.deleteAgentDefinition(user.tenant, id))
-  yield* store((s) => s.deleteAgent(user.tenant, id))
+  yield* store((s: DefinitionStore) => s.deleteAgentDefinition(user.tenant, id))
+  yield* store((s: DefinitionStore) => s.deleteAgent(user.tenant, id))
   // Its tests go with it, so an agent made again under this id does not inherit them. Their versions are kept.
-  const tests = yield* store((s) => s.listAgentTests(user.tenant, id))
-  yield* Effect.forEach(tests, (t) => store((s) => s.deleteAgentTest(user.tenant, id, t.id)), { discard: true })
+  const tests = yield* store((s: DefinitionStore) => s.listAgentTests(user.tenant, id))
+  yield* Effect.forEach(tests, (t) => store((s: DefinitionStore) => s.deleteAgentTest(user.tenant, id, t.id)), {
+    discard: true
+  })
   yield* audit(user, `agent ${id} deleted`, yield* nowIso)
   return { ok: true }
 })
@@ -431,8 +450,8 @@ const checkedJob = (user: User, body: unknown) =>
       Schema.decodeUnknownEffect(JobSchema)({ ...q, tenant: user.tenant }),
       () => new BadRequest({ reason: "check the id, the name and the interval (for example 1h)" })
     )
-    const made = yield* store((s) => s.listAgentDefinitions(user.tenant))
-    const registered = yield* store((s) => s.listAgents(user.tenant))
+    const made = yield* store((s: DefinitionStore) => s.listAgentDefinitions(user.tenant))
+    const registered = yield* store((s: DefinitionStore) => s.listAgents(user.tenant))
     if (![...made.map((d) => d.id), ...registered.map((a) => a.id)].includes(job.agentId)) {
       return yield* bad(`there is no agent ${job.agentId}`)
     }
@@ -460,11 +479,11 @@ export const createJob = Effect.fn("api.createJob")(function*(user: User, body: 
   if ((yield* JobsTag).some((j) => j.id === job.id)) return yield* Effect.fail(taken)
   if ((yield* tenantJobs(user.tenant)).some((j) => j.id === job.id)) return yield* Effect.fail(taken)
   // An admission left by an earlier job of this id must not carry over to this one.
-  yield* store((s) => s.deleteAdmission(user.tenant, job.id))
+  yield* store((s: DefinitionStore) => s.deleteAdmission(user.tenant, job.id))
   const at = yield* nowIso
   yield* keepVersion(user.tenant, user.id, jobVersion(job))
   const saved: JobDefinition = { tenant: user.tenant, id: job.id, job, createdBy: user.id, createdAt: at }
-  if (!(yield* store((s) => s.insertJobDefinition(saved)))) return yield* Effect.fail(taken)
+  if (!(yield* store((s: DefinitionStore) => s.insertJobDefinition(saved)))) return yield* Effect.fail(taken)
   yield* audit(user, `job ${job.id} created (agent ${job.agentId})`, at)
   return { ok: true }
 })
@@ -477,7 +496,7 @@ export const updateJob = Effect.fn("api.updateJob")(function*(user: User, id: Jo
   yield* require_(user, "definitions/write", ref(user, id))
   const job = yield* checkedJob(user, body)
   if (job.id !== id) return yield* bad("the id cannot change: make a new job instead")
-  const saved = (yield* store((s) => s.listJobDefinitions(user.tenant))).find((d) => d.id === id)
+  const saved = (yield* store((s: DefinitionStore) => s.listJobDefinitions(user.tenant))).find((d) => d.id === id)
   if (!saved) {
     const inGit = (yield* JobsTag).some((j) => j.tenant === user.tenant && j.id === id)
     return yield* Effect.fail(inGit ? new Conflict({ reason: "this job is defined in git" }) : new NotFound())
@@ -485,7 +504,9 @@ export const updateJob = Effect.fn("api.updateJob")(function*(user: User, id: Jo
   if (jobHash(saved.job) === jobHash(job)) return { ok: true }
   yield* keepVersion(user.tenant, user.id, jobVersion(job))
   const at = yield* nowIso
-  if (!(yield* store((s) => s.updateJobDefinition({ ...saved, job, updatedBy: user.id, updatedAt: at })))) {
+  if (
+    !(yield* store((s: DefinitionStore) => s.updateJobDefinition({ ...saved, job, updatedBy: user.id, updatedAt: at })))
+  ) {
     return yield* Effect.fail(new NotFound())
   }
   yield* audit(user, `job ${id} changed (agent ${job.agentId})`, at)
@@ -495,13 +516,13 @@ export const updateJob = Effect.fn("api.updateJob")(function*(user: User, id: Jo
 
 export const deleteJob = Effect.fn("api.deleteJob")(function*(user: User, id: JobId) {
   yield* require_(user, "definitions/write", ref(user, id))
-  const made = yield* store((s) => s.listJobDefinitions(user.tenant))
+  const made = yield* store((s: DefinitionStore) => s.listJobDefinitions(user.tenant))
   if (!made.some((d) => d.id === id)) {
     const inGit = (yield* JobsTag).some((j) => j.tenant === user.tenant && j.id === id)
     return yield* Effect.fail(inGit ? new Conflict({ reason: "this job is defined in git" }) : new NotFound())
   }
-  yield* store((s) => s.deleteJobDefinition(user.tenant, id))
-  yield* store((s) => s.deleteAdmission(user.tenant, id))
+  yield* store((s: DefinitionStore) => s.deleteJobDefinition(user.tenant, id))
+  yield* store((s: DefinitionStore) => s.deleteAdmission(user.tenant, id))
   yield* audit(user, `job ${id} deleted`, yield* nowIso)
   yield* reconcileSchedules
   return { ok: true }
@@ -509,7 +530,7 @@ export const deleteJob = Effect.fn("api.deleteJob")(function*(user: User, id: Jo
 
 /** For a worker: what each console agent of its tenant says. */
 export const workerAgentDefinitions = Effect.fn("api.workerAgentDefinitions")((tenant: TenantId) =>
-  Effect.map(store((s) => s.listAgentDefinitions(tenant)), (all) => all.map((d) => d.spec))
+  Effect.map(store((s: DefinitionStore) => s.listAgentDefinitions(tenant)), (all) => all.map((d) => d.spec))
 )
 
 // ---- Skills ----
@@ -552,7 +573,7 @@ const checkedSkill = (tenant: TenantId, body: unknown) =>
 export const createSkill = Effect.fn("api.createSkill")(function*(user: User, body: unknown) {
   yield* require_(user, "definitions/write", ref(user, "-"))
   const skill = yield* checkedSkill(user.tenant, body)
-  const written = yield* store((s) => s.listSkillDefinitions(user.tenant))
+  const written = yield* store((s: DefinitionStore) => s.listSkillDefinitions(user.tenant))
   const taken = new Conflict({ reason: "a skill with this id already exists" })
   if (written.some((d) => d.id === skill.id)) return yield* Effect.fail(taken)
   if (written.length >= MAX_SKILLS) return yield* bad(`no more than ${MAX_SKILLS} skills`)
@@ -560,7 +581,7 @@ export const createSkill = Effect.fn("api.createSkill")(function*(user: User, bo
   yield* keepVersion(user.tenant, user.id, version)
   const at = yield* nowIso
   const made: SkillDefinition = { tenant: user.tenant, id: skill.id, skill, createdBy: user.id, createdAt: at }
-  if (!(yield* store((s) => s.insertSkillDefinition(made)))) return yield* Effect.fail(taken)
+  if (!(yield* store((s: DefinitionStore) => s.insertSkillDefinition(made)))) return yield* Effect.fail(taken)
   yield* audit(user, `skill ${skill.id} created (${version.hash})`, at)
   yield* reconcileSchedules
   return { ok: true }
@@ -571,13 +592,17 @@ export const updateSkill = Effect.fn("api.updateSkill")(function*(user: User, id
   yield* require_(user, "definitions/write", ref(user, id))
   const skill = yield* checkedSkill(user.tenant, body)
   if (skill.id !== id) return yield* bad("the id cannot change: make a new skill instead")
-  const saved = (yield* store((s) => s.listSkillDefinitions(user.tenant))).find((d) => d.id === id)
+  const saved = (yield* store((s: DefinitionStore) => s.listSkillDefinitions(user.tenant))).find((d) => d.id === id)
   if (!saved) return yield* Effect.fail(new NotFound())
   const version = skillVersion(skill)
   if (skillVersion(saved.skill).hash === version.hash) return { ok: true }
   yield* keepVersion(user.tenant, user.id, version)
   const at = yield* nowIso
-  if (!(yield* store((s) => s.updateSkillDefinition({ ...saved, skill, updatedBy: user.id, updatedAt: at })))) {
+  if (
+    !(yield* store((s: DefinitionStore) =>
+      s.updateSkillDefinition({ ...saved, skill, updatedBy: user.id, updatedAt: at })
+    ))
+  ) {
     return yield* Effect.fail(new NotFound()) // deleted meanwhile
   }
   yield* audit(user, `skill ${id} changed (${version.hash})`, at)
@@ -587,21 +612,21 @@ export const updateSkill = Effect.fn("api.updateSkill")(function*(user: User, id
 
 export const deleteSkill = Effect.fn("api.deleteSkill")(function*(user: User, id: string) {
   yield* require_(user, "definitions/write", ref(user, id))
-  const written = yield* store((s) => s.listSkillDefinitions(user.tenant))
+  const written = yield* store((s: DefinitionStore) => s.listSkillDefinitions(user.tenant))
   if (!written.some((d) => d.id === id)) {
     const inGit = yield* givenFromGit(user.tenant, id)
     return yield* Effect.fail(inGit ? new Conflict({ reason: "this skill is defined in git" }) : new NotFound())
   }
   // Unless a skill in git has taken the id over, an agent that names it would not be served without it.
   if (!(yield* givenFromGit(user.tenant, id))) {
-    const made = yield* store((s) => s.listAgentDefinitions(user.tenant))
-    const registered = yield* store((s) => s.listAgents(user.tenant))
+    const made = yield* store((s: DefinitionStore) => s.listAgentDefinitions(user.tenant))
+    const registered = yield* store((s: DefinitionStore) => s.listAgents(user.tenant))
     const reader = readersOf(id, made, registered)[0]
     if (reader !== undefined) {
       return yield* Effect.fail(new Conflict({ reason: `${reader} reads this skill: take it out of the agent first` }))
     }
   }
-  yield* store((s) => s.deleteSkillDefinition(user.tenant, id))
+  yield* store((s: DefinitionStore) => s.deleteSkillDefinition(user.tenant, id))
   yield* audit(user, `skill ${id} deleted`, yield* nowIso)
   yield* reconcileSchedules
   return { ok: true }
@@ -633,14 +658,14 @@ const mayReadVersions = (user: User, kind: DefinitionKind) =>
 export const listVersions = Effect.fn("api.listVersions")(function*(user: User, kind: string, name: string) {
   const known = yield* parse(KindSchema, kind)
   yield* mayReadVersions(user, known)
-  const all = yield* store((s) => s.listVersions(user.tenant, known, name))
+  const all = yield* store((s: VersionStore) => s.listVersions(user.tenant, known, name))
   return all.map(({ hash, createdBy, createdAt }): VersionInfo => ({ hash, createdBy, createdAt }))
 })
 
 export const getVersion = Effect.fn("api.getVersion")(function*(user: User, kind: string, hash: string) {
   const known = yield* parse(KindSchema, kind)
   yield* mayReadVersions(user, known)
-  const found = yield* store((s) => s.getVersion(user.tenant, known, hash))
+  const found = yield* store((s: VersionStore) => s.getVersion(user.tenant, known, hash))
   if (!found) return yield* Effect.fail(new NotFound())
   // The store checks the hash: content someone changed underneath is not handed out as that version.
   const { tenant: _, ...version } = found

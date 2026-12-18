@@ -3,6 +3,7 @@ import { Effect, Schema } from "effect"
 import { nowIso } from "../domain/clock"
 import { BadRequest } from "../domain/errors"
 import type { TenantSettings, User } from "../domain/types"
+import type { AuditStore, ConfigStore } from "../store/store"
 import { parse, require_, settingsRef, store } from "./core"
 
 // A setting left out keeps its value; a body that changes nothing names nothing.
@@ -13,17 +14,17 @@ const SettingsBody = Schema.Struct({
 })
 
 export const me = Effect.fn("api.me")((user: User) =>
-  Effect.map(store((s) => s.getSettings(user.tenant)), (settings) => ({ user, settings }))
+  Effect.map(store((s: ConfigStore) => s.getSettings(user.tenant)), (settings) => ({ user, settings }))
 )
 
 export const getSettings = Effect.fn("api.getSettings")(function*(user: User) {
   yield* require_(user, "settings/read", settingsRef(user))
-  return yield* store((s) => s.getSettings(user.tenant))
+  return yield* store((s: ConfigStore) => s.getSettings(user.tenant))
 })
 
 /** What the policy layer reads at every check: the tenant's cap and whether it is on, for workers (ingest token). */
 export const workerLimits = Effect.fn("api.workerLimits")(function*(tenant: TenantId) {
-  const { amountCapped, amountCap } = yield* store((s) => s.getSettings(tenant))
+  const { amountCapped, amountCap } = yield* store((s: ConfigStore) => s.getSettings(tenant))
   return { amountCapped, amountCap }
 })
 
@@ -33,14 +34,14 @@ export const putSettings = Effect.fn("api.putSettings")(function*(user: User, bo
   if (said.separationOfDuties === undefined && said.amountCapped === undefined && said.amountCap === undefined) {
     return yield* Effect.fail(new BadRequest({ reason: "no setting to change" }))
   }
-  const was = yield* store((s) => s.getSettings(user.tenant))
+  const was = yield* store((s: ConfigStore) => s.getSettings(user.tenant))
   const next: TenantSettings = {
     tenant: user.tenant,
     separationOfDuties: said.separationOfDuties ?? was.separationOfDuties,
     amountCapped: said.amountCapped ?? was.amountCapped,
     amountCap: said.amountCap ?? was.amountCap
   }
-  yield* store((s) => s.putSettings(next))
+  yield* store((s: ConfigStore) => s.putSettings(next))
   const changed = [
     ...(next.separationOfDuties === was.separationOfDuties ? [] : [`separationOfDuties=${next.separationOfDuties}`]),
     ...(next.amountCapped === was.amountCapped ? [] : [`amountCapped=${next.amountCapped}`]),
@@ -48,7 +49,7 @@ export const putSettings = Effect.fn("api.putSettings")(function*(user: User, bo
   ]
   if (changed.length > 0) {
     const ts = yield* nowIso
-    yield* store((s) =>
+    yield* store((s: AuditStore) =>
       s.appendAudit({ runId: "-", ts, step: "settings.updated", outcome: `${changed.join(", ")} by ${user.id}` })
     )
   }

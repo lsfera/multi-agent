@@ -16,7 +16,7 @@ import {
   skillVersion,
   type Version
 } from "../domain/versions"
-import type { SkillDefinition } from "../store/store"
+import type { ConfigStore, DefinitionStore, SkillDefinition } from "../store/store"
 import { DataSourcesTag, PeersTag, PluginsTag, ScopesTag, SkillsTag, store } from "./core"
 
 // Where an agent's tools come from, for one tenant: the API integrations saved in the console, the data sources of
@@ -120,7 +120,7 @@ export const tenantSkills = Effect.fn("api.tenantSkills")(function*(tenant: Tena
     tenant,
     yield* ScopesTag,
     yield* SkillsTag,
-    yield* store((s) => s.listSkillDefinitions(tenant))
+    yield* store((s: DefinitionStore) => s.listSkillDefinitions(tenant))
   )
 })
 
@@ -190,14 +190,14 @@ export const sourcesOf = (tenant: TenantId, i: SourceInputs): readonly ToolSourc
 /** The tenant's sources, read through the API's services. */
 export const tenantSources = Effect.fn("api.tenantSources")(function*(tenant: TenantId) {
   return sourcesOf(tenant, {
-    integrations: yield* store((s) => s.listIntegrations(tenant)),
+    integrations: yield* store((s: DefinitionStore) => s.listIntegrations(tenant)),
     scopes: yield* ScopesTag,
     dataSources: yield* DataSourcesTag,
     plugins: yield* PluginsTag,
-    grants: yield* store((s) => s.listGrants()),
+    grants: yield* store((s: ConfigStore) => s.listGrants()),
     skills: yield* SkillsTag,
     peers: yield* PeersTag,
-    madeSkills: yield* store((s) => s.listSkillDefinitions(tenant))
+    madeSkills: yield* store((s: DefinitionStore) => s.listSkillDefinitions(tenant))
   })
 })
 
@@ -206,7 +206,7 @@ export const tenantSources = Effect.fn("api.tenantSources")(function*(tenant: Te
  * such a run, does not change when a skill does, so the run would follow the old text and look like the new one's.
  */
 export const requireSkillsServed = Effect.fn("api.requireSkillsServed")(function*(tenant: TenantId, agentId: string) {
-  const agents = yield* store((s) => s.listAgents(tenant))
+  const agents = yield* store((s: DefinitionStore) => s.listAgents(tenant))
   const agent = agents.find((a) => a.id === agentId)
   const all = [agent, ...(agent?.team ?? []).map((id) => agents.find((a) => a.id === id))]
   const now = new Map((yield* tenantSkills(tenant)).map((s) => [s.skill.id, skillVersion(s.skill).hash]))

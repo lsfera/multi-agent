@@ -5,7 +5,15 @@ import type { ResourceRef } from "../domain/authz"
 import { nowIso } from "../domain/clock"
 import { BadRequest, Conflict, NotFound } from "../domain/errors"
 import type { AuditEntry, Run, RunDetail, RunEvent, User } from "../domain/types"
-import { ENDED_STATUSES, newestFirst, type RunsPage } from "../store/store"
+import {
+  ApprovalStore,
+  AuditStore,
+  ConfigStore,
+  ENDED_STATUSES,
+  newestFirst,
+  type RunsPage,
+  RunStore
+} from "../store/store"
 import { allowed, approvalRef, ControllerTag, filterAllowed, MAX_MESSAGE, parse, require_, store } from "./core"
 
 export const runRef = (r: Run): ResourceRef => ({ type: "Run", id: r.id, tenant: r.tenant, requester: r.requester })
@@ -13,7 +21,7 @@ export const runRef = (r: Run): ResourceRef => ({ type: "Run", id: r.id, tenant:
 /** A run in another tenant looks like a run that does not exist. */
 export const ownRun = (user: User, id: RunId) =>
   Effect.flatMap(
-    store((s) => s.getRun(id)),
+    store((s: RunStore) => s.getRun(id)),
     (run) => run && run.tenant === user.tenant ? Effect.succeed(run) : Effect.fail(new NotFound())
   )
 
@@ -47,7 +55,7 @@ export const runsPageOf = (
 
 /** Every run still going that this person may read, newest first: what an approval waits on, whatever its age. */
 export const listOpenRuns = Effect.fn("api.listOpenRuns")(function*(user: User) {
-  const going = (yield* store((s) => s.listUnendedRuns())).filter((r) => r.tenant === user.tenant)
+  const going = (yield* store((s: RunStore) => s.listUnendedRuns())).filter((r) => r.tenant === user.tenant)
   const readable = yield* filterAllowed(going, (r) => allowed(user, "runs/read", runRef(r)))
   return [...readable].sort(newestFirst)
 })
@@ -62,7 +70,7 @@ export const listRuns = Effect.fn("api.listRuns")(function*(user: User, page: Ru
   let before = page.before
   let scanned = 0
   while (found.length < page.limit && scanned < RUNS_SCANNED_MAX) {
-    const batch = yield* store((s) => s.listRuns(user.tenant, { limit: batchSize, before }))
+    const batch = yield* store((s: RunStore) => s.listRuns(user.tenant, { limit: batchSize, before }))
     scanned += batch.length
     const readable = yield* filterAllowed(batch, (r) => allowed(user, "runs/read", runRef(r)))
     found.push(...readable.slice(0, page.limit - found.length))
@@ -89,10 +97,10 @@ export const getRun = Effect.fn("api.getRun")(function*(user: User, id: RunId, t
   // Independent reads and checks, made together.
   const { events, settings, asked, audit, canKill, canReply, canKeepTest } = yield* Effect.all(
     {
-      events: store((s) => s.listRunEvents(run.id)),
-      settings: store((s) => s.getSettings(user.tenant)),
-      asked: store((s) => s.listRunApprovals(run.id)),
-      audit: store((s) => s.listAudit(run.id)),
+      events: store((s: RunStore) => s.listRunEvents(run.id)),
+      settings: store((s: ConfigStore) => s.getSettings(user.tenant)),
+      asked: store((s: ApprovalStore) => s.listRunApprovals(run.id)),
+      audit: store((s: AuditStore) => s.listAudit(run.id)),
       canKill: allowed(user, "runs/kill", runRef(run)),
       canReply: allowed(user, "runs/reply", runRef(run)),
       // Only a run that ended in a way a test can check (an answer, or a trial at a write) can be kept as one.
@@ -134,7 +142,7 @@ export const sendMessage = Effect.fn("api.sendMessage")(function*(user: User, id
   const run = yield* ownRun(user, id)
   yield* require_(user, "runs/reply", runRef(run))
   const { text, question } = yield* parse(MessageBody, body)
-  const events = yield* store((s) => s.listRunEvents(run.id))
+  const events = yield* store((s: RunStore) => s.listRunEvents(run.id))
   if (questionOf(run, events) !== question) {
     return yield* Effect.fail(new Conflict({ reason: "the agent is not waiting for this answer" }))
   }
@@ -151,7 +159,7 @@ export const endConversation = Effect.fn("api.endConversation")(function*(user: 
   const controller = yield* ControllerTag
   yield* controller.kill(run.id)
   const entry: AuditEntry = { runId: run.id, ts: yield* nowIso, step: "kill", outcome: `ended by ${user.id}` }
-  yield* store((s) => s.appendAudit(entry))
+  yield* store((s: AuditStore) => s.appendAudit(entry))
   return { ok: true }
 })
 
@@ -165,12 +173,12 @@ export const reconcileRuns = Effect.gen(function*() {
   const close = Effect.fn("api.closeLostRun")(function*(run: Run) {
     if (yield* controller.isOpen(run.id)) return
     // Read again: its last report may have arrived while Temporal was asked.
-    const now = yield* store((s) => s.getRun(run.id))
+    const now = yield* store((s: RunStore) => s.getRun(run.id))
     if (!now || ENDED_STATUSES.includes(now.status)) return
     const ts = yield* nowIso
     // Both or, short of the store failing between them, neither: a time limit does not cut them apart.
     yield* Effect.uninterruptible(Effect.gen(function*() {
-      const written = yield* store((s) =>
+      const written = yield* store((s: RunStore) =>
         s.upsertRun({
           ...now,
           status: "failed",
@@ -179,13 +187,13 @@ export const reconcileRuns = Effect.gen(function*() {
         })
       )
       if (!written) return
-      yield* store((s) =>
+      yield* store((s: AuditStore) =>
         s.appendAudit({ runId: run.id, ts, step: "run.lost", outcome: "its workflow had ended without saying how" })
       )
     }))
   })
   yield* Effect.forEach(
-    yield* store((s) => s.listUnendedRuns()),
+    yield* store((s: RunStore) => s.listUnendedRuns()),
     (run) =>
       close(run).pipe(
         Effect.timeout("10 seconds"),
@@ -202,6 +210,6 @@ export const killRun = Effect.fn("api.killRun")(function*(user: User, id: RunId)
   const controller = yield* ControllerTag
   yield* controller.kill(run.id)
   const entry: AuditEntry = { runId: run.id, ts: yield* nowIso, step: "kill", outcome: `requested by ${user.id}` }
-  yield* store((s) => s.appendAudit(entry))
+  yield* store((s: AuditStore) => s.appendAudit(entry))
   return { ok: true }
 })

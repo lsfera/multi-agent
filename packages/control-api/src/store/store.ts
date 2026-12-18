@@ -130,11 +130,16 @@ export interface RunsPage {
  * Storage port. Effect-native: adapters (in-memory, Postgres) map their own failures to `Unavailable`,
  * so programs never see a Promise or an untyped rejection. Keep it small; add methods per use, not per table.
  */
-export interface Store {
+/** The write ledger: each write of a task, sent at most once. */
+export interface LedgerStore {
   /** Claims a write's key, once: atomic, and a claim is never given up. */
   claimWrite(w: LedgerWrite): Effect.Effect<LedgerClaim, Unavailable>
   /** Keeps the answer of a claimed write. The first answer stays. */
   completeWrite(tenant: string, key: string, result: Record<string, unknown>): Effect.Effect<void, Unavailable>
+}
+
+/** Runs and their record. */
+export interface RunStore {
   /** One page of the tenant's runs, newest first; `before` is the last run of the page before. */
   listRuns(tenant: TenantId, page: RunsPage): Effect.Effect<ReadonlyArray<Run>, Unavailable>
   /** The runs of every tenant that have not ended. */
@@ -147,12 +152,20 @@ export interface Store {
   /** Keeps a run nothing has reported yet. False, and nothing changes, when there is one under this id. */
   insertRunIfAbsent(run: Run): Effect.Effect<boolean, Unavailable>
   upsertRun(run: Run): Effect.Effect<boolean, Unavailable>
-  listAudit(runId: RunId): Effect.Effect<ReadonlyArray<AuditEntry>, Unavailable>
-  appendAudit(entry: AuditEntry): Effect.Effect<void, Unavailable>
   /** The run record, in the order it was written. */
   listRunEvents(runId: RunId): Effect.Effect<ReadonlyArray<RunEvent>, Unavailable>
   /** Stores an entry once: the same id again changes nothing. */
   appendRunEvent(e: RunEvent): Effect.Effect<void, Unavailable>
+}
+
+/** The audit log, append-only. */
+export interface AuditStore {
+  listAudit(runId: RunId): Effect.Effect<ReadonlyArray<AuditEntry>, Unavailable>
+  appendAudit(entry: AuditEntry): Effect.Effect<void, Unavailable>
+}
+
+/** Approvals and their delivery to the run. */
+export interface ApprovalStore {
   listApprovals(tenant: TenantId, status?: Approval["status"]): Effect.Effect<ReadonlyArray<Approval>, Unavailable>
   /** The approvals one run asked for. */
   listRunApprovals(runId: RunId): Effect.Effect<ReadonlyArray<Approval>, Unavailable>
@@ -165,12 +178,10 @@ export interface Store {
   listUndelivered(): Effect.Effect<ReadonlyArray<Approval>, Unavailable>
   /** The run has the decision, or has ended and needs it no longer. */
   markDelivered(id: ApprovalId): Effect.Effect<void, Unavailable>
-  listAgents(tenant: TenantId): Effect.Effect<ReadonlyArray<Agent>, Unavailable>
-  upsertAgent(a: Agent): Effect.Effect<void, Unavailable>
-  listAdmissions(tenant: TenantId): Effect.Effect<ReadonlyArray<JobAdmission>, Unavailable>
-  /** Records a manager's admission of a job, replacing an earlier one for the same job. */
-  putAdmission(a: JobAdmission): Effect.Effect<void, Unavailable>
-  deleteAdmission(tenant: TenantId, jobId: JobId): Effect.Effect<void, Unavailable>
+}
+
+/** What a tenant configures: bindings, grants and settings. */
+export interface ConfigStore {
   listBindings(tenant: TenantId): Effect.Effect<ReadonlyArray<Binding>, Unavailable>
   /** Sets the binding of one slot at one scope, replacing an earlier one. */
   putBinding(b: Binding): Effect.Effect<void, Unavailable>
@@ -182,6 +193,35 @@ export interface Store {
   /** Writes progress only if no newer decision replaced the grant (same revision). Returns false otherwise. */
   updateGrant(g: Grant): Effect.Effect<boolean, Unavailable>
   deleteGrant(g: Pick<Grant, "tenant" | "serverId" | "revision">): Effect.Effect<void, Unavailable>
+  getSettings(tenant: TenantId): Effect.Effect<TenantSettings, Unavailable>
+  putSettings(s: TenantSettings): Effect.Effect<void, Unavailable>
+}
+
+/** Every definition under the hash of its content, append-only. */
+export interface VersionStore {
+  /** Keeps a version. False when it is there already: there is no way to change or remove one. */
+  insertVersion(v: DefinitionVersion): Effect.Effect<boolean, Unavailable>
+  getVersion(
+    tenant: TenantId,
+    kind: DefinitionKind,
+    hash: string
+  ): Effect.Effect<StoredVersion | undefined, Unavailable>
+  /** Every version a name has had, newest first, without content (see `getVersion`). */
+  listVersions(
+    tenant: TenantId,
+    kind: DefinitionKind,
+    name: string
+  ): Effect.Effect<ReadonlyArray<VersionMeta>, Unavailable>
+}
+
+/** What a platform is told to run: agents, admissions, integrations, skills, console agents and jobs, and the tests kept of them. */
+export interface DefinitionStore {
+  listAgents(tenant: TenantId): Effect.Effect<ReadonlyArray<Agent>, Unavailable>
+  upsertAgent(a: Agent): Effect.Effect<void, Unavailable>
+  listAdmissions(tenant: TenantId): Effect.Effect<ReadonlyArray<JobAdmission>, Unavailable>
+  /** Records a manager's admission of a job, replacing an earlier one for the same job. */
+  putAdmission(a: JobAdmission): Effect.Effect<void, Unavailable>
+  deleteAdmission(tenant: TenantId, jobId: JobId): Effect.Effect<void, Unavailable>
   listIntegrations(tenant: TenantId): Effect.Effect<ReadonlyArray<ApiIntegration>, Unavailable>
   /** Saves a new integration. False when the tenant already has one with this id: nothing is replaced. */
   insertIntegration(i: ApiIntegration): Effect.Effect<boolean, Unavailable>
@@ -220,22 +260,12 @@ export interface Store {
   /** The runs of an agent's tests, newest first. */
   listTestRuns(tenant: TenantId, agentId: string): Effect.Effect<ReadonlyArray<TestRun>, Unavailable>
   deleteJobDefinition(tenant: TenantId, id: JobId): Effect.Effect<void, Unavailable>
-  getSettings(tenant: TenantId): Effect.Effect<TenantSettings, Unavailable>
-  putSettings(s: TenantSettings): Effect.Effect<void, Unavailable>
-  /** Keeps a version. False when it is there already: there is no way to change or remove one. */
-  insertVersion(v: DefinitionVersion): Effect.Effect<boolean, Unavailable>
-  getVersion(
-    tenant: TenantId,
-    kind: DefinitionKind,
-    hash: string
-  ): Effect.Effect<StoredVersion | undefined, Unavailable>
-  /** Every version a name has had, newest first, without content (see `getVersion`). */
-  listVersions(
-    tenant: TenantId,
-    kind: DefinitionKind,
-    name: string
-  ): Effect.Effect<ReadonlyArray<VersionMeta>, Unavailable>
 }
+
+/** The whole store: every port. A service asks for the one it uses (`store((s: RunStore) => ...)`). */
+export interface Store
+  extends LedgerStore, RunStore, AuditStore, ApprovalStore, ConfigStore, VersionStore, DefinitionStore
+{}
 
 export { seedDemo } from "./demo-data"
 export { MemoryStore } from "./memory-store"

@@ -5,6 +5,7 @@ import { nowIso } from "../domain/clock"
 import { BadRequest, Conflict, NotFound } from "../domain/errors"
 import { resolve } from "../domain/scopes"
 import type { Grant, PluginView, User } from "../domain/types"
+import type { AuditStore, ConfigStore, DefinitionStore } from "../store/store"
 import { allowed, filterAllowed, parse, PluginsTag, require_, ScopesTag, store } from "./core"
 import { reconcileSchedules } from "./jobs"
 import { tenantSources } from "./sources"
@@ -12,12 +13,12 @@ import { tenantSources } from "./sources"
 const pluginRef = (user: User, id: string): ResourceRef => ({ type: "Plugin", id, tenant: user.tenant })
 
 const grantsOf = (tenant: TenantId) =>
-  Effect.map(store((s) => s.listGrants()), (all) => all.filter((g) => g.tenant === tenant))
+  Effect.map(store((s: ConfigStore) => s.listGrants()), (all) => all.filter((g) => g.tenant === tenant))
 
 export const listPlugins = Effect.fn("api.listPlugins")(function*(user: User) {
   const catalog = (yield* PluginsTag).list()
   const grants = yield* grantsOf(user.tenant)
-  const agents = yield* store((s) => s.listAgents(user.tenant))
+  const agents = yield* store((s: DefinitionStore) => s.listAgents(user.tenant))
   const visible = yield* filterAllowed([...catalog], (p) => allowed(user, "plugins/read", pluginRef(user, p.id)))
   return yield* Effect.forEach(visible, (p) => Effect.gen(function*() {
     const grant = grants.find((g) => g.serverId === p.id)
@@ -40,7 +41,9 @@ const ownPlugin = (user: User, id: string) => Effect.gen(function*() {
 })
 
 const auditPlugin = (user: User, what: string, ts: string) =>
-  store((s) => s.appendAudit({ runId: "-", ts, step: "plugin", outcome: `${user.tenant} ${what} by ${user.id}` }))
+  store((s: AuditStore) =>
+    s.appendAudit({ runId: "-", ts, step: "plugin", outcome: `${user.tenant} ${what} by ${user.id}` })
+  )
 
 const GrantBody = Schema.Struct({
   entryHash: Schema.String,
@@ -68,7 +71,7 @@ export const grantPlugin = Effect.fn("api.grantPlugin")(function*(user: User, id
     )
   }
   const scopes = yield* ScopesTag
-  const bindings = yield* store((s) => s.listBindings(user.tenant))
+  const bindings = yield* store((s: ConfigStore) => s.listBindings(user.tenant))
   const unbound = plugin.secrets.find((x) => !resolve(scopes, bindings, { tenant: user.tenant }, x.slot).effective)
   if (unbound) return yield* Effect.fail(new BadRequest({ reason: `bind a secret for ${unbound.slot} first` }))
   const previous = (yield* grantsOf(user.tenant)).find((g) => g.serverId === id)
@@ -96,7 +99,7 @@ export const grantPlugin = Effect.fn("api.grantPlugin")(function*(user: User, id
       : { phase: "pending", steps: [] }),
     updatedAt: at
   }
-  yield* store((s) => s.putGrant(grant))
+  yield* store((s: ConfigStore) => s.putGrant(grant))
   yield* auditPlugin(user, `${id} ${plugin.version} granted (${grant.tools.join(",")}): ${reason}`, at)
   yield* reconcileSchedules // a job that reads the server is another release: out of the catalog until admitted again
   return { ok: true }
@@ -111,13 +114,13 @@ export const removePlugin = Effect.fn("api.removePlugin")(function*(user: User, 
   // Nothing was installed for a grant of a hosted server, so nothing waits on the installer: it goes at once. What the
   // grant was made for decides, not what the entry is now.
   if (grant.hosted) {
-    yield* store((s) => s.deleteGrant(grant))
+    yield* store((s: ConfigStore) => s.deleteGrant(grant))
     yield* auditPlugin(user, `${id} removed`, at)
     yield* reconcileSchedules
     return { ok: true }
   }
   const { detail: _, healthy: __, ...kept } = grant
-  yield* store((s) =>
+  yield* store((s: ConfigStore) =>
     s.putGrant({
       ...kept,
       desired: "removed",
@@ -156,7 +159,12 @@ export const tryPlugin = Effect.fn("api.tryPlugin")(function*(user: User, id: st
   // A hosted server's key is the secret bound to its slot for the tenant, as a worker reads it.
   const slot = plugin.hosted ? plugin.secrets[0]?.slot : undefined
   const keySecret = slot
-    ? resolve(yield* ScopesTag, yield* store((s) => s.listBindings(user.tenant)), { tenant: user.tenant }, slot)
+    ? resolve(
+      yield* ScopesTag,
+      yield* store((s: ConfigStore) => s.listBindings(user.tenant)),
+      { tenant: user.tenant },
+      slot
+    )
       .effective?.secret
     : undefined
   const result = yield* catalog.call({ serverId: id, url: grant.url, tenant: user.tenant, tool, args, keySecret })
@@ -179,7 +187,10 @@ export const workerGrants = Effect.fn("api.workerGrants")((tenant: TenantId) =>
 )
 
 /** For the installer: every grant of a server it installs, to install, remove or check. Grants of hosted ones are not its. */
-export const installerGrants = Effect.map(store((s) => s.listGrants()), (all) => all.filter((g) => !g.hosted)).pipe(
+export const installerGrants = Effect.map(
+  store((s: ConfigStore) => s.listGrants()),
+  (all) => all.filter((g) => !g.hosted)
+).pipe(
   Effect.withSpan("api.installerGrants")
 )
 
@@ -202,14 +213,14 @@ export const installerReport = Effect.fn("api.installerReport")(function*(body: 
   if (!grant || grant.revision !== r.revision) return yield* superseded()
   if (r.phase === "removed") {
     if (grant.desired !== "removed") return yield* superseded()
-    yield* store((s) => s.deleteGrant(grant))
+    yield* store((s: ConfigStore) => s.deleteGrant(grant))
     yield* reconcileSchedules
     return { ok: true }
   }
   const phase = r.phase
   const at = yield* nowIso
   const { detail: _, healthy: __, ...kept } = grant
-  const won = yield* store((s) =>
+  const won = yield* store((s: ConfigStore) =>
     s.updateGrant({
       ...kept,
       phase,
