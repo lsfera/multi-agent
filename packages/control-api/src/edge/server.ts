@@ -220,11 +220,11 @@ const main = Effect.scoped(Effect.gen(function*() {
   // Decisions: the request that decides tells the run itself, so this is for one that could not (Temporal down) and
   // runs on a timer only: a nudge would race the request's own delivery.
   yield* again("delivering decisions", () => app.sweep(), "10 seconds")
-  // Events are delivered when a write nudges the dispatcher, and at the latest every 30 s: what a nudge did not
+  // Events are delivered when a write nudges the dispatcher, and at the latest every 10 s: what a nudge did not
   // announce (another instance wrote, a delivery failed and waits for its back-off) is found by the timer.
   yield* dispatchOnWake(
     wake,
-    "30 seconds",
+    "10 seconds",
     Effect.tryPromise({ try: () => app.deliverEvents(), catch: (cause) => new Unavailable({ cause }) })
   ).pipe(Effect.forkScoped)
   yield* again("pruning events", () => app.pruneEvents(), "1 minute")

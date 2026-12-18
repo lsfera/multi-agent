@@ -28,9 +28,10 @@ const KEEP_DELIVERED_MS = 7 * 24 * 3600_000
 
 /**
  * Hands each event not yet delivered to the handlers that have not taken it, and marks it delivered when all have. A
- * handler that fails is counted against the event and tried again at the next sweep, until the limit, then the event is
- * left for a person (and logged as an error). Events of one run stay in order: after one fails, the later ones of the
- * same run wait for the next sweep. A failure is retried after a wait that grows with the failures so far (`RETRY_STEP_MS`), so a nudge does not hammer a handler that is down. Returns how many were delivered.
+ * handler that fails is counted against the event and tried again after a wait that grows with the failures so far
+ * (`RETRY_STEP_MS`), so a nudge does not hammer a handler that is down; at the limit the event is parked for a person
+ * and logged as an error. Events of one run stay in order: the store holds a run's later events behind one that waits or
+ * is parked, and after one fails in a round the rest of that run wait for the next. Returns how many were delivered.
  */
 export const deliverEvents = (handlers: ReadonlyArray<EventHandler>, limit = 100) =>
   Effect.gen(function*() {

@@ -102,17 +102,25 @@ export class MemoryStore implements Store {
     }
   }
   pendingEvents = (limit: number) =>
-    Effect.sync((): ReadonlyArray<StoredEvent> =>
-      [...this.outbox.values()]
-        .filter(
-          (e) =>
-            !e.delivered && e.attempts < MAX_DELIVERY_ATTEMPTS &&
-            (e.lastAttemptMs === undefined || e.lastAttemptMs + e.attempts * RETRY_STEP_MS <= Date.parse(this.clock()))
-        )
-        .sort((a, b) => a.seq - b.seq)
-        .slice(0, limit)
-        .map(({ seq, at, event, takenBy }) => ({ seq, at, event, takenBy: [...takenBy] }))
-    )
+    Effect.sync((): ReadonlyArray<StoredEvent> => {
+      const now = Date.parse(this.clock())
+      const due = (e: { attempts: number; lastAttemptMs?: number }) =>
+        e.attempts < MAX_DELIVERY_ATTEMPTS &&
+        (e.lastAttemptMs === undefined || e.lastAttemptMs + e.attempts * RETRY_STEP_MS <= now)
+      // A run's later events stay behind one of its events that is waiting for its back-off, or is parked.
+      const held = new Set<string>()
+      const out: StoredEvent[] = []
+      for (const e of [...this.outbox.values()].filter((x) => !x.delivered).sort((a, b) => a.seq - b.seq)) {
+        const subject = `${e.event.tenant}/${e.event.runId}`
+        if (held.has(subject)) continue
+        if (!due(e)) {
+          held.add(subject)
+          continue
+        }
+        out.push({ seq: e.seq, at: e.at, event: e.event, takenBy: [...e.takenBy] })
+      }
+      return out.slice(0, limit)
+    })
   eventTaken = (id: string, handler: string) => Effect.sync(() => void this.outbox.get(id)?.takenBy.add(handler))
   pruneEvents = (before: string) =>
     Effect.sync(() => {
