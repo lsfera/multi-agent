@@ -1,4 +1,4 @@
-import type { Run } from "@agent-platform/control-api/types"
+import type { Run } from "@agent-platform/contracts"
 import { describe, expect, it } from "vitest"
 import { nested } from "./RunsPage"
 

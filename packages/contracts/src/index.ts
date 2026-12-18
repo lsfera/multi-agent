@@ -352,4 +352,5 @@ export const RunDetailSchema = Schema.Struct({
   trace: Schema.Struct({ id: Schema.String, url: Schema.optional(Schema.String) })
 })
 export type RunDetail = typeof RunDetailSchema.Type
+export * from "./view-types"
 export * from "./views"

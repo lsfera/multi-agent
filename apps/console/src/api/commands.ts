@@ -1,3 +1,4 @@
+import type { NewJob } from "@agent-platform/contracts"
 import {
   AgentSpecDataSchema,
   ApiPreviewSchema,
@@ -12,7 +13,6 @@ import {
   TenantSettingsSchema,
   TriedToolSchema
 } from "@agent-platform/contracts"
-import type { NewJob } from "@agent-platform/control-api/types"
 import { Effect, Layer, Schema } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { Command } from "effect/ui"

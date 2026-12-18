@@ -1,5 +1,5 @@
+import type { ConfigView, PluginView } from "@agent-platform/contracts"
 import { PluginToolInfoSchema, PluginViewSchema } from "@agent-platform/contracts"
-import type { ConfigView, PluginView } from "@agent-platform/control-api/types"
 import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, UiSchema } from "effect/ui"

@@ -1,6 +1,6 @@
 // What the run page and the chat show, worked out from a run's record. Pure, so it is tested without a browser.
 import type { Expectations, Match } from "@agent-platform/contracts"
-import type { AuditEntry, Run, RunDetail, RunEvent } from "@agent-platform/control-api/types"
+import type { AuditEntry, Run, RunDetail, RunEvent } from "@agent-platform/contracts"
 
 export const isActive = (run: Run) =>
   run.status === "running" || run.status === "waiting_approval" || run.status === "waiting_input"

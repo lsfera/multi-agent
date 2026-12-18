@@ -1,4 +1,4 @@
-import type { JobView, Run } from "@agent-platform/control-api/types"
+import type { JobView, Run } from "@agent-platform/contracts"
 import { describe, expect, it } from "vitest"
 import { buildSteps, needsManager } from "./home"
 

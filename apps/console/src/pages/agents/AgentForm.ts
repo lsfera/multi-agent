@@ -1,10 +1,10 @@
+import type { AgentSpecData } from "@agent-platform/contracts"
 import {
   AgentSpecDataSchema,
   DefinitionsViewSchema,
   SkillViewSchema,
   ToolChoiceSchema
 } from "@agent-platform/contracts"
-import type { AgentSpecData } from "@agent-platform/control-api/types"
 import { Schema } from "effect"
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"

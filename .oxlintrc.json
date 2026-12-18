@@ -44,6 +44,20 @@
         }]
       }
     },
+    {
+      // The console reads the API through packages/contracts (shapes and types), never through the server's package.
+      "files": ["apps/console/src/**"],
+      "rules": {
+        "eslint/no-restricted-imports": ["error", {
+          "patterns": [
+            { "group": ["@anthropic-ai/*"], "message": "Only packages/arc-llm/src/anthropic.ts imports the Anthropic SDK; go through ModelGateway." },
+            { "group": ["@modelcontextprotocol/*"], "message": "Only packages/arc-mcp speaks MCP; go through mcpCatalog." },
+            { "group": ["@a2a-js/*"], "message": "Only packages/arc-a2a speaks A2A; go through its client and server." },
+            { "group": ["@agent-platform/control-api", "@agent-platform/control-api/*"], "message": "The console takes its shapes and types from @agent-platform/contracts, not from the API's server package." }
+          ]
+        }]
+      }
+    },
     { "files": ["apps/worker/src/{demo,demo-integration,trip-check}.ts"], "rules": { "eslint/no-restricted-imports": "off" } },
     {
       // The edges, plus tests.

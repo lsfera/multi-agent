@@ -1,0 +1,87 @@
+// The shapes the API and the console share, as types derived from the Schemas of this package: one definition for what
+// the API sends, what the console checks, and what the server's own code calls it.
+import type {
+  AdmissionStatusSchema,
+  AgentSchema,
+  AgentSpecDataSchema,
+  AgentTestsViewSchema,
+  AgentTestViewSchema,
+  ApiIntegrationSchema,
+  ApiOperationSchema,
+  ApiParameterSchema,
+  ApiPreviewSchema,
+  ApiToolSchema,
+  ConfigViewSchema,
+  DefinitionsViewSchema,
+  GrantPhaseSchema,
+  GrantSchema,
+  IntegrationsViewSchema,
+  JobGrantsSchema,
+  JobVersionsSchema,
+  JobViewSchema,
+  MeSchema,
+  PluginInfoSchema,
+  PluginToolInfoSchema,
+  PluginViewSchema,
+  RoleSchema,
+  ScopeLevelSchema,
+  ScopeViewSchema,
+  SlotViewSchema,
+  TenantSettingsSchema,
+  ToolInfoSchema,
+  UserSchema,
+  VersionInfoSchema
+} from "./views"
+
+export type Role = typeof RoleSchema.Type
+export type User = typeof UserSchema.Type
+export type ToolInfo = typeof ToolInfoSchema.Type
+export type Agent = typeof AgentSchema.Type
+export type AgentSpecData = typeof AgentSpecDataSchema.Type
+export type VersionInfo = typeof VersionInfoSchema.Type
+export type DefinitionsView = typeof DefinitionsViewSchema.Type
+export type TenantSettings = typeof TenantSettingsSchema.Type
+export type Me = typeof MeSchema.Type
+export type JobGrants = typeof JobGrantsSchema.Type
+export type AdmissionStatus = typeof AdmissionStatusSchema.Type
+export type JobVersions = typeof JobVersionsSchema.Type
+export type JobView = typeof JobViewSchema.Type
+export type AgentTestsView = typeof AgentTestsViewSchema.Type
+export type AgentTestView = typeof AgentTestViewSchema.Type
+export type ScopeLevel = typeof ScopeLevelSchema.Type
+export type SlotView = typeof SlotViewSchema.Type
+export type ScopeView = typeof ScopeViewSchema.Type
+export type ConfigView = typeof ConfigViewSchema.Type
+export type GrantPhase = typeof GrantPhaseSchema.Type
+export type Grant = typeof GrantSchema.Type
+export type PluginToolInfo = typeof PluginToolInfoSchema.Type
+export type PluginInfo = typeof PluginInfoSchema.Type
+export type PluginView = typeof PluginViewSchema.Type
+export type ApiParameter = typeof ApiParameterSchema.Type
+export type ApiOperation = typeof ApiOperationSchema.Type
+export type ApiPreview = typeof ApiPreviewSchema.Type
+export type ApiTool = typeof ApiToolSchema.Type
+export type ApiIntegration = typeof ApiIntegrationSchema.Type
+export type IntegrationsView = typeof IntegrationsViewSchema.Type
+
+/** A job as the console's form sends it. */
+export interface NewJob {
+  id: string
+  name: string
+  description?: string
+  agentId: string
+  input: Record<string, string | number | boolean>
+  manual: boolean
+  schedule?:
+    | { every: string; overlap: "skip" | "buffer_one" | "allow_all" }
+    | { cron: string; timezone: string; overlap: "skip" | "buffer_one" | "allow_all" }
+  push?: {
+    format: "cloudevents" | "stripe"
+    eventType: string
+    secret: string
+    input: Record<string, "string" | "number" | "boolean">
+    ratePerMinute: number
+    maxConcurrent: number
+  }
+  test?: { expect: Record<string, string | number | boolean> }
+}

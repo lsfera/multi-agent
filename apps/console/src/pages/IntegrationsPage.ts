@@ -1,3 +1,4 @@
+import type { Classification } from "@agent-platform/contracts"
 import {
   ApiIntegrationViewSchema,
   ApiOperationSchema,
@@ -5,7 +6,6 @@ import {
   ClassificationSchema,
   IntegrationsViewSchema
 } from "@agent-platform/contracts"
-import type { Classification } from "@agent-platform/control-api/types"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, UiSchema, View } from "effect/ui"

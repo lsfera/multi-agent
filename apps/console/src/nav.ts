@@ -1,4 +1,4 @@
-import type { Role, User } from "@agent-platform/control-api/types"
+import type { Role, User } from "@agent-platform/contracts"
 import { AppRoute } from "./routes"
 
 /** The console's pages, by the tag of their route. */

@@ -1,5 +1,5 @@
+import type { Role } from "@agent-platform/contracts"
 import { TenantIdSchema } from "@agent-platform/contracts"
-import type { Role } from "@agent-platform/control-api/types"
 import { Option } from "effect"
 import { describe, expect, it } from "vitest"
 import { pageFor, titleOf, visiblePages } from "./nav"

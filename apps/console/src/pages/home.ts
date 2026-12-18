@@ -1,4 +1,4 @@
-import type { JobView, Run } from "@agent-platform/control-api/types"
+import type { JobView, Run } from "@agent-platform/contracts"
 import type { PageId } from "../nav"
 
 /** What the platform holds that tells how far a tenant administrator has come in building an agent. */

@@ -1,5 +1,5 @@
+import type { ModelCall, RunDetail, RunEvent } from "@agent-platform/contracts"
 import { RunDetailSchema } from "@agent-platform/contracts"
-import type { ModelCall, RunDetail, RunEvent } from "@agent-platform/control-api/types"
 import { Clock, Effect, Schema, Stream } from "effect"
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { Html, HtmlCommand, HtmlFiles } from "effect/ui/html"

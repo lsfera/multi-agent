@@ -1,5 +1,5 @@
+import type { RunDetail, User } from "@agent-platform/contracts"
 import { JobViewSchema, UserSchema } from "@agent-platform/contracts"
-import type { RunDetail, User } from "@agent-platform/control-api/types"
 import { Effect, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Subscription, UiSchema } from "effect/ui"

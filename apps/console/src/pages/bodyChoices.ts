@@ -1,6 +1,6 @@
 // What an administrator decides about each value of an operation's body: offer it to the agent under a flat name, fix
 // it for every call, or leave it out. Pure, so it is tested without a browser.
-import type { ApiPreview } from "@agent-platform/control-api/types"
+import type { ApiPreview } from "@agent-platform/contracts"
 
 export type BodyField = NonNullable<ApiPreview["operations"][number]["fields"]>[number]
 export type Use = "offered" | "fixed" | "left"

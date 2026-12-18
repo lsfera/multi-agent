@@ -1,5 +1,5 @@
+import type { ScopeView } from "@agent-platform/contracts"
 import { ScopeViewSchema, SlotViewSchema } from "@agent-platform/contracts"
-import type { ScopeView } from "@agent-platform/control-api/types"
 import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, UiSchema } from "effect/ui"
