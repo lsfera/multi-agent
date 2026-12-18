@@ -378,6 +378,32 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       expect(await run(store.pendingEvents(10))).toHaveLength(1)
     })
 
+    it("holds a run's later events behind one that is waiting or parked", async () => {
+      const { store, rewind } = await make()
+      const r = mkRun(tenantOf())
+      await run(store.insertRunIfAbsent(r))
+      await run(store.upsertRun({ ...r, status: "succeeded", outcome: "done" }))
+      expect(await kinds(store)).toEqual(["RunStarted", "RunEnded"])
+      await run(store.eventFailed(`run-started:${r.id}`)) // RunStarted waits for its back-off
+      expect(await kinds(store)).toEqual([])
+      await rewind()
+      expect(await kinds(store)).toEqual(["RunStarted", "RunEnded"])
+      for (let i = 0; i < MAX_DELIVERY_ATTEMPTS; i++) await run(store.eventFailed(`run-started:${r.id}`)) // parked
+      await rewind()
+      expect(await kinds(store)).toEqual([]) // RunEnded stays behind it, for a person to decide
+    })
+
+    it("does not hold one run's events behind another's", async () => {
+      const { store } = await make()
+      const tenant = tenantOf()
+      const a = mkRun(tenant)
+      const b = mkRun(tenant)
+      await run(store.insertRunIfAbsent(a))
+      await run(store.insertRunIfAbsent(b))
+      await run(store.eventFailed(`run-started:${a.id}`))
+      expect((await run(store.pendingEvents(10))).map((e) => e.event.id)).toEqual([`run-started:${b.id}`])
+    })
+
     it("remembers which handler took an event, once", async () => {
       const { store } = await make()
       await run(store.insertRunIfAbsent(mkRun(tenantOf())))

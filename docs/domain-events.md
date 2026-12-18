@@ -40,7 +40,7 @@ Kept in an **outbox** with the write that made them, delivered at least once.
 | A write that did not take effect makes no event | Yes | the events are made only on the branch where the write returned a row; the same fact has the same id (`ON CONFLICT (id) DO NOTHING`) |
 | An event is delivered | At least once | pending until every handler took it; retried up to `MAX_DELIVERY_ATTEMPTS`, then parked |
 | A handler is sent an event it already took | Only if the API stopped between the handler taking it and the store hearing so | `taken_by` is written after each handler returns; handlers keep the ids they have met |
-| Order | Per run, within the retry rule; not across runs, tenants or after a restart | after one fails, later events of that run wait for the next round; `seq` orders the rest |
+| Order | Per run: a run's later events stay behind one that is waiting or parked (so a parked event holds that run's later ones until a person acts); not across runs or tenants | the store's query holds them back; `seq` orders the rest |
 | Exactly once | No | it would need the handler to join the store's transaction; a handler must be idempotent by `event.id` |
 | An event is never lost to a crash of the API | Yes | the row is durable before anything is nudged |
 | An event is never lost to a handler that stays down | Not lost, but parked after 8 tries | parked rows stay in the table and are logged as an error; a person decides |
@@ -53,7 +53,7 @@ later.
   dispatcher after it committed. The dispatcher runs a round: events to the handlers that have not taken them.
 - A nudge holds one place: any number of them while a round is running make one more round, never a queue. Rounds are
   also at least 250 ms apart, so a run that reports often is a few rounds a second at most, not one per report.
-- The dispatcher also runs once at start (what a crash left) and at least every **30 s**. The timer finds what no nudge
+- The dispatcher also runs once at start (what a crash left) and at least every **10 s**. The timer finds what no nudge
   announced: another API instance wrote, a delivery waits for its back-off, a nudge was lost to a restart.
 - **A failure waits before it is tried again**: after its n-th failure an event is not offered for n x 10 s
   (`RETRY_STEP_MS`), whatever nudges arrive. A handler that is down is called again after 10 s, 20 s, 30 s and so on,
@@ -75,7 +75,7 @@ later.
 | The API stops after a handler took an event, before the store heard | that handler may be sent it again | the handler is idempotent by `event.id` |
 | A handler fails or times out (10 s) | the event is counted, other handlers still get it, later events of that run wait | after the back-off (n x 10 s) the next round retries only the handlers that did not take it; at 8 it is parked and logged |
 | A handler is slow | the round waits for it (rounds are sequential) | the timeout bounds one call; a slow handler delays everything behind it. [Unverified at volume] |
-| A nudge is lost (restart, another instance wrote) | delivery waits for the timer | at most 30 s |
+| A nudge is lost (restart, another instance wrote) | delivery waits for the timer | at most 10 s |
 | A round is slow (a handler near its 10 s timeout) | decisions are not held up (their own timer); events behind it wait | a slow handler delays other events, not decisions |
 | A stored event no longer reads as an event (its schema changed) | that row is parked and logged; the others go on | a person fixes or removes the row |
 | Postgres is unavailable | the write fails, so no event is made; a round fails and is logged | the next round |

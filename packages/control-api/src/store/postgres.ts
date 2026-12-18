@@ -488,6 +488,13 @@ export class PostgresStore implements Store {
       `SELECT seq, created_at, taken_by, doc FROM outbox
         WHERE delivered_at IS NULL AND attempts < $1
           AND (last_attempt_at IS NULL OR last_attempt_at <= now() - (attempts * $3::int) * interval '1 millisecond')
+          AND NOT EXISTS ( -- a run's later events stay behind one of its events that waits for its back-off or is parked
+            SELECT 1 FROM outbox o
+            WHERE o.delivered_at IS NULL AND o.seq < outbox.seq AND o.tenant = outbox.tenant
+              AND o.doc->>'runId' = outbox.doc->>'runId'
+              AND (o.attempts >= $1
+                OR (o.last_attempt_at IS NOT NULL
+                  AND o.last_attempt_at > now() - (o.attempts * $3::int) * interval '1 millisecond')))
         ORDER BY seq LIMIT $2`,
       [MAX_DELIVERY_ATTEMPTS, limit, RETRY_STEP_MS]
     ).pipe(
