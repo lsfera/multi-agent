@@ -10,12 +10,12 @@ import {
   demoUsers,
   DevAuthenticator,
   MemoryStore,
-  RecordingController,
   type Scopes,
   seedDemo
 } from "../src"
 import { runId } from "../src/domain/ids"
 import type { JobView, Run } from "../src/domain/types"
+import { freshTemporal } from "./support/temporal"
 
 // Inbound A2A: who may call an admitted job, what a call starts, and what its caller can see. A standard client
 // against the hook app; the store is in memory and the runs are reported by hand, as a worker would.
@@ -53,7 +53,7 @@ const setup = async () => {
   const store = new MemoryStore()
   seedDemo(store, Date.now())
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
-  const controller = new RecordingController()
+  const { controller, probe } = await freshTemporal()
   const jobs = await Promise.all([job, other].map((j) => Effect.runPromise(decodeJob(j))))
   const app = createApp({ store, auth: devAuth, devAuth, controller, jobs, scopes, ingestToken: "ingest" })
   const hooks = createHookApp({
@@ -111,7 +111,7 @@ const setup = async () => {
     Effect.runPromise(
       Effect.flatMap(store.getRun(runId(id)), (r) => store.upsertRun({ ...r!, ...over }))
     )
-  return { store, controller, call, admit, client, cardStatus, send, report, hooks }
+  return { store, controller, probe, call, admit, client, cardStatus, send, report, hooks }
 }
 
 describe("who may call a job over A2A", () => {
@@ -144,8 +144,8 @@ describe("a call", () => {
     const client = await t.client()
     const task = await client.send(t.send())
     expect(task).toMatchObject({ state: "working", status: "running" })
-    expect(t.controller.started).toHaveLength(1)
-    expect(t.controller.started[0]).toMatchObject({
+    expect(await t.probe.started()).toHaveLength(1)
+    expect((await t.probe.started())[0]).toMatchObject({
       agentId: "stock",
       requester: "a2a:ordering",
       input: { question: "in stock?", sku: "A-1" },
@@ -153,9 +153,9 @@ describe("a call", () => {
       hops: 1,
       release: { agent: "sha256:stock" }
     })
-    expect(t.controller.started[0]!.input).not.toHaveProperty("extra")
+    expect((await t.probe.started())[0]!.input).not.toHaveProperty("extra")
     expect((await client.send(t.send())).id).toBe(task.id)
-    expect(t.controller.started).toHaveLength(1)
+    expect(await t.probe.started()).toHaveLength(1)
     expect((await client.get(task.id)).state).toBe("working")
   })
 
@@ -164,7 +164,7 @@ describe("a call", () => {
     await t.admit()
     const client = await t.client()
     await client.send(t.send("m-3", { hops: 3, maxTokens: 500 }))
-    expect(t.controller.started[0]).toMatchObject({ hops: 3, maxTotalTokens: 500 })
+    expect((await t.probe.started())[0]).toMatchObject({ hops: 3, maxTotalTokens: 500 })
   })
 
   it("is refused past three hops, with a bad input and over the limit of runs going", async () => {
@@ -174,7 +174,7 @@ describe("a call", () => {
     await expect(client.send(t.send("m-4", { hops: 4 }))).rejects.toThrow("no more than 3")
     await expect(client.send(t.send("m-4", { hops: 0 }))).rejects.toThrow("whole numbers")
     await expect(client.send({ messageId: "m-4", data: { sku: 7 }, metadata: {} })).rejects.toThrow("sku: string")
-    expect(t.controller.started).toHaveLength(0)
+    expect(await t.probe.started()).toHaveLength(0)
     await client.send(t.send("m-5"))
     await client.send(t.send("m-6"))
     await expect(client.send(t.send("m-7"))).rejects.toThrow("too many calls")
@@ -234,7 +234,7 @@ describe("a task", () => {
     await expect(ordering.send(t.send("m-2"))).rejects.toThrow("admission")
     expect((await ordering.get(id)).state).toBe("working")
     await ordering.cancel(id)
-    expect(t.controller.kills).toContain(id)
+    expect((await t.probe.signals(runId(id), "kill")).length).toBeGreaterThan(0)
   })
 })
 
@@ -264,7 +264,7 @@ describe("a job made in the console", () => {
     await expect(client.send(t.send())).rejects.toThrow("admission")
     await t.admit("stock-made")
     expect((await client.send(t.send())).state).toBe("working")
-    expect(t.controller.started[0]).toMatchObject({ jobId: "stock-made", requester: "a2a:ordering" })
+    expect((await t.probe.started())[0]).toMatchObject({ jobId: "stock-made", requester: "a2a:ordering" })
   })
 })
 
@@ -286,7 +286,8 @@ describe("what a review found", () => {
     const client = await t.client()
     const first = await client.send(t.send("m-1"))
     const second = await client.send(t.send("m-2"))
-    t.controller.closed.add(runId(first.id)).add(runId(second.id))
+    await t.probe.close(runId(first.id))
+    await t.probe.close(runId(second.id))
     expect((await client.send(t.send("m-3"))).state).toBe("working")
     expect(await client.get(first.id)).toMatchObject({ state: "failed", status: "escalated" })
     await expect(client.cancel(second.id)).rejects.toThrow("has ended")
@@ -298,7 +299,7 @@ describe("what a review found", () => {
     const client = await t.client()
     const sent = await Promise.allSettled(["a", "b", "c", "d", "e"].map((id) => client.send(t.send(id))))
     expect(sent.filter((s) => s.status === "fulfilled")).toHaveLength(2)
-    expect(t.controller.started).toHaveLength(2)
+    expect(await t.probe.started()).toHaveLength(2)
   })
 
   it("reads no more of a body than it takes, and records who cancelled", async () => {

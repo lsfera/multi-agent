@@ -11,12 +11,12 @@ import {
   MemoryStore,
   poolQueryable,
   PostgresStore,
-  RecordingController,
   seedDemo,
   TokenBuckets
 } from "../src"
 import { tenantId } from "../src/domain/ids"
 import { releaseOf } from "../src/service"
+import { freshTemporal } from "./support/temporal"
 
 // Two API instances on one database, one Temporal: the limit of a hook's runs holds across them.
 const postgres = await startPostgres()
@@ -89,7 +89,7 @@ describe("a hook's limit across API instances", () => {
         approvedAt: "2026-12-13T10:00:00.000Z"
       })
     )
-    const controller = new RecordingController() // one Temporal for both
+    const { controller, probe } = await freshTemporal() // one Temporal for both
     // Starting takes a moment, as it does with Temporal: that is the window in which another instance could count too.
     const start = controller.start.bind(controller)
     controller.start = (...args) => Effect.andThen(Effect.sleep("40 millis"), start(...args))
@@ -110,5 +110,6 @@ describe("a hook's limit across API instances", () => {
     const statuses = answers.map((r) => r.status).sort()
     expect(statuses.filter((s) => s === 202)).toHaveLength(3)
     expect(statuses.filter((s) => s === 429)).toHaveLength(9)
+    expect(await probe.started()).toHaveLength(3)
   })
 })
