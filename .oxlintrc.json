@@ -82,6 +82,7 @@
         "**/e2e/**",
         "packages/control-api/src/edge/{app,server,hooks}.ts",
         "packages/control-api/src/testing.ts",
+        "packages/control-api/src/edge/health.ts",
         "packages/arc-runtime/src/activities.ts",
         "agents/examples/triage/src/spec.ts",
         "apps/worker/src/demo-integration.ts"

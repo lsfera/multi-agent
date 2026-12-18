@@ -17,6 +17,8 @@ export interface WorkerOptions<E> {
   readonly address?: string
   /** How long a stopping worker lets calls under way finish. Without it they are cancelled at once and retried. */
   readonly drainTime?: Duration.Input
+  /** Told when the worker starts polling its queue (true) and when it stops (false): what a readiness probe reports. */
+  readonly onPolling?: (polling: boolean) => void
 }
 
 const start = <A>(stage: string, f: () => Promise<A>) =>
@@ -53,8 +55,10 @@ export const runWorker = <E>(
         })
     )
     const running = worker.run()
+    o.onPolling?.(true)
     yield* Effect.addFinalizer(() =>
       Effect.promise(async () => {
+        o.onPolling?.(false) // not ready first: it drains for as long as its calls take
         worker.shutdown()
         await running.catch(() => undefined)
       })

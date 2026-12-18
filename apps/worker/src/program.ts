@@ -32,6 +32,7 @@ import {
 } from "@agent-platform/control-client"
 import { TelemetryLive } from "@agent-platform/telemetry"
 import { Config, Data, Effect, Layer, Option, Redacted, Ref } from "effect"
+import { serveHealth, WorkerHealth } from "./health"
 import type { ControlApi } from "./integrations"
 import { a2aPeers } from "./peers"
 import {
@@ -109,6 +110,16 @@ const localCatalogs = Effect.gen(function*() {
 export const program = Effect.scoped(Effect.gen(function*() {
   const address = yield* Config.String("TEMPORAL_ADDRESS").pipe(Config.withDefault("localhost:7233"))
   const taskQueue = yield* Config.String("TASK_QUEUE").pipe(Config.withDefault("agent-runs"))
+  // HEALTH_PORT (none): a port for /livez and /readyz, for the probes of a deployment.
+  const health = new WorkerHealth()
+  const healthPort = yield* Config.option(Config.Number("HEALTH_PORT"))
+  if (Option.isSome(healthPort)) {
+    yield* Effect.acquireRelease(
+      Effect.promise(() => serveHealth(health, healthPort.value)),
+      (server) => Effect.callback<void>((resume) => void server.close(() => resume(Effect.void)))
+    )
+    yield* Effect.logInfo(`health on :${healthPort.value}`)
+  }
   const api: ControlApi = {
     apiUrl: yield* Config.String("CONTROL_API_URL").pipe(Config.withDefault("http://localhost:8787")),
     ingestToken: Redacted.value(
@@ -203,6 +214,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
 
   const serve = (now: Look) =>
     Effect.scoped(Effect.gen(function*() {
+      yield* Effect.addFinalizer(() => Effect.sync(() => health.reset()))
       // Each source on its own: one that cannot be served (a hosted server whose key is not bound) leaves out only
       // the agents that need it, and is tried again shortly. The others are served meanwhile. A catalog server that
       // is merely down is served: it connects at its first call, and its calls fail until it answers.
@@ -268,10 +280,13 @@ export const program = Effect.scoped(Effect.gen(function*() {
           ),
         reporter: reporterLayerFromPromises(httpReporter(api.apiUrl, api.ingestToken))
       })
+      health.expect(registrations.map((r) => r.id))
       for (const registration of registrations) {
         yield* Effect.forkScoped(
-          keepAgentRegistered((signal) =>
-            postAgentRegistration(api.apiUrl, api.ingestToken, registration, fetch, signal)
+          keepAgentRegistered(
+            (signal) => postAgentRegistration(api.apiUrl, api.ingestToken, registration, fetch, signal),
+            undefined,
+            (ok) => health.isRegistered(registration.id, ok)
           )
         )
       }
@@ -282,6 +297,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
           layer: Layer.merge(services, TelemetryLive("agent-worker")),
           taskQueue: tenantQueue(taskQueue, api.tenant),
           address,
+          onPolling: health.isPolling,
           // Starting again for a new agent must not cancel a call under way for another. As long as a model call may
           // take.
           drainTime: "2 minutes"

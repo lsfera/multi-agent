@@ -7,7 +7,9 @@ import { Effect } from "effect"
  */
 export const keepAgentRegistered = (
   register: (signal: AbortSignal) => Promise<void>,
-  interval: { readonly retryMs: number; readonly refreshMs: number } = { retryMs: 2_000, refreshMs: 15_000 }
+  interval: { readonly retryMs: number; readonly refreshMs: number } = { retryMs: 2_000, refreshMs: 15_000 },
+  /** Told after each try whether the control API took it: a readiness probe reports it. */
+  report: (registered: boolean) => void = () => {}
 ): Effect.Effect<never> =>
   Effect.gen(function*() {
     let failing = false
@@ -18,6 +20,7 @@ export const keepAgentRegistered = (
         Effect.catch((reason) => Effect.as(failing ? Effect.void : Effect.logWarning(`${reason}; retrying`), false))
       )
       failing = !ok
+      report(ok)
       yield* Effect.sleep(ok ? interval.refreshMs : interval.retryMs)
     }
   })

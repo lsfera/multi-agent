@@ -204,6 +204,15 @@ const main = Effect.scoped(Effect.gen(function*() {
     (a) => Effect.promise(() => a.dispose().catch(() => {}))
   )
   yield* Effect.tryPromise({ try: () => app.ready(), catch: (cause) => new Unavailable({ cause }) }) // a bad policy or config fails here, before we accept traffic
+  // Stopping: first say so (readiness fails, the live streams end), give the load balancer time to stop sending, and only
+  // then close the servers. Set before any server listens, so no signal can find a listener without it; the signal
+  // handler below runs it (a finalizer would run after the servers, or leave a window before it is registered).
+  const drainSeconds = yield* Config.Number("DRAIN_SECONDS").pipe(Config.withDefault(0))
+  drain = async () => {
+    app.drain()
+    console.log(`stopping: not ready, live streams ended, closing in ${drainSeconds} s`)
+    if (drainSeconds > 0) await new Promise((r) => setTimeout(r, drainSeconds * 1000))
+  }
 
   yield* Effect.acquireRelease(
     Effect.sync(() => serve({ fetch: app.fetch, port, hostname: listenHost(signIn, listenSetting) })),
@@ -228,6 +237,7 @@ const main = Effect.scoped(Effect.gen(function*() {
       controller,
       secrets,
       run: app.run,
+      health: app.health,
       a2a: {
         api: app.runApi,
         publicUrl: Option.getOrUndefined(yield* Config.option(Config.String("A2A_PUBLIC_URL")))
@@ -279,10 +289,13 @@ const main = Effect.scoped(Effect.gen(function*() {
 }))
 
 // The edge: run the program, and turn termination signals into fiber interruption so finalizers run.
+let drain: (() => Promise<void>) | undefined
 const fiber = Effect.runFork(main)
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
-    void Effect.runPromise(Fiber.interrupt(fiber)).then(() => process.exit(0))
+    void (drain?.() ?? Promise.resolve())
+      .then(() => Effect.runPromise(Fiber.interrupt(fiber)))
+      .then(() => process.exit(0))
   })
 }
 fiber.addObserver((exit) => {
