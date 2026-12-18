@@ -412,9 +412,6 @@ importers:
       '@agent-platform/arc-config':
         specifier: workspace:*
         version: link:../arc-config
-      '@agent-platform/arc-llm':
-        specifier: workspace:*
-        version: link:../arc-llm
       '@agent-platform/arc-runtime':
         specifier: workspace:*
         version: link:../arc-runtime
@@ -474,9 +471,6 @@ importers:
       '@agent-platform/arc-config':
         specifier: workspace:*
         version: link:../arc-config
-      '@agent-platform/arc-llm':
-        specifier: workspace:*
-        version: link:../arc-llm
       '@agent-platform/arc-runtime':
         specifier: workspace:*
         version: link:../arc-runtime
