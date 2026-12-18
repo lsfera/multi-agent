@@ -39,8 +39,14 @@ afterAll(async () => {
   await postgres.stop()
 })
 
-const adapters: Array<[string, () => Promise<{ store: Store; sql?: (q: string) => Promise<unknown> }>]> = [
-  ["memory", async () => ({ store: new MemoryStore() })],
+const adapters: Array<
+  [string, () => Promise<{ store: Store; sql?: (q: string) => Promise<unknown>; rewind: () => Promise<void> }>]
+> = [
+  ["memory", async () => {
+    const store = new MemoryStore()
+    // Makes every failed event's last failure old, so its back-off is over.
+    return { store, rewind: async () => void [...store.outbox.values()].forEach((e) => (e.lastAttemptMs = 0)) }
+  }],
   ["postgres", async () => {
     // A database of its own, so no test sees another's rows.
     const pool = new pg.Pool({ connectionString: await postgres.database() })
@@ -49,7 +55,11 @@ const adapters: Array<[string, () => Promise<{ store: Store; sql?: (q: string) =
     pools.push(pool)
     const store = new PostgresStore(poolQueryable(pool))
     await run(store.ensureSchema())
-    return { store, sql: (q) => pool.query(q) }
+    return {
+      store,
+      sql: (q) => pool.query(q),
+      rewind: async () => void (await pool.query("UPDATE outbox SET last_attempt_at = now() - interval '1 day'"))
+    }
   }]
 ]
 
@@ -341,17 +351,31 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     })
 
     it("leaves out what was delivered, counts a failure, and stops offering one that failed too often", async () => {
-      const { store } = await make()
+      const { store, rewind } = await make()
       await run(store.insertRunIfAbsent(mkRun(tenantOf())))
       await run(store.insertRunIfAbsent(mkRun(tenantOf())))
       const [first, second] = await run(store.pendingEvents(100))
       expect(first!.seq).toBeLessThan(second!.seq)
       await run(store.eventDelivered(first!.event.id))
       expect((await run(store.pendingEvents(100))).map((e) => e.event.id)).toEqual([second!.event.id])
-      for (let i = 0; i < MAX_DELIVERY_ATTEMPTS - 1; i++) await run(store.eventFailed(second!.event.id))
+      for (let i = 0; i < MAX_DELIVERY_ATTEMPTS - 1; i++) {
+        await run(store.eventFailed(second!.event.id))
+        await rewind()
+      }
       expect(await run(store.pendingEvents(100))).toHaveLength(1)
       expect(await run(store.eventFailed(second!.event.id))).toBe(MAX_DELIVERY_ATTEMPTS)
+      await rewind()
       expect(await run(store.pendingEvents(100))).toHaveLength(0)
+    })
+
+    it("does not offer a failed event again until its wait is over", async () => {
+      const { store, rewind } = await make()
+      await run(store.insertRunIfAbsent(mkRun(tenantOf())))
+      const [e] = await run(store.pendingEvents(10))
+      expect(await run(store.eventFailed(e!.event.id))).toBe(1)
+      expect(await run(store.pendingEvents(10))).toHaveLength(0)
+      await rewind()
+      expect(await run(store.pendingEvents(10))).toHaveLength(1)
     })
 
     it("remembers which handler took an event, once", async () => {

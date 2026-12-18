@@ -7,6 +7,7 @@ import {
   eventsOfNewApproval,
   eventsOfReport,
   MAX_DELIVERY_ATTEMPTS,
+  RETRY_STEP_MS,
   type StoredEvent
 } from "../domain/events"
 import type {
@@ -484,8 +485,11 @@ export class PostgresStore implements Store {
 
   pendingEvents = (limit: number) =>
     this.q(
-      "SELECT seq, created_at, taken_by, doc FROM outbox WHERE delivered_at IS NULL AND attempts < $1 ORDER BY seq LIMIT $2",
-      [MAX_DELIVERY_ATTEMPTS, limit]
+      `SELECT seq, created_at, taken_by, doc FROM outbox
+        WHERE delivered_at IS NULL AND attempts < $1
+          AND (last_attempt_at IS NULL OR last_attempt_at <= now() - (attempts * $3::int) * interval '1 millisecond')
+        ORDER BY seq LIMIT $2`,
+      [MAX_DELIVERY_ATTEMPTS, limit, RETRY_STEP_MS]
     ).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({
         seq: Schema.NumberFromString,
@@ -516,9 +520,10 @@ export class PostgresStore implements Store {
   eventDelivered = (id: string) =>
     this.q("UPDATE outbox SET delivered_at = now() WHERE id = $1", [id]).pipe(Effect.asVoid)
   eventFailed = (id: string) =>
-    this.q("UPDATE outbox SET attempts = attempts + 1 WHERE id = $1 RETURNING attempts", [id]).pipe(
-      Effect.map((rows) => Number((rows[0] as { attempts?: unknown } | undefined)?.attempts ?? 0))
-    )
+    this.q("UPDATE outbox SET attempts = attempts + 1, last_attempt_at = now() WHERE id = $1 RETURNING attempts", [id])
+      .pipe(
+        Effect.map((rows) => Number((rows[0] as { attempts?: unknown } | undefined)?.attempts ?? 0))
+      )
   pruneEvents = (before: string) =>
     this.q("DELETE FROM outbox WHERE delivered_at IS NOT NULL AND created_at < $1 RETURNING seq", [before]).pipe(
       Effect.map((rows) => rows.length)
