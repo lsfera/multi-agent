@@ -12,7 +12,7 @@ Kept in an **outbox** with the write that made them, delivered at least once.
 - **Kept with the write.** `OutboxStore` (in `Store`). In PostgreSQL the write and its events are one transaction
   (`outbox` table, migration 22); a write that did not take effect (a repeat, a refused report, a lost decision) makes
   no event. The memory adapter does the same in one step.
-- **Delivered.** `service/outbox.ts` `deliverEvents(handlers)`: every 10 s the server hands each pending event to the
+- **Delivered.** `service/outbox.ts` `deliverEvents(handlers)`: the dispatcher (below) hands each pending event to the
   `EventHandler`s (`Deps.eventHandlers`, the log by default) that have not taken it, and the store remembers who did
   (`taken_by`), so a retry goes only to the others. The event is delivered when all have. A failure is counted against
   the event and tried again at the next sweep, up to `MAX_DELIVERY_ATTEMPTS` (8); then it is parked in the table (not
@@ -30,3 +30,75 @@ Kept in an **outbox** with the write that made them, delivered at least once.
 - **Cons.** There is one handler (the log). An approval first reported already decided makes both events. The first real consumer is expected to be a notifier for a chat channel.
   Events of other writes (jobs admitted, agents registered) are not made yet: add them where a consumer needs them,
   in the same transaction.
+
+## Reliability, the outbox and the options
+
+### What is guaranteed, and what is not
+| Property | Holds? | How |
+| --- | --- | --- |
+| A write and its events are kept together or not at all | Yes (PostgreSQL, one transaction; memory, one step) | `PostgresStore` writes the `outbox` rows in the write's transaction; a test cuts the table away and shows the write fails too |
+| A write that did not take effect makes no event | Yes | the events are made only on the branch where the write returned a row; the same fact has the same id (`ON CONFLICT (id) DO NOTHING`) |
+| An event is delivered | At least once | pending until every handler took it; retried up to `MAX_DELIVERY_ATTEMPTS`, then parked |
+| A handler is sent an event it already took | Only if the API stopped between the handler taking it and the store hearing so | `taken_by` is written after each handler returns; handlers keep the ids they have met |
+| Order | Per run, within the retry rule; not across runs, tenants or after a restart | after one fails, later events of that run wait for the next round; `seq` orders the rest |
+| Exactly once | No | it would need the handler to join the store's transaction; a handler must be idempotent by `event.id` |
+| An event is never lost to a crash of the API | Yes | the row is durable before anything is nudged |
+| An event is never lost to a handler that stays down | Not lost, but parked after 8 tries | parked rows stay in the table and are logged as an error; a person decides |
+
+### How a nudge and the timer fit
+The outbox is the record. Nothing else is: the nudge (`edge/wake.ts`) only makes the dispatcher look now instead of
+later.
+
+- A write that took effect and leaves something to deliver (a run reported, an approval asked or decided) nudges the
+  dispatcher after it committed. The dispatcher runs a round: deliver decisions to their runs, then events to handlers.
+- A nudge holds one place: any number of them while a round is running make one more round, never a queue.
+- The dispatcher also runs once at start (what a crash left) and at least every **30 s**. The timer finds what no nudge
+  announced: another API instance wrote, a delivery failed and waits to be tried again, a nudge was lost to a restart.
+- **A retry waits for the next nudge or the timer**, so a failed delivery is retried within 30 s (it was 10 s with plain
+  sweeps). There is no back-off yet: a handler that is down is called again every round, up to 8 times, so about four
+  minutes of outage parks an event if nothing else nudges. Lengthen `MAX_DELIVERY_ATTEMPTS` or add back-off per event if
+  a handler can be down longer.
+- Closing runs that lost their workflow (`reconcileRuns`) stays a timer, every minute: what it finds is an absence, and
+  nothing writes when a report does not come.
+
+### What fails, and what happens
+| Failure | Effect | Recovery |
+| --- | --- | --- |
+| The API stops after the commit, before delivery | nothing lost: the rows are pending | the first round at start delivers them |
+| The API stops after a handler took an event, before the store heard | that handler may be sent it again | the handler is idempotent by `event.id` |
+| A handler fails or times out (10 s) | the event is counted, other handlers still get it, later events of that run wait | the next round retries only the handlers that did not take it; at 8 it is parked and logged |
+| A handler is slow | the round waits for it (rounds are sequential) | the timeout bounds one call; a slow handler delays everything behind it. [Unverified at volume] |
+| A nudge is lost (restart, another instance wrote) | delivery waits for the timer | at most 30 s |
+| A stored event no longer reads as an event (its schema changed) | that row is parked and logged; the others go on | a person fixes or removes the row |
+| Postgres is unavailable | the write fails, so no event is made; a round fails and is logged | the next round |
+| Two API instances | both run rounds; an event may reach one handler twice | handlers idempotent by id; one-sweeper-at-a-time is in `docs/production-plan.md` |
+| The table grows | delivered rows are removed after a week; parked rows stay | a person; a count of parked rows would be a good alarm [not built] |
+
+### Looking at parked events
+```sql
+-- parked: tried `MAX_DELIVERY_ATTEMPTS` times and not delivered
+SELECT seq, id, tenant, attempts, taken_by, created_at FROM outbox WHERE delivered_at IS NULL AND attempts >= 8 ORDER BY seq;
+-- try one again (after the cause is fixed)
+UPDATE outbox SET attempts = 0 WHERE id = '<event id>';
+```
+There is no console page or command for this yet.
+
+### The handler's contract
+- Idempotent by `event.id`: it may be sent an event again.
+- Fail by failing the Effect; do not swallow errors, or the event counts as taken.
+- Do not rely on order across runs, and finish within 10 s.
+- It sees ids, statuses and amounts only. Anything more it reads through the API like any user, with Cedar deciding.
+
+### Options for waking and moving events
+| Option | What it is | For | Against |
+| --- | --- | --- | --- |
+| Polling sweeps (before) | a timer asks the store every 10 s | simplest, no state | up to 10 s late; polls when nothing happens |
+| **In-process nudge + timer (now)** | a write that took effect nudges the dispatcher; the timer is the safety net | milliseconds, no new infrastructure, testable without Docker | a nudge reaches only the process that wrote; others wait for the timer |
+| `LISTEN/NOTIFY` | the transaction sends `NOTIFY`, each instance `LISTEN`s and nudges its dispatcher | works across instances; the same mechanism the production plan wants for the console's live updates | needs a direct connection (not a transaction-mode pooler), reconnect handling; a notification lost while disconnected is caught only by the timer |
+| WAL (logical decoding, Debezium) | a replication slot streams committed inserts of `outbox` | no polling, durable position, ordered, sees every instance | `wal_level=logical`, a replication role and slot per consumer; a stuck consumer makes Postgres keep WAL without limit (set `max_slot_wal_keep_size`); one active reader per slot; retries and per-handler state still need the table; a new client dependency. Worth it only to feed outside systems (Kafka, analytics) |
+| A cloud queue or bus (SQS, Service Bus, Pub/Sub, EventBridge) | a relay moves outbox rows to a managed queue; handlers consume there | cloud-native, scales and retries per consumer, fan-out outside the API | a relay to run (the same dispatcher), a second place for the truth, cost; it still needs the outbox (the write and the publish cannot be one transaction) |
+| Effect `Stream` of events | handlers subscribe to an in-memory stream with backpressure | the cleanest model for several consumers | in-memory only: needs the outbox under it for durability; a rewrite of delivery for little until there are several real handlers |
+
+The choice moves in this order as needs grow: nudge and timer (now) → `LISTEN/NOTIFY` with the production plan (several
+instances) → a relay to a cloud queue or WAL tailing (a consumer outside the API). Each step changes only what wakes or
+moves the dispatcher; the table, the events and the handler contract stay.
