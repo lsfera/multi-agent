@@ -63,7 +63,7 @@ later.
 - **Decisions are not on the nudge.** The request that decides an approval tells the run itself; the timer sweep (10 s)
   is for one that could not (Temporal down). A nudge would only make the sweep do the request's work a second time.
   The audit entries both write are atomic (`AuditStore.appendAuditOnce`: one writer per run and step, by an advisory
-  lock in PostgreSQL), so the two could not leave a duplicate entry now; the sweep stays a timer because a nudge buys
+  lock in PostgreSQL; an entry is the same by run, step, time and words), so the two could not leave a duplicate entry now; the sweep stays a timer because a nudge buys
   nothing there.
 - Removing delivered events (after a week) is its own timer, every minute, not part of each round.
 - Closing runs that lost their workflow (`reconcileRuns`) stays a timer, every minute: what it finds is an absence, and

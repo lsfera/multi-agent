@@ -71,7 +71,7 @@ const audited = Effect.fn("api.auditDecision")(function*(a: Approval) {
     step: "approval.decided",
     outcome: `${a.status} by ${a.decidedBy ?? ""}`
   }
-  yield* store((s: AuditStore) => s.appendAuditOnce(entry, "entry"))
+  yield* store((s: AuditStore) => s.appendAuditOnce(entry))
 })
 
 /**
@@ -92,12 +92,15 @@ const deliver = Effect.fn("api.deliverDecision")(function*(a: Approval) {
     )
   )
   if (told === "ended") {
-    const ts = yield* nowIso
+    // The decision's own time and its id, so that the same decision told twice is one entry and another is its own.
+    const ts = a.decidedAt ?? (yield* nowIso)
     yield* store((s: AuditStore) =>
-      s.appendAuditOnce(
-        { runId: a.runId, ts, step: "approval.undelivered", outcome: "the run had already ended" },
-        "step"
-      )
+      s.appendAuditOnce({
+        runId: a.runId,
+        ts,
+        step: "approval.undelivered",
+        outcome: `${a.id}: the run had already ended`
+      })
     )
   }
   yield* store((s: ApprovalStore) => s.markDelivered(a.id))

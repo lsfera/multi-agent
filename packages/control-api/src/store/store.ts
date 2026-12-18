@@ -164,10 +164,10 @@ export interface AuditStore {
   listAudit(runId: RunId): Effect.Effect<ReadonlyArray<AuditEntry>, Unavailable>
   appendAudit(entry: AuditEntry): Effect.Effect<void, Unavailable>
   /**
-   * Appends the entry unless the run already has one the same: by time, step and words (`"entry"`), or by step alone
-   * (`"step"`, for what is said once per run). Atomic: of any number at once, one writes. Says whether it did.
+   * Appends the entry unless the run already has one the same (time, step and words). Atomic: of any number at once,
+   * one writes. Says whether it did.
    */
-  appendAuditOnce(entry: AuditEntry, same: "entry" | "step"): Effect.Effect<boolean, Unavailable>
+  appendAuditOnce(entry: AuditEntry): Effect.Effect<boolean, Unavailable>
 }
 
 /** Approvals and their delivery to the run. */
