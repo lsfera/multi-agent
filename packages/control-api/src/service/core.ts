@@ -1,6 +1,6 @@
 import { Cedar } from "@agent-platform/cedar"
 import type { TenantId } from "@agent-platform/contracts"
-import { Context, Effect, Layer, Ref, Schema, Semaphore } from "effect"
+import { Context, Effect, Layer, Ref, Schema } from "effect"
 import { type DataSourceCatalog, noDataSources } from "../catalog/data-sources"
 import { noPeers, type PeerCatalog } from "../catalog/peers"
 import { noPlugins, type PluginCatalog } from "../catalog/plugins"
@@ -31,7 +31,7 @@ export class PeersTag extends Context.Service<PeersTag, PeerCatalog>()("api/Peer
 export class DataSourcesTag extends Context.Service<DataSourcesTag, DataSourceCatalog>()("api/DataSources") {}
 /**
  * One schedule reconcile at a time, so the last to run has read the latest state. `owed` stays set while schedules may
- * not match what is admitted. Per process [Unverified for several API instances].
+ * not match what is admitted. Per process; the reconcile itself is locked across instances (`Store.withLock`).
  */
 export class SchedulesTag extends Context.Service<SchedulesTag, {
   readonly owed: Ref.Ref<boolean>

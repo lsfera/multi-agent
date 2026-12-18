@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option, Schema, Semaphore } from "effect"
 import { Unavailable } from "../domain/errors"
 import {
   approvalDecided,
@@ -281,7 +281,14 @@ const agentDefinitionDocs = (rows: readonly unknown[]) =>
 const jobDefinitionDocs = (rows: readonly unknown[]) =>
   Effect.map(decodeRows(Schema.Struct({ doc: JobDefinitionDoc }))(rows), docs)
 export class PostgresStore implements Store {
-  constructor(private readonly db: Queryable) {}
+  /**
+   * `maxLocks` is how many locks this process holds at once (each pins a connection of the pool, and the work inside
+   * needs connections of its own): keep it well under the pool's size.
+   */
+  constructor(private readonly db: Queryable, maxLocks = 3) {
+    this.slots = Semaphore.makeUnsafe(Math.max(1, maxLocks))
+  }
+  private readonly slots: Semaphore.Semaphore
 
   /** Applies pending migrations (see migrations.ts). Run once at startup, before serving. */
   ensureSchema(): Effect.Effect<void, Unavailable> {
@@ -344,7 +351,7 @@ export class PostgresStore implements Store {
         yield* Effect.sleep("25 millis")
       }
     })
-    return this.locks.with(key, hold)
+    return this.locks.with(key, this.slots.withPermits(1)(hold))
   }
 
   /** A write and the events it made, together or not at all. */
