@@ -31,9 +31,12 @@ import { withAuditLog } from "../store/audit-log"
 import type { Store } from "../store/store"
 import type { RunController } from "./controller"
 import { ChangeHub, withChangeEvents } from "./events"
+import { type Wake, withWake } from "./wake"
 
 export interface Deps {
   store: Store
+  /** Nudged by a write that leaves something to deliver (edge/wake.ts). Absent: only the dispatcher's timer finds it. */
+  wake?: Wake
   /** Who is told what happened (domain/events.ts). Absent: the log. */
   eventHandlers?: ReadonlyArray<svc.EventHandler>
   auth: Authenticator
@@ -81,7 +84,8 @@ const sameSecret = (given: string | undefined, expected: string) =>
 export function createApp(rawDeps: Deps) {
   // Writes through the app's store notify live subscribers. Writes that bypass the app (an in-process reporter) do not.
   const hub = new ChangeHub()
-  const deps: Deps = { ...rawDeps, store: withAuditLog(withChangeEvents(rawDeps.store, hub)) }
+  const woken = withAuditLog(withChangeEvents(rawDeps.store, hub))
+  const deps: Deps = { ...rawDeps, store: rawDeps.wake ? withWake(woken, rawDeps.wake) : woken }
   const runtime = ManagedRuntime.make(
     Layer.mergeAll(
       svc.apiLayer({ ...deps, cedar: deps.cedar ?? CedarLive }),
