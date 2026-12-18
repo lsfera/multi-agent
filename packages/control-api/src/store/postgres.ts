@@ -305,14 +305,11 @@ export class PostgresStore implements Store {
 
   private readonly locks = new KeyedLocks()
 
-  /**
-   * The lock is an advisory lock of the database, on a connection of its own for as long as the effect runs: Postgres
-   * lets it go if that connection dies. Taken by trying, with a short wait between tries, so that a waiter holds no
-   * connection (a pool full of waiters would leave the holder none for its own queries), and the wait can be
-   * interrupted. In this process the callers of one key queue first, so only one of them tries.
-   */
-  withLock = <A, E, R>(key: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | Unavailable, R> => {
-    // (A field, not a method: the decorators spread the store, which leaves a class's methods behind.)
+  /** One try at the lock: the effect's result if it was had, none if not. The lock and its connection end with the effect. */
+  private lockedOnce<A, E, R>(
+    key: string,
+    effect: Effect.Effect<A, E, R>
+  ): Effect.Effect<Option.Option<A>, E | Unavailable, R> {
     const tried = Effect.tryPromise({
       try: async () => {
         const conn = await this.db.lease()
@@ -331,7 +328,7 @@ export class PostgresStore implements Store {
     // One try is one acquire (not to be interrupted halfway, so no lock or connection is left behind), the work is the
     // use, and the unlock the release. A try that did not get the lock gives its connection back and the wait between
     // tries is outside it, where it can be interrupted.
-    const attempt = Effect.acquireUseRelease(
+    return Effect.acquireUseRelease(
       tried,
       (conn) => conn ? Effect.map(effect, Option.some) : Effect.succeed(Option.none<A>()),
       (conn) =>
@@ -344,6 +341,17 @@ export class PostgresStore implements Store {
             )
           )
     )
+  }
+
+  /**
+   * The lock is an advisory lock of the database, on a connection of its own for as long as the effect runs: Postgres
+   * lets it go if that connection dies. Taken by trying, with a short wait between tries, so that a waiter holds no
+   * connection (a pool full of waiters would leave the holder none for its own queries), and the wait can be
+   * interrupted. In this process the callers of one key queue first, so only one of them tries.
+   */
+  withLock = <A, E, R>(key: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | Unavailable, R> => {
+    // (A field, not a method: the decorators spread the store, which leaves a class's methods behind.)
+    const attempt = this.lockedOnce(key, effect)
     const hold = Effect.gen(function*() {
       for (;;) {
         const done = yield* attempt
@@ -353,6 +361,15 @@ export class PostgresStore implements Store {
     })
     return this.locks.with(key, this.slots.withPermits(1)(hold))
   }
+
+  /** The same lock, tried once: none if this process or another holds it, or this process has no slot left for one. */
+  withLockIfFree = <A, E, R>(
+    key: string,
+    effect: Effect.Effect<A, E, R>
+  ): Effect.Effect<Option.Option<A>, E | Unavailable, R> =>
+    this.locks.tryWith(key, this.slots.withPermitsIfAvailable(1)(this.lockedOnce(key, effect))).pipe(
+      Effect.map((got) => Option.flatten(Option.flatten(got)))
+    )
 
   /** A write and the events it made, together or not at all. */
   private atomically<A>(fn: (q: Queryable["query"]) => Promise<A>): Effect.Effect<A, Unavailable> {

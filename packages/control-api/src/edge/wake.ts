@@ -14,9 +14,19 @@ const MIN_GAP = "250 millis"
 export class Wake {
   private constructor(private readonly queue: Queue.Queue<void>) {}
   static readonly make = Effect.map(Queue.sliding<void>(1), (q) => new Wake(q))
+  private relay: (() => void) | undefined
   /** Nudges the dispatcher. Safe from anywhere: it only offers to a queue. */
   signal(): void {
     Queue.offerUnsafe(this.queue, undefined)
+  }
+  /** What a write does: nudges this instance's dispatcher, and tells the other instances' (`relayTo`). */
+  nudge(): void {
+    this.signal()
+    this.relay?.()
+  }
+  /** Where a nudge goes besides here: the other API instances. */
+  relayTo(send: () => void): void {
+    this.relay = send
   }
   /** Waits for a nudge. */
   readonly next = Effect.suspend(() => Queue.take(this.queue))
@@ -48,7 +58,7 @@ export const dispatchOnWake = <E>(
  */
 export function withWake(inner: Store, wake: Wake): Store {
   const nudge = <A>(e: Effect.Effect<A, any>, took: (a: A) => boolean) =>
-    Effect.tap(e, (a) => Effect.sync(() => took(a) && wake.signal()))
+    Effect.tap(e, (a) => Effect.sync(() => took(a) && wake.nudge()))
   return {
     ...inner,
     insertRunIfAbsent: (r: Run) => nudge(inner.insertRunIfAbsent(r), (inserted) => inserted),

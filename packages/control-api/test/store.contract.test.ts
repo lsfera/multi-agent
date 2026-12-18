@@ -564,6 +564,41 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       expect(await run(second.withLock("k", Effect.succeed("after an interruption")))).toBe("after an interruption")
     })
 
+    it("runs work only if the lock is free, and says so when it is not", async () => {
+      const { store, another } = await make()
+      const second = await another()
+      const holder = run(store.withLock("sweep", Effect.sleep("300 millis")))
+      await pause(60)
+      const skipped = await run(second.withLockIfFree("sweep", Effect.succeed("ran")))
+      expect(skipped._tag).toBe("None")
+      const here = await run(store.withLockIfFree("sweep", Effect.succeed("ran")))
+      expect(here._tag).toBe("None") // the same process does not run it twice either
+      await holder
+      const free = await run(second.withLockIfFree("sweep", Effect.succeed("ran")))
+      expect(free._tag === "Some" && free.value).toBe("ran")
+    })
+
+    it("lets one of several instances run a sweep, and the next one take over", async () => {
+      const { store, another } = await make()
+      const others = [await another(), await another()]
+      const all = [store, ...others]
+      const ran: number[] = []
+      const tick = (who: number) =>
+        run(
+          all[who]!.withLockIfFree(
+            "sweep",
+            Effect.sleep("80 millis").pipe(Effect.tap(() => Effect.sync(() => ran.push(who))))
+          )
+        )
+      // Three at once: one runs it.
+      const first = await Promise.all([0, 1, 2].map(tick))
+      expect(first.filter((r) => r._tag === "Some")).toHaveLength(1)
+      expect(ran).toHaveLength(1)
+      // The one that ran has finished (or stopped): another gets it at its next tick.
+      const next = await tick(1)
+      expect(next._tag).toBe("Some")
+    })
+
     it("lets a waiter give up", async () => {
       const { store, another } = await make()
       const second = await another()

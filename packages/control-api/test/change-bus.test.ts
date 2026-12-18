@@ -102,6 +102,45 @@ describe("live updates across API instances", () => {
     expect(onA).toEqual(["approvals"]) // not heard again from the database
   })
 
+  it("nudges the other instance's dispatcher, not its own, and a burst is one message", async () => {
+    const url = await postgres.database()
+    const pool = new pg.Pool({ connectionString: url, max: 4 })
+    pool.on("error", () => {})
+    pools.push(pool)
+    const make = async () => {
+      const bus = new PgChangeBus({ listenUrl: url, query: (t, p) => pool.query(t, p), nudgeMs: 40 })
+      await bus.start()
+      buses.push(bus)
+      return bus
+    }
+    const a = await make()
+    const b = await make()
+    let onA = 0
+    let onB = 0
+    a.onNudge(() => onA++)
+    b.onNudge(() => onB++)
+    for (let i = 0; i < 20; i++) a.nudge()
+    await until(() => onB >= 1)
+    await pause(200)
+    expect(onB).toBe(1) // twenty nudges, one message
+    expect(onA).toBe(0) // not told of its own
+    a.nudge() // and the next burst is heard again
+    await until(() => onB === 2)
+  })
+
+  it("does not take a nudge for a change, or a change for a nudge", async () => {
+    const { a, b, pool } = await instances(await postgres.database())
+    const heard: Topic[] = []
+    let nudges = 0
+    b.subscribe(acme, (t) => heard.push(t))
+    b.onNudge(() => nudges++)
+    await pool.query("SELECT pg_notify('changes', $1)", [JSON.stringify({ i: "x", w: true })])
+    await pool.query("SELECT pg_notify('changes', $1)", [JSON.stringify({ i: "x", t: "acme", k: "runs" })])
+    await until(() => nudges === 1 && heard.length === 1)
+    expect(heard).toEqual(["runs"])
+    void a
+  })
+
   it("keeps tenants apart", async () => {
     const { a, b } = await instances(await postgres.database())
     const heard: string[] = []

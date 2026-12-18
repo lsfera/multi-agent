@@ -24,6 +24,10 @@ export const ALL_TOPICS: ReadonlyArray<Topic> = [
 export interface ChangeBus {
   subscribe(tenant: TenantId, listener: (t: Topic) => void): () => void
   publish(tenant: TenantId, topic: Topic): void
+  /** Tells the other instances to look for events to deliver. Only a bus that reaches other instances has it. */
+  nudge?(): void
+  /** What to do when another instance nudges. */
+  onNudge?(listener: () => void): void
 }
 
 /** In-process fan-out per tenant. */

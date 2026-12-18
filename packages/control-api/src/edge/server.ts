@@ -23,6 +23,7 @@ import type { ChangeBus } from "./events"
 import { createHookApp } from "./hooks"
 import { directoryMapping, discover, groupsMapping, OidcAuthenticator } from "./oidc"
 import { PgChangeBus } from "./pg-bus"
+import { requireProduction } from "./production"
 import { MissingServiceTokens, resolveServiceTokens } from "./service-tokens"
 import { dispatchOnWake, Wake } from "./wake"
 
@@ -58,6 +59,13 @@ const main = Effect.scoped(Effect.gen(function*() {
   // SAMPLE_DATA=on asks for the sample runs and approval the browser tests read. They have no workflow behind them.
   const databaseUrl = yield* Config.option(Config.Redacted("DATABASE_URL"))
   const sampleData = yield* Config.Literals(["on", "off"], "SAMPLE_DATA").pipe(Config.withDefault("off"))
+  // With OIDC this is a deployment: no memory store and no recording controller.
+  const notProduction = requireProduction({
+    oidc: Option.isSome(issuer),
+    database: Option.isSome(databaseUrl),
+    temporal: Option.isSome(temporal)
+  })
+  if (notProduction) return yield* Effect.fail(notProduction)
   const { store, changes }: { store: Store; changes: ChangeBus | undefined } = yield* Option.match(databaseUrl, {
     onNone: () =>
       Effect.map(Clock.currentTimeMillis, (now) => {
@@ -164,6 +172,11 @@ const main = Effect.scoped(Effect.gen(function*() {
   const peers = yield* loadPeerCatalog(yield* Config.String("PEER_CATALOG_DIR").pipe(Config.withDefault(peersRoot)))
 
   const wake = yield* Wake.make
+  // A write on another instance nudges this one's dispatcher, and a write here nudges theirs.
+  if (changes?.nudge && changes.onNudge) {
+    wake.relayTo(() => changes.nudge?.())
+    changes.onNudge(() => wake.signal())
+  }
   const app = yield* Effect.acquireRelease(
     Effect.sync(() =>
       createApp({
@@ -229,8 +242,12 @@ const main = Effect.scoped(Effect.gen(function*() {
     yield* Effect.logInfo(`webhook ingress on :${hookPort}`)
   }
   // What an outage left undone is picked up here, at startup and then again and again.
+  // Each sweep is run by one instance at a time: the one that holds its lock this tick (the others skip it, and take
+  // over when it stops, since the lock goes with its connection). Sweeps are idempotent, so a hand-over is harmless.
+  const oneAtATime = <A, E, R>(what: string, effect: Effect.Effect<A, E, R>) =>
+    store.withLockIfFree(`sweep:${what}`, effect)
   const again = (what: string, run: () => Promise<void>, every: "10 seconds" | "1 minute") =>
-    Effect.tryPromise({ try: run, catch: (cause) => new Unavailable({ cause }) }).pipe(
+    oneAtATime(what, Effect.tryPromise({ try: run, catch: (cause) => new Unavailable({ cause }) })).pipe(
       Effect.catch((e) => Effect.logWarning(`${what} failed`, e)),
       Effect.repeat(Schedule.spaced(every)),
       Effect.forkScoped
@@ -243,7 +260,10 @@ const main = Effect.scoped(Effect.gen(function*() {
   yield* dispatchOnWake(
     wake,
     "10 seconds",
-    Effect.tryPromise({ try: () => app.deliverEvents(), catch: (cause) => new Unavailable({ cause }) })
+    oneAtATime(
+      "delivering events",
+      Effect.tryPromise({ try: () => app.deliverEvents(), catch: (cause) => new Unavailable({ cause }) })
+    )
   ).pipe(Effect.forkScoped)
   yield* again("pruning events", () => app.pruneEvents(), "1 minute")
   // Asks Temporal about each run still going, so less often.

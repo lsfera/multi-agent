@@ -88,6 +88,7 @@ export class MemoryStore implements Store {
   private readonly locks = new KeyedLocks()
   withLock = <A, E, R>(key: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | Unavailable, R> =>
     this.locks.with(key, effect)
+  withLockIfFree = <A, E, R>(key: string, effect: Effect.Effect<A, E, R>) => this.locks.tryWith(key, effect)
 
   constructor(private readonly clock: () => string = () => new Date().toISOString()) {}
 

@@ -16,6 +16,9 @@ const CHANNEL = "changes"
 /** A message to itself, to find out at start that what is said on the channel is heard. */
 const Probe = Schema.Struct({ probe: Schema.String })
 
+/** One instance telling the others that it kept events to deliver. */
+const Nudge = Schema.Struct({ i: Schema.String, w: Schema.Literal(true) })
+
 const Payload = Schema.Struct({
   /** Which instance said it, so that it does not hear itself twice. */
   i: Schema.String,
@@ -30,6 +33,8 @@ export interface PgChangeBusOptions {
   query: (text: string, params: unknown[]) => Promise<unknown>
   /** For tests: the first wait before listening again, in ms. */
   retryMs?: number
+  /** For tests: how long nudges are gathered into one message, in ms. */
+  nudgeMs?: number
   /** For tests: how long the first probe is waited for, in ms. */
   probeMs?: number
   /** For tests: how often the listening connection is asked if it is alive, in ms. */
@@ -48,6 +53,8 @@ export class PgChangeBus implements ChangeBus {
   private timer: ReturnType<typeof setTimeout> | undefined
   private beat: ReturnType<typeof setInterval> | undefined
   private probed: (() => void) | undefined
+  private nudged: ReturnType<typeof setTimeout> | undefined
+  private nudgeListener: (() => void) | undefined
 
   constructor(private readonly options: PgChangeBusOptions) {}
 
@@ -62,6 +69,27 @@ export class PgChangeBus implements ChangeBus {
       .catch((cause) =>
         this.options.onProblem?.("a change could not be sent: the other instances re-read at their next poll", cause)
       )
+  }
+
+  /**
+   * Tells the other instances to look for events. A burst of writes is one message: the first starts a short wait, and
+   * what comes in it goes with it. A lost message costs the others a wait for their own timer, never an event.
+   */
+  nudge(): void {
+    if (this.nudged || this.closed) return
+    this.nudged = setTimeout(() => {
+      this.nudged = undefined
+      this.options
+        .query("SELECT pg_notify($1, $2)", [CHANNEL, JSON.stringify({ i: this.instance, w: true })])
+        .catch((cause) =>
+          this.options.onProblem?.("a nudge could not be sent: the other instances look at their next timer", cause)
+        )
+    }, this.options.nudgeMs ?? 25)
+    this.nudged.unref()
+  }
+
+  onNudge(listener: () => void): void {
+    this.nudgeListener = listener
   }
 
   /**
@@ -89,6 +117,7 @@ export class PgChangeBus implements ChangeBus {
   async close(): Promise<void> {
     this.closed = true
     if (this.timer) clearTimeout(this.timer)
+    if (this.nudged) clearTimeout(this.nudged)
     if (this.beat) clearInterval(this.beat)
     const c = this.client
     this.client = undefined
@@ -162,6 +191,11 @@ export class PgChangeBus implements ChangeBus {
     const probe = Schema.decodeUnknownOption(Probe)(raw)
     if (Option.isSome(probe)) {
       if (probe.value.probe === this.instance) this.probed?.()
+      return
+    }
+    const nudge = Schema.decodeUnknownOption(Nudge)(raw)
+    if (Option.isSome(nudge)) {
+      if (nudge.value.i !== this.instance) this.nudgeListener?.()
       return
     }
     const said = Schema.decodeUnknownOption(Payload)(raw)
