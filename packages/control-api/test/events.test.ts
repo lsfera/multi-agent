@@ -7,11 +7,11 @@ import type { Store } from "../src/store/store"
 
 function setup() {
   const store = new MemoryStore()
-  seedDemo(store)
+  seedDemo(store, Date.now())
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const app = createApp({ store, auth: devAuth, devAuth, controller: new RecordingController(), ingestToken: "ingest" })
   const as = (userId: string) => ({
-    authorization: `Bearer ${devAuth.issue(userId)}`,
+    authorization: `Bearer ${devAuth.issue(userId, Date.now())}`,
     "content-type": "application/json"
   })
   return { app, as }

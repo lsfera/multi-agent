@@ -4,12 +4,12 @@ import { Effect, Schema } from "effect"
 import type { ResourceRef } from "../domain/authz"
 import { nowIso } from "../domain/clock"
 import { BadRequest, Conflict, NotFound } from "../domain/errors"
+import { isEnded } from "../domain/run"
 import type { AuditEntry, Run, RunDetail, RunEvent, User } from "../domain/types"
 import {
   type ApprovalStore,
   type AuditStore,
   type ConfigStore,
-  ENDED_STATUSES,
   newestFirst,
   type RunsPage,
   type RunStore
@@ -174,7 +174,7 @@ export const reconcileRuns = Effect.gen(function*() {
     if (yield* controller.isOpen(run.id)) return
     // Read again: its last report may have arrived while Temporal was asked.
     const now = yield* store((s: RunStore) => s.getRun(run.id))
-    if (!now || ENDED_STATUSES.includes(now.status)) return
+    if (!now || isEnded(now.status)) return
     const ts = yield* nowIso
     // Both or, short of the store failing between them, neither: a time limit does not cut them apart.
     yield* Effect.uninterruptible(Effect.gen(function*() {

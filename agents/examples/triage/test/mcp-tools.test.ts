@@ -43,7 +43,7 @@ const auth = new DevAuthenticator("test", demoUsers)
 const asCarol = (method: string, path: string, body: unknown) =>
   app.request(path, {
     method,
-    headers: { authorization: `Bearer ${auth.issue("carol")}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${auth.issue("carol", Date.now())}`, "content-type": "application/json" },
     body: JSON.stringify(body)
   })
 
@@ -133,7 +133,7 @@ describe("the triage worker's catalog tools", () => {
       })).status
     ).toBe(200)
     const [plugin] = await (await app.request("/api/plugins", {
-      headers: { authorization: `Bearer ${auth.issue("carol")}` }
+      headers: { authorization: `Bearer ${auth.issue("carol", Date.now())}` }
     })).json() as Array<{ hash: string }>
     expect(
       (await asCarol("POST", "/api/plugins/hosted-kb/grant", {

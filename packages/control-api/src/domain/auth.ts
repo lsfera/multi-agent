@@ -53,8 +53,8 @@ export class DevAuthenticator implements Authenticator {
     return this.users
   }
 
-  /** Mints a token at the edge (dev login), so the wall clock is read here; pass `nowMs` to control it. */
-  issue(userId: string, ttlMs = 8 * 3600_000, nowMs = Date.now()): string | undefined {
+  /** Mints a token valid from `nowMs` (the caller reads the clock: the Effect `Clock` in a route). */
+  issue(userId: string, nowMs: number, ttlMs = 8 * 3600_000): string | undefined {
     const user = this.users.find((u) => u.id === userId)
     if (!user) return undefined
     const body = Buffer.from(JSON.stringify({ sub: user.id, exp: nowMs + ttlMs })).toString("base64url")

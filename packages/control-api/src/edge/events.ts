@@ -1,7 +1,8 @@
 import { RunIdSchema, type TenantId } from "@agent-platform/contracts"
 import { Effect, Option, Schema } from "effect"
+import { isEnded } from "../domain/run"
 import type { Agent, Approval, AuditEntry, JobAdmission, Run, TenantSettings } from "../domain/types"
-import { ENDED_STATUSES, type Store } from "../store/store"
+import type { Store } from "../store/store"
 
 // Live updates. A change event says only "something of this kind changed in your tenant": no data travels on the
 // stream, so the console re-reads through the normal API and Cedar still authorizes every byte it sees.
@@ -56,7 +57,7 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
       after(inner.upsertRun(r), (written) => {
         if (!written) return
         hub.publish(r.tenant, "runs")
-        if (r.trial && ENDED_STATUSES.includes(r.status)) hub.publish(r.tenant, "jobs")
+        if (r.trial && isEnded(r.status)) hub.publish(r.tenant, "jobs")
       }),
     listAudit: (id) => inner.listAudit(id),
     // an audit entry belongs to a run, and the run knows its tenant

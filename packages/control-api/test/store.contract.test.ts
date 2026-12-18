@@ -27,6 +27,7 @@ import {
   type Version
 } from "../src/domain/versions"
 import type { AgentTestRef, DefinitionVersion, ReleaseTest, TestRun } from "../src/store/store"
+import { reportCases } from "./run-report-cases"
 
 // The same contract runs against every adapter: memory, and Postgres on a real server started for these tests.
 const run = <A>(e: Effect.Effect<A, unknown>) => Effect.runPromise(e)
@@ -79,6 +80,15 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
   })
 
   describe("RunStore", () => {
+    it.each(reportCases)("a report: $name (the table of domain/run.ts)", async ({ known, report, written, after }) => {
+      const { store } = await make()
+      const tenant = tenantOf()
+      const id = runOf()
+      if (known) await run(store.insertRunIfAbsent(mkRun(tenant, { id, ...known })))
+      expect(await run(store.upsertRun(mkRun(tenant, { id, ...report })))).toBe(written)
+      expect(await run(store.getRun(id))).toMatchObject(known ? after : { ...report, ...after })
+    })
+
     it("pages runs newest first, runs that started together by id, with no run twice or missed", async () => {
       const { store } = await make()
       const t = tenantOf()

@@ -186,7 +186,7 @@ const platform = async (
   const call: Platform["call"] = async (who, method, path, body) => {
     const response = await app.request(path, {
       method,
-      headers: { authorization: `Bearer ${auth.issue(who)}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${auth.issue(who, Date.now())}`, "content-type": "application/json" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) })
     })
     const answer = await response.json()

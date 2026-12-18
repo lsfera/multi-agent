@@ -39,7 +39,7 @@ describe("traceability of console actions", () => {
   it("logs who was allowed or refused, and puts the decision in the run's trace", async () => {
     const otlp = await collector()
     const store = new MemoryStore()
-    seedDemo(store)
+    seedDemo(store, Date.now())
     const devAuth = new DevAuthenticator("test-secret", demoUsers)
     const app = createApp({
       store,
@@ -54,7 +54,7 @@ describe("traceability of console actions", () => {
       )
     })
     const as = (userId: string) => ({
-      authorization: `Bearer ${devAuth.issue(userId)}`,
+      authorization: `Bearer ${devAuth.issue(userId, Date.now())}`,
       "content-type": "application/json"
     })
     expect((await app.request("/api/runs/run-1/kill", { method: "POST", headers: as("alice") })).status).toBe(403)

@@ -270,4 +270,4 @@ export interface Store
 export { seedDemo } from "./demo-data"
 export { MemoryStore } from "./memory-store"
 // Re-exported so importers keep one place. These modules import only types from this one: keep it so (no runtime cycle).
-export { ENDED_STATUSES, newestFirst, reportFits } from "./store-rules"
+export { newestFirst } from "./store-rules"

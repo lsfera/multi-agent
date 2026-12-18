@@ -75,12 +75,12 @@ describe("job definitions", () => {
 })
 
 function setup(jobs: Job[], store = new MemoryStore()) {
-  if (store.agents.length === 0) seedDemo(store)
+  if (store.agents.length === 0) seedDemo(store, Date.now())
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const controller = new RecordingController()
   const app = createApp({ store, auth: devAuth, devAuth, controller, jobs, ingestToken: "ingest" })
   const as = (userId: string) => ({
-    authorization: `Bearer ${devAuth.issue(userId)}`,
+    authorization: `Bearer ${devAuth.issue(userId, Date.now())}`,
     "content-type": "application/json"
   })
   const call = (method: string, path: string, userId: string, body?: unknown) =>

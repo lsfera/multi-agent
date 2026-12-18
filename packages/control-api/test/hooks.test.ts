@@ -59,7 +59,7 @@ let job: Job, store: MemoryStore, controller: RecordingController, app: ReturnTy
 const setup = async (secrets: string[] = [SECRET], jobOver: Record<string, unknown> = {}) => {
   job = await Effect.runPromise(decodeJob({ ...base, ...jobOver }))
   store = new MemoryStore()
-  seedDemo(store)
+  seedDemo(store, Date.now())
   await Effect.runPromise(
     store.putAdmission({
       tenant: tenantId("acme"),

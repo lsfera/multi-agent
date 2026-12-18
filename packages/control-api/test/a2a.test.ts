@@ -51,7 +51,7 @@ const secrets = staticSecrets({
 
 const setup = async () => {
   const store = new MemoryStore()
-  seedDemo(store)
+  seedDemo(store, Date.now())
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const controller = new RecordingController()
   const jobs = await Promise.all([job, other].map((j) => Effect.runPromise(decodeJob(j))))
@@ -68,7 +68,7 @@ const setup = async () => {
   const call = (method: string, path: string, user: string, body?: unknown) =>
     app.request(path, {
       method,
-      headers: { authorization: `Bearer ${devAuth.issue(user)}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${devAuth.issue(user, Date.now())}`, "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body)
     })
   const registered = await app.request("/internal/agents", {

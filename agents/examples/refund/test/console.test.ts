@@ -35,7 +35,10 @@ async function setup() {
     return { services: mocks.services, brain: mocks.brain, policy: mocks.policy, reporter: storeReporterLayer(store) }
   })
   cleanups.push(rt.close)
-  const as = (id: string) => ({ authorization: `Bearer ${devAuth.issue(id)}`, "content-type": "application/json" })
+  const as = (id: string) => ({
+    authorization: `Bearer ${devAuth.issue(id, Date.now())}`,
+    "content-type": "application/json"
+  })
   const waitForPending = async () => {
     for (let i = 0; i < 100; i++) {
       const pending = await Effect.runPromise(store.listApprovals(tenantId("acme"), "pending"))

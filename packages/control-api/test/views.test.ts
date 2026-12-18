@@ -56,7 +56,7 @@ const entry = {
 describe("what the console reads", () => {
   it("fits the schemas, on every answer", async () => {
     const store = new MemoryStore()
-    seedDemo(store)
+    seedDemo(store, Date.now())
     const devAuth = new DevAuthenticator("test-secret", demoUsers)
     const gitJob = await Effect.runPromise(decodeJob({
       id: "nightly",
@@ -88,7 +88,7 @@ describe("what the console reads", () => {
     const call = (method: string, path: string, user: string, body?: unknown) =>
       app.request(path, {
         method,
-        headers: { authorization: `Bearer ${devAuth.issue(user)}`, "content-type": "application/json" },
+        headers: { authorization: `Bearer ${devAuth.issue(user, Date.now())}`, "content-type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body)
       })
     const read = async <S extends Schema.Decoder<unknown>>(

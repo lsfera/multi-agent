@@ -173,7 +173,7 @@ let worker: Fiber.Fiber<unknown, unknown>
 const call = async (who: string, method: string, path: string, body?: unknown) => {
   const response = await app.request(path, {
     method,
-    headers: { authorization: `Bearer ${auth.issue(who)}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${auth.issue(who, Date.now())}`, "content-type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   })
   return { status: response.status, body: await response.json() as any }

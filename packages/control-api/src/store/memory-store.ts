@@ -9,6 +9,7 @@ import {
 import { Effect } from "effect"
 import { Unavailable } from "../domain/errors"
 import { runId } from "../domain/ids"
+import { applyReport, isEnded } from "../domain/run"
 import type {
   Agent,
   ApiIntegration,
@@ -37,7 +38,7 @@ import type {
   TestRun,
   VersionMeta
 } from "./store"
-import { ENDED_STATUSES, newestFirst, reportFits } from "./store-rules"
+import { newestFirst } from "./store-rules"
 
 const bindingKey = (b: Pick<Binding, "tenant" | "level" | "scopeId" | "slot">) =>
   JSON.stringify([b.tenant, b.level, b.scopeId, b.slot])
@@ -243,7 +244,7 @@ export class MemoryStore implements Store {
         .slice(0, page.limit)
     )
   getRun = (id: RunId) => Effect.sync(() => this.runs.get(id))
-  listUnendedRuns = () => Effect.sync(() => [...this.runs.values()].filter((r) => !ENDED_STATUSES.includes(r.status)))
+  listUnendedRuns = () => Effect.sync(() => [...this.runs.values()].filter((r) => !isEnded(r.status)))
   insertRunIfAbsent = (run: Run) =>
     Effect.sync(() => {
       if (this.runs.has(run.id)) return false
@@ -252,16 +253,9 @@ export class MemoryStore implements Store {
     })
   upsertRun = (run: Run) =>
     Effect.sync(() => {
-      const known = this.runs.get(run.id)
-      if (known && !reportFits(known, run)) return false
-      // As in PostgreSQL: who asked, which agent, whose member it is and whether it is a trial are fixed when the run is
-      // first reported.
-      this.runs.set(
-        run.id,
-        known
-          ? { ...known, status: run.status, outcome: run.outcome, summary: run.summary, startedAt: run.startedAt }
-          : run
-      )
+      const next = applyReport(this.runs.get(run.id), run)
+      if (next === undefined) return false
+      this.runs.set(run.id, next)
       return true
     })
   listAudit = (runId: RunId) => Effect.sync(() => this.audit.filter((a) => a.runId === runId))

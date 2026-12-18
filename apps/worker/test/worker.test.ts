@@ -103,7 +103,7 @@ const app = createApp({
 const asCarol = (path: string, method: string, body?: unknown) =>
   Promise.resolve(app.request(path, {
     method,
-    headers: { authorization: `Bearer ${auth.issue("carol")}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${auth.issue("carol", Date.now())}`, "content-type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   }))
 

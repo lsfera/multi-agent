@@ -85,7 +85,7 @@ const setup = (jobs: Job[] = []) => {
   const call = (method: string, path: string, user: string, sent?: unknown) =>
     app.request(path, {
       method,
-      headers: { authorization: `Bearer ${devAuth.issue(user)}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${devAuth.issue(user, Date.now())}`, "content-type": "application/json" },
       body: sent === undefined ? undefined : JSON.stringify(sent)
     })
   const create = (over: Record<string, unknown> = {}, user = "carol") =>
@@ -293,7 +293,7 @@ describe("a job whose agent reads an API", () => {
       schedule: { every: "1d", overlap: "skip" }
     }))
     const t = setup([job])
-    seedDemo(t.store)
+    seedDemo(t.store, Date.now())
     t.store.agents = t.store.agents.map((a) =>
       a.id === "refund-agent" ? { ...a, tools: [{ ...a.tools[0]!, name: "parcels.getParcel" }] } : a
     )
