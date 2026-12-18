@@ -1,18 +1,10 @@
 import { decodeSpec, specHash } from "@agent-platform/arc-llm"
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import {
-  createApp,
-  decodeJob,
-  demoUsers,
-  DevAuthenticator,
-  type Job,
-  MemoryStore,
-  RecordingController,
-  seedDemo
-} from "../src"
+import { createApp, decodeJob, demoUsers, DevAuthenticator, type Job, MemoryStore, seedDemo } from "../src"
 import { tenantId } from "../src/domain/ids"
 import type { DefinitionsView, IntegrationsView, JobView } from "../src/domain/types"
+import { freshTemporal } from "./support/temporal"
 
 const agent = (over: Record<string, unknown> = {}) => ({
   id: "stock-helper",
@@ -46,7 +38,7 @@ const scopes = {
 const setup = async (gitJobs: Job[] = [], store = new MemoryStore()) => {
   if (store.agents.length === 0) seedDemo(store, Date.now())
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
-  const controller = new RecordingController()
+  const { controller, probe } = await freshTemporal()
   const app = createApp({
     store,
     auth: devAuth,
@@ -82,7 +74,7 @@ const setup = async (gitJobs: Job[] = [], store = new MemoryStore()) => {
   const jobs = async (user = "mia") => (await (await call("GET", "/api/jobs", user)).json()) as JobView[]
   const admit = async () =>
     call("POST", "/api/jobs/stock-daily/admit", "mia", { release: (await jobs())[0]!.release, ...grants })
-  const scheduled = () => controller.synced.at(-1)?.map((s) => s.job.id) ?? []
+  const scheduled = async () => (await probe.schedules()).map((s) => s.jobId)
   /** The versions a worker reports: the ones saved now. */
   const served = async () => {
     const view = await (await call("GET", "/api/integrations", "carol")).json() as IntegrationsView
@@ -118,6 +110,7 @@ const setup = async (gitJobs: Job[] = [], store = new MemoryStore()) => {
     app,
     store,
     controller,
+    probe,
     call,
     reason,
     addIntegration,
@@ -366,9 +359,9 @@ describe("jobs made in the console", () => {
     expect((await t.admit()).status).toBe(409)
     await t.register()
     expect((await t.admit()).status).toBe(200)
-    expect([(await t.jobs())[0]!.admission.status, t.scheduled()]).toEqual(["admitted", ["stock-daily"]])
+    expect([(await t.jobs())[0]!.admission.status, await t.scheduled()]).toEqual(["admitted", ["stock-daily"]])
     expect((await t.call("POST", "/api/jobs/stock-daily/run", "bob")).status).toBe(200)
-    expect(t.controller.started[0]).toMatchObject({ agentId: "stock-helper", jobId: "stock-daily" })
+    expect((await t.probe.started())[0]).toMatchObject({ agentId: "stock-helper", jobId: "stock-daily" })
   })
 
   it("keeps the test written with it, and refuses one that expects nothing", async () => {
@@ -383,9 +376,9 @@ describe("jobs made in the console", () => {
   it("loses its schedule and its admission when deleted, so writing it again starts over", async () => {
     const t = await made()
     await t.admit()
-    expect(t.scheduled()).toEqual(["stock-daily"])
+    expect(await t.scheduled()).toEqual(["stock-daily"])
     expect((await t.call("DELETE", "/api/definitions/jobs/stock-daily", "carol")).status).toBe(200)
-    expect([t.scheduled(), await t.jobs()]).toEqual([[], []])
+    expect([await t.scheduled(), await t.jobs()]).toEqual([[], []])
     expect((await t.createJob()).status).toBe(200)
     expect((await t.jobs())[0]!.admission.status).toBe("not_admitted")
   })
@@ -395,7 +388,7 @@ describe("jobs made in the console", () => {
     await t.admit()
     const again = await setup([], t.store)
     await again.app.ready()
-    expect(again.scheduled()).toEqual(["stock-daily"])
+    expect(await again.scheduled()).toEqual(["stock-daily"])
   })
 
   it("gives way to a job in git with the same id, which cannot be deleted from the console", async () => {
@@ -454,7 +447,7 @@ describe("editing what was made in the console", () => {
     // The admitted release is what the worker still serves, until it picks the change up.
     expect((await t.jobs())[0]!.admission.status).toBe("admitted")
     await t.register({ instructions: "Answer from the tools, briefly." })
-    expect([(await t.jobs())[0]!.admission.status, t.scheduled()]).toEqual(["stale", []])
+    expect([(await t.jobs())[0]!.admission.status, await t.scheduled()]).toEqual(["stale", []])
     expect((await put(changed)).status).toBe(200) // the same again: no new version
     expect(await versions(t, "agent", "stock-helper")).toBe(2)
   })
@@ -462,7 +455,7 @@ describe("editing what was made in the console", () => {
   it("saves a job again: another release, so its admission is stale and its schedule gone at once", async () => {
     const t = await made()
     await t.admit()
-    expect(t.scheduled()).toEqual(["stock-daily"])
+    expect(await t.scheduled()).toEqual(["stock-daily"])
     const put = (body: unknown, user = "carol", id = "stock-daily") =>
       t.call("PUT", `/api/definitions/jobs/${id}`, user, body)
     const changed = job({ input: { question: "What is low?" } })
@@ -471,7 +464,7 @@ describe("editing what was made in the console", () => {
     expect(await t.reason(await put(job({ id: "other-daily" })))).toBe("the id cannot change: make a new job instead")
     expect((await put(changed)).status).toBe(200)
     expect(await t.jobs()).toMatchObject([{ input: { question: "What is low?" }, admission: { status: "stale" } }])
-    expect(t.scheduled()).toEqual([])
+    expect(await t.scheduled()).toEqual([])
     expect(await versions(t, "job", "stock-daily")).toBe(2)
   })
 
@@ -516,7 +509,7 @@ describe("trying an agent", () => {
     expect(res.status).toBe(200)
     const { runId } = await res.json() as { runId: string }
     const spec = await Effect.runPromise(decodeSpec(agent()))
-    expect(t.controller.started.at(-1)).toEqual({
+    expect((await t.probe.started()).at(-1)).toEqual({
       runId,
       agentId: "stock-helper",
       tenant: "acme",
@@ -601,7 +594,7 @@ describe("testing a job's release", () => {
     const start = async (user = "mia") => ((await (await testIt(t, user)).json()) as { runId: string }).runId
 
     const first = await start()
-    expect(t.controller.started.at(-1)).toMatchObject({
+    expect((await t.probe.started()).at(-1)).toMatchObject({
       runId: first,
       requester: "mia",
       jobId: "stock-daily",
