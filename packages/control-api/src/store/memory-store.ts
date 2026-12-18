@@ -352,11 +352,10 @@ export class MemoryStore implements Store {
     Effect.sync(() => {
       this.audit.push(entry)
     })
-  appendAuditOnce = (entry: AuditEntry, same: "entry" | "step") =>
+  appendAuditOnce = (entry: AuditEntry) =>
     Effect.sync(() => {
       const there = this.audit.some((a) =>
-        a.runId === entry.runId && a.step === entry.step &&
-        (same === "step" || (a.ts === entry.ts && a.outcome === entry.outcome))
+        a.runId === entry.runId && a.step === entry.step && a.ts === entry.ts && a.outcome === entry.outcome
       )
       if (!there) this.audit.push(entry)
       return !there

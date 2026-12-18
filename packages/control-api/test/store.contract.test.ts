@@ -313,37 +313,26 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       }
       // Connections open first, so the twelve really overlap (a pool opens them one by one otherwise).
       await Promise.all(Array.from({ length: 10 }, () => run(store.listAudit(id))))
-      const wrote = await Promise.all(Array.from({ length: 12 }, () => run(store.appendAuditOnce(entry, "entry"))))
+      const wrote = await Promise.all(Array.from({ length: 12 }, () => run(store.appendAuditOnce(entry))))
       expect(wrote.filter(Boolean)).toHaveLength(1)
       expect(await run(store.listAudit(id))).toHaveLength(1)
     })
 
-    it("tells an entry apart by its time and words, or by its step alone", async () => {
+    it("tells an entry apart by its run, step, time and words", async () => {
       const { store } = await make()
       const id = runOf()
       const decided = (ts: string, outcome: string) => ({ runId: id, ts, step: "approval.decided", outcome })
-      expect(await run(store.appendAuditOnce(decided("2026-12-12T10:00:01.000Z", "approved by alice"), "entry"))).toBe(
-        true
+      expect(await run(store.appendAuditOnce(decided("2026-12-12T10:00:01.000Z", "approved by alice")))).toBe(true)
+      expect(await run(store.appendAuditOnce(decided("2026-12-12T10:00:01.000Z", "approved by alice")))).toBe(false)
+      expect(await run(store.appendAuditOnce(decided("2026-12-12T10:00:02.000Z", "approved by alice")))).toBe(true)
+      expect(await run(store.appendAuditOnce(decided("2026-12-12T10:00:01.000Z", "rejected by bob")))).toBe(true)
+      expect(
+        await run(
+          store.appendAuditOnce({ ...decided("2026-12-12T10:00:01.000Z", "approved by alice"), runId: runOf() })
+        )
       )
-      expect(await run(store.appendAuditOnce(decided("2026-12-12T10:00:01.000Z", "approved by alice"), "entry"))).toBe(
-        false
-      )
-      expect(await run(store.appendAuditOnce(decided("2026-12-12T10:00:02.000Z", "approved by alice"), "entry"))).toBe(
-        true
-      ) // another approval
-      expect(await run(store.appendAuditOnce(decided("2026-12-12T10:00:01.000Z", "rejected by bob"), "entry"))).toBe(
-        true
-      )
-      const lost = {
-        runId: id,
-        ts: "2026-12-12T10:00:03.000Z",
-        step: "approval.undelivered",
-        outcome: "the run had already ended"
-      }
-      expect(await run(store.appendAuditOnce(lost, "step"))).toBe(true)
-      expect(await run(store.appendAuditOnce({ ...lost, ts: "2026-12-12T10:00:04.000Z" }, "step"))).toBe(false)
-      expect(await run(store.appendAuditOnce({ ...lost, runId: runOf() }, "step"))).toBe(true) // another run
-      expect(await run(store.listAudit(id))).toHaveLength(4)
+        .toBe(true) // another run
+      expect(await run(store.listAudit(id))).toHaveLength(3)
     })
 
     it("appends audit entries in order per run", async () => {

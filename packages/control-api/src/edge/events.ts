@@ -67,8 +67,8 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
     listAudit: (id) => inner.listAudit(id),
     // an audit entry belongs to a run, and the run knows its tenant
     appendAudit: (e: AuditEntry) => after(inner.appendAudit(e), () => {}).pipe(Effect.tap(() => runsChanged(e))),
-    appendAuditOnce: (e: AuditEntry, same) =>
-      inner.appendAuditOnce(e, same).pipe(Effect.tap((wrote) => wrote ? runsChanged(e) : Effect.void)),
+    appendAuditOnce: (e: AuditEntry) =>
+      inner.appendAuditOnce(e).pipe(Effect.tap((wrote) => wrote ? runsChanged(e) : Effect.void)),
     claimWrite: (w) => inner.claimWrite(w), // nothing the console shows
     completeWrite: (t, k, r) => inner.completeWrite(t, k, r),
     listRunEvents: (id) => inner.listRunEvents(id),

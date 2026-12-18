@@ -20,7 +20,7 @@ export function withAuditLog(inner: Store): Store {
   return {
     ...inner,
     appendAudit: (e: AuditEntry) => inner.appendAudit(e).pipe(Effect.tap(() => log(e))),
-    appendAuditOnce: (e: AuditEntry, same) =>
-      inner.appendAuditOnce(e, same).pipe(Effect.tap((wrote) => wrote ? log(e) : Effect.void))
+    appendAuditOnce: (e: AuditEntry) =>
+      inner.appendAuditOnce(e).pipe(Effect.tap((wrote) => wrote ? log(e) : Effect.void))
   }
 }
