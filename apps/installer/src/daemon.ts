@@ -1,14 +1,5 @@
 import type { SecretStore } from "@agent-platform/arc-config"
-import {
-  catalogRoot,
-  connectionFor,
-  type Docker,
-  dockerCli,
-  install,
-  loadInstalledEntry,
-  mcpCatalog,
-  uninstall
-} from "@agent-platform/arc-mcp"
+import { catalogRoot, connectionFor, install, loadInstalledEntry, mcpCatalog, uninstall } from "@agent-platform/arc-mcp"
 import { Data, Effect, Schema } from "effect"
 
 // Turns grants into running servers. It takes no instructions about WHAT to run from the API: an image, its arguments and
@@ -43,14 +34,12 @@ export interface DaemonOptions {
   database: { container: string; user: string }
   publish?: number
   root?: string
-  docker?: Docker
-  fetch?: typeof fetch
 }
 
 const api = (o: DaemonOptions, path: string, body?: unknown) =>
   Effect.tryPromise({
     try: async (signal) => {
-      const res = await (o.fetch ?? fetch)(`${o.apiUrl}/installer${path}`, {
+      const res = await fetch(`${o.apiUrl}/installer${path}`, {
         signal,
         method: body === undefined ? "GET" : "POST",
         headers: { "content-type": "application/json", "x-installer-token": o.token },
@@ -89,7 +78,6 @@ const installGrant = (o: DaemonOptions, g: Grant) => {
       secrets: o.secrets,
       network: o.network,
       database: o.database,
-      docker: o.docker ?? dockerCli,
       ...(o.publish ? { publish: o.publish } : {}),
       onStep: (step) =>
         Effect.suspend(() => {
@@ -115,7 +103,7 @@ const checkHealth = (o: DaemonOptions, g: Grant) =>
   })
 
 const remove = (o: DaemonOptions, g: Grant) =>
-  uninstall(g.serverId, g.tenant, o.docker ?? dockerCli).pipe(
+  uninstall(g.serverId, g.tenant).pipe(
     Effect.flatMap(() => report(o, g, { phase: "removed", steps: [] })),
     Effect.catch((e) => report(o, g, { phase: "failed", steps: [], detail: e.message }))
   )

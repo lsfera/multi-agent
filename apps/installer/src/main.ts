@@ -3,7 +3,6 @@ import {
   catalogRoot,
   connectionFor,
   containerName,
-  dockerCli,
   draftFromRegistry,
   entryIds,
   inspectServer,
@@ -96,7 +95,7 @@ const run = Effect.gen(function*() {
       return yield* say(JSON.stringify(out, undefined, 2))
     }
     case "uninstall": {
-      const removed = yield* uninstall(id, values.tenant, dockerCli)
+      const removed = yield* uninstall(id, values.tenant)
       return yield* say(removed ? `removed ${containerName(id, values.tenant)}` : "not installed")
     }
     default:
