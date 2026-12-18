@@ -5,6 +5,7 @@ import { nowIso } from "../domain/clock"
 import { BadRequest, Forbidden, NotFound } from "../domain/errors"
 import { dbSlot, isDbSlot, levelsFor, resolve, SlotSchema } from "../domain/scopes"
 import type { Binding, ConfigView, ScopeView, User } from "../domain/types"
+import type { AuditStore, ConfigStore } from "../store/store"
 import { allowed, parse, PluginsTag, require_, ScopesTag, store } from "./core"
 import { reconcileSchedules, tenantJobs } from "./jobs"
 
@@ -44,7 +45,7 @@ const mayBind = (user: User, s: OwnScope, slot: string) => Effect.gen(function*(
 export const getConfig = Effect.fn("api.getConfig")(function*(user: User) {
   yield* require_(user, "config/read", scopeRef(user, { level: "tenant", scopeId: "" }, true))
   const scopes = yield* ScopesTag
-  const bindings = yield* store((s) => s.listBindings(user.tenant))
+  const bindings = yield* store((s: ConfigStore) => s.listBindings(user.tenant))
   const serverSlots = (yield* PluginsTag).list().flatMap((p) => p.secrets.map((x) => x.slot))
   const slots = [
     ...new Set([
@@ -98,7 +99,7 @@ const findScope = (user: User, level: string, id: string) => Effect.gen(function
 })
 
 const auditBinding = (user: User, b: { level: string; scopeId: string; slot: string }, what: string, ts: string) =>
-  store((s) =>
+  store((s: AuditStore) =>
     s.appendAudit({
       runId: "-",
       ts,
@@ -119,7 +120,7 @@ export const putBinding = Effect.fn("api.putBinding")(function*(user: User, body
     return yield* Effect.fail(new BadRequest({ reason: "not a secret name this tenant may use" }))
   }
   const setAt = yield* nowIso
-  yield* store((s) => s.putBinding({ ...b, tenant: user.tenant, setBy: user.id, setAt }))
+  yield* store((s: ConfigStore) => s.putBinding({ ...b, tenant: user.tenant, setBy: user.id, setAt }))
   yield* auditBinding(user, b, `set to ${b.secret}${b.allowOverride ? "" : " (no override below)"}`, setAt)
   yield* reconcileSchedules // a job whose key changed is out of the catalog until admitted again
   return { ok: true }
@@ -129,7 +130,7 @@ export const deleteBinding = Effect.fn("api.deleteBinding")(function*(user: User
   const b = yield* parse(BindingKey, body)
   const scope = yield* findScope(user, b.level, b.scopeId)
   yield* require_(user, "config/write", scopeRef(user, scope, true))
-  yield* store((s) => s.deleteBinding({ ...b, tenant: user.tenant }))
+  yield* store((s: ConfigStore) => s.deleteBinding({ ...b, tenant: user.tenant }))
   yield* auditBinding(user, b, "removed", yield* nowIso)
   yield* reconcileSchedules
   return { ok: true }
@@ -146,7 +147,7 @@ export const resolveBinding = Effect.fn("api.resolveBinding")(function*(body: un
   const q = yield* parse(ResolveBody, body)
   const scopes = yield* ScopesTag
   const job = (yield* tenantJobs(q.tenant)).find((j) => j.id === q.jobId)
-  const bindings = yield* store((s) => s.listBindings(q.tenant))
+  const bindings = yield* store((s: ConfigStore) => s.listBindings(q.tenant))
   // A job this API does not know gets no database: it must not inherit the tenant's login.
   if (isDbSlot(q.slot) && q.jobId && !job) return {}
   const e = resolve(scopes, bindings, { tenant: q.tenant, team: job?.team, jobId: job?.id }, q.slot).effective

@@ -4,6 +4,7 @@ import { Effect, Schema } from "effect"
 import { nowIso } from "../domain/clock"
 import { Conflict, NotFound } from "../domain/errors"
 import type { Approval, User } from "../domain/types"
+import type { ApprovalStore, AuditStore, ConfigStore, RunStore } from "../store/store"
 import { allowed, approvalRef, ControllerTag, filterAllowed, parse, require_, store } from "./core"
 
 /** A question nobody can answer any more: its run has ended (it was killed, failed or finished meanwhile). */
@@ -11,13 +12,13 @@ const unanswerable = (a: Approval) =>
   a.status !== "pending"
     ? Effect.succeed(false)
     : Effect.map(
-      store((s) => s.getRun(a.runId)),
+      store((s: RunStore) => s.getRun(a.runId)),
       (run) =>
         run !== undefined && (run.status === "succeeded" || run.status === "failed" || run.status === "cancelled")
     )
 
 export const listApprovals = Effect.fn("api.listApprovals")(function*(user: User, status?: Approval["status"]) {
-  const list = yield* store((s) => s.listApprovals(user.tenant, status))
+  const list = yield* store((s: ApprovalStore) => s.listApprovals(user.tenant, status))
   // The inbox holds what a person can still decide.
   const open = yield* Effect.filter(list, (a) => Effect.map(unanswerable(a), (gone) => !gone), {
     concurrency: 10
@@ -29,10 +30,10 @@ const DecisionBody = Schema.Struct({ approved: Schema.Boolean, reason: Schema.op
 
 export const decideApproval = Effect.fn("api.decideApproval")(function*(user: User, id: ApprovalId, body: unknown) {
   yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id })
-  const approval = yield* store((s) => s.getApproval(id))
+  const approval = yield* store((s: ApprovalStore) => s.getApproval(id))
   if (!approval || approval.tenant !== user.tenant) return yield* Effect.fail(new NotFound())
   if (approval.status !== "pending") return yield* Effect.fail(new Conflict({ reason: "already decided" }))
-  const settings = yield* store((s) => s.getSettings(user.tenant))
+  const settings = yield* store((s: ConfigStore) => s.getSettings(user.tenant))
   yield* require_(user, "approvals/decide", approvalRef(approval), {
     separation_of_duties: settings.separationOfDuties
   })
@@ -47,7 +48,7 @@ export const decideApproval = Effect.fn("api.decideApproval")(function*(user: Us
     reason
   }
   // Two approvers racing: only the first compare-and-set wins; the other gets a conflict.
-  const won = yield* store((s) => s.decideApproval(decided))
+  const won = yield* store((s: ApprovalStore) => s.decideApproval(decided))
   if (!won) return yield* Effect.fail(new Conflict({ reason: "already decided" }))
   yield* audited(decided)
   // The decision is recorded, so it stands: a run that cannot be told now is told by a later sweep. One short try
@@ -70,9 +71,9 @@ const audited = Effect.fn("api.auditDecision")(function*(a: Approval) {
     step: "approval.decided",
     outcome: `${a.status} by ${a.decidedBy ?? ""}`
   }
-  const written = yield* store((s) => s.listAudit(a.runId))
+  const written = yield* store((s: AuditStore) => s.listAudit(a.runId))
   if (written.some((e) => e.step === entry.step && e.ts === entry.ts && e.outcome === entry.outcome)) return
-  yield* store((s) => s.appendAudit(entry))
+  yield* store((s: AuditStore) => s.appendAudit(entry))
 })
 
 /**
@@ -94,17 +95,17 @@ const deliver = Effect.fn("api.deliverDecision")(function*(a: Approval) {
   )
   if (told === "ended") {
     const ts = yield* nowIso
-    yield* store((s) =>
+    yield* store((s: AuditStore) =>
       s.appendAudit({ runId: a.runId, ts, step: "approval.undelivered", outcome: "the run had already ended" })
     )
   }
-  yield* store((s) => s.markDelivered(a.id))
+  yield* store((s: ApprovalStore) => s.markDelivered(a.id))
   return told
 })
 
 /** Sends the decisions that have not reached their run. One that fails again waits for the next sweep. */
 export const deliverDecisions = Effect.flatMap(
-  store((s) => s.listUndelivered()),
+  store((s: ApprovalStore) => s.listUndelivered()),
   Effect.forEach((a) =>
     deliver(a).pipe(
       Effect.timeout("10 seconds"),

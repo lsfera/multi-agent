@@ -78,550 +78,562 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     ...over
   })
 
-  it("saves console agents per tenant, and a console job id once across tenants", async () => {
-    const { store } = await make()
-    const tenant = tenantOf(), other = tenantOf(), name = jobId(id())
-    const agent = {
-      tenant,
-      id: "helper",
-      spec: {
-        id: "helper",
-        name: "Helper",
-        description: "",
-        riskTier: "standard",
-        instructions: "Help.",
-        tools: ["a.b"],
-        output: {},
-        limits: { maxSteps: 1, approvalTimeoutMs: 1 },
-        model: { id: "m" }
-      },
-      createdBy: "carol",
-      createdAt: "2026-12-13T10:00:00.000Z"
-    }
-    expect(await run(store.insertAgentDefinition(agent))).toBe(true)
-    expect(await run(store.insertAgentDefinition(agent))).toBe(false)
-    expect(await run(store.insertAgentDefinition({ ...agent, tenant: other }))).toBe(true)
-    expect(await run(store.listAgentDefinitions(tenant))).toEqual([agent])
-    await run(store.deleteAgentDefinition(tenant, "helper"))
-    expect(await run(store.listAgentDefinitions(tenant))).toEqual([])
-    expect(await run(store.listAgentDefinitions(other))).toHaveLength(1)
-
-    const job = {
-      tenant,
-      id: name,
-      job: { id: name, tenant, name: "J", agentId: "helper", input: { q: "x" }, manual: true },
-      createdBy: "carol",
-      createdAt: "2026-12-13T10:00:00.000Z"
-    }
-    expect(await run(store.insertJobDefinition(job))).toBe(true)
-    expect(await run(store.insertJobDefinition({ ...job, tenant: other }))).toBe(false)
-    expect(await run(store.listJobDefinitions(tenant))).toEqual([job])
-    expect((await run(store.listAllJobDefinitions())).map((d) => d.id)).toContain(name)
-    await run(store.deleteJobDefinition(other, name)) // another tenant's: nothing happens
-    expect(await run(store.listJobDefinitions(tenant))).toHaveLength(1)
-    await run(store.deleteJobDefinition(tenant, name))
-    expect(await run(store.listJobDefinitions(tenant))).toEqual([])
-  })
-
-  it("keeps console skills by tenant, and saves one again only where it exists", async () => {
-    const { store } = await make()
-    const tenant = tenantOf(), other = tenantOf()
-    const saved = {
-      tenant,
-      id: "tone",
-      skill: { id: "tone", description: "How to write", text: "Plainly." },
-      createdBy: "carol",
-      createdAt: "2026-12-17T10:00:00.000Z"
-    }
-    expect(await run(store.updateSkillDefinition(saved))).toBe(false) // nothing is made
-    expect(await run(store.insertSkillDefinition(saved))).toBe(true)
-    expect(await run(store.insertSkillDefinition(saved))).toBe(false)
-    expect(await run(store.insertSkillDefinition({ ...saved, tenant: other }))).toBe(true)
-    const changed = {
-      ...saved,
-      skill: { ...saved.skill, text: "Briefly." },
-      updatedBy: "carol",
-      updatedAt: "2026-12-17T11:00:00.000Z"
-    }
-    expect(await run(store.updateSkillDefinition(changed))).toBe(true)
-    expect(await run(store.listSkillDefinitions(tenant))).toEqual([changed])
-    await run(store.deleteSkillDefinition(tenant, "tone"))
-    expect(await run(store.listSkillDefinitions(tenant))).toEqual([])
-    expect(await run(store.listSkillDefinitions(other))).toHaveLength(1)
-  })
-
-  it("saves a console agent or job again only where it exists, in its own tenant", async () => {
-    const { store } = await make()
-    const tenant = tenantOf(), other = tenantOf(), name = jobId(id())
-    const agent = {
-      tenant,
-      id: "helper",
-      spec: {
-        id: "helper",
-        name: "Helper",
-        description: "",
-        riskTier: "standard",
-        instructions: "Help.",
-        tools: ["a.b"],
-        output: {},
-        limits: { maxSteps: 1, approvalTimeoutMs: 1 },
-        model: { id: "m" }
-      },
-      createdBy: "carol",
-      createdAt: "2026-12-13T10:00:00.000Z"
-    }
-    expect(await run(store.updateAgentDefinition(agent))).toBe(false) // nothing is made
-    expect(await run(store.listAgentDefinitions(tenant))).toEqual([])
-    await run(store.insertAgentDefinition(agent))
-    const changed = {
-      ...agent,
-      spec: { ...agent.spec, instructions: "Help more." },
-      updatedBy: "carol",
-      updatedAt: "2026-12-14T10:00:00.000Z"
-    }
-    expect(await run(store.updateAgentDefinition(changed))).toBe(true)
-    expect(await run(store.updateAgentDefinition({ ...changed, tenant: other }))).toBe(false)
-    expect(await run(store.listAgentDefinitions(tenant))).toEqual([changed])
-
-    const job = {
-      tenant,
-      id: name,
-      job: { id: name, tenant, name: "J", agentId: "helper", input: { q: "x" }, manual: true },
-      createdBy: "carol",
-      createdAt: "2026-12-13T10:00:00.000Z"
-    }
-    expect(await run(store.updateJobDefinition(job))).toBe(false)
-    await run(store.insertJobDefinition(job))
-    const renamed = {
-      ...job,
-      job: { ...job.job, name: "K" },
-      updatedBy: "carol",
-      updatedAt: "2026-12-14T10:00:00.000Z"
-    }
-    expect(await run(store.updateJobDefinition({ ...renamed, tenant: other }))).toBe(false) // another tenant's id
-    expect(await run(store.listJobDefinitions(tenant))).toEqual([job])
-    expect(await run(store.updateJobDefinition(renamed))).toBe(true)
-    expect(await run(store.listJobDefinitions(tenant))).toEqual([renamed])
-  })
-
-  it("keeps the tests of a job's releases, newest first, per tenant and job", async () => {
-    const { store } = await make()
-    const tenant = tenantOf(), other = tenantOf(), job = jobId(id())
-    const test = (over: Partial<ReleaseTest> = {}): ReleaseTest => ({
-      tenant,
-      jobId: job,
-      release: "sha256:one",
-      runId: runOf(),
-      by: "mia",
-      at: "2026-12-14T10:00:00.000Z",
-      ...over
+  describe("RunStore", () => {
+    it("pages runs newest first, runs that started together by id, with no run twice or missed", async () => {
+      const { store } = await make()
+      const t = tenantOf()
+      const same = "2026-12-12T10:00:00.000Z"
+      const made = [
+        mkRun(t, { startedAt: "2026-12-12T09:00:00.000Z" }),
+        mkRun(t, { startedAt: same }),
+        mkRun(t, { startedAt: same }),
+        mkRun(t, { startedAt: same }),
+        mkRun(t, { startedAt: "2026-12-12T11:00:00.000Z" })
+      ]
+      for (const r of made) await run(store.upsertRun(r))
+      const seen: string[] = []
+      let before: { startedAt: string; id: string } | undefined
+      for (;;) {
+        const page = await run(store.listRuns(t, { limit: 2, ...(before ? { before } : {}) }))
+        expect(page.length).toBeLessThanOrEqual(2)
+        if (page.length === 0) break
+        seen.push(...page.map((r) => r.id))
+        before = { startedAt: page.at(-1)!.startedAt, id: page.at(-1)!.id }
+      }
+      expect(seen).toHaveLength(5)
+      expect(new Set(seen).size).toBe(5)
+      expect(seen[0]).toBe(made[4]!.id)
+      expect(seen[4]).toBe(made[0]!.id)
+      const together = seen.slice(1, 4)
+      expect(together).toEqual([...together].sort().reverse())
     })
-    const first = test()
-    const second = test({ release: "sha256:two", by: "carol", at: "2026-12-14T11:00:00.000Z" })
-    await run(store.insertReleaseTest(first))
-    await run(store.insertReleaseTest(second))
-    await run(store.insertReleaseTest(test({ tenant: other })))
-    await run(store.insertReleaseTest(test({ jobId: jobId(id()) })))
-    expect(await run(store.listReleaseTests(tenant, job))).toEqual([second, first])
-  })
 
-  it("points an agent's test ids at versions, keeps one again under its id, and removes one", async () => {
-    const { store } = await make()
-    const tenant = tenantOf(), other = tenantOf()
-    const ref = (over: Partial<AgentTestRef> = {}): AgentTestRef => ({
-      tenant,
-      agentId: "stock-helper",
-      id: "out-of-stock",
-      version: "sha256:one",
-      createdBy: "carol",
-      createdAt: "2026-12-14T10:00:00.000Z",
-      ...over
+    it("round-trips runs, keeps tenants apart and orders newest first", async () => {
+      const { store } = await make()
+      const t = tenantOf(), other = tenantOf()
+      const older = mkRun(t, { startedAt: "2026-12-12T09:00:00.000Z" })
+      const newer = mkRun(t, { startedAt: "2026-12-12T11:00:00.000Z" })
+      await run(store.upsertRun(older))
+      await run(store.upsertRun(newer))
+      await run(store.upsertRun(mkRun(other)))
+      expect((await run(store.listRuns(t, { limit: 10 }))).map((r) => r.id)).toEqual([newer.id, older.id])
+      expect(await run(store.getRun(newer.id))).toEqual(newer)
+      expect(await run(store.getRun(runOf()))).toBeUndefined()
+      await run(store.upsertRun({ ...newer, status: "succeeded", outcome: "refunded" }))
+      expect(await run(store.getRun(newer.id))).toMatchObject({
+        status: "succeeded",
+        outcome: "refunded",
+        startedAt: newer.startedAt
+      })
     })
-    await run(store.saveAgentTest(ref()))
-    await run(store.saveAgentTest(ref({ id: "a-first" })))
-    await run(store.saveAgentTest(ref({ tenant: other })))
-    await run(store.saveAgentTest(ref({ agentId: "other-agent" })))
-    const again = ref({ version: "sha256:two", createdAt: "2026-12-14T11:00:00.000Z" })
-    await run(store.saveAgentTest(again))
-    expect(await run(store.listAgentTests(tenant, "stock-helper"))).toEqual([ref({ id: "a-first" }), again])
-    expect(await run(store.deleteAgentTest(tenant, "stock-helper", "a-first"))).toBe(true)
-    expect(await run(store.deleteAgentTest(tenant, "stock-helper", "a-first"))).toBe(false)
-    expect(await run(store.listAgentTests(tenant, "stock-helper"))).toEqual([again])
-    expect(await run(store.listAgentTests(other, "stock-helper"))).toEqual([ref({ tenant: other })])
-  })
 
-  it("keeps the runs of an agent's tests, newest first, per tenant and agent", async () => {
-    const { store } = await make()
-    const tenant = tenantOf(), other = tenantOf()
-    const ran = (over: Partial<TestRun> = {}): TestRun => ({
-      tenant,
-      agentId: "stock-helper",
-      testId: "out-of-stock",
-      testVersion: "sha256:one",
-      agentVersion: "sha256:agent",
-      runId: runOf(),
-      by: "mia",
-      at: "2026-12-14T10:00:00.000Z",
-      ...over
+    it("inserts a run once and leaves the one there as it is", async () => {
+      const { store } = await make()
+      const t = tenantOf(), other = tenantOf()
+      const first = mkRun(t)
+      await run(store.insertRunIfAbsent(first))
+      await run(store.upsertRun({ ...first, status: "succeeded", outcome: "succeeded" }))
+      await run(store.insertRunIfAbsent(first))
+      await run(store.insertRunIfAbsent({ ...first, tenant: other }))
+      expect(await run(store.getRun(first.id))).toMatchObject({ tenant: t, status: "succeeded" })
     })
-    const first = ran()
-    const second = ran({ agentVersion: "sha256:newer", by: "carol", at: "2026-12-14T11:00:00.000Z" })
-    await run(store.insertTestRun(first))
-    await run(store.insertTestRun(second))
-    await run(store.insertTestRun(ran({ tenant: other })))
-    await run(store.insertTestRun(ran({ agentId: "other-agent" })))
-    expect(await run(store.listTestRuns(tenant, "stock-helper"))).toEqual([second, first])
-  })
 
-  it("saves an API integration once per tenant and id", async () => {
-    const { store } = await make()
-    const tenant = tenantOf(), other = tenantOf()
-    const saved: ApiIntegration = {
-      tenant,
-      id: "parcels",
-      title: "Parcels",
-      baseUrl: "https://api.parcels.example",
-      subscription: { header: "x-key", secret: "api-parcels" },
-      tools: [],
-      createdBy: "carol",
-      createdAt: "2026-12-13T10:00:00.000Z"
-    }
-    expect(await run(store.insertIntegration(saved))).toBe(true)
-    expect(await run(store.insertIntegration({ ...saved, baseUrl: "https://elsewhere.example" }))).toBe(false)
-    expect(await run(store.insertIntegration({ ...saved, tenant: other }))).toBe(true)
-    expect(await run(store.listIntegrations(tenant))).toEqual([saved])
-    await run(store.deleteIntegration(tenant, "parcels"))
-    expect(await run(store.listIntegrations(tenant))).toEqual([])
-    expect(await run(store.listIntegrations(other))).toHaveLength(1)
-  })
+    it("only moves a run forward, in its own tenant, and says whether it wrote", async () => {
+      const { store } = await make()
+      const t = tenantOf(), other = tenantOf()
+      const first = mkRun(t, { status: "running", startedAt: "2026-12-12T10:00:00.000Z" })
+      expect(await run(store.upsertRun(first))).toBe(true)
+      // the workflow's own first report replaces the start time the first activity guessed
+      const waiting = { ...first, status: "waiting_approval" as const, startedAt: "2026-12-12T10:00:02.000Z" }
+      expect(await run(store.upsertRun(waiting))).toBe(true)
+      expect(await run(store.getRun(first.id))).toMatchObject({
+        status: "waiting_approval",
+        startedAt: waiting.startedAt
+      })
+      // who asked and which agent are fixed by the first report
+      expect(await run(store.upsertRun({ ...waiting, requester: "someone-else", agentId: "other-agent" }))).toBe(true)
+      expect(await run(store.getRun(first.id))).toMatchObject({ requester: first.requester, agentId: first.agentId })
+      // another tenant cannot take the id
+      expect(await run(store.upsertRun({ ...waiting, tenant: other }))).toBe(false)
+      expect((await run(store.getRun(first.id)))?.tenant).toBe(t)
+      // an ended run stays ended: a late report is refused, the same last report again is taken
+      const done = { ...waiting, status: "succeeded" as const, outcome: "succeeded" }
+      expect(await run(store.upsertRun(done))).toBe(true)
+      expect(await run(store.upsertRun({ ...done, status: "running", outcome: undefined }))).toBe(false)
+      expect(await run(store.upsertRun({ ...done, status: "failed", outcome: "denied" }))).toBe(false)
+      expect(await run(store.upsertRun({ ...done, outcome: "rejected" }))).toBe(false)
+      expect(await run(store.upsertRun(done))).toBe(true)
+      expect(await run(store.getRun(first.id))).toMatchObject({ status: "succeeded", outcome: "succeeded" })
+    })
 
-  it("claims a write once, per tenant, and keeps its first answer", async () => {
-    const { store } = await make()
-    const [tenant, other] = [tenantOf(), tenantOf()]
-    const write = { tenant, key: id(), runId: id(), tool: "pay.write" }
-    const both = await Promise.all([run(store.claimWrite(write)), run(store.claimWrite(write))])
-    expect(both.map((c) => c.state).sort()).toEqual(["claimed", "pending"])
-    expect(await run(store.claimWrite({ ...write, tenant: other }))).toEqual({ state: "claimed" })
-    await run(store.completeWrite(tenant, write.key, { text: "first" }))
-    await run(store.completeWrite(tenant, write.key, { text: "second" }))
-    expect(await run(store.claimWrite(write))).toEqual({ state: "done", result: { text: "first" } })
-    expect(await run(store.claimWrite({ ...write, tenant: other }))).toEqual({ state: "pending" })
-  })
+    it("keeps the lead of a member's run, as first reported", async () => {
+      const { store } = await make()
+      const t = tenantOf()
+      const lead = mkRun(t)
+      const member = mkRun(t, { parent: lead.id })
+      await run(store.upsertRun(lead))
+      await run(store.upsertRun(member))
+      await run(store.upsertRun({ ...member, parent: undefined, status: "succeeded" }))
+      expect(await run(store.getRun(member.id))).toMatchObject({ parent: lead.id, status: "succeeded" })
+      expect(await run(store.getRun(lead.id))).toEqual(lead) // no parent field at all
+    })
 
-  it("pages runs newest first, runs that started together by id, with no run twice or missed", async () => {
-    const { store } = await make()
-    const t = tenantOf()
-    const same = "2026-12-12T10:00:00.000Z"
-    const made = [
-      mkRun(t, { startedAt: "2026-12-12T09:00:00.000Z" }),
-      mkRun(t, { startedAt: same }),
-      mkRun(t, { startedAt: same }),
-      mkRun(t, { startedAt: same }),
-      mkRun(t, { startedAt: "2026-12-12T11:00:00.000Z" })
-    ]
-    for (const r of made) await run(store.upsertRun(r))
-    const seen: string[] = []
-    let before: { startedAt: string; id: string } | undefined
-    for (;;) {
-      const page = await run(store.listRuns(t, { limit: 2, ...(before ? { before } : {}) }))
-      expect(page.length).toBeLessThanOrEqual(2)
-      if (page.length === 0) break
-      seen.push(...page.map((r) => r.id))
-      before = { startedAt: page.at(-1)!.startedAt, id: page.at(-1)!.id }
-    }
-    expect(seen).toHaveLength(5)
-    expect(new Set(seen).size).toBe(5)
-    expect(seen[0]).toBe(made[4]!.id)
-    expect(seen[4]).toBe(made[0]!.id)
-    const together = seen.slice(1, 4)
-    expect(together).toEqual([...together].sort().reverse())
-  })
+    it("keeps whether a run is a trial", async () => {
+      const { store } = await make()
+      const t = tenantOf()
+      const trial = mkRun(t, { trial: true })
+      await run(store.upsertRun(trial))
+      await run(store.upsertRun({ ...trial, status: "succeeded", outcome: "would_write" }))
+      expect(await run(store.getRun(trial.id))).toMatchObject({ trial: true, outcome: "would_write" })
+      const plain = mkRun(t)
+      await run(store.upsertRun(plain))
+      expect(await run(store.getRun(plain.id))).toEqual(plain) // no trial field at all
+    })
 
-  it("round-trips runs, keeps tenants apart and orders newest first", async () => {
-    const { store } = await make()
-    const t = tenantOf(), other = tenantOf()
-    const older = mkRun(t, { startedAt: "2026-12-12T09:00:00.000Z" })
-    const newer = mkRun(t, { startedAt: "2026-12-12T11:00:00.000Z" })
-    await run(store.upsertRun(older))
-    await run(store.upsertRun(newer))
-    await run(store.upsertRun(mkRun(other)))
-    expect((await run(store.listRuns(t, { limit: 10 }))).map((r) => r.id)).toEqual([newer.id, older.id])
-    expect(await run(store.getRun(newer.id))).toEqual(newer)
-    expect(await run(store.getRun(runOf()))).toBeUndefined()
-    await run(store.upsertRun({ ...newer, status: "succeeded", outcome: "refunded" }))
-    expect(await run(store.getRun(newer.id))).toMatchObject({
-      status: "succeeded",
-      outcome: "refunded",
-      startedAt: newer.startedAt
+    it("lists the runs of every tenant that have not ended", async () => {
+      const { store } = await make()
+      const a = mkApproval(tenantOf())
+      const run1 = {
+        id: a.runId,
+        tenant: a.tenant,
+        agentId: "agent",
+        status: "running" as const,
+        startedAt: "2026-12-12T10:00:00.000Z",
+        requester: "dave",
+        summary: {}
+      }
+      await run(store.upsertRun(run1))
+      const unended = async () => (await run(store.listUnendedRuns())).filter((r) => r.id === run1.id)
+      expect(await unended()).toMatchObject([{ status: "running" }])
+      await run(store.upsertRun({ ...run1, status: "failed", outcome: "escalated" }))
+      expect(await unended()).toEqual([])
     })
   })
 
-  it("inserts a run once and leaves the one there as it is", async () => {
-    const { store } = await make()
-    const t = tenantOf(), other = tenantOf()
-    const first = mkRun(t)
-    await run(store.insertRunIfAbsent(first))
-    await run(store.upsertRun({ ...first, status: "succeeded", outcome: "succeeded" }))
-    await run(store.insertRunIfAbsent(first))
-    await run(store.insertRunIfAbsent({ ...first, tenant: other }))
-    expect(await run(store.getRun(first.id))).toMatchObject({ tenant: t, status: "succeeded" })
-  })
-
-  it("only moves a run forward, in its own tenant, and says whether it wrote", async () => {
-    const { store } = await make()
-    const t = tenantOf(), other = tenantOf()
-    const first = mkRun(t, { status: "running", startedAt: "2026-12-12T10:00:00.000Z" })
-    expect(await run(store.upsertRun(first))).toBe(true)
-    // the workflow's own first report replaces the start time the first activity guessed
-    const waiting = { ...first, status: "waiting_approval" as const, startedAt: "2026-12-12T10:00:02.000Z" }
-    expect(await run(store.upsertRun(waiting))).toBe(true)
-    expect(await run(store.getRun(first.id))).toMatchObject({
-      status: "waiting_approval",
-      startedAt: waiting.startedAt
+  describe("ApprovalStore", () => {
+    it("inserts an approval once and never reopens a decided one", async () => {
+      const { store } = await make()
+      const a = mkApproval(tenantOf())
+      expect(await run(store.insertApprovalIfAbsent(a))).toBe(true)
+      expect(await run(store.getApproval(a.id))).toEqual(a)
+      expect(
+        await run(
+          store.decideApproval({
+            ...a,
+            status: "approved",
+            decidedBy: "alice",
+            decidedAt: "2026-12-12T10:05:00.000Z",
+            reason: "ok"
+          })
+        )
+      ).toBe(true)
+      expect(await run(store.insertApprovalIfAbsent(a))).toBe(false)
+      expect(await run(store.getApproval(a.id))).toMatchObject({ status: "approved", decidedBy: "alice", reason: "ok" })
     })
-    // who asked and which agent are fixed by the first report
-    expect(await run(store.upsertRun({ ...waiting, requester: "someone-else", agentId: "other-agent" }))).toBe(true)
-    expect(await run(store.getRun(first.id))).toMatchObject({ requester: first.requester, agentId: first.agentId })
-    // another tenant cannot take the id
-    expect(await run(store.upsertRun({ ...waiting, tenant: other }))).toBe(false)
-    expect((await run(store.getRun(first.id)))?.tenant).toBe(t)
-    // an ended run stays ended: a late report is refused, the same last report again is taken
-    const done = { ...waiting, status: "succeeded" as const, outcome: "succeeded" }
-    expect(await run(store.upsertRun(done))).toBe(true)
-    expect(await run(store.upsertRun({ ...done, status: "running", outcome: undefined }))).toBe(false)
-    expect(await run(store.upsertRun({ ...done, status: "failed", outcome: "denied" }))).toBe(false)
-    expect(await run(store.upsertRun({ ...done, outcome: "rejected" }))).toBe(false)
-    expect(await run(store.upsertRun(done))).toBe(true)
-    expect(await run(store.getRun(first.id))).toMatchObject({ status: "succeeded", outcome: "succeeded" })
-  })
 
-  it("keeps the lead of a member's run, as first reported", async () => {
-    const { store } = await make()
-    const t = tenantOf()
-    const lead = mkRun(t)
-    const member = mkRun(t, { parent: lead.id })
-    await run(store.upsertRun(lead))
-    await run(store.upsertRun(member))
-    await run(store.upsertRun({ ...member, parent: undefined, status: "succeeded" }))
-    expect(await run(store.getRun(member.id))).toMatchObject({ parent: lead.id, status: "succeeded" })
-    expect(await run(store.getRun(lead.id))).toEqual(lead) // no parent field at all
-  })
-
-  it("keeps whether a run is a trial", async () => {
-    const { store } = await make()
-    const t = tenantOf()
-    const trial = mkRun(t, { trial: true })
-    await run(store.upsertRun(trial))
-    await run(store.upsertRun({ ...trial, status: "succeeded", outcome: "would_write" }))
-    expect(await run(store.getRun(trial.id))).toMatchObject({ trial: true, outcome: "would_write" })
-    const plain = mkRun(t)
-    await run(store.upsertRun(plain))
-    expect(await run(store.getRun(plain.id))).toEqual(plain) // no trial field at all
-  })
-
-  it("appends audit entries in order per run", async () => {
-    const { store } = await make()
-    const runId = runOf()
-    for (const step of ["a", "b", "c"]) {
-      await run(store.appendAudit({ runId, ts: "2026-12-12T10:00:00.000Z", step, outcome: "ok" }))
-    }
-    expect((await run(store.listAudit(runId))).map((e) => e.step)).toEqual(["a", "b", "c"])
-    expect(await run(store.listAudit(runOf()))).toEqual([])
-  })
-
-  it("inserts an approval once and never reopens a decided one", async () => {
-    const { store } = await make()
-    const a = mkApproval(tenantOf())
-    expect(await run(store.insertApprovalIfAbsent(a))).toBe(true)
-    expect(await run(store.getApproval(a.id))).toEqual(a)
-    expect(
+    it("lists a decision as undelivered until it is marked", async () => {
+      const { store } = await make()
+      const a = mkApproval(tenantOf())
+      await run(store.insertApprovalIfAbsent(a))
+      const waiting = async () => (await run(store.listUndelivered())).filter((x) => x.id === a.id)
+      expect(await waiting()).toEqual([])
       await run(
-        store.decideApproval({
-          ...a,
-          status: "approved",
-          decidedBy: "alice",
-          decidedAt: "2026-12-12T10:05:00.000Z",
-          reason: "ok"
-        })
+        store.decideApproval({ ...a, status: "approved", decidedBy: "alice", decidedAt: "2026-12-12T10:05:00.000Z" })
       )
-    ).toBe(true)
-    expect(await run(store.insertApprovalIfAbsent(a))).toBe(false)
-    expect(await run(store.getApproval(a.id))).toMatchObject({ status: "approved", decidedBy: "alice", reason: "ok" })
-  })
-
-  it("lists the runs of every tenant that have not ended", async () => {
-    const { store } = await make()
-    const a = mkApproval(tenantOf())
-    const run1 = {
-      id: a.runId,
-      tenant: a.tenant,
-      agentId: "agent",
-      status: "running" as const,
-      startedAt: "2026-12-12T10:00:00.000Z",
-      requester: "dave",
-      summary: {}
-    }
-    await run(store.upsertRun(run1))
-    const unended = async () => (await run(store.listUnendedRuns())).filter((r) => r.id === run1.id)
-    expect(await unended()).toMatchObject([{ status: "running" }])
-    await run(store.upsertRun({ ...run1, status: "failed", outcome: "escalated" }))
-    expect(await unended()).toEqual([])
-  })
-
-  it("lists a decision as undelivered until it is marked", async () => {
-    const { store } = await make()
-    const a = mkApproval(tenantOf())
-    await run(store.insertApprovalIfAbsent(a))
-    const waiting = async () => (await run(store.listUndelivered())).filter((x) => x.id === a.id)
-    expect(await waiting()).toEqual([])
-    await run(
-      store.decideApproval({ ...a, status: "approved", decidedBy: "alice", decidedAt: "2026-12-12T10:05:00.000Z" })
-    )
-    expect(await waiting()).toMatchObject([{ status: "approved", decidedBy: "alice" }])
-    await run(store.markDelivered(a.id))
-    expect(await waiting()).toEqual([])
-  })
-
-  it("lets exactly one of two concurrent deciders win", async () => {
-    const { store } = await make()
-    const a = mkApproval(tenantOf())
-    await run(store.insertApprovalIfAbsent(a))
-    const decide = (by: string, status: "approved" | "rejected") =>
-      run(store.decideApproval({ ...a, status, decidedBy: by, decidedAt: "2026-12-12T10:05:00.000Z" }))
-    const results = await Promise.all([decide("alice", "approved"), decide("erin", "rejected")])
-    expect(results.filter(Boolean)).toHaveLength(1)
-    const final = await run(store.getApproval(a.id))
-    expect(final?.decidedBy).toBe(results[0] ? "alice" : "erin")
-  })
-
-  it("filters approvals by tenant and status", async () => {
-    const { store } = await make()
-    const t = tenantOf()
-    const pending = mkApproval(t),
-      done = mkApproval(t, { status: "approved", decidedBy: "alice", decidedAt: "2026-12-12T10:05:00.000Z" })
-    await run(store.insertApprovalIfAbsent(pending))
-    await run(store.insertApprovalIfAbsent(done))
-    await run(store.insertApprovalIfAbsent(mkApproval(tenantOf())))
-    expect((await run(store.listApprovals(t))).map((a) => a.id).sort()).toEqual([pending.id, done.id].sort())
-    expect((await run(store.listApprovals(t, "pending"))).map((a) => a.id)).toEqual([pending.id])
-  })
-
-  it("lists the approvals of one run", async () => {
-    const { store } = await make()
-    const t = tenantOf(), runId = runOf()
-    const first = mkApproval(t, { runId }), second = mkApproval(t, { runId })
-    await run(store.insertApprovalIfAbsent(first))
-    await run(store.insertApprovalIfAbsent(second))
-    await run(store.insertApprovalIfAbsent(mkApproval(t)))
-    expect((await run(store.listRunApprovals(runId))).map((a) => a.id).sort()).toEqual([first.id, second.id].sort())
-  })
-
-  it("stores job admissions per tenant, replaces on re-admit, and deletes", async () => {
-    const { store } = await make()
-    const t = tenantOf(), other = tenantOf()
-    const admission = {
-      tenant: t,
-      jobId: jobId("j1"),
-      definitionHash: "sha256:a",
-      agentSpecHash: "sha256:s",
-      release: "sha256:r",
-      integrationVersions: { stock: "sha256:v" },
-      grants: { view: ["operator" as const], edit: [], run: ["operator" as const] },
-      waivedTools: ["payments.refund"],
-      approvedBy: "mia",
-      approvedAt: "2026-12-12T10:00:00.000Z"
-    }
-    await run(store.putAdmission(admission))
-    await run(store.putAdmission({ ...admission, tenant: other, approvedBy: "zed" }))
-    expect(await run(store.listAdmissions(t))).toEqual([admission])
-    const renewed = { ...admission, definitionHash: "sha256:b", agentSpecHash: undefined, release: "sha256:n" }
-    await run(store.putAdmission(renewed))
-    expect(await run(store.listAdmissions(t))).toEqual([renewed])
-    await run(store.deleteAdmission(t, jobId("j1")))
-    expect(await run(store.listAdmissions(t))).toEqual([])
-    expect(await run(store.listAdmissions(other))).toHaveLength(1)
-  })
-
-  it("sets, replaces and removes a binding per scope and slot, per tenant", async () => {
-    const { store } = await make()
-    const t = tenantOf(), other = tenantOf()
-    const binding = {
-      tenant: t,
-      level: "job" as const,
-      scopeId: "j1",
-      slot: "llm.anthropic.apiKey",
-      secret: "llm-a",
-      allowOverride: true,
-      setBy: "mia",
-      setAt: "2026-12-12T10:00:00.000Z"
-    }
-    await run(store.putBinding(binding))
-    await run(store.putBinding({ ...binding, tenant: other }))
-    await run(store.putBinding({ ...binding, secret: "llm-b", allowOverride: false }))
-    expect(await run(store.listBindings(t))).toEqual([{ ...binding, secret: "llm-b", allowOverride: false }])
-    await run(store.deleteBinding(binding))
-    expect(await run(store.listBindings(t))).toEqual([])
-    expect(await run(store.listBindings(other))).toHaveLength(1)
-  })
-
-  it("writes a grant's progress only while no newer decision replaced it", async () => {
-    const { store } = await make()
-    const t = tenantOf()
-    const grant = {
-      tenant: t,
-      serverId: "s",
-      entryHash: "sha256:a",
-      tools: ["kb.search"],
-      reason: "r",
-      grantedBy: "carol",
-      grantedAt: "2026-12-13T00:00:00.000Z",
-      desired: "installed" as const,
-      revision: 1,
-      phase: "pending" as const,
-      steps: [],
-      updatedAt: "2026-12-13T00:00:00.000Z"
-    }
-    const mine = async () => (await run(store.listGrants())).filter((g) => g.tenant === t)
-    await run(store.putGrant(grant))
-    await run(store.putGrant({ ...grant, revision: 2, desired: "removed" }))
-    expect(await run(store.updateGrant({ ...grant, phase: "ready" }))).toBe(false)
-    await run(store.deleteGrant(grant))
-    expect(await mine()).toEqual([{ ...grant, revision: 2, desired: "removed" }])
-    expect(await run(store.updateGrant({ ...grant, revision: 2, phase: "failed" }))).toBe(true)
-    await run(store.deleteGrant({ ...grant, revision: 2 }))
-    expect(await mine()).toEqual([])
-  })
-
-  it("replaces an agent on upsert and defaults separation of duties to ON", async () => {
-    const { store } = await make()
-    const t = tenantOf()
-    const agent: Agent = {
-      id: "refund-agent",
-      tenant: t,
-      name: "Refund",
-      description: "d",
-      riskTier: "standard",
-      capabilities: ["x"],
-      tools: [],
-      limits: { maxSteps: 6, approvalTimeoutMs: 1000 }
-    }
-    await run(store.upsertAgent(agent))
-    await run(store.upsertAgent({ ...agent, name: "Refund v2" }))
-    expect(await run(store.listAgents(t))).toEqual([{ ...agent, name: "Refund v2" }])
-    expect(await run(store.getSettings(t))).toEqual({
-      tenant: t,
-      separationOfDuties: true,
-      amountCapped: true,
-      amountCap: 1000
+      expect(await waiting()).toMatchObject([{ status: "approved", decidedBy: "alice" }])
+      await run(store.markDelivered(a.id))
+      expect(await waiting()).toEqual([])
     })
-    const off = { tenant: t, separationOfDuties: false, amountCapped: false, amountCap: 1000 }
-    await run(store.putSettings(off))
-    expect(await run(store.getSettings(t))).toEqual(off)
-    // The largest cap a tenant can set reads back exactly.
-    await run(store.putSettings({ ...off, amountCapped: true, amountCap: Number.MAX_SAFE_INTEGER }))
-    expect((await run(store.getSettings(t))).amountCap).toBe(Number.MAX_SAFE_INTEGER)
-    await run(store.putSettings({ ...off, amountCapped: true, amountCap: 0 }))
-    expect(await run(store.getSettings(t))).toMatchObject({ amountCapped: true, amountCap: 0 })
+
+    it("lets exactly one of two concurrent deciders win", async () => {
+      const { store } = await make()
+      const a = mkApproval(tenantOf())
+      await run(store.insertApprovalIfAbsent(a))
+      const decide = (by: string, status: "approved" | "rejected") =>
+        run(store.decideApproval({ ...a, status, decidedBy: by, decidedAt: "2026-12-12T10:05:00.000Z" }))
+      const results = await Promise.all([decide("alice", "approved"), decide("erin", "rejected")])
+      expect(results.filter(Boolean)).toHaveLength(1)
+      const final = await run(store.getApproval(a.id))
+      expect(final?.decidedBy).toBe(results[0] ? "alice" : "erin")
+    })
+
+    it("filters approvals by tenant and status", async () => {
+      const { store } = await make()
+      const t = tenantOf()
+      const pending = mkApproval(t),
+        done = mkApproval(t, { status: "approved", decidedBy: "alice", decidedAt: "2026-12-12T10:05:00.000Z" })
+      await run(store.insertApprovalIfAbsent(pending))
+      await run(store.insertApprovalIfAbsent(done))
+      await run(store.insertApprovalIfAbsent(mkApproval(tenantOf())))
+      expect((await run(store.listApprovals(t))).map((a) => a.id).sort()).toEqual([pending.id, done.id].sort())
+      expect((await run(store.listApprovals(t, "pending"))).map((a) => a.id)).toEqual([pending.id])
+    })
+
+    it("lists the approvals of one run", async () => {
+      const { store } = await make()
+      const t = tenantOf(), runId = runOf()
+      const first = mkApproval(t, { runId }), second = mkApproval(t, { runId })
+      await run(store.insertApprovalIfAbsent(first))
+      await run(store.insertApprovalIfAbsent(second))
+      await run(store.insertApprovalIfAbsent(mkApproval(t)))
+      expect((await run(store.listRunApprovals(runId))).map((a) => a.id).sort()).toEqual([first.id, second.id].sort())
+    })
+  })
+
+  describe("AuditStore", () => {
+    it("appends audit entries in order per run", async () => {
+      const { store } = await make()
+      const runId = runOf()
+      for (const step of ["a", "b", "c"]) {
+        await run(store.appendAudit({ runId, ts: "2026-12-12T10:00:00.000Z", step, outcome: "ok" }))
+      }
+      expect((await run(store.listAudit(runId))).map((e) => e.step)).toEqual(["a", "b", "c"])
+      expect(await run(store.listAudit(runOf()))).toEqual([])
+    })
+  })
+
+  describe("LedgerStore", () => {
+    it("claims a write once, per tenant, and keeps its first answer", async () => {
+      const { store } = await make()
+      const [tenant, other] = [tenantOf(), tenantOf()]
+      const write = { tenant, key: id(), runId: id(), tool: "pay.write" }
+      const both = await Promise.all([run(store.claimWrite(write)), run(store.claimWrite(write))])
+      expect(both.map((c) => c.state).sort()).toEqual(["claimed", "pending"])
+      expect(await run(store.claimWrite({ ...write, tenant: other }))).toEqual({ state: "claimed" })
+      await run(store.completeWrite(tenant, write.key, { text: "first" }))
+      await run(store.completeWrite(tenant, write.key, { text: "second" }))
+      expect(await run(store.claimWrite(write))).toEqual({ state: "done", result: { text: "first" } })
+      expect(await run(store.claimWrite({ ...write, tenant: other }))).toEqual({ state: "pending" })
+    })
+  })
+
+  describe("DefinitionStore", () => {
+    it("saves console agents per tenant, and a console job id once across tenants", async () => {
+      const { store } = await make()
+      const tenant = tenantOf(), other = tenantOf(), name = jobId(id())
+      const agent = {
+        tenant,
+        id: "helper",
+        spec: {
+          id: "helper",
+          name: "Helper",
+          description: "",
+          riskTier: "standard",
+          instructions: "Help.",
+          tools: ["a.b"],
+          output: {},
+          limits: { maxSteps: 1, approvalTimeoutMs: 1 },
+          model: { id: "m" }
+        },
+        createdBy: "carol",
+        createdAt: "2026-12-13T10:00:00.000Z"
+      }
+      expect(await run(store.insertAgentDefinition(agent))).toBe(true)
+      expect(await run(store.insertAgentDefinition(agent))).toBe(false)
+      expect(await run(store.insertAgentDefinition({ ...agent, tenant: other }))).toBe(true)
+      expect(await run(store.listAgentDefinitions(tenant))).toEqual([agent])
+      await run(store.deleteAgentDefinition(tenant, "helper"))
+      expect(await run(store.listAgentDefinitions(tenant))).toEqual([])
+      expect(await run(store.listAgentDefinitions(other))).toHaveLength(1)
+
+      const job = {
+        tenant,
+        id: name,
+        job: { id: name, tenant, name: "J", agentId: "helper", input: { q: "x" }, manual: true },
+        createdBy: "carol",
+        createdAt: "2026-12-13T10:00:00.000Z"
+      }
+      expect(await run(store.insertJobDefinition(job))).toBe(true)
+      expect(await run(store.insertJobDefinition({ ...job, tenant: other }))).toBe(false)
+      expect(await run(store.listJobDefinitions(tenant))).toEqual([job])
+      expect((await run(store.listAllJobDefinitions())).map((d) => d.id)).toContain(name)
+      await run(store.deleteJobDefinition(other, name)) // another tenant's: nothing happens
+      expect(await run(store.listJobDefinitions(tenant))).toHaveLength(1)
+      await run(store.deleteJobDefinition(tenant, name))
+      expect(await run(store.listJobDefinitions(tenant))).toEqual([])
+    })
+
+    it("keeps console skills by tenant, and saves one again only where it exists", async () => {
+      const { store } = await make()
+      const tenant = tenantOf(), other = tenantOf()
+      const saved = {
+        tenant,
+        id: "tone",
+        skill: { id: "tone", description: "How to write", text: "Plainly." },
+        createdBy: "carol",
+        createdAt: "2026-12-17T10:00:00.000Z"
+      }
+      expect(await run(store.updateSkillDefinition(saved))).toBe(false) // nothing is made
+      expect(await run(store.insertSkillDefinition(saved))).toBe(true)
+      expect(await run(store.insertSkillDefinition(saved))).toBe(false)
+      expect(await run(store.insertSkillDefinition({ ...saved, tenant: other }))).toBe(true)
+      const changed = {
+        ...saved,
+        skill: { ...saved.skill, text: "Briefly." },
+        updatedBy: "carol",
+        updatedAt: "2026-12-17T11:00:00.000Z"
+      }
+      expect(await run(store.updateSkillDefinition(changed))).toBe(true)
+      expect(await run(store.listSkillDefinitions(tenant))).toEqual([changed])
+      await run(store.deleteSkillDefinition(tenant, "tone"))
+      expect(await run(store.listSkillDefinitions(tenant))).toEqual([])
+      expect(await run(store.listSkillDefinitions(other))).toHaveLength(1)
+    })
+
+    it("saves a console agent or job again only where it exists, in its own tenant", async () => {
+      const { store } = await make()
+      const tenant = tenantOf(), other = tenantOf(), name = jobId(id())
+      const agent = {
+        tenant,
+        id: "helper",
+        spec: {
+          id: "helper",
+          name: "Helper",
+          description: "",
+          riskTier: "standard",
+          instructions: "Help.",
+          tools: ["a.b"],
+          output: {},
+          limits: { maxSteps: 1, approvalTimeoutMs: 1 },
+          model: { id: "m" }
+        },
+        createdBy: "carol",
+        createdAt: "2026-12-13T10:00:00.000Z"
+      }
+      expect(await run(store.updateAgentDefinition(agent))).toBe(false) // nothing is made
+      expect(await run(store.listAgentDefinitions(tenant))).toEqual([])
+      await run(store.insertAgentDefinition(agent))
+      const changed = {
+        ...agent,
+        spec: { ...agent.spec, instructions: "Help more." },
+        updatedBy: "carol",
+        updatedAt: "2026-12-14T10:00:00.000Z"
+      }
+      expect(await run(store.updateAgentDefinition(changed))).toBe(true)
+      expect(await run(store.updateAgentDefinition({ ...changed, tenant: other }))).toBe(false)
+      expect(await run(store.listAgentDefinitions(tenant))).toEqual([changed])
+
+      const job = {
+        tenant,
+        id: name,
+        job: { id: name, tenant, name: "J", agentId: "helper", input: { q: "x" }, manual: true },
+        createdBy: "carol",
+        createdAt: "2026-12-13T10:00:00.000Z"
+      }
+      expect(await run(store.updateJobDefinition(job))).toBe(false)
+      await run(store.insertJobDefinition(job))
+      const renamed = {
+        ...job,
+        job: { ...job.job, name: "K" },
+        updatedBy: "carol",
+        updatedAt: "2026-12-14T10:00:00.000Z"
+      }
+      expect(await run(store.updateJobDefinition({ ...renamed, tenant: other }))).toBe(false) // another tenant's id
+      expect(await run(store.listJobDefinitions(tenant))).toEqual([job])
+      expect(await run(store.updateJobDefinition(renamed))).toBe(true)
+      expect(await run(store.listJobDefinitions(tenant))).toEqual([renamed])
+    })
+
+    it("keeps the tests of a job's releases, newest first, per tenant and job", async () => {
+      const { store } = await make()
+      const tenant = tenantOf(), other = tenantOf(), job = jobId(id())
+      const test = (over: Partial<ReleaseTest> = {}): ReleaseTest => ({
+        tenant,
+        jobId: job,
+        release: "sha256:one",
+        runId: runOf(),
+        by: "mia",
+        at: "2026-12-14T10:00:00.000Z",
+        ...over
+      })
+      const first = test()
+      const second = test({ release: "sha256:two", by: "carol", at: "2026-12-14T11:00:00.000Z" })
+      await run(store.insertReleaseTest(first))
+      await run(store.insertReleaseTest(second))
+      await run(store.insertReleaseTest(test({ tenant: other })))
+      await run(store.insertReleaseTest(test({ jobId: jobId(id()) })))
+      expect(await run(store.listReleaseTests(tenant, job))).toEqual([second, first])
+    })
+
+    it("points an agent's test ids at versions, keeps one again under its id, and removes one", async () => {
+      const { store } = await make()
+      const tenant = tenantOf(), other = tenantOf()
+      const ref = (over: Partial<AgentTestRef> = {}): AgentTestRef => ({
+        tenant,
+        agentId: "stock-helper",
+        id: "out-of-stock",
+        version: "sha256:one",
+        createdBy: "carol",
+        createdAt: "2026-12-14T10:00:00.000Z",
+        ...over
+      })
+      await run(store.saveAgentTest(ref()))
+      await run(store.saveAgentTest(ref({ id: "a-first" })))
+      await run(store.saveAgentTest(ref({ tenant: other })))
+      await run(store.saveAgentTest(ref({ agentId: "other-agent" })))
+      const again = ref({ version: "sha256:two", createdAt: "2026-12-14T11:00:00.000Z" })
+      await run(store.saveAgentTest(again))
+      expect(await run(store.listAgentTests(tenant, "stock-helper"))).toEqual([ref({ id: "a-first" }), again])
+      expect(await run(store.deleteAgentTest(tenant, "stock-helper", "a-first"))).toBe(true)
+      expect(await run(store.deleteAgentTest(tenant, "stock-helper", "a-first"))).toBe(false)
+      expect(await run(store.listAgentTests(tenant, "stock-helper"))).toEqual([again])
+      expect(await run(store.listAgentTests(other, "stock-helper"))).toEqual([ref({ tenant: other })])
+    })
+
+    it("keeps the runs of an agent's tests, newest first, per tenant and agent", async () => {
+      const { store } = await make()
+      const tenant = tenantOf(), other = tenantOf()
+      const ran = (over: Partial<TestRun> = {}): TestRun => ({
+        tenant,
+        agentId: "stock-helper",
+        testId: "out-of-stock",
+        testVersion: "sha256:one",
+        agentVersion: "sha256:agent",
+        runId: runOf(),
+        by: "mia",
+        at: "2026-12-14T10:00:00.000Z",
+        ...over
+      })
+      const first = ran()
+      const second = ran({ agentVersion: "sha256:newer", by: "carol", at: "2026-12-14T11:00:00.000Z" })
+      await run(store.insertTestRun(first))
+      await run(store.insertTestRun(second))
+      await run(store.insertTestRun(ran({ tenant: other })))
+      await run(store.insertTestRun(ran({ agentId: "other-agent" })))
+      expect(await run(store.listTestRuns(tenant, "stock-helper"))).toEqual([second, first])
+    })
+
+    it("saves an API integration once per tenant and id", async () => {
+      const { store } = await make()
+      const tenant = tenantOf(), other = tenantOf()
+      const saved: ApiIntegration = {
+        tenant,
+        id: "parcels",
+        title: "Parcels",
+        baseUrl: "https://api.parcels.example",
+        subscription: { header: "x-key", secret: "api-parcels" },
+        tools: [],
+        createdBy: "carol",
+        createdAt: "2026-12-13T10:00:00.000Z"
+      }
+      expect(await run(store.insertIntegration(saved))).toBe(true)
+      expect(await run(store.insertIntegration({ ...saved, baseUrl: "https://elsewhere.example" }))).toBe(false)
+      expect(await run(store.insertIntegration({ ...saved, tenant: other }))).toBe(true)
+      expect(await run(store.listIntegrations(tenant))).toEqual([saved])
+      await run(store.deleteIntegration(tenant, "parcels"))
+      expect(await run(store.listIntegrations(tenant))).toEqual([])
+      expect(await run(store.listIntegrations(other))).toHaveLength(1)
+    })
+
+    it("stores job admissions per tenant, replaces on re-admit, and deletes", async () => {
+      const { store } = await make()
+      const t = tenantOf(), other = tenantOf()
+      const admission = {
+        tenant: t,
+        jobId: jobId("j1"),
+        definitionHash: "sha256:a",
+        agentSpecHash: "sha256:s",
+        release: "sha256:r",
+        integrationVersions: { stock: "sha256:v" },
+        grants: { view: ["operator" as const], edit: [], run: ["operator" as const] },
+        waivedTools: ["payments.refund"],
+        approvedBy: "mia",
+        approvedAt: "2026-12-12T10:00:00.000Z"
+      }
+      await run(store.putAdmission(admission))
+      await run(store.putAdmission({ ...admission, tenant: other, approvedBy: "zed" }))
+      expect(await run(store.listAdmissions(t))).toEqual([admission])
+      const renewed = { ...admission, definitionHash: "sha256:b", agentSpecHash: undefined, release: "sha256:n" }
+      await run(store.putAdmission(renewed))
+      expect(await run(store.listAdmissions(t))).toEqual([renewed])
+      await run(store.deleteAdmission(t, jobId("j1")))
+      expect(await run(store.listAdmissions(t))).toEqual([])
+      expect(await run(store.listAdmissions(other))).toHaveLength(1)
+    })
+
+    it("replaces an agent on upsert and defaults separation of duties to ON", async () => {
+      const { store } = await make()
+      const t = tenantOf()
+      const agent: Agent = {
+        id: "refund-agent",
+        tenant: t,
+        name: "Refund",
+        description: "d",
+        riskTier: "standard",
+        capabilities: ["x"],
+        tools: [],
+        limits: { maxSteps: 6, approvalTimeoutMs: 1000 }
+      }
+      await run(store.upsertAgent(agent))
+      await run(store.upsertAgent({ ...agent, name: "Refund v2" }))
+      expect(await run(store.listAgents(t))).toEqual([{ ...agent, name: "Refund v2" }])
+      expect(await run(store.getSettings(t))).toEqual({
+        tenant: t,
+        separationOfDuties: true,
+        amountCapped: true,
+        amountCap: 1000
+      })
+      const off = { tenant: t, separationOfDuties: false, amountCapped: false, amountCap: 1000 }
+      await run(store.putSettings(off))
+      expect(await run(store.getSettings(t))).toEqual(off)
+      // The largest cap a tenant can set reads back exactly.
+      await run(store.putSettings({ ...off, amountCapped: true, amountCap: Number.MAX_SAFE_INTEGER }))
+      expect((await run(store.getSettings(t))).amountCap).toBe(Number.MAX_SAFE_INTEGER)
+      await run(store.putSettings({ ...off, amountCapped: true, amountCap: 0 }))
+      expect(await run(store.getSettings(t))).toMatchObject({ amountCapped: true, amountCap: 0 })
+    })
+  })
+
+  describe("ConfigStore", () => {
+    it("sets, replaces and removes a binding per scope and slot, per tenant", async () => {
+      const { store } = await make()
+      const t = tenantOf(), other = tenantOf()
+      const binding = {
+        tenant: t,
+        level: "job" as const,
+        scopeId: "j1",
+        slot: "llm.anthropic.apiKey",
+        secret: "llm-a",
+        allowOverride: true,
+        setBy: "mia",
+        setAt: "2026-12-12T10:00:00.000Z"
+      }
+      await run(store.putBinding(binding))
+      await run(store.putBinding({ ...binding, tenant: other }))
+      await run(store.putBinding({ ...binding, secret: "llm-b", allowOverride: false }))
+      expect(await run(store.listBindings(t))).toEqual([{ ...binding, secret: "llm-b", allowOverride: false }])
+      await run(store.deleteBinding(binding))
+      expect(await run(store.listBindings(t))).toEqual([])
+      expect(await run(store.listBindings(other))).toHaveLength(1)
+    })
+
+    it("writes a grant's progress only while no newer decision replaced it", async () => {
+      const { store } = await make()
+      const t = tenantOf()
+      const grant = {
+        tenant: t,
+        serverId: "s",
+        entryHash: "sha256:a",
+        tools: ["kb.search"],
+        reason: "r",
+        grantedBy: "carol",
+        grantedAt: "2026-12-13T00:00:00.000Z",
+        desired: "installed" as const,
+        revision: 1,
+        phase: "pending" as const,
+        steps: [],
+        updatedAt: "2026-12-13T00:00:00.000Z"
+      }
+      const mine = async () => (await run(store.listGrants())).filter((g) => g.tenant === t)
+      await run(store.putGrant(grant))
+      await run(store.putGrant({ ...grant, revision: 2, desired: "removed" }))
+      expect(await run(store.updateGrant({ ...grant, phase: "ready" }))).toBe(false)
+      await run(store.deleteGrant(grant))
+      expect(await mine()).toEqual([{ ...grant, revision: 2, desired: "removed" }])
+      expect(await run(store.updateGrant({ ...grant, revision: 2, phase: "failed" }))).toBe(true)
+      await run(store.deleteGrant({ ...grant, revision: 2 }))
+      expect(await mine()).toEqual([])
+    })
   })
 })
 
@@ -660,88 +672,90 @@ const sampleIntegration = {
 }
 
 describe.each(adapters)("Definition versions: %s", (_, make) => {
-  it("writes a version once, lists a name newest first without content, and keeps tenants apart", async () => {
-    const { store } = await make()
-    const tenant = tenantId(randomUUID())
-    const meta = (v: DefinitionVersion) => ({
-      tenant: v.tenant,
-      kind: v.kind,
-      hash: v.hash,
-      name: v.name,
-      createdBy: v.createdBy,
-      createdAt: v.createdAt
-    })
-    const make1 = (v: Version, createdAt: string): DefinitionVersion => ({
-      ...v,
-      tenant,
-      createdBy: "carol",
-      createdAt
-    })
-    const one = make1(
-      releaseVersion("helper", { job: "helper", agent: "sha256:a", integrations: { api: "sha256:b" } }),
-      "2026-12-12T10:00:00.000Z"
-    )
-    const two = make1(releaseVersion("helper", { job: "helper" }), "2026-12-12T11:00:00.000Z")
-    expect(await run(store.insertVersion(one))).toBe(true)
-    expect(await run(store.insertVersion({ ...one, createdBy: "zed" }))).toBe(false)
-    expect(await run(store.insertVersion(two))).toBe(true)
-    expect(await run(store.getVersion(tenant, "release", one.hash))).toEqual(one)
-    expect(await run(store.getVersion(tenant, "job", one.hash))).toBeUndefined()
-    expect(await run(store.getVersion(tenantId(randomUUID()), "release", one.hash))).toBeUndefined()
-    expect(await run(store.listVersions(tenant, "release", "helper"))).toEqual([meta(two), meta(one)])
-    expect(await run(store.listVersions(tenantId(randomUUID()), "release", "helper"))).toEqual([])
-  })
-
-  it("keeps an agent, a job and an integration as written, and reads each back through its hash", async () => {
-    const { store } = await make()
-    const tenant = tenantId(randomUUID())
-    const spec = await run(decodeSpec(sampleAgent))
-    const job = await run(decodeJob(sampleJob))
-    const versions: Version[] = [agentVersion(spec), jobVersion(job), integrationVersion({ ...sampleIntegration })]
-    for (const v of versions) {
-      const stored: DefinitionVersion = { ...v, tenant, createdBy: "carol", createdAt: "2026-12-12T10:00:00.000Z" }
-      expect(await run(store.insertVersion(stored))).toBe(true)
-      expect(await run(store.getVersion(tenant, v.kind, v.hash))).toEqual(stored)
-      expect((await run(store.listVersions(tenant, v.kind, v.name))).map((m) => m.hash)).toEqual([v.hash])
-      expect(await run(typedVersion((await run(store.getVersion(tenant, v.kind, v.hash)))!))).toEqual(stored)
-    }
-  })
-
-  it("reads an old version a newer schema would refuse, and refuses one whose content no longer matches its hash", async () => {
-    const { store } = await make()
-    const tenant = tenantId(randomUUID())
-    // Written before a field became required: its hash is of what was written.
-    const old = { id: "stock-helper", name: "Old", legacy: true }
-    const written = { kind: "agent" as const, hash: canonicalHash(old), name: "stock-helper", content: old }
-    await run(
-      store.insertVersion(
-        {
-          ...written,
-          tenant,
-          createdBy: "carol",
-          createdAt: "2026-12-12T10:00:00.000Z"
-        } as unknown as DefinitionVersion
+  describe("VersionStore", () => {
+    it("writes a version once, lists a name newest first without content, and keeps tenants apart", async () => {
+      const { store } = await make()
+      const tenant = tenantId(randomUUID())
+      const meta = (v: DefinitionVersion) => ({
+        tenant: v.tenant,
+        kind: v.kind,
+        hash: v.hash,
+        name: v.name,
+        createdBy: v.createdBy,
+        createdAt: v.createdAt
+      })
+      const make1 = (v: Version, createdAt: string): DefinitionVersion => ({
+        ...v,
+        tenant,
+        createdBy: "carol",
+        createdAt
+      })
+      const one = make1(
+        releaseVersion("helper", { job: "helper", agent: "sha256:a", integrations: { api: "sha256:b" } }),
+        "2026-12-12T10:00:00.000Z"
       )
-    )
-    const read = await run(store.getVersion(tenant, "agent", written.hash))
-    expect(read?.content).toEqual(old)
-    expect(await run(store.listVersions(tenant, "agent", "stock-helper"))).toHaveLength(1)
-    // ... but is not a typed value today
-    await expect(run(typedVersion(read!))).rejects.toBeDefined()
-    // content that is not what the hash says is never handed out
-    await run(
-      store.insertVersion(
-        {
-          ...written,
-          hash: "sha256:wrong",
-          tenant,
-          createdBy: "carol",
-          createdAt: "2026-12-12T10:00:00.000Z"
-        } as unknown as DefinitionVersion
+      const two = make1(releaseVersion("helper", { job: "helper" }), "2026-12-12T11:00:00.000Z")
+      expect(await run(store.insertVersion(one))).toBe(true)
+      expect(await run(store.insertVersion({ ...one, createdBy: "zed" }))).toBe(false)
+      expect(await run(store.insertVersion(two))).toBe(true)
+      expect(await run(store.getVersion(tenant, "release", one.hash))).toEqual(one)
+      expect(await run(store.getVersion(tenant, "job", one.hash))).toBeUndefined()
+      expect(await run(store.getVersion(tenantId(randomUUID()), "release", one.hash))).toBeUndefined()
+      expect(await run(store.listVersions(tenant, "release", "helper"))).toEqual([meta(two), meta(one)])
+      expect(await run(store.listVersions(tenantId(randomUUID()), "release", "helper"))).toEqual([])
+    })
+
+    it("keeps an agent, a job and an integration as written, and reads each back through its hash", async () => {
+      const { store } = await make()
+      const tenant = tenantId(randomUUID())
+      const spec = await run(decodeSpec(sampleAgent))
+      const job = await run(decodeJob(sampleJob))
+      const versions: Version[] = [agentVersion(spec), jobVersion(job), integrationVersion({ ...sampleIntegration })]
+      for (const v of versions) {
+        const stored: DefinitionVersion = { ...v, tenant, createdBy: "carol", createdAt: "2026-12-12T10:00:00.000Z" }
+        expect(await run(store.insertVersion(stored))).toBe(true)
+        expect(await run(store.getVersion(tenant, v.kind, v.hash))).toEqual(stored)
+        expect((await run(store.listVersions(tenant, v.kind, v.name))).map((m) => m.hash)).toEqual([v.hash])
+        expect(await run(typedVersion((await run(store.getVersion(tenant, v.kind, v.hash)))!))).toEqual(stored)
+      }
+    })
+
+    it("reads an old version a newer schema would refuse, and refuses one whose content no longer matches its hash", async () => {
+      const { store } = await make()
+      const tenant = tenantId(randomUUID())
+      // Written before a field became required: its hash is of what was written.
+      const old = { id: "stock-helper", name: "Old", legacy: true }
+      const written = { kind: "agent" as const, hash: canonicalHash(old), name: "stock-helper", content: old }
+      await run(
+        store.insertVersion(
+          {
+            ...written,
+            tenant,
+            createdBy: "carol",
+            createdAt: "2026-12-12T10:00:00.000Z"
+          } as unknown as DefinitionVersion
+        )
       )
-    )
-    await expect(run(store.getVersion(tenant, "agent", "sha256:wrong"))).rejects.toBeDefined()
-    expect(await run(store.listVersions(tenant, "agent", "stock-helper"))).toHaveLength(2)
+      const read = await run(store.getVersion(tenant, "agent", written.hash))
+      expect(read?.content).toEqual(old)
+      expect(await run(store.listVersions(tenant, "agent", "stock-helper"))).toHaveLength(1)
+      // ... but is not a typed value today
+      await expect(run(typedVersion(read!))).rejects.toBeDefined()
+      // content that is not what the hash says is never handed out
+      await run(
+        store.insertVersion(
+          {
+            ...written,
+            hash: "sha256:wrong",
+            tenant,
+            createdBy: "carol",
+            createdAt: "2026-12-12T10:00:00.000Z"
+          } as unknown as DefinitionVersion
+        )
+      )
+      await expect(run(store.getVersion(tenant, "agent", "sha256:wrong"))).rejects.toBeDefined()
+      expect(await run(store.listVersions(tenant, "agent", "stock-helper"))).toHaveLength(2)
+    })
   })
 })
 

@@ -14,7 +14,7 @@ import type { Job } from "../domain/jobs"
 import { noScopes, type Scopes } from "../domain/scopes"
 import type { Approval, User } from "../domain/types"
 import type { Version } from "../domain/versions"
-import type { Store } from "../store/store"
+import type { Store, VersionStore } from "../store/store"
 
 /** As long as anything a person types in a chat. */
 export const MAX_MESSAGE = 4000
@@ -115,7 +115,10 @@ export const require_ = (user: User, action: ConsoleAction, resource: ResourceRe
 
 /** Keeps a version. Do this before anything points at it, so no reference is ever to content that was not kept. */
 export const keepVersion = (tenant: TenantId, by: string, v: Version) =>
-  Effect.flatMap(nowIso, (createdAt) => store((s) => s.insertVersion({ ...v, tenant, createdBy: by, createdAt })))
+  Effect.flatMap(
+    nowIso,
+    (createdAt) => store((s: VersionStore) => s.insertVersion({ ...v, tenant, createdBy: by, createdAt }))
+  )
 
 export const approvalRef = (a: Approval): ResourceRef => ({
   type: "Approval",

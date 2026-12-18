@@ -15,6 +15,7 @@ import { nowIso } from "../domain/clock"
 import { BadRequest, Conflict, NotFound } from "../domain/errors"
 import type { ApiIntegration, ApiPreview, IntegrationsView, User } from "../domain/types"
 import { integrationVersion } from "../domain/versions"
+import type { AuditStore, DefinitionStore } from "../store/store"
 import {
   allowed,
   DataSourcesTag,
@@ -48,7 +49,7 @@ const permitted = (keys: IntegrationsView["keys"], secret: string, host: string)
 export const listIntegrations = Effect.fn("api.listIntegrations")(function*(user: User) {
   yield* require_(user, "integrations/read", ref(user, "-"))
   const keys = yield* keysOf(user.tenant)
-  const saved = yield* store((s) => s.listIntegrations(user.tenant))
+  const saved = yield* store((s: DefinitionStore) => s.listIntegrations(user.tenant))
   return {
     integrations: saved.map((i) => ({
       ...i,
@@ -66,7 +67,7 @@ export const listIntegrations = Effect.fn("api.listIntegrations")(function*(user
  */
 export const workerIntegrations = Effect.fn("api.workerIntegrations")(function*(tenant: TenantId) {
   const keys = yield* keysOf(tenant)
-  return (yield* store((s) => s.listIntegrations(tenant))).map((i) => ({
+  return (yield* store((s: DefinitionStore) => s.listIntegrations(tenant))).map((i) => ({
     ...i,
     version: integrationVersion(i).hash,
     keyPermitted: !i.subscription || permitted(keys, i.subscription.secret, new URL(i.baseUrl).hostname)
@@ -174,7 +175,9 @@ export const draftIntegration = Effect.fn("api.draftIntegration")(function*(body
 })
 
 const audit = (user: User, what: string, ts: string) =>
-  store((s) => s.appendAudit({ runId: "-", ts, step: "integration", outcome: `${user.tenant} ${what} by ${user.id}` }))
+  store((s: AuditStore) =>
+    s.appendAudit({ runId: "-", ts, step: "integration", outcome: `${user.tenant} ${what} by ${user.id}` })
+  )
 
 export const createIntegration = Effect.fn("api.createIntegration")(function*(user: User, body: unknown) {
   yield* require_(user, "integrations/write", ref(user, "-"))
@@ -216,11 +219,11 @@ export const createIntegration = Effect.fn("api.createIntegration")(function*(us
   }
   const taken = new Conflict({ reason: "an integration with this id already exists" })
   // Looked up first, so the history of a name holds only what was saved under it.
-  if ((yield* store((s) => s.listIntegrations(user.tenant))).some((i) => i.id === saved.id)) {
+  if ((yield* store((s: DefinitionStore) => s.listIntegrations(user.tenant))).some((i) => i.id === saved.id)) {
     return yield* Effect.fail(taken)
   }
   yield* keepVersion(user.tenant, user.id, integrationVersion(saved))
-  if (!(yield* store((s) => s.insertIntegration(saved)))) return yield* Effect.fail(taken)
+  if (!(yield* store((s: DefinitionStore) => s.insertIntegration(saved)))) return yield* Effect.fail(taken)
   const key = q.subscription ? `key ${q.subscription.secret}` : "no key"
   yield* audit(user, `${saved.id} created (${definition.tools.length} operations of ${address.host}, ${key})`, at)
   yield* reconcileSchedules // a job whose API changed is out of the catalog until admitted again
@@ -229,9 +232,9 @@ export const createIntegration = Effect.fn("api.createIntegration")(function*(us
 
 export const deleteIntegration = Effect.fn("api.deleteIntegration")(function*(user: User, id: string) {
   yield* require_(user, "integrations/write", ref(user, id))
-  const saved = yield* store((s) => s.listIntegrations(user.tenant))
+  const saved = yield* store((s: DefinitionStore) => s.listIntegrations(user.tenant))
   if (!saved.some((i) => i.id === id)) return yield* Effect.fail(new NotFound())
-  yield* store((s) => s.deleteIntegration(user.tenant, id))
+  yield* store((s: DefinitionStore) => s.deleteIntegration(user.tenant, id))
   yield* audit(user, `${id} deleted`, yield* nowIso)
   yield* reconcileSchedules
   return { ok: true }
