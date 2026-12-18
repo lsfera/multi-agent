@@ -13,7 +13,6 @@
   "dependencies": {
     "@agent-platform/arc-config": "workspace:*",
     "@agent-platform/arc-mcp": "workspace:*",
-    "@agent-platform/control-api": "workspace:*",
     "effect": "4.2.1"
   },
   "devDependencies": {
