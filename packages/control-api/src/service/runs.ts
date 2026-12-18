@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import type { ResourceRef } from "../authz"
 import { nowIso } from "../clock"
 import { BadRequest, Conflict, NotFound } from "../errors"
-import { ENDED_STATUSES, type RunsPage } from "../store"
+import { ENDED_STATUSES, newestFirst, type RunsPage } from "../store"
 import type { AuditEntry, Run, RunDetail, RunEvent, User } from "../types"
 import { allowed, approvalRef, ControllerTag, filterAllowed, MAX_MESSAGE, parse, require_, store } from "./core"
 
@@ -21,7 +21,7 @@ export const ownRun = (user: User, id: RunId) =>
 export const RUNS_PAGE = 200
 export const RUNS_PAGE_MAX = 1000
 /** Rows read for one answer, whatever the caller may see of them: a person who may read few runs gets a short page. */
-const RUNS_SCANNED_MAX = 5000
+const RUNS_SCANNED_MAX = 20_000
 
 /** `limit` and `before` as the caller wrote them. Anything else is refused, never taken as another number. */
 export const runsPageOf = (
@@ -44,6 +44,13 @@ export const runsPageOf = (
   }
   return Effect.succeed<RunsPage>({ limit, before: { startedAt: new Date(startedAt).toISOString(), id } })
 }
+
+/** Every run still going that this person may read, newest first: what an approval waits on, whatever its age. */
+export const listOpenRuns = Effect.fn("api.listOpenRuns")(function*(user: User) {
+  const going = (yield* store((s) => s.listUnendedRuns())).filter((r) => r.tenant === user.tenant)
+  const readable = yield* filterAllowed(going, (r) => allowed(user, "runs/read", runRef(r)))
+  return [...readable].sort(newestFirst)
+})
 
 /**
  * The newest runs this person may read, one page of them. The store pages by what exists; what a person may read is

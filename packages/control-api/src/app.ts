@@ -258,9 +258,11 @@ export function createApp(rawDeps: Deps) {
     "/runs",
     (c) =>
       withUser(c, (u) =>
-        svc.runsPageOf({ limit: c.req.query("limit"), before: c.req.query("before") }).pipe(
-          Effect.flatMap((page) => svc.listRuns(u, page))
-        ))
+        c.req.query("open") === "yes"
+          ? svc.listOpenRuns(u)
+          : svc.runsPageOf({ limit: c.req.query("limit"), before: c.req.query("before") }).pipe(
+            Effect.flatMap((page) => svc.listRuns(u, page))
+          ))
   )
   api.get("/runs/:id", (c) => withId(c, RunIdSchema, (u, id) => svc.getRun(u, id, deps.traceUiUrl)))
   api.post("/runs/:id/messages", async (c) => {

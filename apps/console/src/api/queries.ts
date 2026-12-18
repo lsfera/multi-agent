@@ -55,7 +55,7 @@ export class GetDevUsers extends Query.Service<GetDevUsers>()("console/GetDevUse
 
 export class GetRuns extends Query.Service<GetRuns>()("console/GetRuns", {
   /** How many of the newest runs; the API's own number when none is said. */
-  args: { limit: Schema.optional(Schema.Number) },
+  args: { limit: Schema.optional(Schema.Number), open: Schema.optional(Schema.Boolean) },
   success: RunsSchema,
   error: ApiFailure,
   staleTime: 0,
@@ -65,8 +65,12 @@ export class GetRuns extends Query.Service<GetRuns>()("console/GetRuns", {
   static readonly layer = this.toLayer(
     Effect.map(
       Effect.service(Api),
-      (api) => ({ limit }: { readonly limit?: number | undefined }) =>
-        api.call("GET", limit === undefined ? "/api/runs" : `/api/runs?limit=${limit}`, RunsSchema)
+      (api) => ({ limit, open }: { readonly limit?: number | undefined; readonly open?: boolean | undefined }) =>
+        api.call(
+          "GET",
+          open === true ? "/api/runs?open=yes" : limit === undefined ? "/api/runs" : `/api/runs?limit=${limit}`,
+          RunsSchema
+        )
     )
   )
 }
