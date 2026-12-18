@@ -11,12 +11,12 @@ review item "production shape". Items marked [Unverified] are not decisions.
 
 | What | Where | With two instances |
 | --- | --- | --- |
-| Live-update fan-out | `events.ts` `ChangeHub` | an event reaches only the console connected to the instance that wrote |
-| A webhook's limit of runs | `hooks.ts` per-job `Semaphore` | each instance lets one more in |
-| Calls of an admitted job (A2A) | `a2a.ts` `turns()` | the same |
+| Live-update fan-out | `edge/events.ts` `ChangeHub` | an event reaches only the console connected to the instance that wrote |
+| A webhook's limit of runs | `edge/hooks.ts` per-job `Semaphore` | each instance lets one more in |
+| Calls of an admitted job (A2A) | `edge/a2a.ts` `turns()` | the same |
 | Schedule reconcile | `service/core.ts` `SchedulesTag` | two reconciles race on create and delete |
-| Sweeps (decisions, lost runs) | `server.ts` `again(...)` | both run every tick: idempotent, but twice the work and racing |
-| Rate limits | `throttle.ts` `TokenBuckets` | each instance has its own bucket |
+| Sweeps (decisions, lost runs) | `edge/server.ts` `again(...)` | both run every tick: idempotent, but twice the work and racing |
+| Rate limits | `edge/throttle.ts` `TokenBuckets` | each instance has its own bucket |
 
 - Already safe: migrations (advisory lock; an instance older than the database refuses to start), the run report (moves
   forward only), approval delivery (audit written once), the write ledger (in Postgres).
