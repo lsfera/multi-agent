@@ -1,7 +1,7 @@
 import { secretsProvider } from "@agent-platform/arc-config"
 import type { ToolCatalog } from "@agent-platform/arc-llm"
 import { catalogRoot, entryIds, loadEntry, mergeCatalogs, serveEntry } from "@agent-platform/arc-mcp"
-import { fetchBinding, fetchGrants, serveGrant } from "@agent-platform/control-api"
+import { fetchBinding, fetchGrants, serveGrant } from "@agent-platform/control-client"
 import { Effect } from "effect"
 
 const without = (catalog: ToolCatalog, names: ReadonlySet<string>): ToolCatalog =>

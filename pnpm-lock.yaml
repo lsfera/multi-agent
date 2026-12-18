@@ -30,9 +30,9 @@ importers:
       '@agent-platform/arc-runtime':
         specifier: workspace:*
         version: link:../../../packages/arc-runtime
-      '@agent-platform/control-api':
+      '@agent-platform/control-client':
         specifier: workspace:*
-        version: link:../../../packages/control-api
+        version: link:../../../packages/control-client
       '@agent-platform/telemetry':
         specifier: workspace:*
         version: link:../../../packages/telemetry
@@ -46,6 +46,9 @@ importers:
         specifier: 4.2.1
         version: 4.2.1
     devDependencies:
+      '@agent-platform/control-api':
+        specifier: workspace:*
+        version: link:../../../packages/control-api
       '@agent-platform/testing':
         specifier: workspace:*
         version: link:../../../packages/testing
@@ -159,9 +162,9 @@ importers:
       '@agent-platform/arc-runtime':
         specifier: workspace:*
         version: link:../../../packages/arc-runtime
-      '@agent-platform/control-api':
+      '@agent-platform/control-client':
         specifier: workspace:*
-        version: link:../../../packages/control-api
+        version: link:../../../packages/control-client
       '@agent-platform/telemetry':
         specifier: workspace:*
         version: link:../../../packages/telemetry
@@ -175,6 +178,9 @@ importers:
         specifier: 4.2.1
         version: 4.2.1
     devDependencies:
+      '@agent-platform/control-api':
+        specifier: workspace:*
+        version: link:../../../packages/control-api
       '@temporalio/testing':
         specifier: ^1.28.0
         version: 1.28.0(esbuild@0.28.2)(lightningcss@1.33.0)(long@5.3.2)(postcss@8.5.35)(protobufjs@8.8.1)
@@ -304,6 +310,9 @@ importers:
       '@agent-platform/control-api':
         specifier: workspace:*
         version: link:../../packages/control-api
+      '@agent-platform/control-client':
+        specifier: workspace:*
+        version: link:../../packages/control-client
       '@agent-platform/telemetry':
         specifier: workspace:*
         version: link:../../packages/telemetry
@@ -601,6 +610,9 @@ importers:
       '@agent-platform/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@agent-platform/control-client':
+        specifier: workspace:*
+        version: link:../control-client
       '@agent-platform/telemetry':
         specifier: workspace:*
         version: link:../telemetry
@@ -638,6 +650,37 @@ importers:
       tsx:
         specifier: ^4.23.16
         version: 4.23.16
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))
+
+  packages/control-client:
+    dependencies:
+      '@agent-platform/arc-config':
+        specifier: workspace:*
+        version: link:../arc-config
+      '@agent-platform/arc-llm':
+        specifier: workspace:*
+        version: link:../arc-llm
+      '@agent-platform/arc-mcp':
+        specifier: workspace:*
+        version: link:../arc-mcp
+      '@agent-platform/arc-runtime':
+        specifier: workspace:*
+        version: link:../arc-runtime
+      '@agent-platform/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      effect:
+        specifier: 4.2.1
+        version: 4.2.1
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
       typescript:
         specifier: ^7.0.2
         version: 7.0.2

@@ -1,7 +1,7 @@
 import { type SecretStore } from "@agent-platform/arc-config"
 import type { Credential } from "@agent-platform/arc-llm"
 import { BrainFailed } from "@agent-platform/arc-runtime"
-import { fetchBinding } from "@agent-platform/control-api"
+import { fetchBinding } from "@agent-platform/control-client"
 import { Effect } from "effect"
 
 /**

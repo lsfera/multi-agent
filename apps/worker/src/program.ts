@@ -30,7 +30,7 @@ import {
   httpReporter,
   keepAgentRegistered,
   postAgentRegistration
-} from "@agent-platform/control-api"
+} from "@agent-platform/control-client"
 import { TelemetryLive } from "@agent-platform/telemetry"
 import { Config, Data, Effect, Layer, Option, Redacted, Ref } from "effect"
 import type { ControlApi } from "./integrations"

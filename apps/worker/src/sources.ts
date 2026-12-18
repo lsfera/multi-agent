@@ -11,7 +11,7 @@ import {
   fetchPeers,
   fetchSkills,
   serveGrant
-} from "@agent-platform/control-api"
+} from "@agent-platform/control-client"
 import { Effect, Option } from "effect"
 import {
   type ControlApi,

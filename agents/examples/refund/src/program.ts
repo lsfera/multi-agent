@@ -1,6 +1,11 @@
 import { CedarPolicyLive, reporterLayerFromPromises, runtimeLayer, tenantQueue } from "@agent-platform/arc-runtime"
 import { runWorker } from "@agent-platform/arc-runtime/worker"
-import { controlApiLimits, httpReporter, keepAgentRegistered, postAgentRegistration } from "@agent-platform/control-api"
+import {
+  controlApiLimits,
+  httpReporter,
+  keepAgentRegistered,
+  postAgentRegistration
+} from "@agent-platform/control-client"
 import { TelemetryLive } from "@agent-platform/telemetry"
 import { Config, Effect, Layer, Redacted } from "effect"
 import { ScriptedRefundBrain } from "./brain"

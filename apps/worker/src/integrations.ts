@@ -7,7 +7,7 @@ import {
   mcpCatalog,
   serveRest
 } from "@agent-platform/arc-mcp"
-import { fetchIntegrations } from "@agent-platform/control-api"
+import { fetchIntegrations } from "@agent-platform/control-client"
 import { Data, Effect, Redacted } from "effect"
 import { randomBytes } from "node:crypto"
 

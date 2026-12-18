@@ -4,14 +4,8 @@ import { staticSecrets } from "@agent-platform/arc-config"
 import { ManifestSchema, mcpCatalog } from "@agent-platform/arc-mcp"
 import { INPUT_SCHEMA, serveHttp } from "@agent-platform/arc-mcp/testing"
 import { canonicalHash } from "@agent-platform/arc-runtime"
-import {
-  controlApiLedger,
-  createApp,
-  demoUsers,
-  DevAuthenticator,
-  poolQueryable,
-  PostgresStore
-} from "@agent-platform/control-api"
+import { createApp, demoUsers, DevAuthenticator, poolQueryable, PostgresStore } from "@agent-platform/control-api"
+import { controlApiLedger } from "@agent-platform/control-client"
 import { type Postgres, startPostgres } from "@agent-platform/testing"
 import { serve } from "@hono/node-server"
 import { Effect, Exit, Schema } from "effect"
