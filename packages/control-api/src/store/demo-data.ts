@@ -2,8 +2,7 @@ import { approvalId, runId, tenantId } from "../domain/ids"
 import { MemoryStore } from "./memory-store"
 
 /** Demo data so the console has something to show in dev. Not used in tests unless asked. */
-export function seedDemo(store: MemoryStore): void {
-  const now = Date.now()
+export function seedDemo(store: MemoryStore, now: number): void {
   const iso = (msAgo: number) => new Date(now - msAgo).toISOString()
   const lookup = {
     name: "orders.get",

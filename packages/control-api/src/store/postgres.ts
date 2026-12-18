@@ -351,7 +351,7 @@ export class PostgresStore implements Store {
      WHERE runs.tenant = EXCLUDED.tenant
        AND (runs.status NOT IN ('succeeded', 'failed', 'cancelled')
          OR (runs.status = EXCLUDED.status AND runs.outcome IS NOT DISTINCT FROM EXCLUDED.outcome))
-     RETURNING id`, // see reportFits: a run id never moves between tenants, an ended run stays ended, a trial is one from its start
+     RETURNING id`, // the rule of domain/run.ts (applyReport): a run id never moves between tenants, an ended run stays ended, a trial is one from its start
       [
         r.id,
         r.tenant,

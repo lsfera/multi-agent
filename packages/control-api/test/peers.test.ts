@@ -113,7 +113,7 @@ describe("an agent made in the console with peers", () => {
     const call = (method: string, path: string, body?: unknown) =>
       app.request(path, {
         method,
-        headers: { authorization: `Bearer ${devAuth.issue("carol")}`, "content-type": "application/json" },
+        headers: { authorization: `Bearer ${devAuth.issue("carol", Date.now())}`, "content-type": "application/json" },
         ...(body === undefined ? {} : { body: JSON.stringify(body) })
       })
     const create = async (over: object = {}) => {

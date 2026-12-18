@@ -44,7 +44,7 @@ const scopes = {
 } as const
 
 const setup = async (gitJobs: Job[] = [], store = new MemoryStore()) => {
-  if (store.agents.length === 0) seedDemo(store)
+  if (store.agents.length === 0) seedDemo(store, Date.now())
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const controller = new RecordingController()
   const app = createApp({
@@ -59,7 +59,7 @@ const setup = async (gitJobs: Job[] = [], store = new MemoryStore()) => {
   const call = (method: string, path: string, user: string, body?: unknown) =>
     app.request(path, {
       method,
-      headers: { authorization: `Bearer ${devAuth.issue(user)}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${devAuth.issue(user, Date.now())}`, "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body)
     })
   const reason = async (r: Response) => ((await r.json()) as { error: string }).error

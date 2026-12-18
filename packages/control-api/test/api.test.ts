@@ -14,12 +14,12 @@ import { approvalId, runId, tenantId } from "../src/domain/ids"
 
 function setup() {
   const store = new MemoryStore()
-  seedDemo(store)
+  seedDemo(store, Date.now())
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const controller = new RecordingController()
   const app = createApp({ store, auth: devAuth, devAuth, controller, ingestToken: "ingest" })
   const as = (userId: string) => ({
-    authorization: `Bearer ${devAuth.issue(userId)}`,
+    authorization: `Bearer ${devAuth.issue(userId, Date.now())}`,
     "content-type": "application/json"
   })
   return { app, store, controller, as }
@@ -385,7 +385,7 @@ describe("dev tokens and the Effect clock", () => {
   it("a token is valid until its expiry on the Effect clock, then rejected", async () => {
     const { TestClock } = await import("effect/testing")
     const devAuth = new DevAuthenticator("test-secret", demoUsers)
-    const token = devAuth.issue("alice", 60_000, 1_000_000)!
+    const token = devAuth.issue("alice", 1_000_000, 60_000)!
     const at = (ms: number) => Effect.runPromise(Effect.result(
       Effect.provide(
         Effect.flatMap(TestClock.setTime(ms), () => devAuth.authenticate(`Bearer ${token}`)),
@@ -513,7 +513,7 @@ describe("telemetry", () => {
       controller: new RecordingController(),
       telemetry: TelemetryLive("test-api").pipe(Layer.provide(ConfigProvider.layer(env)))
     })
-    await app.request("/api/runs", { headers: { authorization: `Bearer ${devAuth.issue("alice")}` } })
+    await app.request("/api/runs", { headers: { authorization: `Bearer ${devAuth.issue("alice", Date.now())}` } })
     await app.dispose() // flushes buffered spans
     collector.closeAllConnections()
     collector.close()

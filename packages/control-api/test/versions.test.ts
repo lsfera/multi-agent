@@ -39,14 +39,14 @@ const FULL = /^sha256:[0-9a-f]{64}$/
 
 const setup = (gitJobs: Job[] = []) => {
   const store = new MemoryStore()
-  seedDemo(store)
+  seedDemo(store, Date.now())
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const controller = new RecordingController()
   const app = createApp({ store, auth: devAuth, devAuth, controller, jobs: gitJobs, ingestToken: "ingest" })
   const call = (method: string, path: string, user: string, body?: unknown) =>
     app.request(path, {
       method,
-      headers: { authorization: `Bearer ${devAuth.issue(user)}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${devAuth.issue(user, Date.now())}`, "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body)
     })
   const worker = (path: string, body?: unknown) =>

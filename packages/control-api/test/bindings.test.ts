@@ -70,7 +70,7 @@ describe("resolving a slot", () => {
 
 const setup = async (s: Scopes = scopes, jobFields: Record<string, unknown> = {}) => {
   const store = new MemoryStore()
-  seedDemo(store)
+  seedDemo(store, Date.now())
   const job = await Effect.runPromise(decodeJob({
     id: "nightly",
     tenant: "acme",
@@ -95,7 +95,7 @@ const setup = async (s: Scopes = scopes, jobFields: Record<string, unknown> = {}
   const call = (method: string, path: string, user: string, body?: unknown) =>
     app.request(path, {
       method,
-      headers: { authorization: `Bearer ${devAuth.issue(user)}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${devAuth.issue(user, Date.now())}`, "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body)
     })
   const bind = (user: string, level: Binding["level"], scopeId: string, secret: string, allowOverride = true) =>

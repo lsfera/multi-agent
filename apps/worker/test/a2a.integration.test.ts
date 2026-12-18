@@ -102,7 +102,7 @@ let agents = ""
 const call = async (who: string, method: string, path: string, body?: unknown) => {
   const response = await app.request(path, {
     method,
-    headers: { authorization: `Bearer ${auth.issue(who)}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${auth.issue(who, Date.now())}`, "content-type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   })
   return { status: response.status, body: await response.json() as any }
@@ -357,7 +357,7 @@ const ask = (peer: string, workflowId: string, extra: Record<string, unknown> = 
   })
 const callerDetail = async (runId: string) => {
   const response = await callerApp.request(`/api/runs/${runId}`, {
-    headers: { authorization: `Bearer ${auth.issue("dave")}` }
+    headers: { authorization: `Bearer ${auth.issue("dave", Date.now())}` }
   })
   return await response.json() as any
 }
@@ -416,7 +416,7 @@ describe("an agent asking a peer on another platform", () => {
     const asked = async (who: string, method: string, path: string, body?: unknown) => {
       const response = await callerApp.request(path, {
         method,
-        headers: { authorization: `Bearer ${auth.issue(who)}`, "content-type": "application/json" },
+        headers: { authorization: `Bearer ${auth.issue(who, Date.now())}`, "content-type": "application/json" },
         ...(body === undefined ? {} : { body: JSON.stringify(body) })
       })
       const answer = await response.json() as any

@@ -93,7 +93,7 @@ describe("OIDC authenticator", () => {
 
   it("protects the API end to end: valid token reaches /api/me, a forged one gets 401", async () => {
     const store = new MemoryStore()
-    seedDemo(store)
+    seedDemo(store, Date.now())
     const app = createApp({ store, auth: authn(), controller: new RecordingController() })
     const ok = await app.request("/api/approvals?status=pending", {
       headers: { authorization: `Bearer ${await sign({ ...alice, email: "alice" })}` }

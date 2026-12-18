@@ -4,7 +4,7 @@ import { dbCatalogRoot } from "@agent-platform/arc-db"
 import { skillsRoot } from "@agent-platform/arc-llm/skills"
 import { TelemetryLive } from "@agent-platform/telemetry"
 import { serve } from "@hono/node-server"
-import { Cause, Config, Effect, Exit, Fiber, Option, Redacted, Schedule } from "effect"
+import { Cause, Clock, Config, Effect, Exit, Fiber, Option, Redacted, Schedule } from "effect"
 import { readFile } from "node:fs/promises"
 import { loadDataSources } from "../catalog/data-sources"
 import { loadPeerCatalog } from "../catalog/peers"
@@ -57,9 +57,9 @@ const main = Effect.scoped(Effect.gen(function*() {
   const sampleData = yield* Config.Literals(["on", "off"], "SAMPLE_DATA").pipe(Config.withDefault("off"))
   const store: Store = yield* Option.match(databaseUrl, {
     onNone: () =>
-      Effect.sync(() => {
+      Effect.map(Clock.currentTimeMillis, (now) => {
         const m = new MemoryStore()
-        if (sampleData === "on") seedDemo(m)
+        if (sampleData === "on") seedDemo(m, now)
         return m
       }),
     onSome: (url) => Effect.gen(function*() {

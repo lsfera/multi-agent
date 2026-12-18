@@ -35,7 +35,7 @@ const entry = {
 
 const setup = () => {
   const store = new MemoryStore()
-  seedDemo(store)
+  seedDemo(store, Date.now())
   const calls: unknown[] = []
   const plugins: PluginCatalog = {
     list: () => [entry],
@@ -60,7 +60,7 @@ const setup = () => {
   const call = (method: string, path: string, user: string, body?: unknown) =>
     app.request(path, {
       method,
-      headers: { authorization: `Bearer ${devAuth.issue(user)}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${devAuth.issue(user, Date.now())}`, "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body)
     })
   const internal = (path: string, header: Record<string, string>, body?: unknown) =>

@@ -8,7 +8,7 @@ import {
   type TenantId,
   TenantIdSchema
 } from "@agent-platform/contracts"
-import { Effect, Layer, ManagedRuntime, Schema } from "effect"
+import { Clock, Effect, Layer, ManagedRuntime, Schema } from "effect"
 import type { Context } from "hono"
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
@@ -120,7 +120,7 @@ export function createApp(rawDeps: Deps) {
     app.post("/auth/dev-login", async (c) => {
       const body = decodeDevLogin(await json(c))
       if (body._tag === "None") return c.json({ error: "invalid body" }, 400)
-      const token = dev.issue(body.value.userId)
+      const token = dev.issue(body.value.userId, await runtime.runPromise(Clock.currentTimeMillis))
       return token ? c.json({ token }) : c.json({ error: "unknown user" }, 401)
     })
   }
