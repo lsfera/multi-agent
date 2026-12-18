@@ -1,4 +1,4 @@
-import type { AgentDeclaration, ToolDescriptor, ToolImpl } from "@agent-platform/arc-runtime"
+import type { AgentDeclaration, ToolCatalog, ToolDescriptor, ToolImpl } from "@agent-platform/arc-runtime"
 import { ASK_TOOL, canonicalHash, DELEGATE_TOOL, MAX_TASKS, READ_SKILL_TOOL } from "@agent-platform/arc-runtime"
 import { Data, Effect, Schema } from "effect"
 
@@ -86,7 +86,7 @@ export const skillReader = (skills: readonly string[]): ToolDescriptor => ({
 })
 
 /** The dependencies a spec draws from: each entry is a connector (descriptor plus implementation). */
-export type ToolCatalog = Readonly<Record<string, { descriptor: ToolDescriptor; impl: ToolImpl }>>
+export type { ToolCatalog } from "@agent-platform/arc-runtime"
 
 export class InvalidSpec extends Data.TaggedError("InvalidSpec")<{ readonly spec: string; readonly reason: string }> {}
 

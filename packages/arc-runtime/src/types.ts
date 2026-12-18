@@ -34,6 +34,9 @@ export interface ToolContext {
 }
 export type ToolImpl = (args: Args, ctx: ToolContext) => Effect.Effect<Record<string, unknown>, ToolFailed>
 
+/** The tools a connector offers: each is a descriptor and its implementation. Connectors and agent specs meet here. */
+export type ToolCatalog = Readonly<Record<string, { descriptor: ToolDescriptor; impl: ToolImpl }>>
+
 /** One step the brain has taken: either `result` (the tool ran) or `error` (nothing usable came of it). */
 export interface StepRecord {
   tool?: string | undefined

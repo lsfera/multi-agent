@@ -1,5 +1,5 @@
 import type { SecretStore } from "@agent-platform/arc-config"
-import type { ToolCatalog } from "@agent-platform/arc-llm"
+import type { ToolCatalog } from "@agent-platform/arc-runtime"
 import { type Args, rowDecoder, ToolFailed } from "@agent-platform/arc-runtime"
 import { Effect, Redacted } from "effect"
 import pg from "pg"

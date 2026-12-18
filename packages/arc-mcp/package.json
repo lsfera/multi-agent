@@ -18,7 +18,6 @@
   },
   "dependencies": {
     "@agent-platform/arc-config": "workspace:*",
-    "@agent-platform/arc-llm": "workspace:*",
     "@agent-platform/arc-runtime": "workspace:*",
     "@modelcontextprotocol/client": "^2.5.0",
     "@modelcontextprotocol/node": "^2.1.2",

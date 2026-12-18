@@ -1,5 +1,5 @@
 import { requireSecret, type SecretStore } from "@agent-platform/arc-config"
-import type { ToolCatalog } from "@agent-platform/arc-llm"
+import type { ToolCatalog } from "@agent-platform/arc-runtime"
 import { type Args, canonicalHash, rowDecoder, type ToolDescriptor, ToolFailed } from "@agent-platform/arc-runtime"
 import {
   Client,

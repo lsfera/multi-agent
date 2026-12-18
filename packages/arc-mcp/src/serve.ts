@@ -1,5 +1,5 @@
 import type { SecretStore } from "@agent-platform/arc-config"
-import type { ToolCatalog } from "@agent-platform/arc-llm"
+import type { ToolCatalog } from "@agent-platform/arc-runtime"
 import { ToolFailed } from "@agent-platform/arc-runtime"
 import { Effect } from "effect"
 import { mcpCatalog, type WriteLedger } from "./catalog"
