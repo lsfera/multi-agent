@@ -28,7 +28,7 @@ import { MemoryStore, seedDemo, type Store } from "./store"
 // then the app runtime, then the Temporal connection).
 const main = Effect.scoped(Effect.gen(function*() {
   const port = yield* Config.Number("PORT").pipe(Config.withDefault(8787))
-  const hostSetting = Option.getOrUndefined(yield* Config.option(Config.String("HOST")))
+  const listenSetting = Option.getOrUndefined(yield* Config.option(Config.String("API_HOST")))
   const authSecret = yield* Config.Redacted("DEV_AUTH_SECRET").pipe(
     Config.withDefault(Redacted.make("dev-only-secret"))
   )
@@ -171,7 +171,7 @@ const main = Effect.scoped(Effect.gen(function*() {
   yield* Effect.tryPromise({ try: () => app.ready(), catch: (cause) => new Unavailable({ cause }) }) // a bad policy or config fails here, before we accept traffic
 
   yield* Effect.acquireRelease(
-    Effect.sync(() => serve({ fetch: app.fetch, port, hostname: listenHost(signIn, hostSetting) })),
+    Effect.sync(() => serve({ fetch: app.fetch, port, hostname: listenHost(signIn, listenSetting) })),
     (server) =>
       Effect.callback<void>((resume) => {
         server.close(() => resume(Effect.void))

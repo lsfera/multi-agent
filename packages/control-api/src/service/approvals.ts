@@ -20,7 +20,7 @@ export const listApprovals = Effect.fn("api.listApprovals")(function*(user: User
   const list = yield* store((s) => s.listApprovals(user.tenant, status))
   // The inbox holds what a person can still decide.
   const open = yield* Effect.filter(list, (a) => Effect.map(unanswerable(a), (gone) => !gone), {
-    concurrency: "unbounded"
+    concurrency: 10
   })
   return yield* filterAllowed(open, (a) => allowed(user, "approvals/read", approvalRef(a)))
 })

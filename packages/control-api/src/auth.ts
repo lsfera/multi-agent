@@ -30,7 +30,7 @@ export const authMode = (
 
 /**
  * Where the API listens. The demo accounts let anyone who can reach it sign in, so in development it answers this
- * machine only; HOST widens that on purpose (a container that must reach it). With OIDC it listens on every interface.
+ * machine only; API_HOST widens that on purpose (a container that must reach it). With OIDC it listens on every interface.
  */
 export const listenHost = (signIn: "oidc" | "dev", host: string | undefined): string | undefined =>
   host !== undefined && host !== "" ? host : signIn === "dev" ? "127.0.0.1" : undefined
