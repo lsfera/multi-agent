@@ -32,6 +32,7 @@ import type {
   TenantSettings
 } from "../domain/types"
 import { intact } from "../domain/versions"
+import { KeyedLocks } from "./locks"
 import type {
   AgentDefinition,
   AgentTestRef,
@@ -83,6 +84,10 @@ export class MemoryStore implements Store {
       lastAttemptMs?: number
     }
   >()
+
+  private readonly locks = new KeyedLocks()
+  withLock = <A, E, R>(key: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | Unavailable, R> =>
+    this.locks.with(key, effect)
 
   constructor(private readonly clock: () => string = () => new Date().toISOString()) {}
 

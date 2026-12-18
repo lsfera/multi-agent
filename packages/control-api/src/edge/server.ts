@@ -67,7 +67,10 @@ const main = Effect.scoped(Effect.gen(function*() {
       }),
     onSome: (url) => Effect.gen(function*() {
       const pool = yield* Effect.acquireRelease(
-        Effect.sync(() => storePool(Redacted.value(url))),
+        Effect.map(
+          Config.Number("DATABASE_POOL_MAX").pipe(Config.withDefault(10)),
+          (max) => storePool(Redacted.value(url), max)
+        ),
         (p) => Effect.promise(() => p.end().catch(() => {})) // a finalizer never fails
       )
       const pgStore = new PostgresStore(poolQueryable(pool))

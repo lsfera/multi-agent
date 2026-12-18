@@ -9,7 +9,7 @@ import { runId as makeRunId } from "../domain/ids"
 import { inputFrom, readCapped } from "../domain/input"
 import { type Job, type JobA2a, jobHash } from "../domain/jobs"
 import type { Run } from "../domain/types"
-import type { ApiServices } from "../service"
+import { type ApiServices, StoreTag } from "../service"
 import {
   admissionStatus,
   ControllerTag,
@@ -308,7 +308,7 @@ const asRefusal = <A, E, R>(program: Effect.Effect<A, E, R>) =>
 const logFailure = (d: A2aDeps, jobId: string, cause: unknown) =>
   d.api(Effect.logWarning(`a2a ${jobId}: a call failed`, cause)).catch(() => {})
 
-const opsFor = (d: A2aDeps, caller: Caller, buckets: TokenBuckets, inTurn: InTurn): A2aOps => {
+const opsFor = (d: A2aDeps, caller: Caller, buckets: TokenBuckets): A2aOps => {
   const run = async <A, E>(program: Effect.Effect<A, E, ApiServices>): Promise<A> => {
     let out
     try {
@@ -322,7 +322,7 @@ const opsFor = (d: A2aDeps, caller: Caller, buckets: TokenBuckets, inTurn: InTur
   }
   return {
     // One at a time for a job, so calls arriving together are counted against its limit.
-    send: (request) => inTurn(caller.job.id, () => run(send(caller, request, buckets))),
+    send: (request) => run(inTurn(caller.job.id, send(caller, request, buckets))),
     get: (id) => run(following(caller).pipe(Effect.andThen(ownRun(caller, id)), Effect.flatMap(taskOf))),
     cancel: (id) =>
       run(Effect.gen(function*() {
@@ -343,21 +343,12 @@ const opsFor = (d: A2aDeps, caller: Caller, buckets: TokenBuckets, inTurn: InTur
   }
 }
 
-type InTurn = <A>(key: string, work: () => Promise<A>) => Promise<A>
-
-/** Runs the work of one key after another. Within this process: several API instances could each let one more in. */
-const turns = (): InTurn => {
-  const last = new Map<string, Promise<unknown>>()
-  return (key, work) => {
-    const next = (last.get(key) ?? Promise.resolve()).then(work, work)
-    last.set(key, next.catch(() => {}))
-    return next
-  }
-}
+/** The work of one job after another, across API instances, so calls arriving together are counted against its limit. */
+const inTurn = <A, E, R>(job: string, work: Effect.Effect<A, E, R>) =>
+  Effect.flatMap(StoreTag, (s) => s.withLock(`a2a:${job}`, work))
 
 export function createA2aRoutes(d: A2aDeps) {
   const buckets = d.buckets ?? new TokenBuckets()
-  const inTurn = turns()
   const app = new Hono()
 
   /** The caller, or the answer that turns it away. An unknown job and a wrong token look the same. */
@@ -407,7 +398,7 @@ export function createA2aRoutes(d: A2aDeps) {
     } catch {
       return c.json({ error: "not JSON" }, 400)
     }
-    return c.json(await serveRpc(opsFor(d, caller, buckets, inTurn), body, c.req.header("a2a-version")) as never)
+    return c.json(await serveRpc(opsFor(d, caller, buckets), body, c.req.header("a2a-version")) as never)
   })
   return app
 }
