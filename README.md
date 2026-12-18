@@ -42,7 +42,7 @@ Specs are in [`agents/specs`](agents/specs), jobs in [`jobs`](jobs).
 | `packages/arc-llm` | agents from specs: prompt, tools, model gateways |
 | `packages/arc-mcp`, `packages/arc-db` | MCP servers and database queries as tools |
 | `packages/arc-config` | where secrets and configuration are read from |
-| `packages/control-api`, `apps/console` | the API and the web console |
+| `packages/control-api`, `packages/control-client`, `apps/console` | the API, what workers say to it, and the web console |
 | `apps/worker`, `apps/installer`, `apps/box` | the generic worker, the MCP installer, one isolated LLM step |
 | `policy`, `contracts`, `deploy` | Cedar schema and policies, wire contracts, local stand-ins |
 

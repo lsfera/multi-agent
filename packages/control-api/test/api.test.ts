@@ -1,5 +1,6 @@
 import { Limits, Reporter } from "@agent-platform/arc-runtime"
 import { CedarLive } from "@agent-platform/cedar"
+import { controlApiLimits, httpReporter, postAgentRegistration } from "@agent-platform/control-client"
 import { TelemetryLive } from "@agent-platform/telemetry"
 import { ConfigProvider, Effect, Layer } from "effect"
 import { createServer } from "node:http"
@@ -8,7 +9,7 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { isAllowed as isAllowedEffect } from "../src/authz"
 import { Unavailable } from "../src/errors"
 import { approvalId, runId, tenantId } from "../src/ids"
-import { controlApiLimits, httpReporter, postAgentRegistration, storeReporterLayer } from "../src/index"
+import { storeReporterLayer } from "../src/index"
 import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src/index"
 
 function setup() {

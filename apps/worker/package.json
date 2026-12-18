@@ -22,6 +22,7 @@
     "@agent-platform/arc-mcp": "workspace:*",
     "@agent-platform/arc-runtime": "workspace:*",
     "@agent-platform/control-api": "workspace:*",
+    "@agent-platform/control-client": "workspace:*",
     "@agent-platform/telemetry": "workspace:*",
     "@temporalio/client": "^1.28.0",
     "effect": "4.2.1"

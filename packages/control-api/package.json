@@ -23,6 +23,7 @@
     "@agent-platform/arc-runtime": "workspace:*",
     "@agent-platform/cedar": "workspace:*",
     "@agent-platform/contracts": "workspace:*",
+    "@agent-platform/control-client": "workspace:*",
     "@agent-platform/telemetry": "workspace:*",
     "@cedar-policy/cedar-wasm": "4.15.0",
     "@hono/node-server": "^2.1.13",
