@@ -45,6 +45,11 @@ const runOf = (inner: Store, raw: string) =>
 export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
   const after = <A>(e: Effect.Effect<A, any>, notify: (a: A) => void) =>
     Effect.tap(e, (a) => Effect.sync(() => notify(a)))
+  const runsChanged = (e: AuditEntry) =>
+    Effect.flatMap(runOf(inner, e.runId), (run) =>
+      Effect.sync(() => {
+        if (run) hub.publish(run.tenant, "runs")
+      })).pipe(Effect.ignore)
   return {
     ...inner,
     listRuns: (t, page) => inner.listRuns(t, page),
@@ -61,15 +66,9 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
       }),
     listAudit: (id) => inner.listAudit(id),
     // an audit entry belongs to a run, and the run knows its tenant
-    appendAudit: (e: AuditEntry) =>
-      after(inner.appendAudit(e), () => {}).pipe(
-        Effect.tap(() =>
-          Effect.flatMap(runOf(inner, e.runId), (run) =>
-            Effect.sync(() => {
-              if (run) hub.publish(run.tenant, "runs")
-            })).pipe(Effect.ignore)
-        )
-      ),
+    appendAudit: (e: AuditEntry) => after(inner.appendAudit(e), () => {}).pipe(Effect.tap(() => runsChanged(e))),
+    appendAuditOnce: (e: AuditEntry, same) =>
+      inner.appendAuditOnce(e, same).pipe(Effect.tap((wrote) => wrote ? runsChanged(e) : Effect.void)),
     claimWrite: (w) => inner.claimWrite(w), // nothing the console shows
     completeWrite: (t, k, r) => inner.completeWrite(t, k, r),
     listRunEvents: (id) => inner.listRunEvents(id),

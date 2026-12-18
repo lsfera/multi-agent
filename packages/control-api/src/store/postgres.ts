@@ -415,6 +415,21 @@ export class PostgresStore implements Store {
         rows.map((r): AuditEntry => ({ runId: r.run_id, ts: iso(r.ts), step: r.step, outcome: r.outcome }))
       )
     )
+  appendAuditOnce = (e: AuditEntry, same: "entry" | "step") =>
+    this.atomically(async (query) => {
+      // One at a time per run and step, so two that look before either has written cannot both write.
+      await query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [`audit|${e.runId}|${e.step}`])
+      const { rows } = await query(
+        `INSERT INTO audit (run_id, ts, step, outcome)
+         SELECT $1::text, $2::timestamptz, $3::text, $4::text
+         WHERE NOT EXISTS (
+           SELECT 1 FROM audit WHERE run_id = $1::text AND step = $3::text AND ($5::boolean OR (ts = $2::timestamptz AND outcome = $4::text)))
+         RETURNING seq`,
+        [e.runId, e.ts, e.step, e.outcome, same === "step"]
+      )
+      return rows.length === 1
+    })
+
   appendAudit = (e: AuditEntry) =>
     this.q("INSERT INTO audit (run_id, ts, step, outcome) VALUES ($1,$2,$3,$4)", [e.runId, e.ts, e.step, e.outcome])
       .pipe(Effect.asVoid)
