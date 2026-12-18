@@ -1,5 +1,5 @@
 import type { JobId, RunId } from "@agent-platform/contracts"
-import { Client, Connection } from "@temporalio/client"
+import { Client, Connection, WorkflowNotFoundError } from "@temporalio/client"
 import { Effect } from "effect"
 import { randomUUID } from "node:crypto"
 import { inject } from "vitest"
@@ -64,8 +64,11 @@ export async function freshTemporal() {
     },
     /** The signals a run was sent, by name, in order. */
     signals: async (runId: RunId, name: string): Promise<unknown[]> => {
-      const history = await client.workflow.getHandle(runId).fetchHistory()
-      return (history.events ?? []).flatMap((e) => {
+      const history = await client.workflow.getHandle(runId).fetchHistory().catch((e) => {
+        if (e instanceof WorkflowNotFoundError) return undefined // never started: no signals
+        throw e
+      })
+      return (history?.events ?? []).flatMap((e) => {
         const s = e.workflowExecutionSignaledEventAttributes
         return s?.signalName === name ? [json(s.input?.payloads?.[0])] : []
       })

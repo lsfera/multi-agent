@@ -144,6 +144,7 @@ afterAll(async () => {
   upstream.close()
   model.close()
   await app.dispose()
+  await server.stop()
 })
 
 const control = () => ({ apiUrl, ingestToken: "ingest", tenant: "acme" })
@@ -308,7 +309,6 @@ describe("the worker", () => {
     delete process.env.SECRET_API_ACME_STOCK
     await rm(folder, { recursive: true, force: true })
     await connection?.close()
-    await server?.stop()
   })
 
   it("waits for the integration, then answers runs of the agents it can serve", async () => {
