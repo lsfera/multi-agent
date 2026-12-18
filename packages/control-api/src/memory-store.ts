@@ -1,0 +1,339 @@
+import {
+  type ApprovalId,
+  DEFAULT_AMOUNT_CAP,
+  type JobId,
+  type RunEvent,
+  type RunId,
+  type TenantId
+} from "@agent-platform/contracts"
+import { Effect } from "effect"
+import { Unavailable } from "./errors"
+import { runId } from "./ids"
+import type {
+  AgentDefinition,
+  AgentTestRef,
+  DefinitionVersion,
+  JobDefinition,
+  LedgerClaim,
+  LedgerWrite,
+  ReleaseTest,
+  RunsPage,
+  SkillDefinition,
+  Store,
+  StoredVersion,
+  TestRun,
+  VersionMeta
+} from "./store"
+import { ENDED_STATUSES, newestFirst, reportFits } from "./store-rules"
+import type {
+  Agent,
+  ApiIntegration,
+  Approval,
+  AuditEntry,
+  Binding,
+  DefinitionKind,
+  Grant,
+  JobAdmission,
+  Run,
+  TenantSettings
+} from "./types"
+import { intact } from "./versions"
+
+const bindingKey = (b: Pick<Binding, "tenant" | "level" | "scopeId" | "slot">) =>
+  JSON.stringify([b.tenant, b.level, b.scopeId, b.slot])
+
+const grantKey = (g: Pick<Grant, "tenant" | "serverId">) => JSON.stringify([g.tenant, g.serverId])
+
+/** In-memory adapter for dev and tests. Fields are public so tests can seed and inspect. */
+export class MemoryStore implements Store {
+  runs = new Map<RunId, Run>()
+  audit: AuditEntry[] = []
+  events = new Map<string, RunEvent>()
+  approvals = new Map<ApprovalId, Approval>()
+  agents: Agent[] = []
+  settings = new Map<string, TenantSettings>()
+  admissions = new Map<string, JobAdmission>()
+  bindings = new Map<string, Binding>()
+  grants = new Map<string, Grant>()
+  integrations = new Map<string, ApiIntegration>()
+  agentDefinitions = new Map<string, AgentDefinition>()
+  skillDefinitions = new Map<string, SkillDefinition>()
+  jobDefinitions = new Map<string, JobDefinition>()
+  versions = new Map<string, DefinitionVersion>()
+
+  // Copied both ways, as a database would, so a caller cannot change what is kept.
+  insertVersion = (v: DefinitionVersion) =>
+    Effect.sync(() => {
+      const key = JSON.stringify([v.tenant, v.kind, v.hash])
+      if (this.versions.has(key)) return false
+      this.versions.set(key, JSON.parse(JSON.stringify(v)))
+      return true
+    })
+  // As in Postgres: the content comes back as stored and only if it still matches its hash; lists carry no content.
+  getVersion = (tenant: TenantId, kind: DefinitionKind, hash: string) =>
+    Effect.suspend((): Effect.Effect<StoredVersion | undefined, Unavailable> => {
+      const found = this.versions.get(JSON.stringify([tenant, kind, hash]))
+      if (!found) return Effect.succeed(undefined)
+      const version: StoredVersion = structuredClone(found)
+      return intact(version)
+        ? Effect.succeed(version)
+        : Effect.fail(new Unavailable({ cause: `stored ${kind} ${hash} does not match its hash` }))
+    })
+  listVersions = (tenant: TenantId, kind: DefinitionKind, name: string) =>
+    Effect.sync(() =>
+      [...this.versions.values()].filter((v) => v.tenant === tenant && v.kind === kind && v.name === name)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.hash.localeCompare(b.hash))
+        .map(({ tenant, kind, hash, name, createdBy, createdAt }): VersionMeta => ({
+          tenant,
+          kind,
+          hash,
+          name,
+          createdBy,
+          createdAt
+        }))
+    )
+
+  listSkillDefinitions = (tenant: TenantId) =>
+    Effect.sync(() =>
+      [...this.skillDefinitions.values()].filter((d) => d.tenant === tenant).sort((a, b) => a.id.localeCompare(b.id))
+    )
+  insertSkillDefinition = (d: SkillDefinition) =>
+    Effect.sync(() => {
+      const key = JSON.stringify([d.tenant, d.id])
+      if (this.skillDefinitions.has(key)) return false
+      this.skillDefinitions.set(key, d)
+      return true
+    })
+  updateSkillDefinition = (d: SkillDefinition) =>
+    Effect.sync(() => {
+      const key = JSON.stringify([d.tenant, d.id])
+      if (!this.skillDefinitions.has(key)) return false
+      this.skillDefinitions.set(key, d)
+      return true
+    })
+  deleteSkillDefinition = (tenant: TenantId, id: string) =>
+    Effect.sync(() => {
+      this.skillDefinitions.delete(JSON.stringify([tenant, id]))
+    })
+  listAgentDefinitions = (tenant: TenantId) =>
+    Effect.sync(() =>
+      [...this.agentDefinitions.values()].filter((d) => d.tenant === tenant).sort((a, b) => a.id.localeCompare(b.id))
+    )
+  insertAgentDefinition = (d: AgentDefinition) =>
+    Effect.sync(() => {
+      const key = JSON.stringify([d.tenant, d.id])
+      if (this.agentDefinitions.has(key)) return false
+      this.agentDefinitions.set(key, d)
+      return true
+    })
+  updateAgentDefinition = (d: AgentDefinition) =>
+    Effect.sync(() => {
+      const key = JSON.stringify([d.tenant, d.id])
+      if (!this.agentDefinitions.has(key)) return false
+      this.agentDefinitions.set(key, d)
+      return true
+    })
+  deleteAgentDefinition = (tenant: TenantId, id: string) =>
+    Effect.sync(() => {
+      this.agentDefinitions.delete(JSON.stringify([tenant, id]))
+    })
+  deleteAgent = (tenant: TenantId, id: string) =>
+    Effect.sync(() => {
+      this.agents = this.agents.filter((a) => !(a.id === id && a.tenant === tenant))
+    })
+  listAllJobDefinitions = () =>
+    Effect.sync(() => [...this.jobDefinitions.values()].sort((a, b) => a.id.localeCompare(b.id)))
+  listJobDefinitions = (tenant: TenantId) =>
+    Effect.map(this.listAllJobDefinitions(), (all) => all.filter((d) => d.tenant === tenant))
+  insertJobDefinition = (d: JobDefinition) =>
+    Effect.sync(() => {
+      if (this.jobDefinitions.has(d.id)) return false
+      this.jobDefinitions.set(d.id, d)
+      return true
+    })
+  updateJobDefinition = (d: JobDefinition) =>
+    Effect.sync(() => {
+      if (this.jobDefinitions.get(d.id)?.tenant !== d.tenant) return false
+      this.jobDefinitions.set(d.id, d)
+      return true
+    })
+  deleteJobDefinition = (tenant: TenantId, id: JobId) =>
+    Effect.sync(() => {
+      if (this.jobDefinitions.get(id)?.tenant === tenant) this.jobDefinitions.delete(id)
+    })
+  releaseTests: ReleaseTest[] = []
+  insertReleaseTest = (t: ReleaseTest) =>
+    Effect.sync(() => {
+      this.releaseTests.push(t)
+    })
+  listReleaseTests = (tenant: TenantId, jobId: JobId) =>
+    Effect.sync(() =>
+      this.releaseTests.filter((t) => t.tenant === tenant && t.jobId === jobId).sort((a, b) => b.at.localeCompare(a.at))
+    )
+  agentTests = new Map<string, AgentTestRef>()
+  saveAgentTest = (t: AgentTestRef) =>
+    Effect.sync(() => {
+      this.agentTests.set(JSON.stringify([t.tenant, t.agentId, t.id]), t)
+    })
+  listAgentTests = (tenant: TenantId, agentId: string) =>
+    Effect.sync(() =>
+      [...this.agentTests.values()].filter((t) => t.tenant === tenant && t.agentId === agentId).sort((a, b) =>
+        a.id.localeCompare(b.id)
+      )
+    )
+  deleteAgentTest = (tenant: TenantId, agentId: string, id: string) =>
+    Effect.sync(() => this.agentTests.delete(JSON.stringify([tenant, agentId, id])))
+  testRuns: TestRun[] = []
+  insertTestRun = (t: TestRun) =>
+    Effect.sync(() => {
+      this.testRuns.push(t)
+    })
+  listTestRuns = (tenant: TenantId, agentId: string) =>
+    Effect.sync(() =>
+      this.testRuns.filter((t) => t.tenant === tenant && t.agentId === agentId).sort((a, b) => b.at.localeCompare(a.at))
+    )
+
+  listIntegrations = (tenant: TenantId) =>
+    Effect.sync(() =>
+      [...this.integrations.values()].filter((i) => i.tenant === tenant).sort((a, b) => a.id.localeCompare(b.id))
+    )
+  insertIntegration = (i: ApiIntegration) =>
+    Effect.sync(() => {
+      const key = JSON.stringify([i.tenant, i.id])
+      if (this.integrations.has(key)) return false
+      this.integrations.set(key, i)
+      return true
+    })
+  deleteIntegration = (tenant: TenantId, id: string) =>
+    Effect.sync(() => {
+      this.integrations.delete(JSON.stringify([tenant, id]))
+    })
+
+  listGrants = () => Effect.sync(() => [...this.grants.values()])
+  putGrant = (g: Grant) =>
+    Effect.sync(() => {
+      this.grants.set(grantKey(g), g)
+    })
+  updateGrant = (g: Grant) =>
+    Effect.sync(() => {
+      if (this.grants.get(grantKey(g))?.revision !== g.revision) return false
+      this.grants.set(grantKey(g), g)
+      return true
+    })
+  deleteGrant = (g: Pick<Grant, "tenant" | "serverId" | "revision">) =>
+    Effect.sync(() => {
+      if (this.grants.get(grantKey(g))?.revision === g.revision) this.grants.delete(grantKey(g))
+    })
+
+  listBindings = (tenant: TenantId) => Effect.sync(() => [...this.bindings.values()].filter((b) => b.tenant === tenant))
+  putBinding = (b: Binding) =>
+    Effect.sync(() => {
+      this.bindings.set(bindingKey(b), b)
+    })
+  deleteBinding = (b: Pick<Binding, "tenant" | "level" | "scopeId" | "slot">) =>
+    Effect.sync(() => {
+      this.bindings.delete(bindingKey(b))
+    })
+
+  listRuns = (tenant: TenantId, page: RunsPage) =>
+    Effect.sync(() =>
+      [...this.runs.values()].filter((r) => r.tenant === tenant)
+        .sort(newestFirst)
+        .filter((r) => page.before === undefined || newestFirst(r, page.before) > 0)
+        .slice(0, page.limit)
+    )
+  getRun = (id: RunId) => Effect.sync(() => this.runs.get(id))
+  listUnendedRuns = () => Effect.sync(() => [...this.runs.values()].filter((r) => !ENDED_STATUSES.includes(r.status)))
+  insertRunIfAbsent = (run: Run) =>
+    Effect.sync(() => {
+      if (this.runs.has(run.id)) return false
+      this.runs.set(run.id, run)
+      return true
+    })
+  upsertRun = (run: Run) =>
+    Effect.sync(() => {
+      const known = this.runs.get(run.id)
+      if (known && !reportFits(known, run)) return false
+      // As in PostgreSQL: who asked, which agent, whose member it is and whether it is a trial are fixed when the run is
+      // first reported.
+      this.runs.set(
+        run.id,
+        known
+          ? { ...known, status: run.status, outcome: run.outcome, summary: run.summary, startedAt: run.startedAt }
+          : run
+      )
+      return true
+    })
+  listAudit = (runId: RunId) => Effect.sync(() => this.audit.filter((a) => a.runId === runId))
+  appendAudit = (entry: AuditEntry) =>
+    Effect.sync(() => {
+      this.audit.push(entry)
+    })
+  listRunEvents = (runId: RunId) => Effect.sync(() => [...this.events.values()].filter((e) => e.runId === runId))
+  private readonly writes = new Map<string, { result?: Record<string, unknown> }>()
+  claimWrite = (w: LedgerWrite) =>
+    Effect.sync((): LedgerClaim => {
+      const id = JSON.stringify([w.tenant, w.key])
+      const found = this.writes.get(id)
+      if (!found) {
+        this.writes.set(id, {})
+        return { state: "claimed" }
+      }
+      return found.result ? { state: "done", result: found.result } : { state: "pending" }
+    })
+  completeWrite = (tenant: string, key: string, result: Record<string, unknown>) =>
+    Effect.sync(() => {
+      const found = this.writes.get(JSON.stringify([tenant, key]))
+      if (found && !found.result) found.result = result
+    })
+  appendRunEvent = (e: RunEvent) =>
+    Effect.sync(() => {
+      if (!this.events.has(e.id)) this.events.set(e.id, e)
+    })
+  listApprovals = (tenant: TenantId, status?: Approval["status"]) =>
+    Effect.sync(() =>
+      [...this.approvals.values()].filter((a) => a.tenant === tenant && (!status || a.status === status))
+    )
+  listRunApprovals = (runId: RunId) => Effect.sync(() => [...this.approvals.values()].filter((a) => a.runId === runId))
+  getApproval = (id: ApprovalId) => Effect.sync(() => this.approvals.get(id))
+  insertApprovalIfAbsent = (a: Approval) => Effect.sync(() => {
+    if (this.approvals.has(a.id)) return false
+    this.approvals.set(a.id, a)
+    return true
+  })
+  decideApproval = (decided: Approval) => Effect.sync(() => {
+    const current = this.approvals.get(decided.id)
+    if (!current || current.status !== "pending") return false
+    this.approvals.set(decided.id, decided)
+    this.undelivered.add(decided.id)
+    return true
+  })
+  private readonly undelivered = new Set<ApprovalId>()
+  listUndelivered = () =>
+    Effect.sync(() => [...this.undelivered].slice(0, 100).flatMap((id) => this.approvals.get(id) ?? []))
+  markDelivered = (id: ApprovalId) => Effect.sync(() => void this.undelivered.delete(id))
+  listAgents = (tenant: TenantId) => Effect.sync(() => this.agents.filter((a) => a.tenant === tenant))
+  upsertAgent = (a: Agent) => Effect.sync(() => {
+    this.agents = [...this.agents.filter((x) => !(x.id === a.id && x.tenant === a.tenant)), a]
+  })
+  listAdmissions = (tenant: TenantId) =>
+    Effect.sync(() => [...this.admissions.values()].filter((a) => a.tenant === tenant))
+  putAdmission = (a: JobAdmission) =>
+    Effect.sync(() => {
+      this.admissions.set(`${a.tenant}/${a.jobId}`, a)
+    })
+  deleteAdmission = (tenant: TenantId, jobId: JobId) =>
+    Effect.sync(() => {
+      this.admissions.delete(`${tenant}/${jobId}`)
+    })
+  getSettings = (tenant: TenantId) =>
+    // Never configured: separation of duties on, and the default cap, on.
+    Effect.sync(() =>
+      this.settings.get(tenant) ??
+        { tenant, separationOfDuties: true, amountCapped: true, amountCap: DEFAULT_AMOUNT_CAP }
+    )
+  putSettings = (s: TenantSettings) =>
+    Effect.sync(() => {
+      this.settings.set(s.tenant, s)
+    })
+}
