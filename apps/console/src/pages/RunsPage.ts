@@ -1,4 +1,4 @@
-import type { Run } from "@agent-platform/control-api/types"
+import type { Run } from "@agent-platform/contracts"
 import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { UiSchema } from "effect/ui"

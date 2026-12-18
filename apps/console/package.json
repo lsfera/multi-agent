@@ -16,7 +16,6 @@
     "effect": "4.2.1"
   },
   "devDependencies": {
-    "@agent-platform/control-api": "workspace:*",
     "@playwright/test": "1.66.0",
     "jose": "6.3.1",
     "tsx": "^4.23.16",

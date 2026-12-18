@@ -1,5 +1,5 @@
+import type { User } from "@agent-platform/contracts"
 import { MeSchema } from "@agent-platform/contracts"
-import type { User } from "@agent-platform/control-api/types"
 import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Head, Query, Router, UiSchema } from "effect/ui"

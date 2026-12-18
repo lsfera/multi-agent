@@ -1,5 +1,5 @@
+import type { RunDetail, RunEvent } from "@agent-platform/contracts"
 import { ApprovalIdSchema, RunIdSchema, TenantIdSchema } from "@agent-platform/contracts"
-import type { RunDetail, RunEvent } from "@agent-platform/control-api/types"
 import { describe, expect, it } from "vitest"
 import {
   duration,

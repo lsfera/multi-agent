@@ -1,5 +1,5 @@
+import type { NewJob } from "@agent-platform/contracts"
 import { JobViewSchema } from "@agent-platform/contracts"
-import type { NewJob } from "@agent-platform/control-api/types"
 import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, UiSchema } from "effect/ui"
