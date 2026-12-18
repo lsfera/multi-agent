@@ -70,8 +70,6 @@ export type DefinitionKind =
   | "peer"
   | "skill"
 
-/** Which roles may do what with an admitted job. */
-
 /**
  * A manager's approval that puts a job in the catalog, with the role assignments. It is bound to the exact definition
  * (and the agent's spec, when known) that was approved: a change in git makes the admission stale until it is renewed.
@@ -97,8 +95,6 @@ export interface JobAdmission {
   waivedTools: string[]
 }
 
-/** What the console shows for a job (see service.listJobs). */
-
 /** A slot bound to a secret name at a level below the organization (which lives in git, see scopes.ts). */
 export interface Binding {
   tenant: TenantId
@@ -111,8 +107,6 @@ export interface Binding {
   setBy: string
   setAt: string
 }
-
-/** One slot as one scope sees it. */
 
 // ---- API integrations: REST APIs an administrator turned into tools from their OpenAPI document ----
 

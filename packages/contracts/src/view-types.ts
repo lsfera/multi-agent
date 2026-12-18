@@ -42,13 +42,16 @@ export type VersionInfo = typeof VersionInfoSchema.Type
 export type DefinitionsView = typeof DefinitionsViewSchema.Type
 export type TenantSettings = typeof TenantSettingsSchema.Type
 export type Me = typeof MeSchema.Type
+/** Which roles may do what with an admitted job. */
 export type JobGrants = typeof JobGrantsSchema.Type
 export type AdmissionStatus = typeof AdmissionStatusSchema.Type
 export type JobVersions = typeof JobVersionsSchema.Type
+/** What the console shows for a job (see service.listJobs). */
 export type JobView = typeof JobViewSchema.Type
 export type AgentTestsView = typeof AgentTestsViewSchema.Type
 export type AgentTestView = typeof AgentTestViewSchema.Type
 export type ScopeLevel = typeof ScopeLevelSchema.Type
+/** One slot as one scope sees it. */
 export type SlotView = typeof SlotViewSchema.Type
 export type ScopeView = typeof ScopeViewSchema.Type
 export type ConfigView = typeof ConfigViewSchema.Type
