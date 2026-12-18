@@ -10,9 +10,11 @@ import {
 import { ClassificationSchema } from "@agent-platform/arc-runtime"
 import type { TenantId } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
-import type { ResourceRef } from "./authz"
-import { nowIso } from "./clock"
-import { BadRequest, Conflict, NotFound } from "./errors"
+import type { ResourceRef } from "../domain/authz"
+import { nowIso } from "../domain/clock"
+import { BadRequest, Conflict, NotFound } from "../domain/errors"
+import type { ApiIntegration, ApiPreview, IntegrationsView, User } from "../domain/types"
+import { integrationVersion } from "../domain/versions"
 import {
   allowed,
   DataSourcesTag,
@@ -24,9 +26,7 @@ import {
   ScopesTag,
   store,
   tenantSources
-} from "./service"
-import type { ApiIntegration, ApiPreview, IntegrationsView, User } from "./types"
-import { integrationVersion } from "./versions"
+} from "./index"
 
 // REST APIs an administrator turns into tools: read the OpenAPI document, keep only the chosen operations. Nothing here
 // calls the API: a worker serves a saved integration to the agents that name its tools.

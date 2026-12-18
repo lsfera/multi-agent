@@ -1,6 +1,6 @@
 import { Option } from "effect"
 import { describe, expect, it } from "vitest"
-import { MissingServiceTokens, parseIngestTokens, resolveServiceTokens } from "../src/service-tokens"
+import { MissingServiceTokens, parseIngestTokens, resolveServiceTokens } from "../src/edge/service-tokens"
 
 const some = Option.some
 const none = Option.none<string>()

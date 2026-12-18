@@ -8,8 +8,8 @@ import {
   type PluginCatalog,
   RecordingController,
   seedDemo
-} from "../src/index"
-import type { Grant, PluginView } from "../src/types"
+} from "../src"
+import type { Grant, PluginView } from "../src/domain/types"
 
 const entry = {
   id: "kb",

@@ -12,7 +12,7 @@ import {
   OidcAuthenticator,
   RecordingController,
   seedDemo
-} from "../src/index"
+} from "../src"
 
 const issuer = "http://idp.test"
 const clientId = "console"

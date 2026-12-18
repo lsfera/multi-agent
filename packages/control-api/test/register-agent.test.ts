@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { MemoryStore, registerAgent } from "../src/index"
+import { MemoryStore, registerAgent } from "../src"
 
 const declaration = {
   id: "a",

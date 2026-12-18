@@ -2,10 +2,10 @@ import { decodeSpec, specHash } from "@agent-platform/arc-llm"
 import type { AgentTest, RunEvent } from "@agent-platform/contracts"
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { keepable, matches, testOutcome } from "../src/agent-tests"
-import { runId } from "../src/ids"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src/index"
-import type { AgentTestsView, JobView, Run, RunDetail } from "../src/types"
+import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src"
+import { runId } from "../src/domain/ids"
+import type { AgentTestsView, JobView, Run, RunDetail } from "../src/domain/types"
+import { keepable, matches, testOutcome } from "../src/service/agent-tests"
 
 // Tests kept from runs: what a run becomes when kept, how a test run is read, and who may do what through the API.
 

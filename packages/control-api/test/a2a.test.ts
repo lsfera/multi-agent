@@ -3,7 +3,6 @@ import { staticSecrets } from "@agent-platform/arc-config"
 import { Effect } from "effect"
 import { createHash } from "node:crypto"
 import { describe, expect, it } from "vitest"
-import { runId } from "../src/ids"
 import {
   createApp,
   createHookApp,
@@ -14,8 +13,9 @@ import {
   RecordingController,
   type Scopes,
   seedDemo
-} from "../src/index"
-import type { JobView, Run } from "../src/types"
+} from "../src"
+import { runId } from "../src/domain/ids"
+import type { JobView, Run } from "../src/domain/types"
 
 // Inbound A2A: who may call an admitted job, what a call starts, and what its caller can see. A standard client
 // against the hook app; the store is in memory and the runs are reported by hand, as a worker would.

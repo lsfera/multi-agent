@@ -11,9 +11,9 @@ import {
   TenantIdSchema
 } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
+import type { DefinitionVersion, StoredVersion } from "../store/store"
 import { Unavailable } from "./errors"
 import { type Job, jobHash, JobSchema } from "./jobs"
-import type { DefinitionVersion, StoredVersion } from "./store"
 import type { ApiIntegration, DefinitionKind } from "./types"
 
 // Every agent, job and integration the platform is given is kept under the hash of its content: written once, never

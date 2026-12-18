@@ -4,12 +4,15 @@ import { Slug } from "@agent-platform/arc-mcp"
 import type { JobId, TenantId } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
 import { randomUUID } from "node:crypto"
-import type { ResourceRef } from "./authz"
-import { nowIso } from "./clock"
-import { cronProblem } from "./cron"
-import { BadRequest, Conflict, NotFound } from "./errors"
-import { runId as makeRunId } from "./ids"
-import { everyMs, jobHash, JobSchema, JobTestSchema } from "./jobs"
+import type { ResourceRef } from "../domain/authz"
+import { nowIso } from "../domain/clock"
+import { cronProblem } from "../domain/cron"
+import { BadRequest, Conflict, NotFound } from "../domain/errors"
+import { runId as makeRunId } from "../domain/ids"
+import { everyMs, jobHash, JobSchema, JobTestSchema } from "../domain/jobs"
+import type { Agent, DefinitionKind, DefinitionsView, User, VersionInfo } from "../domain/types"
+import { agentVersion, jobVersion, skillVersion } from "../domain/versions"
+import type { AgentDefinition, JobDefinition, SkillDefinition } from "../store/store"
 import {
   allowed,
   ambiguousTools,
@@ -29,10 +32,7 @@ import {
   tenantSkills,
   tenantSources,
   usablePeers
-} from "./service"
-import type { AgentDefinition, JobDefinition, SkillDefinition } from "./store"
-import type { Agent, DefinitionKind, DefinitionsView, User, VersionInfo } from "./types"
-import { agentVersion, jobVersion, skillVersion } from "./versions"
+} from "./index"
 
 // Agents and jobs a tenant administrator writes in the console, stored by the platform instead of git. Nothing reviews
 // them on the way in, so what protects a run is the manager's admission: it covers the agent, the APIs it reads and the

@@ -10,65 +10,11 @@ import {
   WorkflowNotFoundError
 } from "@temporalio/client"
 import { Data, Effect, type Scope } from "effect"
-import { Unavailable } from "./errors"
-import { everyMs, type Job, jobHash } from "./jobs"
+import type { RunController, RunRelease, ScheduledJob, ScheduleState } from "../domain/controller"
+import { Unavailable } from "../domain/errors"
+import { everyMs, type Job, jobHash } from "../domain/jobs"
 
-type RunRelease = NonNullable<RunInput["release"]>
-
-// Port to the durable-step engine, so the API does not depend on Temporal directly.
-/** A job that may have a schedule, with the approvals its admission waived for scheduled runs. */
-export interface ScheduledJob {
-  job: Job
-  approvalWaivers: readonly string[]
-  /** The admitted release, which every run of the schedule is held to. */
-  release: RunRelease
-}
-
-export interface ScheduleState {
-  paused: boolean
-  nextRuns: string[]
-  lastRunAt?: string
-}
-
-export interface RunController {
-  /** Starts an agent run. Run id == workflow id. `requester` is the human who asked, or `schedule:<jobId>` for a scheduled run. */
-  start(
-    runId: RunId,
-    input: {
-      agentId: string
-      tenant: TenantId
-      requester: string
-      input: Record<string, string | number | boolean>
-      /** The job being run, when one is: keys bound to it (or its team) apply. */
-      jobId?: JobId
-      /** Which version of that job. */
-      jobVersion?: string
-      /** The release the run must use: a worker serving anything else does not carry it out. */
-      release?: RunRelease
-      /** Another agent's call started it: how many calls led here. */
-      hops?: number
-      /** The most tokens the run may use, when the caller spares less than the agent's own limit. */
-      maxTotalTokens?: number
-      /** A trial stops at its first write; `agent` is the version tried. */
-      trial?: { agent?: string }
-      /** A test: its calls, replies and approvals are answered from the recording. `test`: the test's version. */
-      replay?: { test: string; recording: Recording }
-    }
-  ): Effect.Effect<{ started: boolean }, Unavailable>
-  /** Whether the run's workflow is still going. One Temporal does not know is not. */
-  isOpen(runId: RunId): Effect.Effect<boolean, Unavailable>
-  /** Makes the schedules match the jobs (create or update; schedules of removed jobs are deleted). Never changes a paused/running state. */
-  syncSchedules(jobs: readonly ScheduledJob[]): Effect.Effect<void, Unavailable>
-  scheduleStates(jobIds: readonly JobId[]): Effect.Effect<Record<string, ScheduleState>, Unavailable>
-  setSchedulePaused(jobId: JobId, paused: boolean, note: string): Effect.Effect<void, Unavailable>
-  deliverApproval(
-    runId: RunId,
-    decision: { approvalId: ApprovalId; approved: boolean; approver: string }
-  ): Effect.Effect<void, Unavailable>
-  /** A person's answer to the question a conversation is waiting on, named by its step. */
-  deliverMessage(runId: RunId, message: { step: number; text: string; by: string }): Effect.Effect<void, Unavailable>
-  kill(runId: RunId): Effect.Effect<void, Unavailable>
-}
+export type { RunController, ScheduledJob, ScheduleState }
 
 /** A call to Temporal; any failure is `Unavailable`. */
 const call = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: (cause) => new Unavailable({ cause }) })

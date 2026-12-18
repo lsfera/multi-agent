@@ -6,11 +6,11 @@ import { ConfigProvider, Effect, Layer } from "effect"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { beforeEach, describe, expect, it } from "vitest"
-import { isAllowed as isAllowedEffect } from "../src/authz"
-import { Unavailable } from "../src/errors"
-import { approvalId, runId, tenantId } from "../src/ids"
-import { storeReporterLayer } from "../src/index"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src/index"
+import { storeReporterLayer } from "../src"
+import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src"
+import { isAllowed as isAllowedEffect } from "../src/domain/authz"
+import { Unavailable } from "../src/domain/errors"
+import { approvalId, runId, tenantId } from "../src/domain/ids"
 
 function setup() {
   const store = new MemoryStore()

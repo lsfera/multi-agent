@@ -3,9 +3,9 @@ import { Client, Connection } from "@temporalio/client"
 import { Effect } from "effect"
 import { randomUUID } from "node:crypto"
 import { afterAll, describe, expect, it, vi } from "vitest"
-import { runId as runIdOf, tenantId } from "../src/ids"
-import { createTemporalController, decodeJob } from "../src/index"
-import { jobHash } from "../src/jobs"
+import { createTemporalController, decodeJob } from "../src"
+import { runId as runIdOf, tenantId } from "../src/domain/ids"
+import { jobHash } from "../src/domain/jobs"
 
 // Runs against a real Temporal server started for these tests.
 // No worker is needed: we check what Temporal stored (schedule definition, state, started workflow), not what a run does.

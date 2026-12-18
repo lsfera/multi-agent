@@ -5,7 +5,6 @@ import { Effect } from "effect"
 import { randomUUID } from "node:crypto"
 import pg from "pg"
 import { afterAll, describe, expect, it } from "vitest"
-import { approvalId, jobId, runId as toRunId, tenantId } from "../src/ids"
 import {
   type Agent,
   type ApiIntegration,
@@ -17,8 +16,8 @@ import {
   type Run,
   type Store,
   type TenantId
-} from "../src/index"
-import type { AgentTestRef, DefinitionVersion, ReleaseTest, TestRun } from "../src/store"
+} from "../src"
+import { approvalId, jobId, runId as toRunId, tenantId } from "../src/domain/ids"
 import {
   agentVersion,
   integrationVersion,
@@ -26,7 +25,8 @@ import {
   releaseVersion,
   typedVersion,
   type Version
-} from "../src/versions"
+} from "../src/domain/versions"
+import type { AgentTestRef, DefinitionVersion, ReleaseTest, TestRun } from "../src/store/store"
 
 // The same contract runs against every adapter: memory, and Postgres on a real server started for these tests.
 const run = <A>(e: Effect.Effect<A, unknown>) => Effect.runPromise(e)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { cronProblem } from "../src/cron"
+import { cronProblem } from "../src/domain/cron"
 
 describe("cron lines a job may have", () => {
   it.each([

@@ -3,7 +3,6 @@ import { Effect, ManagedRuntime } from "effect"
 import { TestClock } from "effect/testing"
 import { createHmac } from "node:crypto"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { jobId, runId, tenantId } from "../src/ids"
 import {
   createHookApp,
   decodeJob,
@@ -14,7 +13,8 @@ import {
   RecordingController,
   seedDemo,
   TokenBuckets
-} from "../src/index"
+} from "../src"
+import { jobId, runId, tenantId } from "../src/domain/ids"
 import { releaseOf } from "../src/service"
 
 const NOW = 1_800_000_000

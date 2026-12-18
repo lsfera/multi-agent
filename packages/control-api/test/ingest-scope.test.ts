@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { runId, tenantId } from "../src/ids"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController } from "../src/index"
+import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController } from "../src"
+import { runId, tenantId } from "../src/domain/ids"
 
 // A worker's credential belongs to one tenant: what it reports or reads is that tenant's.
 const setup = () => {

@@ -1,9 +1,9 @@
 import type { AgentSpec, Skill } from "@agent-platform/arc-llm"
 import { type ApprovalId, type JobId, type RunEvent, type RunId, type TenantId } from "@agent-platform/contracts"
 import { Effect } from "effect"
-import { Unavailable } from "./errors"
-import { runId } from "./ids"
-import type { Job } from "./jobs"
+import { Unavailable } from "../domain/errors"
+import { runId } from "../domain/ids"
+import type { Job } from "../domain/jobs"
 import type {
   Agent,
   ApiIntegration,
@@ -15,8 +15,8 @@ import type {
   JobAdmission,
   Run,
   TenantSettings
-} from "./types"
-import { type Version } from "./versions"
+} from "../domain/types"
+import { type Version } from "../domain/versions"
 
 /** An agent written in the console. `updatedBy` and `updatedAt`: the last time it was saved again. */
 export interface AgentDefinition {

@@ -14,15 +14,7 @@ import {
 } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import {
-  createApp,
-  decodeJob,
-  demoUsers,
-  DevAuthenticator,
-  MemoryStore,
-  RecordingController,
-  seedDemo
-} from "../src/index"
+import { createApp, decodeJob, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src"
 
 // The console decodes every answer with these schemas, so what the API really answers must fit them: this runs the
 // real handlers and reads the answers the way the console does.

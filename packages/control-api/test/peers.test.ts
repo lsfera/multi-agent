@@ -6,11 +6,11 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { tenantId } from "../src/ids"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController } from "../src/index"
-import type { Scopes } from "../src/scopes"
+import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController } from "../src"
+import { tenantId } from "../src/domain/ids"
+import type { Scopes } from "../src/domain/scopes"
+import type { DefinitionsView } from "../src/domain/types"
 import { usablePeers } from "../src/service/sources"
-import type { DefinitionsView } from "../src/types"
 
 const peer: Peer = {
   id: "stock",

@@ -1,6 +1,6 @@
 import { loadPeers, type Peer } from "@agent-platform/arc-a2a/peers"
 import { Effect } from "effect"
-import { Unavailable } from "./errors"
+import { Unavailable } from "../domain/errors"
 
 // The peers in git (peer-catalog/<id>/peer.json), as the API needs them: which a tenant has (scopes.json `peers`), and
 // the version a release that asks one is held to.

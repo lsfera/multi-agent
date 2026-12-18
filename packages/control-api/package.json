@@ -6,13 +6,13 @@
   "description": "Control API for the web console: runs, approvals, audit, settings. DRAFT foundation.",
   "exports": {
     ".": "./src/index.ts",
-    "./types": "./src/types.ts"
+    "./types": "./src/domain/types.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "dev": "AUTH_MODE=${AUTH_MODE:-dev} tsx src/server.ts",
-    "start": "tsx src/server.ts"
+    "dev": "AUTH_MODE=${AUTH_MODE:-dev} tsx src/edge/server.ts",
+    "start": "tsx src/edge/server.ts"
   },
   "dependencies": {
     "@agent-platform/arc-a2a": "workspace:*",

@@ -1,4 +1,4 @@
-import { approvalId, runId, tenantId } from "./ids"
+import { approvalId, runId, tenantId } from "../domain/ids"
 import { MemoryStore } from "./memory-store"
 
 /** Demo data so the console has something to show in dev. Not used in tests unless asked. */

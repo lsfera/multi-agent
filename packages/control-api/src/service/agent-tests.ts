@@ -1,6 +1,6 @@
 import type { AgentTest, Expectations, Match, RecordedCall, Recording, TestEnd } from "@agent-platform/contracts"
+import type { Approval, Run, RunEvent } from "../domain/types"
 import { answerOf } from "./release-test"
-import type { Approval, Run, RunEvent } from "./types"
 
 // Keeping a run as a test of its agent, and reading how a run of that test went. Pure: both read the run record, which
 // is append-only, so a finished run reads the same every time.

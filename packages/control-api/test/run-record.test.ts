@@ -4,12 +4,12 @@ import { type Postgres, startPostgres } from "@agent-platform/testing"
 import { Effect } from "effect"
 import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { createApp } from "../src/app"
-import { demoUsers, DevAuthenticator } from "../src/auth"
-import { RecordingController } from "../src/controller"
-import { poolQueryable } from "../src/migrations"
-import { PostgresStore } from "../src/postgres"
-import type { RunDetail, RunEvent } from "../src/types"
+import { demoUsers, DevAuthenticator } from "../src/domain/auth"
+import type { RunDetail, RunEvent } from "../src/domain/types"
+import { createApp } from "../src/edge/app"
+import { RecordingController } from "../src/edge/controller"
+import { poolQueryable } from "../src/store/migrations"
+import { PostgresStore } from "../src/store/postgres"
 
 const auth = new DevAuthenticator("test", demoUsers)
 const controller = new RecordingController()

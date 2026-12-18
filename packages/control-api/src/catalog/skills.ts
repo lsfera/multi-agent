@@ -1,7 +1,7 @@
 import type { Skill } from "@agent-platform/arc-llm"
 import { loadSkills } from "@agent-platform/arc-llm/skills"
 import { Effect } from "effect"
-import { Unavailable } from "./errors"
+import { Unavailable } from "../domain/errors"
 
 // The skills in git (skills/<id>/SKILL.md), as the API needs them: which a tenant may give an agent (scopes.json
 // `skills`), and the version a release that reads one is held to.

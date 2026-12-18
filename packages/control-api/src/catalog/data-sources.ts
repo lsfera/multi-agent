@@ -1,6 +1,6 @@
 import { loadSource, type Source, sourceIds } from "@agent-platform/arc-db"
 import { Effect } from "effect"
-import { Unavailable } from "./errors"
+import { Unavailable } from "../domain/errors"
 
 // The data sources in git (db-catalog/<id>/source.json), as the API needs them: what their queries are, offered to a
 // tenant that has the source in scopes.json (`databases`), and the version a release that reads them is held to.

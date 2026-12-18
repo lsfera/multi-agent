@@ -1,9 +1,9 @@
 import { captureContent } from "@agent-platform/arc-runtime"
 import type { ApprovalId } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
-import { nowIso } from "../clock"
-import { Conflict, NotFound } from "../errors"
-import type { Approval, User } from "../types"
+import { nowIso } from "../domain/clock"
+import { Conflict, NotFound } from "../domain/errors"
+import type { Approval, User } from "../domain/types"
 import { allowed, approvalRef, ControllerTag, filterAllowed, parse, require_, store } from "./core"
 
 /** A question nobody can answer any more: its run has ended (it was killed, failed or finished meanwhile). */

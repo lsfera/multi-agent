@@ -2,9 +2,9 @@ import type { SecretStore } from "@agent-platform/arc-config"
 import { entryIds, type LoadedEntry, loadEntry, secretSlotsOf, serveEntry } from "@agent-platform/arc-mcp"
 import { core } from "@agent-platform/arc-runtime"
 import { Effect } from "effect"
-import { BadRequest, Unavailable } from "./errors"
+import { BadRequest, Unavailable } from "../domain/errors"
+import type { PluginInfo } from "../domain/types"
 import type { PluginCatalog } from "./plugins"
-import type { PluginInfo } from "./types"
 
 const info = ({ entry, manifest, hash }: LoadedEntry): PluginInfo => ({
   ...("hosted" in entry ? { hosted: { url: entry.hosted.url } } : { image: entry.image }),

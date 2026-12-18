@@ -2,7 +2,7 @@ import { startDex } from "@agent-platform/testing"
 import { Effect } from "effect"
 import { readFileSync } from "node:fs"
 import { afterAll, describe, expect, it } from "vitest"
-import { directoryMapping, discover, OidcAuthenticator } from "../src/index"
+import { directoryMapping, discover, OidcAuthenticator } from "../src"
 
 // A real identity provider, started for this test with the accounts of the Compose stand-in (deploy/compose/dex.yaml).
 const settings = readFileSync(new URL("../../../deploy/compose/dex.yaml", import.meta.url), "utf8")

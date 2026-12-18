@@ -1,5 +1,17 @@
 import { Effect, Schema } from "effect"
-import { Unavailable } from "./errors"
+import { Unavailable } from "../domain/errors"
+import type {
+  Agent,
+  ApiIntegration,
+  Approval,
+  AuditEntry,
+  Binding,
+  DefinitionKind,
+  Grant,
+  JobAdmission,
+  Run,
+  TenantSettings
+} from "../domain/types"
 import type {
   AgentDefinition,
   AgentTestRef,
@@ -15,18 +27,6 @@ import type {
   TestRun,
   VersionMeta
 } from "./store"
-import type {
-  Agent,
-  ApiIntegration,
-  Approval,
-  AuditEntry,
-  Binding,
-  DefinitionKind,
-  Grant,
-  JobAdmission,
-  Run,
-  TenantSettings
-} from "./types"
 
 import { AgentSpecSchema, SkillSchema } from "@agent-platform/arc-llm"
 import {
@@ -49,9 +49,9 @@ import {
   type TenantId,
   TenantIdSchema
 } from "@agent-platform/contracts"
-import { JobSchema } from "./jobs"
+import { JobSchema } from "../domain/jobs"
+import { intact } from "../domain/versions"
 import { migrate, migrations, type Queryable } from "./migrations"
-import { intact } from "./versions"
 export type { Queryable } from "./migrations"
 
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v))

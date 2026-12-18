@@ -1,11 +1,11 @@
 import { runTrace } from "@agent-platform/arc-runtime"
 import type { RunId } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
-import type { ResourceRef } from "../authz"
-import { nowIso } from "../clock"
-import { BadRequest, Conflict, NotFound } from "../errors"
-import { ENDED_STATUSES, newestFirst, type RunsPage } from "../store"
-import type { AuditEntry, Run, RunDetail, RunEvent, User } from "../types"
+import type { ResourceRef } from "../domain/authz"
+import { nowIso } from "../domain/clock"
+import { BadRequest, Conflict, NotFound } from "../domain/errors"
+import type { AuditEntry, Run, RunDetail, RunEvent, User } from "../domain/types"
+import { ENDED_STATUSES, newestFirst, type RunsPage } from "../store/store"
 import { allowed, approvalRef, ControllerTag, filterAllowed, MAX_MESSAGE, parse, require_, store } from "./core"
 
 export const runRef = (r: Run): ResourceRef => ({ type: "Run", id: r.id, tenant: r.tenant, requester: r.requester })
