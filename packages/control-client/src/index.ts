@@ -7,9 +7,9 @@ export {
   fetchPeers,
   fetchSkills
 } from "./bindings-client"
-export { Unavailable } from "./errors"
+export { ControlApiUnavailable } from "./errors"
 export { controlApiLedger } from "./ledger-client"
 export { controlApiLimits, fetchLimits } from "./limits-client"
 export { keepAgentRegistered } from "./registration"
-export { httpReporter, postAgentRegistration, toApproval, toRun } from "./reporter"
+export { httpReporter, postAgentRegistration } from "./reporter"
 export { serveGrant } from "./serve-grant"

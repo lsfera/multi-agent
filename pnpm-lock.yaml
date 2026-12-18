@@ -610,9 +610,6 @@ importers:
       '@agent-platform/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@agent-platform/control-client':
-        specifier: workspace:*
-        version: link:../control-client
       '@agent-platform/telemetry':
         specifier: workspace:*
         version: link:../telemetry
@@ -638,6 +635,9 @@ importers:
         specifier: ^8.23.1
         version: 8.23.1
     devDependencies:
+      '@agent-platform/control-client':
+        specifier: workspace:*
+        version: link:../control-client
       '@agent-platform/testing':
         specifier: workspace:*
         version: link:../testing

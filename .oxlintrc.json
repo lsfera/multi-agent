@@ -32,7 +32,7 @@
     { "files": ["packages/arc-llm/src/anthropic.ts", "packages/arc-mcp/src/catalog.ts", "packages/arc-mcp/src/rest/server.ts", "packages/arc-mcp/test/fake-server.*", "packages/arc-a2a/src/index.ts"], "rules": { "eslint/no-restricted-imports": "off" } },
     {
       // What a worker runs does not import the API's server: it speaks to the API through packages/control-client.
-      "files": ["apps/worker/src/{program,sources,integrations}.ts", "agents/examples/*/src/**"],
+      "files": ["apps/worker/src/**", "agents/examples/*/src/**"],
       "rules": {
         "eslint/no-restricted-imports": ["error", {
           "patterns": [
@@ -44,6 +44,7 @@
         }]
       }
     },
+    { "files": ["apps/worker/src/{demo,demo-integration,trip-check}.ts"], "rules": { "eslint/no-restricted-imports": "off" } },
     {
       // The edges, plus tests.
       "files": [

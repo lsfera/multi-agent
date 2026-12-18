@@ -1,6 +1,6 @@
 import { SkillSchema } from "@agent-platform/arc-llm"
 import { Effect, Schema } from "effect"
-import { Unavailable } from "./errors"
+import { ControlApiUnavailable } from "./errors"
 
 const GrantsAnswer = Schema.Array(Schema.Struct({
   serverId: Schema.String,
@@ -25,10 +25,12 @@ export const fetchGrants = (
       if (!res.ok) throw new Error(`control api returned ${res.status}`)
       return await res.json() as unknown
     },
-    catch: (cause) => new Unavailable({ cause })
+    catch: (cause) => new ControlApiUnavailable({ cause })
   }).pipe(
     Effect.flatMap((raw) =>
-      Schema.decodeUnknownEffect(GrantsAnswer)(raw).pipe(Effect.mapError((cause) => new Unavailable({ cause })))
+      Schema.decodeUnknownEffect(GrantsAnswer)(raw).pipe(
+        Effect.mapError((cause) => new ControlApiUnavailable({ cause }))
+      )
     )
   )
 
@@ -40,7 +42,7 @@ export const fetchBinding = (
   ingestToken: string,
   query: { tenant: string; jobId?: string | undefined; slot: string },
   fetchImpl: typeof fetch = fetch
-): Effect.Effect<string | undefined, Unavailable> =>
+): Effect.Effect<string | undefined, ControlApiUnavailable> =>
   Effect.tryPromise({
     try: async (signal) => {
       const res = await fetchImpl(`${apiUrl}/internal/bindings/resolve`, {
@@ -52,10 +54,10 @@ export const fetchBinding = (
       if (!res.ok) throw new Error(`control api returned ${res.status}`)
       return await res.json() as unknown
     },
-    catch: (cause) => new Unavailable({ cause })
+    catch: (cause) => new ControlApiUnavailable({ cause })
   }).pipe(
     Effect.flatMap((raw) =>
-      Schema.decodeUnknownEffect(Answer)(raw).pipe(Effect.mapError((cause) => new Unavailable({ cause })))
+      Schema.decodeUnknownEffect(Answer)(raw).pipe(Effect.mapError((cause) => new ControlApiUnavailable({ cause })))
     ),
     Effect.map((a) => a.secret)
   )
@@ -93,11 +95,11 @@ export const fetchAgentDefinitions = (
       if (!res.ok) throw new Error(`control api returned ${res.status}`)
       return await res.json() as unknown
     },
-    catch: (cause) => new Unavailable({ cause })
+    catch: (cause) => new ControlApiUnavailable({ cause })
   }).pipe(
     Effect.flatMap((raw) =>
       Schema.decodeUnknownEffect(Schema.Array(Schema.Unknown))(raw).pipe(
-        Effect.mapError((cause) => new Unavailable({ cause }))
+        Effect.mapError((cause) => new ControlApiUnavailable({ cause }))
       )
     )
   )
@@ -118,11 +120,11 @@ export const fetchIntegrations = (
       if (!res.ok) throw new Error(`control api returned ${res.status}`)
       return await res.json() as unknown
     },
-    catch: (cause) => new Unavailable({ cause })
+    catch: (cause) => new ControlApiUnavailable({ cause })
   }).pipe(
     Effect.flatMap((raw) =>
       Schema.decodeUnknownEffect(IntegrationsAnswer)(raw).pipe(
-        Effect.mapError((cause) => new Unavailable({ cause }))
+        Effect.mapError((cause) => new ControlApiUnavailable({ cause }))
       )
     )
   )
@@ -147,10 +149,12 @@ export const fetchPeers = (apiUrl: string, ingestToken: string, tenant: string, 
       if (!res.ok) throw new Error(`control api returned ${res.status}`)
       return await res.json() as unknown
     },
-    catch: (cause) => new Unavailable({ cause })
+    catch: (cause) => new ControlApiUnavailable({ cause })
   }).pipe(
     Effect.flatMap((raw) =>
-      Schema.decodeUnknownEffect(PeersAnswer)(raw).pipe(Effect.mapError((cause) => new Unavailable({ cause })))
+      Schema.decodeUnknownEffect(PeersAnswer)(raw).pipe(
+        Effect.mapError((cause) => new ControlApiUnavailable({ cause }))
+      )
     )
   )
 
@@ -169,10 +173,12 @@ export const fetchSkills = (
       if (!res.ok) throw new Error(`control api returned ${res.status}`)
       return await res.json() as unknown
     },
-    catch: (cause) => new Unavailable({ cause })
+    catch: (cause) => new ControlApiUnavailable({ cause })
   }).pipe(
     Effect.flatMap((raw) =>
-      Schema.decodeUnknownEffect(SkillsAnswer)(raw).pipe(Effect.mapError((cause) => new Unavailable({ cause })))
+      Schema.decodeUnknownEffect(SkillsAnswer)(raw).pipe(
+        Effect.mapError((cause) => new ControlApiUnavailable({ cause }))
+      )
     )
   )
 
@@ -192,9 +198,11 @@ export const fetchDatabases = (
       if (!res.ok) throw new Error(`control api returned ${res.status}`)
       return await res.json() as unknown
     },
-    catch: (cause) => new Unavailable({ cause })
+    catch: (cause) => new ControlApiUnavailable({ cause })
   }).pipe(
     Effect.flatMap((raw) =>
-      Schema.decodeUnknownEffect(DatabasesAnswer)(raw).pipe(Effect.mapError((cause) => new Unavailable({ cause })))
+      Schema.decodeUnknownEffect(DatabasesAnswer)(raw).pipe(
+        Effect.mapError((cause) => new ControlApiUnavailable({ cause }))
+      )
     )
   )

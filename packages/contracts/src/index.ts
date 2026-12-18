@@ -3,6 +3,7 @@ import { ApprovalIdSchema, RunIdSchema, TenantIdSchema } from "./ids"
 
 export * from "./ids"
 export * from "./tests"
+export * from "./wire"
 
 // One definition of what crosses the runtime <-> control API boundary. The runtime reports `RunUpdate`,
 // `AuditRecord` and `ApprovalRecord`; the control API stores `Run`, `AuditEntry` and `Approval` and decodes the
