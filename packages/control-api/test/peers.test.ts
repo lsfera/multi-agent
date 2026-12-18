@@ -6,11 +6,15 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController } from "../src"
+import { createApp, demoUsers, DevAuthenticator, MemoryStore } from "../src"
 import { tenantId } from "../src/domain/ids"
 import type { Scopes } from "../src/domain/scopes"
 import type { DefinitionsView } from "../src/domain/types"
 import { usablePeers } from "../src/service/sources"
+import { freshTemporal } from "./support/temporal"
+
+// A real Temporal, a namespace of its own for this file.
+const temporal = await freshTemporal()
 
 const peer: Peer = {
   id: "stock",
@@ -102,7 +106,7 @@ describe("an agent made in the console with peers", () => {
       store: new MemoryStore(),
       auth: devAuth,
       devAuth,
-      controller: new RecordingController(),
+      controller: temporal.controller,
       peers: { list: () => [peer] },
       scopes: scopes({
         peers: ["stock"],

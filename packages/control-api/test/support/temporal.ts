@@ -1,0 +1,105 @@
+import type { JobId, RunId } from "@agent-platform/contracts"
+import { Client, Connection } from "@temporalio/client"
+import { Effect } from "effect"
+import { randomUUID } from "node:crypto"
+import { inject } from "vitest"
+import { createTemporalController, MemoryStore, type RunController, seedDemo } from "../../src"
+
+// The real Temporal of the run (global-temporal.ts), as a test uses it: a namespace of its own, the real controller on
+// it, and a probe that reads back what Temporal stored. No worker runs: a test checks what the API asked Temporal for.
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const json = (p: { data?: Uint8Array | null } | undefined): unknown =>
+  p?.data ? JSON.parse(Buffer.from(p.data).toString()) : undefined
+
+/** What a run was started with: the workflow's id (the run id) and its arguments. */
+export type StartedRun = { runId: RunId } & Record<string, any>
+
+export async function freshTemporal() {
+  const address = inject("temporalAddress")
+  const namespace = `t${randomUUID().replaceAll("-", "").slice(0, 12)}`
+  const connection = await Connection.connect({ address })
+  await connection.workflowService.registerNamespace({
+    namespace,
+    workflowExecutionRetentionPeriod: { seconds: 86_400 as never }
+  })
+  const client = new Client({ connection, namespace })
+  // A new namespace is not known to every part of the server at once.
+  for (let i = 0;; i++) {
+    try {
+      await client.workflow.list({ pageSize: 1 })[Symbol.asyncIterator]().next()
+      break
+    } catch (e) {
+      if (i > 100) throw e
+      await pause(100)
+    }
+  }
+  const controller: RunController = await createTemporalController(address, "agent-runs-test", undefined, namespace)
+
+  const startedOnce = async (): Promise<StartedRun[]> => {
+    const found: Array<{ workflowId: string; startTime: Date }> = []
+    for await (const w of client.workflow.list({ query: `WorkflowType = "agentRun"` })) {
+      found.push({ workflowId: w.workflowId, startTime: w.startTime })
+    }
+    found.sort((a, b) => a.startTime.getTime() - b.startTime.getTime() || a.workflowId.localeCompare(b.workflowId))
+    return Promise.all(found.map(async ({ workflowId }) => {
+      const history = await client.workflow.getHandle(workflowId).fetchHistory()
+      const first = history.events?.find((e) => e.workflowExecutionStartedEventAttributes)
+      const args = json(first?.workflowExecutionStartedEventAttributes?.input?.payloads?.[0]) as Record<string, any>
+      return { runId: workflowId as RunId, ...args }
+    }))
+  }
+
+  const probe = {
+    /** The runs started, oldest first, as they were asked for. Visibility is eventual: read until it stops changing. */
+    started: async (): Promise<StartedRun[]> => {
+      let last = await startedOnce()
+      for (let i = 0; i < 20; i++) {
+        await pause(60)
+        const next = await startedOnce()
+        if (JSON.stringify(next) === JSON.stringify(last)) return next
+        last = next
+      }
+      return last
+    },
+    /** The signals a run was sent, by name, in order. */
+    signals: async (runId: RunId, name: string): Promise<unknown[]> => {
+      const history = await client.workflow.getHandle(runId).fetchHistory()
+      return (history.events ?? []).flatMap((e) => {
+        const s = e.workflowExecutionSignaledEventAttributes
+        return s?.signalName === name ? [json(s.input?.payloads?.[0])] : []
+      })
+    },
+    /** Ends a run's workflow, as a finished run is. */
+    close: (runId: RunId) => client.workflow.getHandle(runId).terminate("test: the run is over"),
+    /** The schedules there are, by job id, with what each starts. */
+    schedules: async (): Promise<Array<{ jobId: JobId; paused: boolean; args: Record<string, any> }>> => {
+      const out: Array<{ jobId: JobId; paused: boolean; args: Record<string, any> }> = []
+      for await (const s of client.schedule.list()) {
+        const d = await client.schedule.getHandle(s.scheduleId).describe()
+        const args = (d.action as { args?: unknown[] }).args?.[0] as Record<string, any>
+        out.push({ jobId: s.scheduleId.replace(/^job-/, "") as JobId, paused: d.state.paused, args })
+      }
+      return out.sort((a, b) => a.jobId.localeCompare(b.jobId))
+    },
+    client
+  }
+  return { controller, probe }
+}
+
+/**
+ * Starts a workflow for each run the sample data holds, as a deployment has one for every run still going: an approval
+ * is decided only while its run's workflow is open, and the decision is a signal to that workflow.
+ */
+export const openSampleRuns = async (controller: RunController) => {
+  const sample = new MemoryStore()
+  seedDemo(sample, 0)
+  for (const run of sample.runs.values()) {
+    await Effect.runPromise(controller.start(run.id, {
+      agentId: run.agentId,
+      tenant: run.tenant,
+      requester: run.requester,
+      input: {}
+    }))
+  }
+}

@@ -1,10 +1,15 @@
 import { startPostgres } from "@agent-platform/testing"
 import pg from "pg"
 import { afterAll, describe, expect, it } from "vitest"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src"
+import { createApp, demoUsers, DevAuthenticator, MemoryStore, seedDemo } from "../src"
 import { tenantId } from "../src/domain/ids"
 import { ALL_TOPICS, type Topic } from "../src/edge/events"
 import { PgChangeBus } from "../src/edge/pg-bus"
+import { freshTemporal, openSampleRuns } from "./support/temporal"
+
+// A real Temporal, a namespace of its own for this file.
+const temporal = await freshTemporal()
+await openSampleRuns(temporal.controller) // the sample runs are going, as in a deployment
 
 // Two API instances on one real database: what one says, a stream open on the other hears.
 const postgres = await startPostgres()
@@ -204,7 +209,7 @@ describe("live updates across API instances", () => {
         store,
         auth: devAuth,
         devAuth,
-        controller: new RecordingController(),
+        controller: temporal.controller,
         ingestToken: "ingest",
         changes
       })

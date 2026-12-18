@@ -1,9 +1,14 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, type Run, seedDemo } from "../src"
+import { createApp, demoUsers, DevAuthenticator, MemoryStore, type Run, seedDemo } from "../src"
 import { type DomainEvent, eventsOfReport, MAX_DELIVERY_ATTEMPTS } from "../src/domain/events"
 import { approvalId, runId, tenantId } from "../src/domain/ids"
 import type { EventHandler } from "../src/service"
+import { freshTemporal, openSampleRuns } from "./support/temporal"
+
+// A real Temporal, a namespace of its own for this file.
+const temporal = await freshTemporal()
+await openSampleRuns(temporal.controller) // the sample runs are going, as in a deployment
 
 const run = (over: Partial<Run> = {}): Run => ({
   id: runId("run-1"),
@@ -44,7 +49,7 @@ function setup(handlers: ReadonlyArray<EventHandler>) {
     store,
     auth: devAuth,
     devAuth,
-    controller: new RecordingController(),
+    controller: temporal.controller,
     ingestToken: "ingest",
     eventHandlers: handlers
   })

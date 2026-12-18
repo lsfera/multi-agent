@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController } from "../src"
+import { createApp, demoUsers, DevAuthenticator, MemoryStore } from "../src"
 import { runId, tenantId } from "../src/domain/ids"
 
 // A worker's credential belongs to one tenant: what it reports or reads is that tenant's.
@@ -10,7 +10,7 @@ const setup = () => {
     store,
     auth: devAuth,
     devAuth,
-    controller: new RecordingController(),
+    controller: temporal.controller,
     ingestTokens: { acme: "acme-token", globex: "globex-token" }
   })
   const post = (path: string, token: string, body: unknown) =>
@@ -126,6 +126,10 @@ describe("a run's status only moves forward, in its own tenant", () => {
 })
 
 import { Effect } from "effect"
+import { freshTemporal } from "./support/temporal"
+
+// A real Temporal, a namespace of its own for this file.
+const temporal = await freshTemporal()
 function Effect_run<A>(e: Effect.Effect<A, unknown> | Promise<A>): Promise<A> {
   return Effect.isEffect(e) ? Effect.runPromise(e as Effect.Effect<A, unknown>) : (e as Promise<A>)
 }

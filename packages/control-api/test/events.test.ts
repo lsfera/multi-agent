@@ -1,15 +1,20 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src"
+import { createApp, demoUsers, DevAuthenticator, MemoryStore, seedDemo } from "../src"
 import { tenantId } from "../src/domain/ids"
 import { ChangeHub, type Topic, withChangeEvents } from "../src/edge/events"
 import type { Store } from "../src/store/store"
+import { freshTemporal, openSampleRuns } from "./support/temporal"
+
+// A real Temporal, a namespace of its own for this file.
+const temporal = await freshTemporal()
+await openSampleRuns(temporal.controller) // the sample runs are going, as in a deployment
 
 function setup() {
   const store = new MemoryStore()
   seedDemo(store, Date.now())
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
-  const app = createApp({ store, auth: devAuth, devAuth, controller: new RecordingController(), ingestToken: "ingest" })
+  const app = createApp({ store, auth: devAuth, devAuth, controller: temporal.controller, ingestToken: "ingest" })
   const as = (userId: string) => ({
     authorization: `Bearer ${devAuth.issue(userId, Date.now())}`,
     "content-type": "application/json"
