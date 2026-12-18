@@ -9,13 +9,13 @@ import { boxServer } from "@agent-platform/box/server"
 import { reply } from "@agent-platform/box/step"
 import {
   createApp,
+  createTemporalController,
   demoUsers,
   DevAuthenticator,
   MemoryStore,
-  RecordingController,
   runId
 } from "@agent-platform/control-api"
-import { startTemporal, type Temporal, testCatalogRoot } from "@agent-platform/testing"
+import { startTemporal, testCatalogRoot } from "@agent-platform/testing"
 import { serve } from "@hono/node-server"
 import { Client, Connection } from "@temporalio/client"
 import { ConfigProvider, Effect, Fiber } from "effect"
@@ -85,6 +85,8 @@ const spec = {
   model: { provider: "ollama", id: "stand-in" }
 }
 
+// One real Temporal for the file: the API starts runs on it, and the worker below serves them.
+const server = await startTemporal()
 const auth = new DevAuthenticator("test", demoUsers)
 const store = new MemoryStore()
 const allowedHosts: Record<string, string[]> = { "api-acme-stock": ["127.0.0.1"] }
@@ -92,7 +94,7 @@ const app = createApp({
   store,
   auth,
   devAuth: auth,
-  controller: new RecordingController(),
+  controller: await createTemporalController(server.address),
   ingestToken: "ingest",
   scopes: {
     levels: ["organization", "tenant"],
@@ -288,12 +290,10 @@ describe("saved integrations", () => {
 })
 
 describe("the worker", () => {
-  let server: Temporal
   let connection: Connection
   let temporal: { address: string; client: Client }
   let folder = ""
   beforeAll(async () => {
-    server = await startTemporal()
     connection = await Connection.connect({ address: server.address })
     temporal = { address: server.address, client: new Client({ connection }) }
     folder = await mkdtemp(join(tmpdir(), "specs-"))
