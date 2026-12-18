@@ -479,7 +479,11 @@ export const testRelease = Effect.fn("api.testRelease")(function*(user: User, id
   yield* require_(user, "jobs/test", ref)
   if (!job.test) return yield* Effect.fail(new Conflict({ reason: "this job has no test: give it one" }))
   const agent = (yield* store((s) => s.listAgents(user.tenant))).find((a) => a.id === job.agentId)
-  if (!agent) return yield* Effect.fail(new Conflict({ reason: "agent is not registered" }))
+  if (!agent) {
+    return yield* Effect.fail(
+      new Conflict({ reason: `agent ${job.agentId} is not registered: is a worker serving it?` })
+    )
+  }
   if (agent.conversation) {
     return yield* Effect.fail(new Conflict({ reason: "this agent talks with a person: try it in Chat instead" }))
   }
@@ -536,6 +540,12 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: JobI
   yield* require_(user, "jobs/admit", ref)
   const { waiveApproval = [], release: seen, ...grants } = yield* parse(AdmitBodySchema, body)
   const agent = (yield* store((s) => s.listAgents(user.tenant))).find((a) => a.id === job.agentId)
+  // Admitted before its agent arrived, a release would change when the agent registers and be stale at once.
+  if (!agent) {
+    return yield* Effect.fail(
+      new Conflict({ reason: `agent ${job.agentId} is not registered: is a worker serving it?` })
+    )
+  }
   const sources = yield* tenantSources(job.tenant)
   // Only the person who starts a run may answer in it, so one nobody starts would wait for nobody.
   if (agent?.conversation && (job.schedule || job.push || job.a2a)) {
@@ -562,9 +572,6 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: JobI
     const writeTools = new Set(
       (agent?.tools ?? []).filter((t) => t.sideEffect === "write" && !t.atMostOnce).map((t) => t.name)
     )
-    if (!agent) {
-      return yield* Effect.fail(new BadRequest({ reason: "agent is not registered, so approvals cannot be waived" }))
-    }
     const bad = waived.filter((t) => !writeTools.has(t))
     if (bad.length > 0) {
       return yield* Effect.fail(

@@ -284,7 +284,7 @@ describe("catalog admission", () => {
     }])
   })
 
-  it("refuses to waive approval for reads, unknown tools, or an agent that is not registered", async () => {
+  it("refuses to waive approval for reads, unknown tools or what cannot be repeated safely", async () => {
     expect((await t.admit("refund-nightly", { ...grants, waiveApproval: ["orders.get"] })).status)
       .toBe(400)
     expect((await t.admit("refund-nightly", { ...grants, waiveApproval: ["nope"] })).status).toBe(
@@ -301,16 +301,13 @@ describe("catalog admission", () => {
     }))
     expect(known).toBeDefined()
     expect((await t.admit("refund-nightly", { ...grants, waiveApproval: ["payments.refund"] })).status).toBe(400)
-    t.store.agents = []
-    expect(
-      (await t.admit("refund-nightly", { ...grants, waiveApproval: ["payments.refund"] })).status
-    ).toBe(409)
-    expect(await t.store.listAdmissions(tenantId("acme")).pipe(Effect.runPromise)).toEqual([])
   })
 
   it("is not admitted before a worker has registered its agent, or the admission would go stale as it does", async () => {
     t.store.agents = []
-    expect((await t.admit("refund-nightly", grants)).status).toBe(409)
+    const refused = await t.admit("refund-nightly", { ...grants, waiveApproval: ["payments.refund"] })
+    expect(refused.status).toBe(409)
+    expect(JSON.stringify(await refused.json())).toContain("is not registered")
     expect(await t.store.listAdmissions(tenantId("acme")).pipe(Effect.runPromise)).toEqual([])
   })
 
