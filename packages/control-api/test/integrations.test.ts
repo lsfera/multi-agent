@@ -1,19 +1,11 @@
 import { Effect } from "effect"
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
-import {
-  createApp,
-  decodeJob,
-  demoUsers,
-  DevAuthenticator,
-  type Job,
-  MemoryStore,
-  RecordingController,
-  seedDemo
-} from "../src"
+import { createApp, decodeJob, demoUsers, DevAuthenticator, type Job, MemoryStore, seedDemo } from "../src"
 import { tenantId } from "../src/domain/ids"
 import type { ApiPreview, IntegrationsView, JobView } from "../src/domain/types"
 import { integrationVersion } from "../src/domain/versions"
+import { freshTemporal } from "./support/temporal"
 
 const document = {
   openapi: "3.0.3",
@@ -70,7 +62,7 @@ const body = (over: Record<string, unknown> = {}) => ({
   ...over
 })
 
-const setup = (jobs: Job[] = []) => {
+const setup = async (jobs: Job[] = []) => {
   const store = new MemoryStore()
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const scopes = {
@@ -80,7 +72,7 @@ const setup = (jobs: Job[] = []) => {
       acme: { teams: [], secrets: ["llm-acme"], apiKeys: { "api-acme-parcels": ["api.parcels.example"] } }
     }
   }
-  const controller = new RecordingController()
+  const { controller, probe } = await freshTemporal()
   const app = createApp({ store, auth: devAuth, devAuth, controller, scopes, jobs })
   const call = (method: string, path: string, user: string, sent?: unknown) =>
     app.request(path, {
@@ -93,12 +85,12 @@ const setup = (jobs: Job[] = []) => {
   const view = async (user = "carol") =>
     (await (await call("GET", "/api/integrations", user)).json()) as IntegrationsView
   const reason = async (r: Response) => ((await r.json()) as { error: string }).error
-  return { store, scopes, controller, call, create, view, reason }
+  return { store, scopes, controller, probe, call, create, view, reason }
 }
 
 describe("API integrations", () => {
   it("are the tenant admin's to create and delete; operators and managers may look", async () => {
-    const t = setup()
+    const t = await setup()
     for (const user of ["alice", "bob", "mia"]) {
       expect((await t.create({}, user)).status).toBe(403)
       expect((await t.call("POST", "/api/integrations/preview", user, { document })).status).toBe(403)
@@ -114,7 +106,7 @@ describe("API integrations", () => {
   })
 
   it("show what a document offers", async () => {
-    const t = setup()
+    const t = await setup()
     const found =
       (await (await t.call("POST", "/api/integrations/preview", "carol", { document })).json()) as ApiPreview
     expect(found.operations.map((o) => [o.id, o.unsupported ?? "ok"])).toEqual([
@@ -131,7 +123,7 @@ describe("API integrations", () => {
   })
 
   it("keep only the chosen operations, with paths from the document and words from the administrator", async () => {
-    const t = setup()
+    const t = await setup()
     expect((await t.create()).status).toBe(200)
     const [saved] = (await t.view()).integrations
     expect(saved).toMatchObject({
@@ -157,7 +149,7 @@ describe("API integrations", () => {
   })
 
   it("offer a POST as a write, and take the money from the value the administrator names", async () => {
-    const t = setup()
+    const t = await setup()
     const pay = (amountParam: string) =>
       t.create({
         document: paying,
@@ -173,7 +165,7 @@ describe("API integrations", () => {
   })
 
   it("take a form encoded API as it is: named arguments, fixed values, cents, kept fields and a bearer key", async () => {
-    const t = setup()
+    const t = await setup()
     ;(t.scopes.tenants.acme.apiKeys as Record<string, string[]>)["stripe-acme"] = ["api.stripe.com"]
     const stripe = JSON.parse(
       readFileSync(new URL("../../../agents/examples/travel/stripe-openapi.json", import.meta.url), "utf8")
@@ -249,7 +241,7 @@ describe("API integrations", () => {
   })
 
   it("send a key only where the operator allowed it", async () => {
-    const t = setup()
+    const t = await setup()
     for (
       const baseUrl of [
         "https://evil.example/v1",
@@ -268,7 +260,7 @@ describe("API integrations", () => {
   })
 
   it("refuse what cannot work, and never replace one that exists", async () => {
-    const t = setup()
+    const t = await setup()
     const choose = (id: string) => [{ id, description: "d", classification: "public" }]
     expect((await t.create({ operations: [] })).status).toBe(400)
     expect((await t.create({ operations: choose("search") })).status).toBe(400)
@@ -292,7 +284,7 @@ describe("a job whose agent reads an API", () => {
       manual: true,
       schedule: { every: "1d", overlap: "skip" }
     }))
-    const t = setup([job])
+    const t = await setup([job])
     seedDemo(t.store, Date.now())
     t.store.agents = t.store.agents.map((a) =>
       a.id === "refund-agent" ? { ...a, tools: [{ ...a.tools[0]!, name: "parcels.getParcel" }] } : a
@@ -316,7 +308,7 @@ describe("a job whose agent reads an API", () => {
     }
     expect((await admit()).status).toBe(200)
     const status = async () => (await listed()).admission.status
-    const scheduled = () => t.controller.synced.at(-1)!.map((s) => s.job.id)
+    const scheduled = async () => (await t.probe.schedules()).map((s) => s.jobId)
     const run = async () => (await t.call("POST", "/api/jobs/parcels-daily/run", "bob")).status
     const remove = (id = "parcels") => t.call("DELETE", `/api/integrations/${id}`, "carol")
     return { ...t, admit, status, scheduled, run, remove }
@@ -324,13 +316,13 @@ describe("a job whose agent reads an API", () => {
 
   it("leaves the catalog when the integration is deleted, and stays out when it comes back different", async () => {
     const t = await admitted()
-    expect([await t.status(), t.scheduled()]).toEqual(["admitted", ["parcels-daily"]])
+    expect([await t.status(), await t.scheduled()]).toEqual(["admitted", ["parcels-daily"]])
     await t.remove()
-    expect([await t.status(), t.scheduled(), await t.run()]).toEqual(["stale", [], 403])
+    expect([await t.status(), await t.scheduled(), await t.run()]).toEqual(["stale", [], 403])
     await t.create({ baseUrl: "https://api.parcels.example/v2" })
-    expect([await t.status(), t.scheduled()]).toEqual(["stale", []])
+    expect([await t.status(), await t.scheduled()]).toEqual(["stale", []])
     await t.admit()
-    expect([await t.status(), t.scheduled(), await t.run()]).toEqual(["admitted", ["parcels-daily"], 200])
+    expect([await t.status(), await t.scheduled(), await t.run()]).toEqual(["admitted", ["parcels-daily"], 200])
   })
 
   it.each([
@@ -359,6 +351,6 @@ describe("a job whose agent reads an API", () => {
     expect(await t.status()).toBe("admitted")
     await t.remove()
     await t.create()
-    expect([await t.status(), t.scheduled()]).toEqual(["admitted", ["parcels-daily"]])
+    expect([await t.status(), await t.scheduled()]).toEqual(["admitted", ["parcels-daily"]])
   })
 })

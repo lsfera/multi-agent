@@ -2,10 +2,11 @@ import { decodeSpec, specHash } from "@agent-platform/arc-llm"
 import type { AgentTest, RunEvent } from "@agent-platform/contracts"
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src"
+import { createApp, demoUsers, DevAuthenticator, MemoryStore, seedDemo } from "../src"
 import { runId } from "../src/domain/ids"
 import type { AgentTestsView, JobView, Run, RunDetail } from "../src/domain/types"
 import { keepable, matches, testOutcome } from "../src/service/agent-tests"
+import { freshTemporal } from "./support/temporal"
 
 // Tests kept from runs: what a run becomes when kept, how a test run is read, and who may do what through the API.
 
@@ -203,7 +204,7 @@ const setup = async () => {
   const store = new MemoryStore()
   seedDemo(store, Date.now())
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
-  const controller = new RecordingController()
+  const { controller, probe } = await freshTemporal()
   const app = createApp({ store, auth: devAuth, devAuth, controller, ingestToken: "ingest" })
   const api = (method: string, path: string, user: string, body?: unknown) =>
     app.request(path, {
@@ -275,7 +276,7 @@ const setup = async () => {
       })
     )
   }
-  return { app, store, controller, api, ok, register, report }
+  return { app, store, controller, probe, api, ok, register, report }
 }
 
 describe("tests through the API", () => {
@@ -334,7 +335,7 @@ describe("tests through the API", () => {
     expect((await runAll("mia", { times: 9 })).status).toBe(400)
     const { runIds } = await t.ok(await runAll("mia"))
     expect(runIds).toHaveLength(3)
-    expect(t.controller.started.at(-1)).toMatchObject({
+    expect((await t.probe.started()).at(-1)).toMatchObject({
       agentId: "stock-helper",
       requester: "mia",
       input: { message: "What is out?" },
