@@ -168,7 +168,7 @@ const workerServes = (
       return !(written && member?.specHash !== specHash(written.spec)) &&
         canonicalHash(member?.integrations ?? {}) ===
           canonicalHash(versionsBy(readBy(member, sources).map((s) => s.version)))
-    }) && team.every((t) => t.member !== undefined)
+    }) && served.every(({ member }) => member !== undefined)
     const read = readByAll(agent, agents, sources).map((s) => s.version)
     return { serves, made, read }
   })
