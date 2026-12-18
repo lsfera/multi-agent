@@ -10,12 +10,12 @@ import {
   type Job,
   jobHashForTest,
   MemoryStore,
-  RecordingController,
   seedDemo,
   TokenBuckets
 } from "../src"
 import { jobId, runId, tenantId } from "../src/domain/ids"
 import { releaseOf } from "../src/service"
+import { freshTemporal } from "./support/temporal"
 
 const NOW = 1_800_000_000
 const SECRET = "s3cret"
@@ -55,7 +55,11 @@ const signed = (body: string, o: { secret?: string; ts?: number; header?: string
 }
 
 let clock: ManagedRuntime.ManagedRuntime<TestClock.TestClock, never>
-let job: Job, store: MemoryStore, controller: RecordingController, app: ReturnType<typeof createHookApp>
+let job: Job,
+  store: MemoryStore,
+  controller: Awaited<ReturnType<typeof freshTemporal>>["controller"],
+  probe: Awaited<ReturnType<typeof freshTemporal>>["probe"],
+  app: ReturnType<typeof createHookApp>
 const setup = async (secrets: string[] = [SECRET], jobOver: Record<string, unknown> = {}) => {
   job = await Effect.runPromise(decodeJob({ ...base, ...jobOver }))
   store = new MemoryStore()
@@ -72,7 +76,7 @@ const setup = async (secrets: string[] = [SECRET], jobOver: Record<string, unkno
       approvedAt: "2026-12-13T10:00:00.000Z"
     })
   )
-  controller = new RecordingController()
+  ;({ controller, probe } = await freshTemporal())
   await clock?.dispose()
   clock = ManagedRuntime.make(TestClock.layer()) // the hook app reads time from Effect's Clock
   await clock.runPromise(TestClock.setTime(NOW * 1000))
@@ -117,7 +121,7 @@ describe("hook ingress: what was admitted", () => {
       createdAt: "2026-12-13T10:00:00.000Z"
     }))
     expect((await post(event())).status).toBe(404)
-    expect(controller.started).toEqual([])
+    expect(await probe.started()).toEqual([])
   })
 })
 
@@ -128,7 +132,7 @@ describe("hook ingress: accepting", () => {
     const { runId, duplicate } = await res.json()
     expect(runId).toBe(hookRunId("ticket-hook", "evt-1"))
     expect(duplicate).toBe(false)
-    expect(controller.started).toEqual([{
+    expect(await probe.started()).toEqual([{
       runId,
       agentId: "refund-agent",
       tenant: tenantId("acme"),
@@ -138,7 +142,7 @@ describe("hook ingress: accepting", () => {
       release: { id: expect.stringMatching(/^sha256:[0-9a-f]{64}$/) },
       input: { channel: "hook", ticketId: "T-100", priority: 2 }
     }])
-    expect(controller.started[0]).not.toHaveProperty("approvalWaivers")
+    expect((await probe.started())[0]).not.toHaveProperty("approvalWaivers")
     expect((await Effect.runPromise(store.listAudit(runId))).map((a) => a.outcome)).toEqual([
       "ticket-hook by hook (event evt-1)"
     ])
@@ -149,7 +153,7 @@ describe("hook ingress: accepting", () => {
     const again = await post(event())
     expect(again.status).toBe(202)
     expect((await again.json()).duplicate).toBe(true)
-    expect(controller.started).toHaveLength(1)
+    expect(await probe.started()).toHaveLength(1)
   })
 
   it("accepts the next secret while one is being rotated in", async () => {
@@ -166,13 +170,13 @@ describe("hook ingress: authentication", () => {
     expect((await post(raw, signed(raw, { ts: NOW - 301 }))).status).toBe(401)
     expect((await post(raw, signed(raw, { ts: NOW + 301 }))).status).toBe(401)
     expect((await post(raw, { ...signed("different body") })).status).toBe(401)
-    expect(controller.started).toEqual([])
+    expect(await probe.started()).toEqual([])
   })
 
   it("fails closed with 503 when the secret is not configured, and does not leak that a hook exists to the unadmitted", async () => {
     await setup([])
     expect((await post(event())).status).toBe(503)
-    expect(controller.started).toEqual([])
+    expect(await probe.started()).toEqual([])
   })
 
   it("answers 404 for an unknown hook, a job without a hook, a job that is not admitted, and a stale admission", async () => {
@@ -193,7 +197,7 @@ describe("hook ingress: authentication", () => {
       })
     )
     expect((await post(event())).status).toBe(404)
-    expect(controller.started).toEqual([])
+    expect(await probe.started()).toEqual([])
   })
 })
 
@@ -207,7 +211,7 @@ describe("hook ingress: validation", () => {
     ["a string over the limit", JSON.stringify(event({}, { ticketId: "x".repeat(21) })), 422]
   ])("rejects %s", async (_, raw, status) => {
     expect((await post(raw as string)).status).toBe(status)
-    expect(controller.started).toEqual([])
+    expect(await probe.started()).toEqual([])
   })
 
   it("refuses a body over the size cap without reading further", async () => {
@@ -254,7 +258,7 @@ describe("hook ingress: throttling and parallelism", () => {
     // No worker has reported anything yet.
     const answers = await Promise.all(["a", "b", "c", "d"].map((id) => post(event({ id }))))
     expect(answers.map((r) => r.status).sort()).toEqual([202, 202, 429, 429])
-    expect(controller.started).toHaveLength(2)
+    expect(await probe.started()).toHaveLength(2)
     // One already taken is acknowledged again, full or not.
     const taken = ["a", "b", "c", "d"][answers.findIndex((r) => r.status === 202)]!
     const again = await post(event({ id: taken }))
@@ -357,14 +361,14 @@ describe("hook ingress: events as Stripe sends them", () => {
     })
     const res = await postStripe(paid())
     expect(res.status).toBe(202)
-    expect(controller.started[0]).toMatchObject({
+    expect((await probe.started())[0]).toMatchObject({
       runId: hookRunId("ticket-hook", "evt_1Paid"),
       requester: "hook:ticket-hook",
       input: { channel: "hook", id: "cs_test_1", amount_total: 21200, client_reference_id: "FL-SYD-MEL-1" }
     })
     // Stripe sends an event again until it gets a 2xx: the same event is one run.
     expect(await (await postStripe(paid())).json()).toMatchObject({ duplicate: true })
-    expect(controller.started).toHaveLength(1)
+    expect(await probe.started()).toHaveLength(1)
   })
 
   it("refuses a wrong or stale signature, a CloudEvent's headers, another type and a missing field", async () => {
@@ -427,6 +431,6 @@ describe("hook ingress: jobs made in the console", () => {
   it("will not use a secret the tenant may no longer use for hooks", async () => {
     await madeInConsole({ scopes: { ...scopes, tenants: { acme: { teams: [], secrets: ["ticket-hook"] } } } })
     expect((await post(event())).status).toBe(503)
-    expect(controller.started).toEqual([])
+    expect(await probe.started()).toEqual([])
   })
 })
