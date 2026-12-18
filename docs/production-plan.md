@@ -1,0 +1,153 @@
+# Production shape: several API instances, images, and a chart (design, 2026-12-18)
+
+Not built. Covers items 7 and 8 of "Next" in `dev-experience-plan.md` (deployable; more than one API instance) and the
+review item "production shape". Items marked [Unverified] are not decisions.
+
+## Where it stands
+
+- The API and the worker start with `tsx` from a checkout. The only image is the box. There is no chart; the k3d tier is a
+  `justfile` line.
+- The API keeps six things in its own process, so a second instance would be wrong in six ways:
+
+| What | Where | With two instances |
+| --- | --- | --- |
+| Live-update fan-out | `events.ts` `ChangeHub` | an event reaches only the console connected to the instance that wrote |
+| A webhook's limit of runs | `hooks.ts` per-job `Semaphore` | each instance lets one more in |
+| Calls of an admitted job (A2A) | `a2a.ts` `turns()` | the same |
+| Schedule reconcile | `service/core.ts` `SchedulesTag` | two reconciles race on create and delete |
+| Sweeps (decisions, lost runs) | `server.ts` `again(...)` | both run every tick: idempotent, but twice the work and racing |
+| Rate limits | `throttle.ts` `TokenBuckets` | each instance has its own bucket |
+
+- Already safe: migrations (advisory lock; an instance older than the database refuses to start), the run report (moves
+  forward only), approval delivery (audit written once), the write ledger (in Postgres).
+- Not safe to ship: `MemoryStore` and the recording controller are the defaults. A deployment that forgets
+  `DATABASE_URL` or `TEMPORAL_ADDRESS` starts, and its runs never run.
+- Health: only the hook port answers `/healthz`, and it checks nothing. The worker has no endpoint.
+
+## Part 1. More than one API instance (no new infrastructure)
+
+Postgres is already required, so everything shared goes through it.
+
+1. **Live updates: `ChangeBus` port.** `publish(tenant, topic)` and `subscribe`. The in-process one stays (tests, one
+   instance). The Postgres one is `NOTIFY changes, '<tenant>:<topic>'` after the write took effect (where
+   `withChangeEvents` publishes now) and one dedicated `LISTEN` connection per instance that fans out to its own
+   streams. Events carry no data, so a lost one only costs a re-read: on reconnect the instance tells every subscriber
+   "everything changed". The console's 30 s poll stays as the net.
+   - *Cons:* `LISTEN` needs a session connection, so it does not work through a transaction-mode pooler (PgBouncer); the
+     connection string for it is `DATABASE_URL_LISTEN`, defaulting to `DATABASE_URL`. About 8 KB payload limit: ours is
+     under 100 bytes.
+   - *Option not taken:* Redis or NATS. A new service for a payload this small.
+2. **Locks: `Store.withLock(key, effect)`.** Postgres: a dedicated connection holding `pg_advisory_lock(hashtext(key))`
+   for the length of the effect, released in a finalizer (and by Postgres if the connection dies). Memory: the keyed
+   semaphore used now. Used by the three that need "one at a time across instances": the hook's count-and-start per
+   job, `turns()` per job, and the schedule reconcile. The 10 s wait and the 409 on timeout stay.
+   - *Cons:* a connection held for the work, so the pool needs room (`max` is 5 in tests; set it from instances ×
+     concurrent hooks). A lock is per database, which is what we want: instances of one platform share one.
+3. **Sweeps: one runner at a time.** Each tick does `pg_try_advisory_lock` on a session connection; the instance that gets
+   it runs the sweep, the others skip. If it dies, Postgres releases the lock and another gets it at its next tick.
+   Sweeps stay idempotent (they are), so two overlapping at a hand-over is harmless.
+4. **Rate limits: leave per-instance, say so, and limit at the ingress.** The hook port is meant to sit behind a gateway
+   that throttles it; the bucket is a second line. With N instances the real limit is up to N×. A shared counter would
+   put a database write on every hook call [Unverified whether that matters: it is cheap next to starting a run].
+   - Decision for Luca: accept N× (recommended), or a fixed-window counter in Postgres.
+5. **Refuse to start without what production needs.** With OIDC on (the existing "this is not a demo" switch), the API
+   refuses to start without `DATABASE_URL` and `TEMPORAL_ADDRESS`, as it already does for the service tokens.
+6. **Rolling updates and migrations.** Today an old instance exits when the database is ahead. During a rolling update
+   the old pods would restart-loop until replaced. Rule: a migration only adds (new tables, nullable columns, indexes);
+   a release that removes something comes one release later. The old pods then run on the new schema. The check
+   becomes a warning when only added migrations are ahead [Unverified: needs a flag on each migration].
+
+Tests, first (real Postgres, as always): two `createApp`s on one database. (a) A write through A reaches a stream open
+on B. (b) Ten events at once to the two hook apps for a job limited to three start three runs. (c) Only one of two
+instances runs a sweep in a tick, and the other takes over when the first stops. (d) Two reconciles at once leave the
+schedules as one would. (e) A lost `LISTEN` connection tells the streams to re-read.
+
+## Part 2. Images
+
+Four images and a content layer:
+
+| Image | Holds | Notes |
+| --- | --- | --- |
+| `api` | control API and hook port | one process, two ports |
+| `worker` | the generic worker | one Deployment per tenant (its own token and queue) |
+| `console` | the built static site | same image everywhere: the OIDC settings come from the API's `/auth/config` |
+| `content` | what the platform reads from disk: `config/`, `jobs/`, `agents/specs`, `skills/`, `db-catalog/`, `peer-catalog/`, `mcp-catalog/` | built from the operator's repository; not code |
+| `box` | exists | |
+
+- **Content is not baked into `api` and `worker`.** The API and every worker must hold the same copy (a worker whose
+  skill differs from the API's does not serve it). Both start with an init container that copies the one `content`
+  image's files into a shared read-only volume, and the paths come from the existing `AGENTS_DIR`, `SKILLS_DIR`,
+  `JOBS_DIR`, ... settings. A new copy is a new tag of `content`, so a content change is a rollout.
+- **How the code gets into the image.** Open, so it starts with a spike (P0):
+  - (a) *Checkout and `tsx`*: copy the repository, `pnpm deploy --prod`, run `tsx`. Simple, certain to work, large, and
+    compiles TypeScript at every start.
+  - (b) *Bundle with esbuild* as the box does: bundle our packages and keep third-party modules as they are. Small and
+    fast. [Unverified] for: the Cedar WebAssembly module, Temporal's workflow bundle (it needs the workflow source, so
+    build it at image time with `bundleWorkflowCode` and pass `workflowBundle`), and `effect/ui` in the console.
+  - Recommendation: spike (b); fall back to (a) if one of those three costs more than a day.
+- Base image pinned by digest; non-root user; read-only root file system; no shell where (b) allows it. Images built in
+  CI on every merge to `main`, tagged with the commit, with an SBOM and a vulnerability scan; the digest is what a
+  release names.
+- `installer` is not in the first set: it drives a Docker daemon, which a cluster does not give a pod. A Kubernetes
+  installer (a Deployment per granted server) is a separate design; until then catalog servers are hosted by their
+  publisher or installed by an installer running beside a Docker host.
+
+## Part 3. Health, shutdown, configuration
+
+- API: `/livez` (the process answers) and `/readyz` (policy loaded, Postgres answers, the Temporal connection is up,
+  migrations done). The hook port gets the same. The worker gets a small port (`HEALTH_PORT`): ready when it is polling
+  its queue and has registered its agents; live while its serving loop turns.
+- Shutdown: on SIGTERM stop being ready, then close the live streams (clients reconnect to another instance), then drain.
+  The worker already drains for two minutes, so `terminationGracePeriodSeconds` is 150.
+- Configuration is environment and files, as now. Secrets use the `file` provider on a mounted Secret. Native adapters
+  for a cloud's secret service are item 9 of "Next" and stay out.
+
+## Part 4. The chart
+
+`deploy/chart/agent-platform`:
+
+- `api` Deployment (2 replicas, PodDisruptionBudget, optional HPA on CPU) with a Service for the API and one for the
+  hooks; an Ingress or gateway route: `/api`, `/auth` to the API, `/` to the console, `/hooks` to the hook Service.
+- `worker`: one Deployment per entry of `tenants: [{ id, tokenSecret, replicas, taskQueue }]`.
+- `console`, an optional `box`, the `content` init container, ServiceAccounts with no rights.
+- NetworkPolicy: the worker reaches the API, Temporal, the box and the hosts its tools name, nothing else; the API
+  reaches Postgres, Temporal and the identity provider. This is what the k3d tier proves.
+- Postgres, Temporal and the identity provider are outside the chart: managed services or their own charts.
+  Their availability is not designed here.
+
+## Part 5. Proving it
+
+- A Compose file `deploy/compose/stack.yml` that runs the four images against the existing stand-ins: one command for
+  the whole platform, and the first place the images run.
+- The k3d tier becomes a CI job (manual first, then on `main`): install the chart with two API replicas, run a job, kill
+  an API pod and a worker pod during a run, roll the API to a new image with an added migration. Passes when the run
+  ends, a stream open on the other instance saw it, and no run was left going.
+- [Unverified] that k3d works inside the CI runner with our images; the existing note says it needs care under
+  docker-outside-of-docker.
+
+## Order
+
+| | Iteration | Why here |
+| --- | --- | --- |
+| P1 | Part 1.1 to 1.3 and 1.5, with the tests above | pure code, testable now, and every later step needs it |
+| P2 | health, readiness, shutdown (Part 3) | small; the chart's probes need it |
+| P0 | spike on bundling (Part 2) | settles the image recipe; can run beside P1 and P2 |
+| P3 | images, CI build, `stack.yml` | |
+| P4 | the chart and NetworkPolicy | |
+| P5 | the k3d CI tier | |
+
+Each is its own branch from `main`, merged when CI is green, as before.
+
+## Decisions for Luca
+
+1. Rate limits: accept up to N× across instances behind an ingress limit (recommended), or a shared counter?
+2. Images: spike the bundle first (recommended), or go straight to checkout and `tsx`?
+3. Chart only, or also `stack.yml` (recommended: both, `stack.yml` costs little and is the first proof)?
+4. The installer on Kubernetes: later, as its own design (recommended), or in this chain?
+5. `LISTEN` needs a direct connection to Postgres. Is a pooler in front of it in your deployment?
+
+## Limits
+
+No high availability for Postgres or Temporal. No cross-region. Sticky sessions are not needed (streams reconnect).
+Several platforms in one namespace still need their own `TASK_QUEUE` and `SCHEDULE_SCOPE`. Hook limits hold exactly
+only with the advisory lock; the rate limit does not.
