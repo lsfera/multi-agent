@@ -50,6 +50,9 @@ export interface StoredEvent {
   readonly takenBy: ReadonlyArray<string>
 }
 
+/** After its n-th failure an event waits n times this before it is offered again: a handler that is down is not hammered. */
+export const RETRY_STEP_MS = 10_000
+
 /** How many times a handler may fail on an event before it is left for a person (and logged). */
 export const MAX_DELIVERY_ATTEMPTS = 8
 

@@ -268,7 +268,10 @@ export interface DefinitionStore {
  * that took effect and its events are kept together or not at all.
  */
 export interface OutboxStore {
-  /** Events not yet delivered, oldest first, leaving out those that failed too often (`MAX_DELIVERY_ATTEMPTS`). */
+  /**
+   * Events not yet delivered and due, oldest first: leaving out those that failed too often (`MAX_DELIVERY_ATTEMPTS`)
+   * and those whose last failure is too recent (`RETRY_STEP_MS` times the failures so far).
+   */
   pendingEvents(limit: number): Effect.Effect<ReadonlyArray<StoredEvent>, Unavailable>
   /** A handler has taken it (kept by name, so a retry does not send it again to that handler). */
   eventTaken(id: string, handler: string): Effect.Effect<void, Unavailable>

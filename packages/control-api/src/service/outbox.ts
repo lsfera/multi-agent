@@ -30,7 +30,7 @@ const KEEP_DELIVERED_MS = 7 * 24 * 3600_000
  * Hands each event not yet delivered to the handlers that have not taken it, and marks it delivered when all have. A
  * handler that fails is counted against the event and tried again at the next sweep, until the limit, then the event is
  * left for a person (and logged as an error). Events of one run stay in order: after one fails, the later ones of the
- * same run wait for the next sweep. Delivered events are removed after a week. Returns how many were delivered.
+ * same run wait for the next sweep. A failure is retried after a wait that grows with the failures so far (`RETRY_STEP_MS`), so a nudge does not hammer a handler that is down. Returns how many were delivered.
  */
 export const deliverEvents = (handlers: ReadonlyArray<EventHandler>, limit = 100) =>
   Effect.gen(function*() {
@@ -65,7 +65,11 @@ export const deliverEvents = (handlers: ReadonlyArray<EventHandler>, limit = 100
         }
       }
     }
-    const now = yield* Effect.map(nowIso, (iso) => Date.parse(iso))
-    yield* store((s: OutboxStore) => s.pruneEvents(new Date(now - KEEP_DELIVERED_MS).toISOString()))
     return delivered
   })
+
+/** Removes what was delivered a week ago. From a timer, not each round: a round is often. Returns how many. */
+export const pruneDeliveredEvents = Effect.gen(function*() {
+  const now = yield* Effect.map(nowIso, (iso) => Date.parse(iso))
+  return yield* store((s: OutboxStore) => s.pruneEvents(new Date(now - KEEP_DELIVERED_MS).toISOString()))
+})

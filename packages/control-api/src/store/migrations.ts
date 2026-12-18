@@ -260,6 +260,11 @@ export const migrations: readonly Migration[] = [
          taken_by text[] NOT NULL DEFAULT '{}')`,
       `CREATE INDEX IF NOT EXISTS outbox_pending ON outbox (seq) WHERE delivered_at IS NULL`
     ]
+  },
+  {
+    version: 23,
+    name: "when an outbox event last failed",
+    statements: [`ALTER TABLE outbox ADD COLUMN IF NOT EXISTS last_attempt_at timestamptz`]
   }
 ]
 

@@ -49,15 +49,22 @@ Kept in an **outbox** with the write that made them, delivered at least once.
 The outbox is the record. Nothing else is: the nudge (`edge/wake.ts`) only makes the dispatcher look now instead of
 later.
 
-- A write that took effect and leaves something to deliver (a run reported, an approval asked or decided) nudges the
-  dispatcher after it committed. The dispatcher runs a round: deliver decisions to their runs, then events to handlers.
-- A nudge holds one place: any number of them while a round is running make one more round, never a queue.
+- A write that took effect and may have kept an event (a run reported, an approval asked or decided) nudges the
+  dispatcher after it committed. The dispatcher runs a round: events to the handlers that have not taken them.
+- A nudge holds one place: any number of them while a round is running make one more round, never a queue. Rounds are
+  also at least 250 ms apart, so a run that reports often is a few rounds a second at most, not one per report.
 - The dispatcher also runs once at start (what a crash left) and at least every **30 s**. The timer finds what no nudge
-  announced: another API instance wrote, a delivery failed and waits to be tried again, a nudge was lost to a restart.
-- **A retry waits for the next nudge or the timer**, so a failed delivery is retried within 30 s (it was 10 s with plain
-  sweeps). There is no back-off yet: a handler that is down is called again every round, up to 8 times, so about four
-  minutes of outage parks an event if nothing else nudges. Lengthen `MAX_DELIVERY_ATTEMPTS` or add back-off per event if
-  a handler can be down longer.
+  announced: another API instance wrote, a delivery waits for its back-off, a nudge was lost to a restart.
+- **A failure waits before it is tried again**: after its n-th failure an event is not offered for n x 10 s
+  (`RETRY_STEP_MS`), whatever nudges arrive. A handler that is down is called again after 10 s, 20 s, 30 s and so on,
+  and the event is parked at the 8th failure, after about five minutes (10 + 20 + ... + 70 s) of the handler being down.
+  Lengthen `MAX_DELIVERY_ATTEMPTS` if a handler can be down longer. [An earlier version counted a failure per nudge, so
+  a busy API could have parked an event within seconds of a handler hiccup.]
+- **Decisions are not on the nudge.** The request that decides an approval tells the run itself; the timer sweep (10 s)
+  is for one that could not (Temporal down). A nudge would make the sweep walk the same decision while the request is
+  still delivering it, and both could write the audit entry. Fixing that properly means making `audited` atomic;
+  until then the sweep stays a timer.
+- Removing delivered events (after a week) is its own timer, every minute, not part of each round.
 - Closing runs that lost their workflow (`reconcileRuns`) stays a timer, every minute: what it finds is an absence, and
   nothing writes when a report does not come.
 
@@ -66,9 +73,10 @@ later.
 | --- | --- | --- |
 | The API stops after the commit, before delivery | nothing lost: the rows are pending | the first round at start delivers them |
 | The API stops after a handler took an event, before the store heard | that handler may be sent it again | the handler is idempotent by `event.id` |
-| A handler fails or times out (10 s) | the event is counted, other handlers still get it, later events of that run wait | the next round retries only the handlers that did not take it; at 8 it is parked and logged |
+| A handler fails or times out (10 s) | the event is counted, other handlers still get it, later events of that run wait | after the back-off (n x 10 s) the next round retries only the handlers that did not take it; at 8 it is parked and logged |
 | A handler is slow | the round waits for it (rounds are sequential) | the timeout bounds one call; a slow handler delays everything behind it. [Unverified at volume] |
 | A nudge is lost (restart, another instance wrote) | delivery waits for the timer | at most 30 s |
+| A round is slow (a handler near its 10 s timeout) | decisions are not held up (their own timer); events behind it wait | a slow handler delays other events, not decisions |
 | A stored event no longer reads as an event (its schema changed) | that row is parked and logged; the others go on | a person fixes or removes the row |
 | Postgres is unavailable | the write fails, so no event is made; a round fails and is logged | the next round |
 | Two API instances | both run rounds; an event may reach one handler twice | handlers idempotent by id; one-sweeper-at-a-time is in `docs/production-plan.md` |
@@ -93,7 +101,7 @@ There is no console page or command for this yet.
 | Option | What it is | For | Against |
 | --- | --- | --- | --- |
 | Polling sweeps (before) | a timer asks the store every 10 s | simplest, no state | up to 10 s late; polls when nothing happens |
-| **In-process nudge + timer (now)** | a write that took effect nudges the dispatcher; the timer is the safety net | milliseconds, no new infrastructure, testable without Docker | a nudge reaches only the process that wrote; others wait for the timer |
+| **In-process nudge + timer (now)** | a write that took effect nudges the dispatcher (rounds 250 ms apart at most); the timer is the safety net | milliseconds, no new infrastructure, testable without Docker | a nudge reaches only the process that wrote; others wait for the timer |
 | `LISTEN/NOTIFY` | the transaction sends `NOTIFY`, each instance `LISTEN`s and nudges its dispatcher | works across instances; the same mechanism the production plan wants for the console's live updates | needs a direct connection (not a transaction-mode pooler), reconnect handling; a notification lost while disconnected is caught only by the timer |
 | WAL (logical decoding, Debezium) | a replication slot streams committed inserts of `outbox` | no polling, durable position, ordered, sees every instance | `wal_level=logical`, a replication role and slot per consumer; a stuck consumer makes Postgres keep WAL without limit (set `max_slot_wal_keep_size`); one active reader per slot; retries and per-handler state still need the table; a new client dependency. Worth it only to feed outside systems (Kafka, analytics) |
 | A cloud queue or bus (SQS, Service Bus, Pub/Sub, EventBridge) | a relay moves outbox rows to a managed queue; handlers consume there | cloud-native, scales and retries per consumer, fan-out outside the API | a relay to run (the same dispatcher), a second place for the truth, cost; it still needs the outbox (the write and the publish cannot be one transaction) |

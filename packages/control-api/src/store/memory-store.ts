@@ -14,6 +14,7 @@ import {
   eventsOfNewApproval,
   eventsOfReport,
   MAX_DELIVERY_ATTEMPTS,
+  RETRY_STEP_MS,
   type StoredEvent
 } from "../domain/events"
 import { runId } from "../domain/ids"
@@ -72,7 +73,15 @@ export class MemoryStore implements Store {
   /** The outbox: kept with the write, by id (the same fact twice is one). */
   outbox = new Map<
     string,
-    { seq: number; at: string; event: DomainEvent; attempts: number; delivered: boolean; takenBy: Set<string> }
+    {
+      seq: number
+      at: string
+      event: DomainEvent
+      attempts: number
+      delivered: boolean
+      takenBy: Set<string>
+      lastAttemptMs?: number
+    }
   >()
 
   constructor(private readonly clock: () => string = () => new Date().toISOString()) {}
@@ -95,7 +104,11 @@ export class MemoryStore implements Store {
   pendingEvents = (limit: number) =>
     Effect.sync((): ReadonlyArray<StoredEvent> =>
       [...this.outbox.values()]
-        .filter((e) => !e.delivered && e.attempts < MAX_DELIVERY_ATTEMPTS)
+        .filter(
+          (e) =>
+            !e.delivered && e.attempts < MAX_DELIVERY_ATTEMPTS &&
+            (e.lastAttemptMs === undefined || e.lastAttemptMs + e.attempts * RETRY_STEP_MS <= Date.parse(this.clock()))
+        )
         .sort((a, b) => a.seq - b.seq)
         .slice(0, limit)
         .map(({ seq, at, event, takenBy }) => ({ seq, at, event, takenBy: [...takenBy] }))
@@ -120,7 +133,10 @@ export class MemoryStore implements Store {
   eventFailed = (id: string) =>
     Effect.sync(() => {
       const e = this.outbox.get(id)
-      if (e) e.attempts += 1
+      if (e) {
+        e.attempts += 1
+        e.lastAttemptMs = Date.parse(this.clock())
+      }
       return e?.attempts ?? 0
     })
 

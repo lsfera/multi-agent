@@ -2,10 +2,12 @@ import { Effect, Queue } from "effect"
 import type { Approval, Run } from "../domain/types"
 import type { Store } from "../store/store"
 
-// A write that leaves something to deliver (an event, a decision for a run) wakes the dispatcher at once, instead of
-// the dispatcher finding it on its next round. The wake is only a nudge, never the record: what is to be delivered is
-// kept in the store (outbox rows, undelivered decisions), so a nudge that is lost (a restart, another API instance
+// A write that keeps an event wakes the dispatcher at once, instead of the dispatcher finding it on its next round. The wake is only a nudge, never the record: what is to be delivered is
+// kept in the store (the outbox rows), so a nudge that is lost (a restart, another API instance
 // wrote) costs a wait for the timer, not an event. See `docs/domain-events.md`.
+
+/** Rounds are at least this far apart. */
+const MIN_GAP = "250 millis"
 
 /** A signal with room for one: any number of nudges while the dispatcher is busy make one more round. */
 export class Wake {
@@ -27,11 +29,18 @@ export const dispatchOnWake = <E>(wake: Wake, fallback: "30 seconds" | "50 milli
   const round = step.pipe(Effect.catchCause((cause) => Effect.logWarning("dispatching failed, will try again", cause)))
   return Effect.andThen(
     round,
-    Effect.raceFirst(wake.next, Effect.sleep(fallback)).pipe(Effect.andThen(round), Effect.forever)
+    Effect.raceFirst(wake.next, Effect.sleep(fallback)).pipe(
+      Effect.andThen(round),
+      Effect.andThen(Effect.sleep(MIN_GAP)), // a burst of writes (a run reporting often) is one round, not one each
+      Effect.forever
+    )
   )
 }
 
-/** The store, nudging `wake` after each write that leaves something to deliver and took effect. */
+/**
+ * The store, nudging `wake` after each write that took effect and may have kept an event. Not for the decision's own
+ * delivery to its run: the request that decides does that itself, and a second walker would race it.
+ */
 export function withWake(inner: Store, wake: Wake): Store {
   const nudge = <A>(e: Effect.Effect<A, any>, took: (a: A) => boolean) =>
     Effect.tap(e, (a) => Effect.sync(() => took(a) && wake.signal()))
