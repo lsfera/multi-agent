@@ -1,10 +1,11 @@
 import { startPostgres } from "@agent-platform/testing"
 import pg from "pg"
 import { afterAll, describe, expect, it } from "vitest"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, seedDemo } from "../src"
+import { createApp, demoUsers, DevAuthenticator } from "../src"
 import { tenantId } from "../src/domain/ids"
 import { ALL_TOPICS, type Topic } from "../src/edge/events"
 import { PgChangeBus } from "../src/edge/pg-bus"
+import { freshStore } from "./support/store"
 import { freshTemporal, openSampleRuns } from "./support/temporal"
 
 // A real Temporal, a namespace of its own for this file.
@@ -202,9 +203,8 @@ describe("live updates across API instances", () => {
     const url = await postgres.database()
     const { a, b } = await instances(url)
     const devAuth = new DevAuthenticator("test-secret", demoUsers)
-    const make = (changes: PgChangeBus) => {
-      const store = new MemoryStore()
-      seedDemo(store, Date.now())
+    const make = async (changes: PgChangeBus) => {
+      const { store } = await freshStore({ sample: true })
       return createApp({
         store,
         auth: devAuth,
@@ -214,8 +214,8 @@ describe("live updates across API instances", () => {
         changes
       })
     }
-    const writer = make(a)
-    const reader = make(b)
+    const writer = await make(a)
+    const reader = await make(b)
     const as = (id: string) => ({
       authorization: `Bearer ${devAuth.issue(id, Date.now())}`,
       "content-type": "application/json"

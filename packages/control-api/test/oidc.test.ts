@@ -3,7 +3,8 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { createApp, directoryMapping, discover, groupsMapping, MemoryStore, OidcAuthenticator, seedDemo } from "../src"
+import { createApp, directoryMapping, discover, groupsMapping, OidcAuthenticator } from "../src"
+import { freshStore } from "./support/store"
 import { freshTemporal } from "./support/temporal"
 
 // A real Temporal, a namespace of its own for this file.
@@ -87,8 +88,7 @@ describe("OIDC authenticator", () => {
   })
 
   it("protects the API end to end: valid token reaches /api/me, a forged one gets 401", async () => {
-    const store = new MemoryStore()
-    seedDemo(store, Date.now())
+    const { store } = await freshStore({ sample: true })
     const app = createApp({ store, auth: authn(), controller: temporal.controller })
     const ok = await app.request("/api/approvals?status=pending", {
       headers: { authorization: `Bearer ${await sign({ ...alice, email: "alice" })}` }
@@ -117,7 +117,7 @@ describe("identity provider outage", () => {
   })
 
   it("answers 500 (not 401) over HTTP, so an outage is not mistaken for bad logins", async () => {
-    const app = createApp({ store: new MemoryStore(), auth: down(), controller: temporal.controller })
+    const app = createApp({ store: (await freshStore()).store, auth: down(), controller: temporal.controller })
     const res = await app.request("/api/runs", { headers: { authorization: `Bearer ${await sign(alice)}` } })
     expect(res.status).toBe(500)
     await app.dispose()

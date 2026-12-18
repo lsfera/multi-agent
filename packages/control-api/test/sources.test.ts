@@ -19,11 +19,12 @@ import {
   jobId,
   loadDataSources,
   loadPluginCatalog,
-  MemoryStore,
   type Scopes,
   tenantId
 } from "../src"
+import { runId } from "../src/domain/ids"
 import type { DefinitionsView, JobView, PluginView } from "../src/domain/types"
+import { freshStore } from "./support/store"
 import { freshTemporal } from "./support/temporal"
 
 const manifest = {
@@ -119,7 +120,7 @@ afterAll(async () => {
 })
 
 const setup = async () => {
-  const store = new MemoryStore()
+  const { store } = await freshStore()
   // What the deployment's db-catalog holds; a test changes it as a commit would.
   let sources: readonly Source[] = [shop]
   const dataSources: DataSourceCatalog = { list: () => sources }
@@ -424,9 +425,11 @@ describe("a hosted catalog server", () => {
     await t.json("DELETE", "/api/plugins/hosted-kb/grant", "carol")
     expect((await t.plugin()).grant).toBeUndefined()
     expect(await (await t.worker("/internal/plugins/grants?tenant=acme")).json()).toEqual([])
-    expect(t.store.audit.some((a) => a.step === "plugin" && a.outcome === "acme hosted-kb removed by carol")).toBe(
-      true
-    )
+    expect(
+      (await Effect.runPromise(t.store.listAudit(runId("-")))).some((a) =>
+        a.step === "plugin" && a.outcome === "acme hosted-kb removed by carol"
+      )
+    ).toBe(true)
   })
 
   it("that was installed before goes through the installer: removed there, and not granted as hosted until then", async () => {

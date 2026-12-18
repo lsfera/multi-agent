@@ -3,22 +3,14 @@ import { staticSecrets } from "@agent-platform/arc-config"
 import { Effect } from "effect"
 import { createHash } from "node:crypto"
 import { describe, expect, it } from "vitest"
-import {
-  createApp,
-  createHookApp,
-  decodeJob,
-  demoUsers,
-  DevAuthenticator,
-  MemoryStore,
-  type Scopes,
-  seedDemo
-} from "../src"
+import { createApp, createHookApp, decodeJob, demoUsers, DevAuthenticator, type Scopes } from "../src"
 import { runId } from "../src/domain/ids"
 import type { JobView, Run } from "../src/domain/types"
+import { freshStore } from "./support/store"
 import { freshTemporal } from "./support/temporal"
 
 // Inbound A2A: who may call an admitted job, what a call starts, and what its caller can see. A standard client
-// against the hook app; the store is in memory and the runs are reported by hand, as a worker would.
+// against the hook app; the store is a real Postgres and the runs are reported by hand, as a worker would.
 
 const job = {
   id: "stock-check",
@@ -50,8 +42,7 @@ const secrets = staticSecrets({
 })
 
 const setup = async () => {
-  const store = new MemoryStore()
-  seedDemo(store, Date.now())
+  const { store } = await freshStore({ sample: true })
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const { controller, probe } = await freshTemporal()
   const jobs = await Promise.all([job, other].map((j) => Effect.runPromise(decodeJob(j))))
@@ -198,8 +189,9 @@ describe("a task", () => {
       step: 0,
       kind: "model",
       calls: [],
-      proposal: { type: "finish", output: { answer: "3 left" } }
-    } as never))
+      proposal: { type: "finish", output: { answer: "3 left" } },
+      durationMs: 5
+    }))
     await t.report(id, { status: "succeeded", outcome: "succeeded" })
     expect(await client.get(id)).toMatchObject({ state: "completed", output: { answer: "3 left" } })
     await expect(client.cancel(id)).rejects.toThrow("has ended")

@@ -4,16 +4,7 @@ import { Effect } from "effect"
 import { createHmac } from "node:crypto"
 import pg from "pg"
 import { afterAll, describe, expect, it } from "vitest"
-import {
-  createHookApp,
-  decodeJob,
-  jobHashForTest,
-  MemoryStore,
-  poolQueryable,
-  PostgresStore,
-  seedDemo,
-  TokenBuckets
-} from "../src"
+import { createHookApp, decodeJob, demoData, jobHashForTest, poolQueryable, PostgresStore, TokenBuckets } from "../src"
 import { tenantId } from "../src/domain/ids"
 import { releaseOf } from "../src/service"
 import { freshTemporal } from "./support/temporal"
@@ -74,15 +65,14 @@ describe("a hook's limit across API instances", () => {
     const one = make()
     const two = make()
     await Effect.runPromise(one.ensureSchema())
-    const sample = new MemoryStore()
-    seedDemo(sample, Date.now())
-    for (const a of sample.agents) await Effect.runPromise(one.upsertAgent(a))
+    const { agents } = demoData(Date.now())
+    for (const a of agents) await Effect.runPromise(one.upsertAgent(a))
     await Effect.runPromise(
       one.putAdmission({
         tenant: tenantId("acme"),
         jobId: job.id,
         definitionHash: jobHashForTest(job),
-        release: releaseOf(job, sample.agents.find((a) => a.id === job.agentId), [], sample.agents).hash,
+        release: releaseOf(job, agents.find((a) => a.id === job.agentId), [], agents).hash,
         grants: { view: [], edit: [], run: [] },
         waivedTools: [],
         approvedBy: "mia",

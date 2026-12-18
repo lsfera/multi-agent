@@ -2,10 +2,11 @@ import { decodeSpec, specHash } from "@agent-platform/arc-llm"
 import type { AgentTest, RunEvent } from "@agent-platform/contracts"
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, seedDemo } from "../src"
+import { createApp, demoUsers, DevAuthenticator } from "../src"
 import { runId } from "../src/domain/ids"
 import type { AgentTestsView, JobView, Run, RunDetail } from "../src/domain/types"
 import { keepable, matches, testOutcome } from "../src/service/agent-tests"
+import { freshStore } from "./support/store"
 import { freshTemporal } from "./support/temporal"
 
 // Tests kept from runs: what a run becomes when kept, how a test run is read, and who may do what through the API.
@@ -201,8 +202,7 @@ const spec = {
 }
 
 const setup = async () => {
-  const store = new MemoryStore()
-  seedDemo(store, Date.now())
+  const { store } = await freshStore({ sample: true })
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const { controller, probe } = await freshTemporal()
   const app = createApp({ store, auth: devAuth, devAuth, controller, ingestToken: "ingest" })
@@ -312,7 +312,10 @@ describe("tests through the API", () => {
     expect(listed).toMatchObject({ canWrite: true, canRun: true })
     expect(listed.tests).toMatchObject([{ id: "out-of-stock", fromRun: "run-good", calls: 2, replies: 1 }])
     expect((await t.api("GET", "/api/agents/stock-helper/tests", "mia")).status).toBe(403)
-    expect(t.store.audit.at(-1)).toMatchObject({ runId: "run-good", step: "test.kept" })
+    expect((await Effect.runPromise(t.store.listAudit(runId("run-good")))).at(-1)).toMatchObject({
+      runId: "run-good",
+      step: "test.kept"
+    })
   })
 
   it("run as trials answered from their recordings, against the version served, and say how they went", async () => {

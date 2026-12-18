@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Real services for tests, started with Testcontainers. Needs Docker.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./global-postgres": "./src/global-postgres.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

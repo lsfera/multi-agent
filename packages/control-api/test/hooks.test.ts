@@ -3,18 +3,11 @@ import { Effect, ManagedRuntime } from "effect"
 import { TestClock } from "effect/testing"
 import { createHmac } from "node:crypto"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import {
-  createHookApp,
-  decodeJob,
-  hookRunId,
-  type Job,
-  jobHashForTest,
-  MemoryStore,
-  seedDemo,
-  TokenBuckets
-} from "../src"
+import { createHookApp, decodeJob, hookRunId, type Job, jobHashForTest, seedDemoInto, TokenBuckets } from "../src"
 import { jobId, runId, tenantId } from "../src/domain/ids"
 import { releaseOf } from "../src/service"
+import type { Store } from "../src/store/store"
+import { freshStore } from "./support/store"
 import { freshTemporal } from "./support/temporal"
 
 const NOW = 1_800_000_000
@@ -56,20 +49,21 @@ const signed = (body: string, o: { secret?: string; ts?: number; header?: string
 
 let clock: ManagedRuntime.ManagedRuntime<TestClock.TestClock, never>
 let job: Job,
-  store: MemoryStore,
+  store: Store,
   controller: Awaited<ReturnType<typeof freshTemporal>>["controller"],
   probe: Awaited<ReturnType<typeof freshTemporal>>["probe"],
   app: ReturnType<typeof createHookApp>
 const setup = async (secrets: string[] = [SECRET], jobOver: Record<string, unknown> = {}) => {
   job = await Effect.runPromise(decodeJob({ ...base, ...jobOver }))
-  store = new MemoryStore()
-  seedDemo(store, Date.now())
+  store = (await freshStore()).store
+  await Effect.runPromise(seedDemoInto(store, Date.now()))
+  const agents = await Effect.runPromise(store.listAgents(tenantId("acme")))
   await Effect.runPromise(
     store.putAdmission({
       tenant: tenantId("acme"),
       jobId: job.id,
       definitionHash: jobHashForTest(job),
-      release: releaseOf(job, store.agents.find((a) => a.id === job.agentId), [], store.agents).hash,
+      release: releaseOf(job, agents.find((a) => a.id === job.agentId), [], agents).hash,
       grants: { view: [], edit: [], run: [] },
       waivedTools: [],
       approvedBy: "mia",
@@ -100,8 +94,11 @@ afterEach(async () => {
 
 describe("hook ingress: what was admitted", () => {
   it("is closed once its agent reads an API that the admission did not cover", async () => {
-    store.agents = store.agents.map((a) =>
-      a.id === "refund-agent" ? { ...a, tools: [{ ...a.tools[0]!, name: "parcels.getParcel" }] } : a
+    const refundAgent = (await Effect.runPromise(store.listAgents(tenantId("acme")))).find((a) =>
+      a.id === "refund-agent"
+    )!
+    await Effect.runPromise(
+      store.upsertAgent({ ...refundAgent, tools: [{ ...refundAgent.tools[0]!, name: "parcels.getParcel" }] })
     )
     await Effect.runPromise(store.insertIntegration({
       tenant: tenantId("acme"),

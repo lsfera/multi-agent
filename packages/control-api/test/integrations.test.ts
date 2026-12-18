@@ -1,10 +1,11 @@
 import { Effect } from "effect"
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
-import { createApp, decodeJob, demoUsers, DevAuthenticator, type Job, MemoryStore, seedDemo } from "../src"
-import { tenantId } from "../src/domain/ids"
+import { createApp, decodeJob, demoUsers, DevAuthenticator, type Job, seedDemoInto } from "../src"
+import { runId, tenantId } from "../src/domain/ids"
 import type { ApiPreview, IntegrationsView, JobView } from "../src/domain/types"
 import { integrationVersion } from "../src/domain/versions"
+import { freshStore } from "./support/store"
 import { freshTemporal } from "./support/temporal"
 
 const document = {
@@ -63,7 +64,7 @@ const body = (over: Record<string, unknown> = {}) => ({
 })
 
 const setup = async (jobs: Job[] = []) => {
-  const store = new MemoryStore()
+  const { store } = await freshStore()
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const scopes = {
     levels: ["organization" as const, "tenant" as const],
@@ -143,7 +144,7 @@ describe("API integrations", () => {
       capability: "parcels.read",
       parameters: [{ name: "parcelId", in: "path", type: "string", required: true }]
     }])
-    expect(t.store.audit.at(-1)?.outcome).toBe(
+    expect((await Effect.runPromise(t.store.listAudit(runId("-")))).at(-1)?.outcome).toBe(
       "acme parcels created (1 operations of api.parcels.example, key api-acme-parcels) by carol"
     )
   })
@@ -285,9 +286,12 @@ describe("a job whose agent reads an API", () => {
       schedule: { every: "1d", overlap: "skip" }
     }))
     const t = await setup([job])
-    seedDemo(t.store, Date.now())
-    t.store.agents = t.store.agents.map((a) =>
-      a.id === "refund-agent" ? { ...a, tools: [{ ...a.tools[0]!, name: "parcels.getParcel" }] } : a
+    await Effect.runPromise(seedDemoInto(t.store, Date.now()))
+    const refundAgent = (await Effect.runPromise(t.store.listAgents(tenantId("acme")))).find((a) =>
+      a.id === "refund-agent"
+    )!
+    await Effect.runPromise(
+      t.store.upsertAgent({ ...refundAgent, tools: [{ ...refundAgent.tools[0]!, name: "parcels.getParcel" }] })
     )
     await t.create()
     const listed = async () => ((await (await t.call("GET", "/api/jobs", "mia")).json()) as JobView[])[0]!
@@ -295,7 +299,10 @@ describe("a job whose agent reads an API", () => {
     const pickUp = async () => {
       const saved = await Effect.runPromise(t.store.listIntegrations(tenantId("acme")))
       const integrations = Object.fromEntries(saved.map((i) => [i.id, integrationVersion(i).hash]))
-      t.store.agents = t.store.agents.map((a) => (a.id === "refund-agent" ? { ...a, integrations } : a))
+      const agent = (await Effect.runPromise(t.store.listAgents(tenantId("acme")))).find((a) =>
+        a.id === "refund-agent"
+      )!
+      await Effect.runPromise(t.store.upsertAgent({ ...agent, integrations }))
     }
     const admit = async () => {
       await pickUp()

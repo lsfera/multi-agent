@@ -1,7 +1,9 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, type PluginCatalog, seedDemo } from "../src"
+import { createApp, demoUsers, DevAuthenticator, type PluginCatalog } from "../src"
+import { runId } from "../src/domain/ids"
 import type { Grant, PluginView } from "../src/domain/types"
+import { freshStore } from "./support/store"
 import { freshTemporal } from "./support/temporal"
 
 // A real Temporal, a namespace of its own for this file.
@@ -29,9 +31,8 @@ const entry = {
   }]
 }
 
-const setup = () => {
-  const store = new MemoryStore()
-  seedDemo(store, Date.now())
+const setup = async () => {
+  const { store } = await freshStore({ sample: true })
   const calls: unknown[] = []
   const plugins: PluginCatalog = {
     list: () => [entry],
@@ -91,18 +92,23 @@ const setup = () => {
 
 describe("granting a catalog server", () => {
   it("is the tenant admin's decision; others may only look", async () => {
-    const t = setup()
+    const t = await setup()
     await t.bind()
     for (const user of ["mia", "bob"]) expect((await t.grant(user)).status).toBe(403)
     expect((await t.view("bob")).canGrant).toBe(false)
     expect(await (await t.call("GET", "/api/plugins", "alice")).json()).toEqual([])
     expect((await t.grant()).status).toBe(200)
     expect((await t.view()).grant).toMatchObject({ phase: "pending", grantedBy: "carol", revision: 1 })
-    expect(t.store.audit.some((a) => a.step === "plugin" && a.outcome.includes("granted"))).toBe(true)
+    expect(
+      (await Effect.runPromise(t.store.listAudit(runId("-")))).some((a) =>
+        a.step === "plugin" && a.outcome.includes("granted")
+      )
+    )
+      .toBe(true)
   })
 
   it("needs the reviewed entry, known tools, a reason and bound secrets", async () => {
-    const t = setup()
+    const t = await setup()
     expect((await t.grant()).status).toBe(400) // no secret bound yet
     await t.bind()
     expect((await t.grant("carol", { entryHash: "sha256:other" })).status).toBe(409)
@@ -112,20 +118,20 @@ describe("granting a catalog server", () => {
   })
 
   it("shows which agents use its tools", async () => {
-    expect((await setup().view()).usedBy).toEqual(["refund-agent", "triage-agent"])
+    expect((await (await setup()).view()).usedBy).toEqual(["refund-agent", "triage-agent"])
   })
 })
 
 describe("the installer", () => {
   it("has its own secret, which the ingest token is not", async () => {
-    const t = setup()
+    const t = await setup()
     expect((await t.internal("/installer/grants", { "x-installer-token": "ingest" })).status).toBe(403)
     expect((await t.internal("/installer/grants", { "x-ingest-token": "ingest" })).status).toBe(403)
     expect((await t.installer("/grants")).status).toBe(200)
   })
 
   it("reports progress, after which workers and the try button can use the server", async () => {
-    const t = setup()
+    const t = await setup()
     await t.bind()
     await t.grant()
     const tryIt = () => t.call("POST", "/api/plugins/kb/try", "carol", { tool: "orders.get", args: {} })
@@ -144,7 +150,7 @@ describe("the installer", () => {
   })
 
   it("never calls a tool that changes something by hand: there would be no approval", async () => {
-    const t = setup()
+    const t = await setup()
     await t.bind()
     await t.grant()
     await t.report({ revision: 1, phase: "ready", url: "http://kb:5000/mcp", healthy: true })
@@ -161,7 +167,7 @@ describe("the installer", () => {
   })
 
   it("cannot undo a removal with a late report", async () => {
-    const t = setup()
+    const t = await setup()
     await t.bind()
     await t.grant()
     expect((await t.call("DELETE", "/api/plugins/kb/grant", "mia")).status).toBe(403)

@@ -30,10 +30,12 @@ export {
   type AuditStore,
   type ConfigStore,
   type DefinitionStore,
+  demoData,
   type LedgerStore,
   MemoryStore,
   type RunStore,
   seedDemo,
+  seedDemoInto,
   type Store,
   type VersionStore
 } from "./store/store"

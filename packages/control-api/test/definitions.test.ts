@@ -1,9 +1,11 @@
 import { decodeSpec, specHash } from "@agent-platform/arc-llm"
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { createApp, decodeJob, demoUsers, DevAuthenticator, type Job, MemoryStore, seedDemo } from "../src"
+import { createApp, decodeJob, demoUsers, DevAuthenticator, type Job, seedDemoInto } from "../src"
 import { tenantId } from "../src/domain/ids"
 import type { DefinitionsView, IntegrationsView, JobView } from "../src/domain/types"
+import type { Store } from "../src/store/store"
+import { freshStore } from "./support/store"
 import { freshTemporal } from "./support/temporal"
 
 const agent = (over: Record<string, unknown> = {}) => ({
@@ -35,8 +37,11 @@ const scopes = {
   tenants: { acme: { teams: [], secrets: [], hookSecrets: ["hook-acme-stripe"] } }
 } as const
 
-const setup = async (gitJobs: Job[] = [], store = new MemoryStore()) => {
-  if (store.agents.length === 0) seedDemo(store, Date.now())
+const setup = async (gitJobs: Job[] = [], given?: Store) => {
+  const store = given ?? (await freshStore()).store
+  if ((await Effect.runPromise(store.listAgents(tenantId("acme")))).length === 0) {
+    await Effect.runPromise(seedDemoInto(store, Date.now()))
+  }
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const { controller, probe } = await freshTemporal()
   const app = createApp({
@@ -162,7 +167,8 @@ describe("agents and jobs made in the console: who may", () => {
     // globex has its own agent, and may not take acme's job id: their schedules would share a name.
     const theirs = await t.call("POST", "/api/definitions/jobs", "zed", job({ agentId: "absent" }))
     expect(await t.reason(theirs)).toBe("there is no agent absent")
-    t.store.agents = [...t.store.agents, { ...t.store.agents[0]!, id: "theirs", tenant: tenantId("globex") }]
+    const [first] = await Effect.runPromise(t.store.listAgents(tenantId("acme")))
+    await Effect.runPromise(t.store.upsertAgent({ ...first!, id: "theirs", tenant: tenantId("globex") }))
     const same = await t.call("POST", "/api/definitions/jobs", "zed", job({ agentId: "theirs" }))
     expect([same.status, await t.reason(same)]).toEqual([409, "this job id is already taken"])
   })
@@ -259,10 +265,11 @@ describe("agents made in the console", () => {
     expect([held.status, await t.reason(held)]).toEqual([409, "job stock-daily uses this agent: delete that job first"])
     expect((await t.call("DELETE", "/api/definitions/jobs/stock-daily", "carol")).status).toBe(200)
     expect((await t.call("DELETE", "/api/definitions/agents/stock-helper", "carol")).status).toBe(200)
-    const listed = () => t.store.agents.filter((a) => a.id === "stock-helper")
-    expect(listed()).toEqual([])
+    const listed = async () =>
+      (await Effect.runPromise(t.store.listAgents(tenantId("acme")))).filter((a) => a.id === "stock-helper")
+    expect(await listed()).toEqual([])
     expect((await t.register()).status).toBe(200)
-    expect(listed()).toEqual([])
+    expect(await listed()).toEqual([])
   })
 })
 
@@ -296,7 +303,10 @@ describe("jobs made in the console", () => {
     ) expect(await t.reason(await t.createJob({ schedule }))).toContain(said)
     const weekdays = { cron: "0 9 * * 1-5", timezone: "Europe/Rome", overlap: "skip" }
     expect((await t.createJob({ schedule: weekdays })).status).toBe(200)
-    expect(t.store.jobDefinitions.get("stock-daily")!.job.schedule).toEqual(weekdays)
+    expect(
+      (await Effect.runPromise(t.store.listJobDefinitions(tenantId("acme")))).find((d) => d.id === "stock-daily")!.job
+        .schedule
+    ).toEqual(weekdays)
   })
 
   it("may be started by a webhook, checked with a secret the tenant may use for hooks", async () => {
@@ -325,7 +335,10 @@ describe("jobs made in the console", () => {
         .toBe(said)
     }
     expect((await t.createJob({ manual: false, schedule: undefined, push })).status).toBe(200)
-    expect(t.store.jobDefinitions.get("stock-daily")!.job.push).toEqual(push)
+    expect(
+      (await Effect.runPromise(t.store.listJobDefinitions(tenantId("acme")))).find((d) => d.id === "stock-daily")!.job
+        .push
+    ).toEqual(push)
     expect((await t.jobs())[0]!.push).toEqual(push)
     expect((await t.view()).hookSecrets).toEqual(["hook-acme-stripe"])
   })
@@ -517,7 +530,11 @@ describe("trying an agent", () => {
       input: { question: "What is out?" },
       trial: { agent: specHash(spec) }
     })
-    expect(t.store.audit.at(-1)).toMatchObject({ runId, step: "trial.started", outcome: "stock-helper by carol" })
+    expect((await Effect.runPromise(t.store.listAudit(runId as never))).at(-1)).toMatchObject({
+      runId,
+      step: "trial.started",
+      outcome: "stock-helper by carol"
+    })
   })
 
   it("waits until the worker serves the version just saved", async () => {

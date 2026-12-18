@@ -5,7 +5,6 @@ import {
   createTemporalController,
   demoUsers,
   DevAuthenticator,
-  MemoryStore,
   registerAgent,
   runId,
   type Store,
@@ -16,7 +15,7 @@ import { Effect } from "effect"
 import { afterEach, describe, expect, it } from "vitest"
 import { refundAgent } from "../src/declaration"
 import { createMocks, defaultFaults } from "../src/mocks"
-import { address, result, startRuntime } from "./harness"
+import { address, freshStore, result, startRuntime } from "./harness"
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -24,7 +23,7 @@ afterEach(async () => {
 })
 
 async function setup() {
-  const store = new MemoryStore()
+  const store = await freshStore()
   await Effect.runPromise(registerAgent(store, "acme", refundAgent))
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const app = createApp({ store, auth: devAuth, devAuth, controller: await createTemporalController(address) })

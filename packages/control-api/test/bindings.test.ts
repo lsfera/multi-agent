@@ -1,18 +1,9 @@
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import {
-  createApp,
-  decodeJob,
-  demoUsers,
-  DevAuthenticator,
-  MemoryStore,
-  resolveScope,
-  type Scopes,
-  ScopesSchema,
-  seedDemo
-} from "../src"
-import { tenantId } from "../src/domain/ids"
+import { createApp, decodeJob, demoUsers, DevAuthenticator, resolveScope, type Scopes, ScopesSchema } from "../src"
+import { runId, tenantId } from "../src/domain/ids"
 import type { Binding, ConfigView } from "../src/domain/types"
+import { freshStore } from "./support/store"
 import { freshTemporal } from "./support/temporal"
 
 const SLOT = "llm.anthropic.apiKey"
@@ -69,8 +60,7 @@ describe("resolving a slot", () => {
 })
 
 const setup = async (s: Scopes = scopes, jobFields: Record<string, unknown> = {}) => {
-  const store = new MemoryStore()
-  seedDemo(store, Date.now())
+  const { store } = await freshStore({ sample: true })
   const job = await Effect.runPromise(decodeJob({
     id: "nightly",
     tenant: "acme",
@@ -160,7 +150,8 @@ describe("binding through the API (Cedar)", () => {
     const key = { level: "job", scopeId: "nightly", slot: SLOT }
     expect((await t.call("DELETE", "/api/config/bindings", "bob", key)).status).toBe(403)
     expect((await t.call("DELETE", "/api/config/bindings", "mia", key)).status).toBe(200)
-    expect(t.store.audit.filter((a) => a.step === "config.binding")).toHaveLength(2)
+    expect((await Effect.runPromise(t.store.listAudit(runId("-")))).filter((a) => a.step === "config.binding"))
+      .toHaveLength(2)
   })
 
   it("answers the platform's services with a name, only with the ingest token", async () => {

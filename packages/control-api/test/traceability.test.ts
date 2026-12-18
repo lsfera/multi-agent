@@ -4,7 +4,8 @@ import { ConfigProvider, Layer } from "effect"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { describe, expect, it } from "vitest"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, seedDemo } from "../src"
+import { createApp, demoUsers, DevAuthenticator } from "../src"
+import { freshStore } from "./support/store"
 import { freshTemporal, openSampleRuns } from "./support/temporal"
 
 // A real Temporal, a namespace of its own for this file.
@@ -43,8 +44,7 @@ const attr = (log: any, key: string): string | undefined =>
 describe("traceability of console actions", () => {
   it("logs who was allowed or refused, and puts the decision in the run's trace", async () => {
     const otlp = await collector()
-    const store = new MemoryStore()
-    seedDemo(store, Date.now())
+    const { store } = await freshStore({ sample: true })
     const devAuth = new DevAuthenticator("test-secret", demoUsers)
     const app = createApp({
       store,
