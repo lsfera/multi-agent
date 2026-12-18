@@ -27,6 +27,12 @@ describe("liveness and readiness", () => {
     expect(await ready.json()).toEqual({ ready: true, checks: { store: true, temporal: true, serving: true } })
   })
 
+  it("answers a flood of probes, from the one check it runs at a time", async () => {
+    const { app } = await build()
+    const answers = await Promise.all(Array.from({ length: 50 }, () => app.request("/readyz")))
+    expect(answers.map((r) => r.status)).toEqual(Array(50).fill(200))
+  })
+
   it("is not ready when the database stops answering, and still alive", async () => {
     const { app, opened } = await build()
     await opened.pool.end()
@@ -42,6 +48,7 @@ describe("liveness and readiness", () => {
     const { app } = await build(controller)
     expect((await app.request("/readyz")).status).toBe(200)
     await server.stop()
+    await new Promise((r) => setTimeout(r, 1_100)) // an answer is kept for a second
     const ready = await app.request("/readyz")
     expect(ready.status).toBe(503)
     expect(await ready.json()).toMatchObject({ ready: false, checks: { store: true, temporal: false } })

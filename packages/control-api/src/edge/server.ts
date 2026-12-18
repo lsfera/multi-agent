@@ -291,11 +291,14 @@ const main = Effect.scoped(Effect.gen(function*() {
 // The edge: run the program, and turn termination signals into fiber interruption so finalizers run.
 let drain: (() => Promise<void>) | undefined
 const fiber = Effect.runFork(main)
+let stopping = false
+const stop = () => Effect.runPromise(Fiber.interrupt(fiber)).then(() => process.exit(0))
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.once(signal, () => {
-    void (drain?.() ?? Promise.resolve())
-      .then(() => Effect.runPromise(Fiber.interrupt(fiber)))
-      .then(() => process.exit(0))
+  process.on(signal, () => {
+    // A second signal ends the wait: someone is at the terminal and wants it over.
+    if (stopping) return void stop()
+    stopping = true
+    void (drain?.() ?? Promise.resolve()).then(stop)
   })
 }
 fiber.addObserver((exit) => {

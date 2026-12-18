@@ -5,21 +5,35 @@ import { createServer, type Server } from "node:http"
 //   /readyz  it is polling its queue and the control API has its agents registered: a worker that serves nothing (no
 //            agent can be served, or the serving loop is starting again) is alive and not ready.
 
+/** The control API's tries to refuse a registration before the worker says it is not registered. */
+const FAILURES_UNTIL_NOT_READY = 3
+
 export class WorkerHealth {
   private polling = false
   private readonly registered = new Map<string, boolean>()
+  /** Failed tries in a row, per agent: one blip of the control API does not make a worker leave its Service. */
+  private readonly failures = new Map<string, number>()
 
   /** The serving loop begins again with these agents: none is registered yet. */
   expect(agents: ReadonlyArray<string>) {
     this.registered.clear()
+    this.failures.clear()
     for (const a of agents) this.registered.set(a, false)
   }
   isPolling = (on: boolean) => void (this.polling = on)
-  isRegistered = (agent: string, ok: boolean) => void (this.registered.has(agent) && this.registered.set(agent, ok))
+  isRegistered = (agent: string, ok: boolean) => {
+    if (!this.registered.has(agent)) return
+    const failed = ok ? 0 : (this.failures.get(agent) ?? 0) + 1
+    this.failures.set(agent, failed)
+    // Registered once it has been taken; not any more after `FAILURES_UNTIL_NOT_READY` tries in a row that were not.
+    if (ok) this.registered.set(agent, true)
+    else if (failed >= FAILURES_UNTIL_NOT_READY) this.registered.set(agent, false)
+  }
   /** Between two rounds of serving: nothing is served. */
   reset() {
     this.polling = false
     this.registered.clear()
+    this.failures.clear()
   }
   ready() {
     const agents = [...this.registered.values()]

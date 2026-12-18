@@ -11,6 +11,8 @@ import type { Store } from "../store/store"
 
 /** How long a check may take before it counts as failed: a probe is answered, not waited on. */
 const CHECK_TIMEOUT = "2 seconds"
+/** How long an answer is kept, so a flood of probes costs the database one query a second. */
+const CACHE_MS = 1_000
 
 export interface Health {
   /** Stops being ready: a stopping instance asks to be sent nothing new, then closes what it holds. */
@@ -23,12 +25,28 @@ export interface Health {
 
 export const createHealth = (deps: { store: Pick<Store, "ping">; controller: Pick<RunController, "ping"> }): Health => {
   let draining = false
+  // A probe is unauthenticated and costs a query and a call: one runs at a time, and its answer serves the next second.
+  let last: { at: number; result: Promise<{ store: boolean; temporal: boolean }> } | undefined
   const answers = (check: Effect.Effect<void, unknown>) =>
     Effect.runPromise(
       check.pipe(Effect.timeout(CHECK_TIMEOUT), Effect.as(true), Effect.catch(() => Effect.succeed(false)))
     )
+  const checked = () => {
+    if (!last || Date.now() - last.at > CACHE_MS) {
+      last = {
+        at: Date.now(),
+        result: Promise.all([answers(deps.store.ping()), answers(deps.controller.ping())]).then((
+          [store, temporal]
+        ) => ({
+          store,
+          temporal
+        }))
+      }
+    }
+    return last.result
+  }
   const ready = async () => {
-    const [store, temporal] = await Promise.all([answers(deps.store.ping()), answers(deps.controller.ping())])
+    const { store, temporal } = await checked()
     return { ready: !draining && store && temporal, checks: { store, temporal, serving: !draining } }
   }
   return {
