@@ -19,8 +19,10 @@ import { PostgresStore } from "../store/postgres"
 import { MemoryStore, seedDemo, type Store } from "../store/store"
 import { createApp, type Deps } from "./app"
 import { RecordingController, type RunController, temporalControllerScoped } from "./controller"
+import type { ChangeBus } from "./events"
 import { createHookApp } from "./hooks"
 import { directoryMapping, discover, groupsMapping, OidcAuthenticator } from "./oidc"
+import { PgChangeBus } from "./pg-bus"
 import { MissingServiceTokens, resolveServiceTokens } from "./service-tokens"
 import { dispatchOnWake, Wake } from "./wake"
 
@@ -56,12 +58,12 @@ const main = Effect.scoped(Effect.gen(function*() {
   // SAMPLE_DATA=on asks for the sample runs and approval the browser tests read. They have no workflow behind them.
   const databaseUrl = yield* Config.option(Config.Redacted("DATABASE_URL"))
   const sampleData = yield* Config.Literals(["on", "off"], "SAMPLE_DATA").pipe(Config.withDefault("off"))
-  const store: Store = yield* Option.match(databaseUrl, {
+  const { store, changes }: { store: Store; changes: ChangeBus | undefined } = yield* Option.match(databaseUrl, {
     onNone: () =>
       Effect.map(Clock.currentTimeMillis, (now) => {
         const m = new MemoryStore()
         if (sampleData === "on") seedDemo(m, now)
-        return m
+        return { store: m, changes: undefined }
       }),
     onSome: (url) => Effect.gen(function*() {
       const pool = yield* Effect.acquireRelease(
@@ -70,7 +72,20 @@ const main = Effect.scoped(Effect.gen(function*() {
       )
       const pgStore = new PostgresStore(poolQueryable(pool))
       yield* pgStore.ensureSchema()
-      return pgStore
+      // Live updates reach the console on every API instance. LISTEN needs a direct connection, which a
+      // transaction-mode pooler in front of DATABASE_URL does not give: DATABASE_URL_LISTEN names one.
+      const listenUrl = yield* Config.Redacted("DATABASE_URL_LISTEN").pipe(Config.withDefault(url))
+      const bus = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          new PgChangeBus({
+            listenUrl: Redacted.value(listenUrl),
+            query: (text, params) => pool.query(text, params)
+          })
+        ),
+        (b) => Effect.promise(() => b.close())
+      )
+      yield* Effect.tryPromise({ try: () => bus.start(), catch: (cause) => new Unavailable({ cause }) })
+      return { store: pgStore as Store, changes: bus as ChangeBus | undefined }
     })
   })
   const auth: Pick<Deps, "auth" | "devAuth" | "oidc"> = yield* Option.match(issuer, {
@@ -151,6 +166,7 @@ const main = Effect.scoped(Effect.gen(function*() {
     Effect.sync(() =>
       createApp({
         store,
+        ...(changes ? { changes } : {}),
         wake,
         ...auth,
         controller,
