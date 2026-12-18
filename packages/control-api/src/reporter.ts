@@ -8,9 +8,10 @@ import {
   RunSchema,
   type RunUpdate,
   type TenantId,
-  TenantIdSchema
+  TenantIdSchema,
+  toApproval,
+  toRun
 } from "@agent-platform/contracts"
-import { toApproval, toRun } from "@agent-platform/control-client"
 import { Effect, Layer, Schema } from "effect"
 import { nowIso } from "./clock"
 import { BadRequest, Unavailable } from "./errors"

@@ -1,39 +1,15 @@
 import {
   type AgentRegistration,
   type ApprovalRecord,
-  type ApprovalSchema,
+  type AuditEntry,
   type AuditRecord,
   type RunEvent,
-  type RunSchema,
-  type RunUpdate
+  type RunUpdate,
+  toApproval,
+  toRun
 } from "@agent-platform/contracts"
 
 // What a worker says to the control API's internal ingest endpoints. The report shapes come from the shared contracts.
-
-/** A run's report as the API takes it. The API's own in-process reporter uses the same shape. */
-export const toRun = (u: RunUpdate): typeof RunSchema.Encoded => ({
-  id: u.runId,
-  tenant: u.tenant,
-  agentId: u.agentId,
-  status: u.status,
-  outcome: u.outcome,
-  startedAt: u.startedAt,
-  requester: u.requester,
-  summary: u.summary,
-  ...(u.trial ? { trial: true } : {}),
-  ...(u.parent ? { parent: u.parent } : {})
-})
-export const toApproval = (a: ApprovalRecord): typeof ApprovalSchema.Encoded => ({
-  id: a.id,
-  runId: a.runId,
-  tenant: a.tenant,
-  requester: a.requester,
-  amount: a.amount,
-  status: "pending",
-  tool: a.tool,
-  toolDescription: a.toolDescription,
-  summary: a.summary
-})
 
 /**
  * Over HTTP to the control API's internal ingest endpoints (the deployed shape). Each call gives up after `timeoutMs`,
@@ -59,7 +35,7 @@ export function httpReporter(
   return {
     run: (u: RunUpdate, signal?: AbortSignal) => post("/runs", toRun(u), signal),
     audit: (e: AuditRecord, signal?: AbortSignal) =>
-      post("/audit", { ...e, ts: new Date().toISOString() } satisfies AuditRecord & { ts: string }, signal),
+      post("/audit", { ...e, ts: new Date().toISOString() } satisfies AuditEntry, signal),
     event: (e: RunEvent, signal?: AbortSignal) => post("/events", e, signal),
     approval: (a: ApprovalRecord, signal?: AbortSignal) => post("/approvals", toApproval(a), signal)
   }
