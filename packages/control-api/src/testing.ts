@@ -23,6 +23,8 @@ export const createDatabase = async (adminUrl: string): Promise<string> => {
 
 /** A migrated store on its own database. Close it when the test file ends: a server has a limited number of connections. */
 export const openStore = async (adminUrl: string, poolSize = 5) => {
+  // A lock holds a connection while the work inside it needs another.
+  if (poolSize < 2) throw new Error("a store's pool needs at least 2 connections")
   const url = await createDatabase(adminUrl)
   const pool = new pg.Pool({ connectionString: url, max: poolSize })
   // A server that stops at teardown ends connections under the pool: that is not a failure of a test.
