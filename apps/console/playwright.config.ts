@@ -30,6 +30,8 @@ export default defineConfig({
       ? [{
         command: "bash e2e/dex-server.sh",
         url: "http://localhost:5556/dex/.well-known/openid-configuration",
+        // A Dex already answering on this address is used as it is: it must be this suite's (e2e/dex.yaml), not the
+        // Compose stand-in's, which lacks the account the test needs.
         timeout: 120_000,
         reuseExistingServer: !process.env.CI
       }]

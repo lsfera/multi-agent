@@ -58,8 +58,11 @@ const configured = (env: Record<string, string>) =>
 const deployed = configured({ MCP_OIDC_ISSUER: "http://issuer.test/dex" })
 
 describe("install", () => {
-  // Nothing of the catalog's may be left by a test: a leftover would be read as an installation.
-  beforeAll(gone)
+  // A container of this name that is not ours is somebody's installation: the suite stops and leaves it alone. What the
+  // suite makes, it removes itself.
+  beforeAll(async () => {
+    if (await exists()) throw new Error(`a container named ${name} exists: remove it to run this suite`)
+  })
   afterAll(gone)
 
   const client = { "mcp-fake-kb-acme": ["s"] }
