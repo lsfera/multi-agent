@@ -38,6 +38,55 @@ async function instances(url: string, retryMs = 50) {
 const acme = tenantId("acme")
 const globex = tenantId("globex")
 
+describe("a connection that cannot be trusted", () => {
+  it("says so at start when what it says does not come back to it", async () => {
+    const said = await startPostgres()
+    try {
+      // It sends on one database and listens on another, as a pooler in the way would.
+      const pool = new pg.Pool({ connectionString: await postgres.database(), max: 2 })
+      pools.push(pool)
+      const problems: string[] = []
+      const bus = new PgChangeBus({
+        listenUrl: await said.database(),
+        query: (t, p) => pool.query(t, p),
+        probeMs: 300,
+        onProblem: (what) => problems.push(what)
+      })
+      await bus.start()
+      buses.push(bus)
+      expect(problems.join(" ")).toContain("DATABASE_URL_LISTEN")
+    } finally {
+      await said.stop()
+    }
+  })
+
+  it("is quiet at start when it hears itself", async () => {
+    const url = await postgres.database()
+    const pool = new pg.Pool({ connectionString: url, max: 2 })
+    pools.push(pool)
+    const problems: string[] = []
+    const bus = new PgChangeBus({
+      listenUrl: url,
+      query: (t, p) => pool.query(t, p),
+      onProblem: (w) => problems.push(w)
+    })
+    await bus.start()
+    buses.push(bus)
+    expect(problems).toEqual([])
+  })
+
+  it("leaves no connection behind when it is closed", async () => {
+    const url = await postgres.database()
+    const { b, pool } = await instances(url)
+    await b.close()
+    await pause(200)
+    const { rows } = await pool.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name = $1", [
+      `changes-${b.instance}`
+    ])
+    expect(rows[0].n).toBe(0)
+  })
+})
+
 describe("live updates across API instances", () => {
   it("tells the other instance's subscribers, once, and its own at once", async () => {
     const { a, b } = await instances(await postgres.database())
