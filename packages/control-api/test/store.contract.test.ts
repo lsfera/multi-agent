@@ -27,6 +27,7 @@ import {
   typedVersion,
   type Version
 } from "../src/domain/versions"
+import { withAuditLog } from "../src/store/audit-log"
 import type { AgentTestRef, DefinitionVersion, ReleaseTest, TestRun } from "../src/store/store"
 import { reportCases } from "./run-report-cases"
 
@@ -40,16 +41,30 @@ afterAll(async () => {
 })
 
 const adapters: Array<
-  [string, () => Promise<{ store: Store; sql?: (q: string) => Promise<unknown>; rewind: () => Promise<void> }>]
+  [
+    string,
+    () => Promise<{
+      store: Store
+      sql?: (q: string) => Promise<unknown>
+      rewind: () => Promise<void>
+      /** Another API instance on the same database (a store of its own, with a pool of its own, of this size). */
+      another: (poolSize?: number) => Promise<Store>
+    }>
+  ]
 > = [
   ["memory", async () => {
     const store = new MemoryStore()
     // Makes every failed event's last failure old, so its back-off is over.
-    return { store, rewind: async () => void [...store.outbox.values()].forEach((e) => (e.lastAttemptMs = 0)) }
+    return {
+      store,
+      rewind: async () => void [...store.outbox.values()].forEach((e) => (e.lastAttemptMs = 0)),
+      another: async () => store // one process: the one store is every instance
+    }
   }],
   ["postgres", async () => {
     // A database of its own, so no test sees another's rows.
-    const pool = new pg.Pool({ connectionString: await postgres.database() })
+    const url = await postgres.database()
+    const pool = new pg.Pool({ connectionString: url })
     // pool.end() returns before its connections have closed, so the server stopping at teardown ends them.
     pool.on("error", () => {})
     pools.push(pool)
@@ -58,6 +73,12 @@ const adapters: Array<
     return {
       store,
       sql: (q) => pool.query(q),
+      another: async (poolSize = 10) => {
+        const other = new pg.Pool({ connectionString: url, max: poolSize })
+        other.on("error", () => {})
+        pools.push(other)
+        return new PostgresStore(poolQueryable(other))
+      },
       rewind: async () => void (await pool.query("UPDATE outbox SET last_attempt_at = now() - interval '1 day'"))
     }
   }]
@@ -489,6 +510,79 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       await run(store.insertRunIfAbsent(mkRun(tenant, { summary: { orderId: "SECRET-ORDER" } })))
       await run(store.insertApprovalIfAbsent(mkApproval(tenant, { summary: { orderId: "SECRET-ORDER" } })))
       expect(JSON.stringify(await run(store.pendingEvents(100)))).not.toContain("SECRET-ORDER")
+    })
+  })
+
+  describe("LockStore", () => {
+    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    /** Work that says when it is inside, and fails the test if two are inside at once. */
+    const guarded = (state: { inside: number; most: number }) =>
+      Effect.gen(function*() {
+        state.inside += 1
+        state.most = Math.max(state.most, state.inside)
+        yield* Effect.sleep("15 millis")
+        state.inside -= 1
+        return "done" as const
+      })
+
+    it("runs the work of one key one at a time", async () => {
+      const { store } = await make()
+      const state = { inside: 0, most: 0 }
+      const out = await Promise.all(Array.from({ length: 8 }, () => run(store.withLock("k", guarded(state)))))
+      expect(out).toEqual(new Array(8).fill("done"))
+      expect(state.most).toBe(1)
+    })
+
+    it("is still there when a decorator wraps the store (they spread it, which leaves methods behind)", async () => {
+      const { store } = await make()
+      expect(await run(withAuditLog(store).withLock("k", Effect.succeed("wrapped")))).toBe("wrapped")
+    })
+
+    it("runs the work of different keys together", async () => {
+      const { store } = await make()
+      const state = { inside: 0, most: 0 }
+      await Promise.all(["a", "b", "c"].map((k) => run(store.withLock(k, guarded(state)))))
+      expect(state.most).toBe(3)
+    })
+
+    it("holds two API instances apart", async () => {
+      const { store, another } = await make()
+      const second = await another()
+      const state = { inside: 0, most: 0 }
+      const stores = [store, second]
+      await Promise.all(Array.from({ length: 10 }, (_, i) => run(stores[i % 2]!.withLock("k", guarded(state)))))
+      expect(state.most).toBe(1)
+    })
+
+    it("lets go when the work fails, and when it is interrupted", async () => {
+      const { store, another } = await make()
+      const second = await another()
+      await expect(run(store.withLock("k", Effect.fail("broken")))).rejects.toBeDefined()
+      expect(await run(second.withLock("k", Effect.succeed("after a failure")))).toBe("after a failure")
+      const interrupted = run(store.withLock("k", Effect.never).pipe(Effect.timeout("100 millis"), Effect.option))
+      expect((await interrupted)._tag).toBe("None")
+      expect(await run(second.withLock("k", Effect.succeed("after an interruption")))).toBe("after an interruption")
+    })
+
+    it("lets a waiter give up", async () => {
+      const { store, another } = await make()
+      const second = await another()
+      const holder = run(store.withLock("k", Effect.sleep("400 millis")))
+      await pause(50)
+      const waited = await run(
+        second.withLock("k", Effect.succeed("late")).pipe(Effect.timeout("100 millis"), Effect.option)
+      )
+      expect(waited._tag).toBe("None")
+      await holder
+    })
+
+    it("does not use up the pool with waiters: the holder can still use the store", async () => {
+      const { store, another } = await make()
+      const small = await another(3) // three connections, and twelve callers for one key
+      const inside = (n: number) =>
+        small.withLock("k", small.getRun(toRunId(`not-there-${n}`)).pipe(Effect.andThen(Effect.sleep("10 millis"))))
+      await Promise.all(Array.from({ length: 12 }, (_, i) => run(inside(i))))
+      void store
     })
   })
 

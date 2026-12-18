@@ -288,9 +288,28 @@ export interface OutboxStore {
   pruneEvents(before: string): Effect.Effect<number, Unavailable>
 }
 
+/**
+ * Work that must not overlap, across API instances. `withLock(key, effect)` runs the effect once it holds the lock named
+ * `key`, and lets go when it ends, fails or is interrupted (a time limit); waiting is interruptible too. PostgreSQL:
+ * an advisory lock on a connection of its own, taken by trying and not by waiting, so a waiter holds no connection.
+ * The holder keeps one connection for the length of the effect, so the pool needs room for the locks held at once.
+ */
+export interface LockStore {
+  withLock<A, E, R>(key: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | Unavailable, R>
+}
+
 /** The whole store: every port. A service asks for the one it uses (`store((s: RunStore) => ...)`). */
 export interface Store
-  extends LedgerStore, RunStore, AuditStore, ApprovalStore, ConfigStore, VersionStore, DefinitionStore, OutboxStore
+  extends
+    LedgerStore,
+    RunStore,
+    AuditStore,
+    ApprovalStore,
+    ConfigStore,
+    VersionStore,
+    DefinitionStore,
+    OutboxStore,
+    LockStore
 {}
 
 export { seedDemo } from "./demo-data"

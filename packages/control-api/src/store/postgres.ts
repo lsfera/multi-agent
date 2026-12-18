@@ -61,6 +61,7 @@ import {
 } from "@agent-platform/contracts"
 import { JobSchema } from "../domain/jobs"
 import { intact } from "../domain/versions"
+import { KeyedLocks } from "./locks"
 import { migrate, migrations, type Queryable } from "./migrations"
 export type { Queryable } from "./migrations"
 
@@ -293,6 +294,57 @@ export class PostgresStore implements Store {
       try: async () => (await this.db.query(sql, params)).rows,
       catch: (cause) => new Unavailable({ cause })
     })
+  }
+
+  private readonly locks = new KeyedLocks()
+
+  /**
+   * The lock is an advisory lock of the database, on a connection of its own for as long as the effect runs: Postgres
+   * lets it go if that connection dies. Taken by trying, with a short wait between tries, so that a waiter holds no
+   * connection (a pool full of waiters would leave the holder none for its own queries), and the wait can be
+   * interrupted. In this process the callers of one key queue first, so only one of them tries.
+   */
+  withLock = <A, E, R>(key: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | Unavailable, R> => {
+    // (A field, not a method: the decorators spread the store, which leaves a class's methods behind.)
+    const tried = Effect.tryPromise({
+      try: async () => {
+        const conn = await this.db.lease()
+        try {
+          const { rows } = await conn.query("SELECT pg_try_advisory_lock(hashtextextended($1::text, 0)) AS got", [key])
+          if (rows[0]?.got === true) return conn
+        } catch (e) {
+          conn.release(true)
+          throw e
+        }
+        conn.release()
+        return undefined
+      },
+      catch: (cause) => new Unavailable({ cause })
+    })
+    // One try is one acquire (not to be interrupted halfway, so no lock or connection is left behind), the work is the
+    // use, and the unlock the release. A try that did not get the lock gives its connection back and the wait between
+    // tries is outside it, where it can be interrupted.
+    const attempt = Effect.acquireUseRelease(
+      tried,
+      (conn) => conn ? Effect.map(effect, Option.some) : Effect.succeed(Option.none<A>()),
+      (conn) =>
+        conn === undefined ?
+          Effect.void :
+          Effect.promise(() =>
+            conn.query("SELECT pg_advisory_unlock(hashtextextended($1::text, 0))", [key]).then(
+              () => conn.release(),
+              () => conn.release(true) // a connection that cannot say it let go is thrown away, which lets go
+            )
+          )
+    )
+    const hold = Effect.gen(function*() {
+      for (;;) {
+        const done = yield* attempt
+        if (Option.isSome(done)) return done.value
+        yield* Effect.sleep("25 millis")
+      }
+    })
+    return this.locks.with(key, hold)
   }
 
   /** A write and the events it made, together or not at all. */

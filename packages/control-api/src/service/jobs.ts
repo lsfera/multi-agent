@@ -21,7 +21,7 @@ import {
   typedVersion,
   type Version
 } from "../domain/versions"
-import type { AuditStore, ConfigStore, DefinitionStore, RunStore, VersionStore } from "../store/store"
+import type { AuditStore, ConfigStore, DefinitionStore, LockStore, RunStore, VersionStore } from "../store/store"
 import {
   allowed,
   ControllerTag,
@@ -34,7 +34,8 @@ import {
   require_,
   SchedulesTag,
   ScopesTag,
-  store
+  store,
+  StoreTag
 } from "./core"
 import { testResult } from "./release-test"
 import { sourcesRead, tenantSkills, tenantSources, type ToolSource, usablePeers } from "./sources"
@@ -426,11 +427,16 @@ const activeJobs = Effect.gen(function*() {
 /** Makes Temporal's schedules match what is admitted: at startup and after anything that can change that. */
 export const reconcileSchedules = Effect.gen(function*() {
   const controller = yield* ControllerTag
-  const { lock, owed } = yield* SchedulesTag
-  yield* Effect.gen(function*() {
-    yield* Ref.set(owed, false)
-    yield* controller.syncSchedules(yield* activeJobs)
-  }).pipe(Effect.onError(() => Ref.set(owed, true)), Semaphore.withPermit(lock))
+  const { owed } = yield* SchedulesTag
+  // One at a time across API instances: two making Temporal match what is admitted would race on create and delete.
+  const locks: LockStore = yield* StoreTag
+  yield* locks.withLock(
+    "schedules",
+    Effect.gen(function*() {
+      yield* Ref.set(owed, false)
+      yield* controller.syncSchedules(yield* activeJobs)
+    }).pipe(Effect.onError(() => Ref.set(owed, true)))
+  )
 }).pipe(Effect.withSpan("api.reconcileSchedules"))
 
 /**

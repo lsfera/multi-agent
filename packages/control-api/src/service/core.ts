@@ -34,7 +34,6 @@ export class DataSourcesTag extends Context.Service<DataSourcesTag, DataSourceCa
  * not match what is admitted. Per process [Unverified for several API instances].
  */
 export class SchedulesTag extends Context.Service<SchedulesTag, {
-  readonly lock: Semaphore.Semaphore
   readonly owed: Ref.Ref<boolean>
 }>()("api/Schedules") {}
 export type ApiServices =
@@ -74,7 +73,7 @@ export const apiLayer = <E>(
     Layer.succeed(DataSourcesTag, d.dataSources ?? noDataSources),
     Layer.succeed(SkillsTag, d.skills ?? noSkills),
     Layer.succeed(PeersTag, d.peers ?? noPeers),
-    Layer.effect(SchedulesTag, Effect.all({ lock: Semaphore.make(1), owed: Ref.make(false) })),
+    Layer.effect(SchedulesTag, Effect.all({ owed: Ref.make(false) })),
     d.cedar
   )
 

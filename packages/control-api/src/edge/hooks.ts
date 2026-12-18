@@ -1,5 +1,5 @@
 import type { SecretStore } from "@agent-platform/arc-config"
-import { Clock, Effect, Redacted, Schema, Semaphore } from "effect"
+import { Clock, Effect, Redacted, Schema } from "effect"
 import { Hono } from "hono"
 import { createHash, createHmac, timingSafeEqual } from "node:crypto"
 import { type DataSourceCatalog, noDataSources } from "../catalog/data-sources"
@@ -164,7 +164,6 @@ export const hookRunId = (jobId: string, eventId: string) =>
 const handle = (
   d: HookDeps,
   buckets: TokenBuckets,
-  turn: (jobId: string) => Semaphore.Semaphore,
   found: Found | undefined,
   headers: (n: string) => string | undefined,
   body: string | "too_large"
@@ -238,8 +237,7 @@ const handle = (
     const requester = `hook:${job.id}`
     const runId = hookRunId(job.id, event.id)
     const startedAt = new Date(nowMs).toISOString()
-    // One at a time for a job, so events arriving together are counted against its limit. Within this process: several
-    // API instances could each let one more in.
+    // One at a time for a job, across API instances, so events arriving together are counted against its limit.
     /** That the event started a run is written once, also when it was a redelivery that got that far. */
     const noted = Effect.gen(function*() {
       if ((yield* d.store.listAudit(runId)).some((e) => e.step === "job.started")) return
@@ -251,48 +249,51 @@ const handle = (
       })
     })
     // A time limit inside the turn: a call that stalls must not hold up every later event of the job.
-    return yield* turn(job.id).withPermits(1)(Effect.timeout(
-      Effect.gen(function*() {
-        // A redelivery starts nothing, so the cap does not turn it away.
-        const known = yield* d.store.getRun(runId)
-        if (known) {
-          // Another tenant once had a job of this name and an event of this id: nothing here ran it.
-          if (known.tenant !== job.tenant) return reject(409, "this event id has been used")
-          yield* noted
-          return { status: 202, body: { runId, duplicate: true } } satisfies HookResult
-        }
-        // Parallelisation cap: runs of this hook that are still going (including waiting for a human). A member of a
-        // team is part of its lead's run.
-        const running =
-          (yield* d.store.listUnendedRuns()).filter((r) =>
-            r.tenant === job.tenant && r.requester === requester && r.parent === undefined
-          ).length
-        if (running >= push.maxConcurrent) return reject(429, "too many runs of this hook are in progress", 30)
+    return yield* d.store.withLock(
+      `hook:${job.tenant}/${job.id}`,
+      Effect.timeout(
+        Effect.gen(function*() {
+          // A redelivery starts nothing, so the cap does not turn it away.
+          const known = yield* d.store.getRun(runId)
+          if (known) {
+            // Another tenant once had a job of this name and an event of this id: nothing here ran it.
+            if (known.tenant !== job.tenant) return reject(409, "this event id has been used")
+            yield* noted
+            return { status: 202, body: { runId, duplicate: true } } satisfies HookResult
+          }
+          // Parallelisation cap: runs of this hook that are still going (including waiting for a human). A member of a
+          // team is part of its lead's run.
+          const running =
+            (yield* d.store.listUnendedRuns()).filter((r) =>
+              r.tenant === job.tenant && r.requester === requester && r.parent === undefined
+            ).length
+          if (running >= push.maxConcurrent) return reject(429, "too many runs of this hook are in progress", 30)
 
-        const { started } = yield* d.controller.start(runId, {
-          agentId: job.agentId,
-          tenant: job.tenant,
-          requester,
-          input: { ...job.input, ...input },
-          jobId: job.id,
-          jobVersion: jobHash(job),
-          release: runRelease(releaseOf(job, agent, sources, agents))
-        })
-        // Kept at once, so it counts before a worker has reported it. A report that came first stays.
-        yield* d.store.insertRunIfAbsent({
-          id: runId,
-          tenant: job.tenant,
-          agentId: job.agentId,
-          status: "running",
-          startedAt,
-          requester,
-          summary: {}
-        })
-        yield* noted
-        return { status: 202, body: { runId, duplicate: !started } } satisfies HookResult
-      }),
-      "10 seconds"
-    ))
+          const { started } = yield* d.controller.start(runId, {
+            agentId: job.agentId,
+            tenant: job.tenant,
+            requester,
+            input: { ...job.input, ...input },
+            jobId: job.id,
+            jobVersion: jobHash(job),
+            release: runRelease(releaseOf(job, agent, sources, agents))
+          })
+          // Kept at once, so it counts before a worker has reported it. A report that came first stays.
+          yield* d.store.insertRunIfAbsent({
+            id: runId,
+            tenant: job.tenant,
+            agentId: job.agentId,
+            status: "running",
+            startedAt,
+            requester,
+            summary: {}
+          })
+          yield* noted
+          return { status: 202, body: { runId, duplicate: !started } } satisfies HookResult
+        }),
+        "10 seconds"
+      )
+    )
   }).pipe(
     Effect.catch((e) =>
       Effect.logError("hook failed: backing system", e).pipe(Effect.as(reject(503, "temporarily unavailable")))
@@ -303,12 +304,6 @@ const handle = (
 
 export function createHookApp(deps: HookDeps) {
   const buckets = deps.buckets ?? new TokenBuckets()
-  const turns = new Map<string, Semaphore.Semaphore>()
-  const turn = (jobId: string) => {
-    const known = turns.get(jobId) ?? Semaphore.makeUnsafe(1)
-    turns.set(jobId, known)
-    return known
-  }
   const app = new Hono()
   app.get("/healthz", (c) => c.json({ ok: true }))
   if (deps.a2a) app.route("/", createA2aRoutes({ ...deps.a2a, secrets: deps.secrets }))
@@ -328,7 +323,7 @@ export function createHookApp(deps: HookDeps) {
     if (found === "unavailable") return c.json({ error: "temporarily unavailable" }, 503)
     const body = await readCapped(c.req.raw, found.f?.push.maxBodyBytes ?? DEFAULT_MAX_BODY)
     const out = await safely(
-      handle(deps, buckets, turn, found.f, (n) => c.req.header(n), body),
+      handle(deps, buckets, found.f, (n) => c.req.header(n), body),
       reject(503, "temporarily unavailable")
     )
     if (out.retryAfter) c.header("retry-after", String(out.retryAfter))

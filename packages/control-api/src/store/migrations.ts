@@ -8,6 +8,8 @@ import pg from "pg"
 export interface Queryable {
   query(text: string, params?: unknown[]): Promise<{ rows: any[] }> // eslint-disable-line @typescript-eslint/no-explicit-any
   transaction<T>(fn: (tx: { query: Queryable["query"] }) => Promise<T>): Promise<T>
+  /** A connection kept for as long as it is wanted (a session lock needs one). `release(true)` throws it away. */
+  lease(): Promise<{ query: Queryable["query"]; release(discard?: boolean): void }>
 }
 
 export interface Migration {
@@ -310,8 +312,8 @@ export async function migrate(db: Queryable, list: readonly Migration[] = migrat
  * The store's pool. Without a listener a lost idle connection (a database restart) would crash the process; it shows
  * up as a failed query on the next call instead, and the call after that opens a new connection.
  */
-export function storePool(connectionString: string): pg.Pool {
-  const pool = new pg.Pool({ connectionString, max: 10, connectionTimeoutMillis: 5_000 })
+export function storePool(connectionString: string, max = 10): pg.Pool {
+  const pool = new pg.Pool({ connectionString, max, connectionTimeoutMillis: 5_000 })
   pool.on("error", () => {})
   return pool
 }
@@ -320,6 +322,10 @@ export function storePool(connectionString: string): pg.Pool {
 export function poolQueryable(pool: pg.Pool): Queryable {
   return {
     query: (text, params) => pool.query(text, params as unknown[]),
+    lease: async () => {
+      const client = await pool.connect()
+      return { query: (t, p) => client.query(t, p as unknown[]), release: (discard) => client.release(discard) }
+    },
     transaction: async (fn) => {
       const client = await pool.connect()
       try {
