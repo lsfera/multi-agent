@@ -6,7 +6,6 @@ import {
   demoUsers,
   DevAuthenticator,
   MemoryStore,
-  RecordingController,
   resolveScope,
   type Scopes,
   ScopesSchema,
@@ -14,6 +13,7 @@ import {
 } from "../src"
 import { tenantId } from "../src/domain/ids"
 import type { Binding, ConfigView } from "../src/domain/types"
+import { freshTemporal } from "./support/temporal"
 
 const SLOT = "llm.anthropic.apiKey"
 const scopes: Scopes = {
@@ -82,7 +82,7 @@ const setup = async (s: Scopes = scopes, jobFields: Record<string, unknown> = {}
     ...jobFields
   }))
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
-  const controller = new RecordingController()
+  const { controller, probe } = await freshTemporal()
   const app = createApp({
     store,
     auth: devAuth,
@@ -110,7 +110,7 @@ const setup = async (s: Scopes = scopes, jobFields: Record<string, unknown> = {}
     const listed = await (await call("GET", "/api/jobs", "mia")).json() as Array<{ release: string }>
     return call("POST", "/api/jobs/nightly/admit", "mia", { release: listed[0]!.release, ...grants })
   }
-  return { store, controller, call, bind, admit, resolveFor }
+  return { store, controller, probe, call, bind, admit, resolveFor }
 }
 
 describe("binding through the API (Cedar)", () => {
@@ -177,7 +177,7 @@ describe("binding through the API (Cedar)", () => {
     const grants = { view: ["operator"], edit: [], run: ["operator"] }
     expect((await t.admit(grants)).status).toBe(200)
     expect((await t.call("POST", "/api/jobs/nightly/run", "bob")).status).toBe(200)
-    expect(t.controller.started.at(-1)).toMatchObject({ jobId: "nightly" })
+    expect((await t.probe.started()).at(-1)).toMatchObject({ jobId: "nightly" })
     await t.bind("mia", "job", "nightly", "llm-job")
     const [job] = await (await t.call("GET", "/api/jobs", "mia")).json() as Array<{ admission: { status: string } }>
     expect(job!.admission.status).toBe("stale")

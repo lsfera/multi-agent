@@ -1,18 +1,10 @@
 import { decodeSpec, specHash } from "@agent-platform/arc-llm"
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import {
-  createApp,
-  decodeJob,
-  demoUsers,
-  DevAuthenticator,
-  type Job,
-  MemoryStore,
-  RecordingController,
-  seedDemo
-} from "../src"
+import { createApp, decodeJob, demoUsers, DevAuthenticator, type Job, MemoryStore, seedDemo } from "../src"
 import { jobHash } from "../src/domain/jobs"
 import type { IntegrationsView, JobView, VersionInfo } from "../src/domain/types"
+import { freshTemporal } from "./support/temporal"
 
 const agent = (over: Record<string, unknown> = {}) => ({
   id: "stock-helper",
@@ -37,11 +29,11 @@ const grants = { view: ["operator"], edit: [], run: ["operator"] }
 const hashOf = (over: Record<string, unknown> = {}) => Effect.runPromise(Effect.map(decodeSpec(agent(over)), specHash))
 const FULL = /^sha256:[0-9a-f]{64}$/
 
-const setup = (gitJobs: Job[] = []) => {
+const setup = async (gitJobs: Job[] = []) => {
   const store = new MemoryStore()
   seedDemo(store, Date.now())
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
-  const controller = new RecordingController()
+  const { controller, probe } = await freshTemporal()
   const app = createApp({ store, auth: devAuth, devAuth, controller, jobs: gitJobs, ingestToken: "ingest" })
   const call = (method: string, path: string, user: string, body?: unknown) =>
     app.request(path, {
@@ -103,6 +95,7 @@ const setup = (gitJobs: Job[] = []) => {
   return {
     store,
     controller,
+    probe,
     call,
     worker,
     addIntegration,
@@ -118,7 +111,7 @@ const setup = (gitJobs: Job[] = []) => {
 
 describe("immutable versions", () => {
   it("keeps what was saved under its hash, after the name is deleted and used again", async () => {
-    const t = setup()
+    const t = await setup()
     await t.addIntegration()
     expect((await t.call("POST", "/api/definitions/agents", "carol", agent())).status).toBe(200)
     expect((await t.call("POST", "/api/definitions/jobs", "carol", job)).status).toBe(200)
@@ -142,7 +135,7 @@ describe("immutable versions", () => {
   })
 
   it("does not count a refused save as a version", async () => {
-    const t = setup()
+    const t = await setup()
     await t.addIntegration()
     await t.call("POST", "/api/definitions/agents", "carol", agent())
     const again = await t.call("POST", "/api/definitions/agents", "carol", agent({ instructions: "Other." }))
@@ -153,7 +146,7 @@ describe("immutable versions", () => {
   })
 
   it("versions an integration, and tells the worker which one it serves", async () => {
-    const t = setup()
+    const t = await setup()
     await t.addIntegration()
     const [saved] = await t.integrations()
     expect(saved!.version).toMatch(FULL)
@@ -167,7 +160,7 @@ describe("immutable versions", () => {
 
   it("admits a release: the versions of the job, the agent and each API it reads", async () => {
     const git = await Effect.runPromise(decodeJob({ ...job, tenant: "acme" }))
-    const t = setup([git])
+    const t = await setup([git])
     await t.addIntegration()
     expect((await t.register()).status).toBe(200)
     expect((await t.admit()).status).toBe(200)
@@ -186,11 +179,11 @@ describe("immutable versions", () => {
 
     expect((await t.call("POST", "/api/jobs/stock-daily/run", "bob")).status).toBe(200)
     const { job: _, ...served } = parts
-    expect(t.controller.started[0]).toMatchObject({ release: { id: versions.release, ...served } })
+    expect((await t.probe.started())[0]).toMatchObject({ release: { id: versions.release, ...served } })
   })
 
   it("admits only once the worker serves the APIs as they are saved", async () => {
-    const t = setup([await Effect.runPromise(decodeJob({ ...job, tenant: "acme" }))])
+    const t = await setup([await Effect.runPromise(decodeJob({ ...job, tenant: "acme" }))])
     await t.addIntegration()
     for (const integrations of [{ stock: "sha256:older" }, {}]) {
       expect((await t.register({}, { integrations })).status).toBe(200)
@@ -202,7 +195,7 @@ describe("immutable versions", () => {
   })
 
   it("keeps the spec a worker sends, apart from the agent, and refuses one that does not match its hash", async () => {
-    const t = setup()
+    const t = await setup()
     expect((await t.register()).status).toBe(200)
     expect((await t.content("agent", await hashOf())).id).toBe("stock-helper")
     expect(t.store.agents.find((a) => a.id === "stock-helper")).not.toHaveProperty("spec")
@@ -213,7 +206,7 @@ describe("immutable versions", () => {
   })
 
   it("is read by those who may read the definition, in their own tenant only", async () => {
-    const t = setup()
+    const t = await setup()
     await t.addIntegration()
     await t.call("POST", "/api/definitions/agents", "carol", agent())
     const hash = await hashOf()
@@ -226,7 +219,7 @@ describe("immutable versions", () => {
   })
 
   it("does not hand out stored content that no longer matches its hash", async () => {
-    const t = setup()
+    const t = await setup()
     await t.addIntegration()
     await t.call("POST", "/api/definitions/agents", "carol", agent())
     const kept = [...t.store.versions.values()].find((v) => v.kind === "agent")!
