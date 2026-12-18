@@ -46,6 +46,8 @@ export interface StoredEvent {
   readonly seq: number
   readonly at: string
   readonly event: DomainEvent
+  /** The handlers that have taken it already (by name), so a retry goes only to the others. */
+  readonly takenBy: ReadonlyArray<string>
 }
 
 /** How many times a handler may fail on an event before it is left for a person (and logged). */
@@ -90,6 +92,12 @@ export const approvalRequested = (a: Approval): DomainEvent => ({
   ...(a.tool === undefined ? {} : { tool: a.tool }),
   amount: a.amount
 })
+
+/** What a new approval says: that it was asked for, and, if it comes already decided, that it was decided. */
+export const eventsOfNewApproval = (a: Approval): DomainEvent[] => [
+  approvalRequested(a),
+  ...(a.status === "pending" ? [] : [approvalDecided({ ...a, status: a.status })])
+]
 
 export const approvalDecided = (a: Approval & { status: "approved" | "rejected" }): DomainEvent => ({
   _tag: "ApprovalDecided",

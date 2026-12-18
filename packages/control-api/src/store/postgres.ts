@@ -2,9 +2,9 @@ import { Effect, Option, Schema } from "effect"
 import { Unavailable } from "../domain/errors"
 import {
   approvalDecided,
-  approvalRequested,
   type DomainEvent,
   DomainEventSchema,
+  eventsOfNewApproval,
   eventsOfReport,
   MAX_DELIVERY_ATTEMPTS,
   type StoredEvent
@@ -467,7 +467,7 @@ export class PostgresStore implements Store {
         ]
       )
       if (rows.length !== 1) return false
-      if (a.status === "pending") await keepEvents(query, [approvalRequested(a)])
+      await keepEvents(query, eventsOfNewApproval(a))
       return true
     })
   /** The compare-and-set is the WHERE clause: of two concurrent deciders exactly one gets a row back. */
@@ -484,21 +484,45 @@ export class PostgresStore implements Store {
 
   pendingEvents = (limit: number) =>
     this.q(
-      "SELECT seq, created_at, doc FROM outbox WHERE delivered_at IS NULL AND attempts < $1 ORDER BY seq LIMIT $2",
+      "SELECT seq, created_at, taken_by, doc FROM outbox WHERE delivered_at IS NULL AND attempts < $1 ORDER BY seq LIMIT $2",
       [MAX_DELIVERY_ATTEMPTS, limit]
     ).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({
         seq: Schema.NumberFromString,
         created_at: Schema.instanceOf(Date),
-        doc: DomainEventSchema
+        taken_by: Schema.Array(Schema.String),
+        doc: Schema.Unknown
       })))),
       Effect.mapError((cause) => new Unavailable({ cause })),
-      Effect.map((rows) => rows.map((r): StoredEvent => ({ seq: r.seq, at: r.created_at.toISOString(), event: r.doc })))
+      // Each row on its own: one that no longer reads (an event changed under it) is parked and said so, and the rest go on.
+      Effect.flatMap(Effect.forEach((r) =>
+        Option.match(Schema.decodeUnknownOption(DomainEventSchema)(r.doc), {
+          onSome: (event) =>
+            Effect.succeed([{ seq: r.seq, at: r.created_at.toISOString(), event, takenBy: r.taken_by } as StoredEvent]),
+          onNone: () =>
+            Effect.logError(`outbox event ${r.seq} does not read as a domain event: parked`).pipe(
+              Effect.andThen(this.q("UPDATE outbox SET attempts = $2 WHERE seq = $1", [r.seq, MAX_DELIVERY_ATTEMPTS])),
+              Effect.as([] as StoredEvent[])
+            )
+        })
+      )),
+      Effect.map((rows) => rows.flat())
     )
+  eventTaken = (id: string, handler: string) =>
+    this.q("UPDATE outbox SET taken_by = array_append(taken_by, $2) WHERE id = $1 AND NOT ($2 = ANY(taken_by))", [
+      id,
+      handler
+    ]).pipe(Effect.asVoid)
   eventDelivered = (id: string) =>
     this.q("UPDATE outbox SET delivered_at = now() WHERE id = $1", [id]).pipe(Effect.asVoid)
   eventFailed = (id: string) =>
-    this.q("UPDATE outbox SET attempts = attempts + 1 WHERE id = $1", [id]).pipe(Effect.asVoid)
+    this.q("UPDATE outbox SET attempts = attempts + 1 WHERE id = $1 RETURNING attempts", [id]).pipe(
+      Effect.map((rows) => Number((rows[0] as { attempts?: unknown } | undefined)?.attempts ?? 0))
+    )
+  pruneEvents = (before: string) =>
+    this.q("DELETE FROM outbox WHERE delivered_at IS NOT NULL AND created_at < $1 RETURNING seq", [before]).pipe(
+      Effect.map((rows) => rows.length)
+    )
 
   listUndelivered = () =>
     this.q(`SELECT ${APPROVAL_COLS} FROM approvals WHERE to_deliver ORDER BY decided_at, id LIMIT 100`)
