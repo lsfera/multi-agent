@@ -158,8 +158,8 @@ export const findHookJob = (d: Pick<HookDeps, "jobs" | "store">, jobId: string) 
   })
 
 /** Event id to run id: stable, and safe as a workflow id whatever the caller sent. */
-export const hookRunId = (jobId: string, eventId: string) =>
-  makeRunId(`hook-${jobId}-${createHash("sha256").update(eventId).digest("hex").slice(0, 32)}`)
+export const hookRunId = (tenant: string, jobId: string, eventId: string) =>
+  makeRunId(`hook-${tenant}-${jobId}-${createHash("sha256").update(eventId).digest("hex").slice(0, 32)}`)
 
 const handle = (
   d: HookDeps,
@@ -236,7 +236,7 @@ const handle = (
     if (!input) return reject(422, "event data does not match the hook's declared input")
 
     const requester = `hook:${job.id}`
-    const runId = hookRunId(job.id, event.id)
+    const runId = hookRunId(job.tenant, job.id, event.id)
     const startedAt = new Date(nowMs).toISOString()
     // One at a time for a job, so events arriving together are counted against its limit. Within this process: several
     // API instances could each let one more in.
