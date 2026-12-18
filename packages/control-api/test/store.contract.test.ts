@@ -308,6 +308,35 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     expect(await run(store.claimWrite({ ...write, tenant: other }))).toEqual({ state: "pending" })
   })
 
+  it("pages runs newest first, runs that started together by id, with no run twice or missed", async () => {
+    const { store } = await make()
+    const t = tenantOf()
+    const same = "2026-12-12T10:00:00.000Z"
+    const made = [
+      mkRun(t, { startedAt: "2026-12-12T09:00:00.000Z" }),
+      mkRun(t, { startedAt: same }),
+      mkRun(t, { startedAt: same }),
+      mkRun(t, { startedAt: same }),
+      mkRun(t, { startedAt: "2026-12-12T11:00:00.000Z" })
+    ]
+    for (const r of made) await run(store.upsertRun(r))
+    const seen: string[] = []
+    let before: { startedAt: string; id: string } | undefined
+    for (;;) {
+      const page = await run(store.listRuns(t, { limit: 2, ...(before ? { before } : {}) }))
+      expect(page.length).toBeLessThanOrEqual(2)
+      if (page.length === 0) break
+      seen.push(...page.map((r) => r.id))
+      before = { startedAt: page.at(-1)!.startedAt, id: page.at(-1)!.id }
+    }
+    expect(seen).toHaveLength(5)
+    expect(new Set(seen).size).toBe(5)
+    expect(seen[0]).toBe(made[4]!.id)
+    expect(seen[4]).toBe(made[0]!.id)
+    const together = seen.slice(1, 4)
+    expect(together).toEqual([...together].sort().reverse())
+  })
+
   it("round-trips runs, keeps tenants apart and orders newest first", async () => {
     const { store } = await make()
     const t = tenantOf(), other = tenantOf()
@@ -316,7 +345,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     await run(store.upsertRun(older))
     await run(store.upsertRun(newer))
     await run(store.upsertRun(mkRun(other)))
-    expect((await run(store.listRuns(t))).map((r) => r.id)).toEqual([newer.id, older.id])
+    expect((await run(store.listRuns(t, { limit: 10 }))).map((r) => r.id)).toEqual([newer.id, older.id])
     expect(await run(store.getRun(newer.id))).toEqual(newer)
     expect(await run(store.getRun(runOf()))).toBeUndefined()
     await run(store.upsertRun({ ...newer, status: "succeeded", outcome: "refunded" }))

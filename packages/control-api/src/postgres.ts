@@ -8,6 +8,7 @@ import type {
   LedgerClaim,
   LedgerWrite,
   ReleaseTest,
+  RunsPage,
   SkillDefinition,
   Store,
   StoredVersion,
@@ -303,8 +304,14 @@ export class PostgresStore implements Store {
       ])
     )
 
-  listRuns = (tenant: TenantId) =>
-    this.q("SELECT * FROM runs WHERE tenant = $1 ORDER BY started_at DESC", [tenant]).pipe(
+  listRuns = (tenant: TenantId, page: RunsPage) =>
+    this.q(
+      page.before
+        ? `SELECT * FROM runs WHERE tenant = $1 AND (started_at, id COLLATE "C") < ($3::timestamptz, $4)
+           ORDER BY started_at DESC, id COLLATE "C" DESC LIMIT $2`
+        : "SELECT * FROM runs WHERE tenant = $1 ORDER BY started_at DESC, id COLLATE \"C\" DESC LIMIT $2",
+      page.before ? [tenant, page.limit, page.before.startedAt, page.before.id] : [tenant, page.limit]
+    ).pipe(
       Effect.flatMap(runRows),
       Effect.map((rows) => rows.map(runFrom))
     )

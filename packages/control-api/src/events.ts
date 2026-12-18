@@ -46,7 +46,7 @@ export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
     Effect.tap(e, (a) => Effect.sync(() => notify(a)))
   return {
     ...inner,
-    listRuns: (t) => inner.listRuns(t),
+    listRuns: (t, page) => inner.listRuns(t, page),
     getRun: (id) => inner.getRun(id),
     insertRunIfAbsent: (r: Run) =>
       after(inner.insertRunIfAbsent(r), (inserted) => inserted && hub.publish(r.tenant, "runs")),

@@ -138,12 +138,24 @@ export type LedgerClaim =
   | { state: "done"; result: Record<string, unknown> }
   | { state: "pending" }
 
+/** Where a page of runs starts and how many it holds. */
+export interface RunsPage {
+  readonly limit: number
+  /** The last run of the page before: this page holds the runs started before it. */
+  readonly before?: { readonly startedAt: string; readonly id: string }
+}
+
+/** Newest first, a run's id settling two that started together: the order of every page. Negative when a is newer. */
+export const newestFirst = (a: { startedAt: string; id: string }, b: { startedAt: string; id: string }) =>
+  b.startedAt.localeCompare(a.startedAt) || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0)
+
 export interface Store {
   /** Claims a write's key, once: atomic, and a claim is never given up. */
   claimWrite(w: LedgerWrite): Effect.Effect<LedgerClaim, Unavailable>
   /** Keeps the answer of a claimed write. The first answer stays. */
   completeWrite(tenant: string, key: string, result: Record<string, unknown>): Effect.Effect<void, Unavailable>
-  listRuns(tenant: TenantId): Effect.Effect<ReadonlyArray<Run>, Unavailable>
+  /** One page of the tenant's runs, newest first; `before` is the last run of the page before. */
+  listRuns(tenant: TenantId, page: RunsPage): Effect.Effect<ReadonlyArray<Run>, Unavailable>
   /** The runs of every tenant that have not ended. */
   listUnendedRuns(): Effect.Effect<ReadonlyArray<Run>, Unavailable>
   getRun(id: RunId): Effect.Effect<Run | undefined, Unavailable>
@@ -440,10 +452,13 @@ export class MemoryStore implements Store {
       this.bindings.delete(bindingKey(b))
     })
 
-  listRuns = (tenant: TenantId) => Effect.sync(() =>
-    [...this.runs.values()].filter((r) => r.tenant === tenant)
-      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
-  )
+  listRuns = (tenant: TenantId, page: RunsPage) =>
+    Effect.sync(() =>
+      [...this.runs.values()].filter((r) => r.tenant === tenant)
+        .sort(newestFirst)
+        .filter((r) => page.before === undefined || newestFirst(r, page.before) > 0)
+        .slice(0, page.limit)
+    )
   getRun = (id: RunId) => Effect.sync(() => this.runs.get(id))
   listUnendedRuns = () => Effect.sync(() => [...this.runs.values()].filter((r) => !ENDED_STATUSES.includes(r.status)))
   insertRunIfAbsent = (run: Run) =>
