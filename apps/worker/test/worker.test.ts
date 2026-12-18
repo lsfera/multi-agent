@@ -32,6 +32,14 @@ import { loadSpecs } from "../src/specs"
 
 const KEY = "stock-subscription-key"
 
+const freePort = () =>
+  new Promise<number>((resolve) => {
+    const s = createServer().listen(0, "127.0.0.1", () => {
+      const port = (s.address() as { port: number }).port
+      s.close(() => resolve(port))
+    })
+  })
+
 const listen = (server: Server) =>
   new Promise<string>((resolve) =>
     server.listen(0, "127.0.0.1", () => {
@@ -326,7 +334,10 @@ describe("the worker", () => {
   it("waits for the integration, then answers runs of the agents it can serve", async () => {
     received.length = 0
     prompts.length = 0
+    const healthPort = await freePort()
+    const probe = (path: string) => fetch(`http://127.0.0.1:${healthPort}${path}`)
     const env = {
+      HEALTH_PORT: String(healthPort),
       TEMPORAL_ADDRESS: temporal.address,
       TASK_QUEUE: "generic-worker-test",
       CONTROL_API_URL: apiUrl,
@@ -341,8 +352,14 @@ describe("the worker", () => {
     try {
       await new Promise((r) => setTimeout(r, 500))
       expect(await agents()).toEqual([])
+      // Alive, and not ready: no agent can be served yet.
+      expect((await probe("/livez")).status).toBe(200)
+      expect((await probe("/readyz")).status).toBe(503)
       await addStock()
       await expect.poll(async () => (await agents()).map((a) => a.id), { timeout: 20_000 }).toEqual(["stock-assistant"])
+      // Polling its queue and registered: ready.
+      await expect.poll(async () => (await probe("/readyz")).status, { timeout: 20_000 }).toBe(200)
+      expect(await (await probe("/readyz")).json()).toEqual({ ready: true, polling: true, registered: 1, agents: 1 })
       const { specHash, integrations } = (await agents())[0]!
 
       const result = await temporal.client.workflow.execute("agentRun", {
@@ -427,6 +444,8 @@ describe("the worker", () => {
     } finally {
       await Effect.runPromise(Fiber.interrupt(worker))
     }
+    // Stopped: the probe port is closed with the rest.
+    await expect(probe("/livez")).rejects.toThrow()
   }, 60_000)
 
   it("picks up an agent made in the console while it runs, and drops it once deleted", async () => {

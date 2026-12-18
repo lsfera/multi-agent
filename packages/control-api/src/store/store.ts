@@ -308,6 +308,11 @@ export interface LockStore {
 }
 
 /** The whole store: every port. A service asks for the one it uses (`store((s: RunStore) => ...)`). */
+/** Whether the database answers: readiness asks it (edge/health.ts). */
+export interface HealthStore {
+  ping(): Effect.Effect<void, Unavailable>
+}
+
 export interface Store
   extends
     LedgerStore,
@@ -318,7 +323,8 @@ export interface Store
     VersionStore,
     DefinitionStore,
     OutboxStore,
-    LockStore
+    LockStore,
+    HealthStore
 {}
 
 export { demoData, seedDemo, seedDemoInto } from "./demo-data"

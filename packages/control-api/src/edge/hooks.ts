@@ -14,6 +14,7 @@ import { admissionStatus, jobBindingsHash, releaseOf, runRelease, sourcesOf } fr
 import type { Store } from "../store/store"
 import { type A2aDeps, createA2aRoutes } from "./a2a"
 import type { RunController } from "./controller"
+import type { Health } from "./health"
 import { TokenBuckets } from "./throttle"
 
 // Hook ingress (push mode): an external system starts a run by POSTing an event to /hooks/{jobId}: a CloudEvent signed
@@ -30,6 +31,8 @@ const MAX_SKEW_SECONDS = 300
 const DEFAULT_MAX_BODY = 64 * 1024
 
 export interface HookDeps {
+  /** The API's probes, served here too (/livez, /readyz), so the hook port can be probed on its own. */
+  health?: Health
   /** The jobs in git. Jobs made in the console are read from the store at each request. */
   jobs: readonly Job[]
   store: Store
@@ -306,6 +309,8 @@ export function createHookApp(deps: HookDeps) {
   const buckets = deps.buckets ?? new TokenBuckets()
   const app = new Hono()
   app.get("/healthz", (c) => c.json({ ok: true }))
+  // The same probes as the API's, and the same answer: this instance is one process.
+  if (deps.health) deps.health.mount(app)
   if (deps.a2a) app.route("/", createA2aRoutes({ ...deps.a2a, secrets: deps.secrets }))
   app.post("/hooks/:jobId", async (c) => {
     // The edge: the only place this app runs an Effect.

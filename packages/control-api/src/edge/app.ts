@@ -31,6 +31,7 @@ import { withAuditLog } from "../store/audit-log"
 import type { Store } from "../store/store"
 import type { RunController } from "./controller"
 import { type ChangeBus, ChangeHub, withChangeEvents } from "./events"
+import { createHealth } from "./health"
 import { type Wake, withWake } from "./wake"
 
 export interface Deps {
@@ -96,6 +97,10 @@ export function createApp(rawDeps: Deps) {
     )
   )
   const app = new Hono<Env>()
+  const health = createHealth({ store: deps.store, controller: deps.controller })
+  health.mount(app)
+  /** Open live-update streams, so a stopping instance can end them (the console reconnects to another). */
+  const streams = new Set<() => void>()
 
   // The edge: the only place Effects run. Typed failures become status codes; defects become a bare 500.
   const respond = async <A>(c: Context, program: Effect.Effect<A, ApiError, svc.ApiServices>) => {
@@ -247,16 +252,27 @@ export function createApp(rawDeps: Deps) {
       svc.authenticate(c.req.header("authorization")).pipe(Effect.catch(() => Effect.succeed(undefined)))
     )
     if (!user) return c.json({ error: "unauthenticated" }, 401)
+    if (health.draining) return c.json({ error: "stopping" }, 503) // the console asks again, and another instance answers
     return streamSSE(c, async (stream) => {
       const off = hub.subscribe(user.tenant, (topic) => {
         void stream.writeSSE({ event: "changed", data: topic })
       })
-      stream.onAbort(off)
+      let ended = false
+      const end = () => {
+        ended = true
+        void stream.close()
+      }
+      streams.add(end)
+      stream.onAbort(() => {
+        ended = true
+        off()
+      })
       await stream.writeSSE({ event: "ready", data: "" })
-      while (!stream.aborted) {
+      while (!stream.aborted && !ended) {
         await stream.sleep(15_000)
-        if (!stream.aborted) await stream.writeSSE({ event: "ping", data: "" })
+        if (!stream.aborted && !ended) await stream.writeSSE({ event: "ping", data: "" })
       } // heartbeat keeps proxies from closing the stream
+      streams.delete(end)
       off()
     })
   })
@@ -406,6 +422,12 @@ export function createApp(rawDeps: Deps) {
   // `ready` builds the layers now (bad policy or config fails at startup, not on the first request); `dispose` releases them.
   return Object.assign(app, {
     store: deps.store,
+    health,
+    /** Stops being ready and ends the live streams: what a stopping instance does before it closes its servers. */
+    drain: () => {
+      health.drain()
+      for (const end of [...streams]) end()
+    },
     ready: () => runtime.runPromise(svc.reconcileSchedules),
     /** Finishes what an outage left undone: decisions that did not reach their run. */
     sweep: () => runtime.runPromise(svc.deliverDecisions),

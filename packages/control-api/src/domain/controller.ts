@@ -22,6 +22,8 @@ export interface ScheduleState {
 }
 
 export interface RunController {
+  /** Whether Temporal answers: readiness asks it, and it is not asked for anything else. */
+  ping(): Effect.Effect<void, Unavailable>
   /** Starts an agent run. Run id == workflow id. `requester` is the human who asked, or `schedule:<jobId>` for a scheduled run. */
   start(
     runId: RunId,

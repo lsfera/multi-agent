@@ -15,7 +15,7 @@ when `DATABASE_URL` goes through a pooler).
 | P1a | live updates across instances: `ChangeBus`, `PgChangeBus` (LISTEN/NOTIFY) | done |
 | P1b | `Store.withLock` (Postgres advisory locks): the hook's count-and-start, A2A's per-job turn, the schedule reconcile; `DATABASE_POOL_MAX` (default 10) | done |
 | P1c | one runner of each sweep at a time (`Store.withLockIfFree`: decisions, lost runs, events, pruning); the events nudge across instances (`ChangeBus.nudge`, same NOTIFY channel); refuse to start without Postgres and Temporal when OIDC is on | done |
-| P2 | `/livez`, `/readyz`, worker health port, shutdown | |
+| P2 | `/livez`, `/readyz` (API and hook port), worker `HEALTH_PORT`, shutdown that drains first (`DRAIN_SECONDS`) | done |
 | P0 | spike: bundling the API and worker | |
 | P3 | images, CI build, `stack.yml` | |
 | P4 | the chart and NetworkPolicy | |
@@ -123,6 +123,13 @@ Four images and a content layer:
   its queue and has registered its agents; live while its serving loop turns.
 - Shutdown: on SIGTERM stop being ready, then close the live streams (clients reconnect to another instance), then drain.
   The worker already drains for two minutes, so `terminationGracePeriodSeconds` is 150.
+- As built (P2): `/livez` answers with no check; `/readyz` is 200 only when the instance is not draining, `Store.ping` (one
+  query) answers and `RunController.ping` (Temporal's system info) answers, each within 2 s, and says which failed (names,
+  never addresses or error text). The hook port serves the same two paths. On SIGTERM the API fails readiness, ends the
+  live streams (a new one is refused with 503), waits `DRAIN_SECONDS` (0 by default; the chart sets about 5, for the
+  endpoints to be taken away), then closes its servers. The worker's `HEALTH_PORT` (none by default) serves `/livez` and
+  `/readyz`: ready while it polls its queue and the control API has each of its agents registered; it stops being ready
+  when it stops polling, before it drains its calls. The worker's grace period is the drain (2 minutes) plus a margin.
 - Configuration is environment and files, as now. Secrets use the `file` provider on a mounted Secret. Native adapters
   for a cloud's secret service are item 9 of "Next" and stay out.
 

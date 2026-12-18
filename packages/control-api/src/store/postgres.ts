@@ -363,6 +363,9 @@ export class PostgresStore implements Store {
   }
 
   /** The same lock, tried once: none if this process or another holds it, or this process has no slot left for one. */
+  /** One round trip: the pool gives a connection and the server answers. */
+  ping = () => this.q("SELECT 1").pipe(Effect.asVoid)
+
   withLockIfFree = <A, E, R>(
     key: string,
     effect: Effect.Effect<A, E, R>

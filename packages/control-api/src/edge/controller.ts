@@ -84,6 +84,7 @@ const scheduleDefinition = (
 const CLOSED: ReadonlySet<string> = new Set(["COMPLETED", "FAILED", "CANCELLED", "TERMINATED", "TIMED_OUT"])
 
 const fromClient = (client: Client, queueBase: string, prefix: string): RunController => ({
+  ping: () => attempt(() => client.workflowService.getSystemInfo({})),
   deliverApproval: (runId, d) => attempt(() => client.workflow.getHandle(runId).signal("approval", d)),
   kill: (runId) => attempt(() => client.workflow.getHandle(runId).signal("kill")),
   isOpen: (runId) =>
@@ -213,6 +214,7 @@ export async function createTemporalController(
 }
 
 export class RecordingController implements RunController {
+  ping: RunController["ping"] = () => Effect.void
   approvals: Array<{ runId: RunId; approvalId: ApprovalId; approved: boolean; approver: string }> = []
   kills: RunId[] = []
   /** Runs whose workflow is over. */

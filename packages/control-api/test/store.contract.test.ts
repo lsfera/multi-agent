@@ -111,6 +111,13 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     ...over
   })
 
+  describe("HealthStore", () => {
+    it("answers a ping while the database is there", async () => {
+      const { store } = await make()
+      await expect(run(store.ping())).resolves.toBeUndefined()
+    })
+  })
+
   describe("RunStore", () => {
     it.each(reportCases)("a report: $name (the table of domain/run.ts)", async ({ known, report, written, after }) => {
       const { store } = await make()
