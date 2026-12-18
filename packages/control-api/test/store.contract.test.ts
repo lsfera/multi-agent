@@ -17,6 +17,7 @@ import {
   type Store,
   type TenantId
 } from "../src"
+import { MAX_DELIVERY_ATTEMPTS } from "../src/domain/events"
 import { approvalId, jobId, runId as toRunId, tenantId } from "../src/domain/ids"
 import {
   agentVersion,
@@ -299,6 +300,76 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       }
       expect((await run(store.listAudit(runId))).map((e) => e.step)).toEqual(["a", "b", "c"])
       expect(await run(store.listAudit(runOf()))).toEqual([])
+    })
+  })
+
+  describe("OutboxStore", () => {
+    const kinds = async (store: Store) => (await run(store.pendingEvents(100))).map((e) => e.event._tag)
+
+    it("keeps the events of a write with it: a run begins and ends, once each, however often it is reported", async () => {
+      const { store } = await make()
+      const tenant = tenantOf()
+      const r = mkRun(tenant)
+      await run(store.insertRunIfAbsent(r))
+      await run(store.insertRunIfAbsent(r)) // not written: no event
+      await run(store.upsertRun({ ...r, summary: { orderId: "o-2" } })) // changes neither
+      await run(store.upsertRun({ ...r, status: "succeeded", outcome: "done" }))
+      await run(store.upsertRun({ ...r, status: "succeeded", outcome: "done" })) // the same end again
+      await run(store.upsertRun({ ...r, status: "running" })) // refused: an ended run is not reopened
+      expect(await kinds(store)).toEqual(["RunStarted", "RunEnded"])
+      const ids = (await run(store.pendingEvents(100))).map((e) => e.event.id)
+      expect(ids).toEqual([`run-started:${r.id}`, `run-ended:${r.id}`])
+    })
+
+    it("says a run that is first reported at its end began and ended", async () => {
+      const { store } = await make()
+      await run(store.upsertRun(mkRun(tenantOf(), { status: "failed", outcome: "escalated" })))
+      expect(await kinds(store)).toEqual(["RunStarted", "RunEnded"])
+    })
+
+    it("keeps an approval's request and its decision, and no decision that lost", async () => {
+      const { store } = await make()
+      const tenant = tenantOf()
+      const a = mkApproval(tenant)
+      await run(store.insertApprovalIfAbsent(a))
+      await run(store.insertApprovalIfAbsent(a))
+      expect(await run(store.decideApproval({ ...a, status: "approved", decidedBy: "alice" }))).toBe(true)
+      expect(await run(store.decideApproval({ ...a, status: "rejected", decidedBy: "bob" }))).toBe(false)
+      const events = (await run(store.pendingEvents(100))).map((e) => e.event)
+      expect(events.map((e) => e._tag)).toEqual(["ApprovalRequested", "ApprovalDecided"])
+      expect(events[1]).toMatchObject({ decision: "approved", decidedBy: "alice", tenant })
+    })
+
+    it("leaves out what was delivered, counts a failure, and stops offering one that failed too often", async () => {
+      const { store } = await make()
+      await run(store.insertRunIfAbsent(mkRun(tenantOf())))
+      await run(store.insertRunIfAbsent(mkRun(tenantOf())))
+      const [first, second] = await run(store.pendingEvents(100))
+      expect(first!.seq).toBeLessThan(second!.seq)
+      await run(store.eventDelivered(first!.event.id))
+      expect((await run(store.pendingEvents(100))).map((e) => e.event.id)).toEqual([second!.event.id])
+      for (let i = 0; i < MAX_DELIVERY_ATTEMPTS - 1; i++) await run(store.eventFailed(second!.event.id))
+      expect(await run(store.pendingEvents(100))).toHaveLength(1)
+      await run(store.eventFailed(second!.event.id))
+      expect(await run(store.pendingEvents(100))).toHaveLength(0)
+    })
+
+    it("keeps a write and its events together or not at all", async () => {
+      const { store, sql } = await make()
+      if (!sql) return // the memory adapter has one step to take, so nothing to cut it apart
+      await sql("ALTER TABLE outbox RENAME TO outbox_away")
+      const r = mkRun(tenantOf())
+      await expect(run(store.insertRunIfAbsent(r))).rejects.toBeDefined()
+      await sql("ALTER TABLE outbox_away RENAME TO outbox")
+      expect(await run(store.getRun(r.id))).toBeUndefined()
+    })
+
+    it("keeps ids, statuses and amounts, not what a run or an approval held", async () => {
+      const { store } = await make()
+      const tenant = tenantOf()
+      await run(store.insertRunIfAbsent(mkRun(tenant, { summary: { orderId: "SECRET-ORDER" } })))
+      await run(store.insertApprovalIfAbsent(mkApproval(tenant, { summary: { orderId: "SECRET-ORDER" } })))
+      expect(JSON.stringify(await run(store.pendingEvents(100)))).not.toContain("SECRET-ORDER")
     })
   })
 

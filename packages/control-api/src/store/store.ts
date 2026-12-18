@@ -2,6 +2,7 @@ import type { AgentSpec, Skill } from "@agent-platform/arc-llm"
 import { type ApprovalId, type JobId, type RunEvent, type RunId, type TenantId } from "@agent-platform/contracts"
 import { Effect } from "effect"
 import { Unavailable } from "../domain/errors"
+import type { StoredEvent } from "../domain/events"
 import { runId } from "../domain/ids"
 import type { Job } from "../domain/jobs"
 import type {
@@ -262,9 +263,22 @@ export interface DefinitionStore {
   deleteJobDefinition(tenant: TenantId, id: JobId): Effect.Effect<void, Unavailable>
 }
 
+/**
+ * The facts the store kept with the writes that made them (domain/events.ts), until each handler has met them. A write
+ * that took effect and its events are kept together or not at all.
+ */
+export interface OutboxStore {
+  /** Events not yet delivered, oldest first, leaving out those that failed too often (`MAX_DELIVERY_ATTEMPTS`). */
+  pendingEvents(limit: number): Effect.Effect<ReadonlyArray<StoredEvent>, Unavailable>
+  /** Every handler has met it. */
+  eventDelivered(id: string): Effect.Effect<void, Unavailable>
+  /** A handler failed on it: counted, and tried again until the limit. */
+  eventFailed(id: string): Effect.Effect<void, Unavailable>
+}
+
 /** The whole store: every port. A service asks for the one it uses (`store((s: RunStore) => ...)`). */
 export interface Store
-  extends LedgerStore, RunStore, AuditStore, ApprovalStore, ConfigStore, VersionStore, DefinitionStore
+  extends LedgerStore, RunStore, AuditStore, ApprovalStore, ConfigStore, VersionStore, DefinitionStore, OutboxStore
 {}
 
 export { seedDemo } from "./demo-data"

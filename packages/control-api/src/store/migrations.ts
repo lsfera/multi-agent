@@ -249,6 +249,16 @@ export const migrations: readonly Migration[] = [
     statements: [
       `CREATE INDEX IF NOT EXISTS runs_tenant_page ON runs (tenant, started_at DESC, (id COLLATE "C") DESC)`
     ]
+  },
+  {
+    version: 22,
+    name: "the outbox of domain events",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS outbox (
+         seq bigserial PRIMARY KEY, id text NOT NULL UNIQUE, tenant text NOT NULL, doc jsonb NOT NULL,
+         created_at timestamptz NOT NULL DEFAULT now(), delivered_at timestamptz, attempts integer NOT NULL DEFAULT 0)`,
+      `CREATE INDEX IF NOT EXISTS outbox_pending ON outbox (seq) WHERE delivered_at IS NULL`
+    ]
   }
 ]
 

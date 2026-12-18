@@ -215,6 +215,7 @@ const main = Effect.scoped(Effect.gen(function*() {
       Effect.forkScoped
     )
   yield* again("delivering decisions", () => app.sweep(), "10 seconds")
+  yield* again("delivering events", () => app.deliverEvents(), "10 seconds")
   // Asks Temporal about each run still going, so less often.
   // The sample runs have no workflow behind them, and would all be closed.
   if (sampleData === "off") yield* again("reconciling runs", () => app.reconcileRuns(), "1 minute")
