@@ -4,16 +4,22 @@
 // sends. A change that should break one goes behind `patched()`, and its fixture stays. Record again only for a
 // scenario that is new, never to make a failing replay pass. Needs no Temporal server.
 import { workflowsPath } from "@agent-platform/arc-runtime"
-import { Worker } from "@temporalio/worker"
+import { bundleWorkflowCode, Worker, type WorkflowBundle } from "@temporalio/worker"
 import { readdir, readFile } from "node:fs/promises"
-import { describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it } from "vitest"
 import { historiesDir } from "./histories"
 
 const names = (await readdir(historiesDir)).filter((f) => f.endsWith(".history.json")).sort()
 
+// Bundled once for all of them.
+let workflowBundle: WorkflowBundle
+beforeAll(async () => {
+  workflowBundle = await bundleWorkflowCode({ workflowsPath })
+}, 120_000)
+
 describe("histories recorded with an earlier workflow", () => {
-  it("has the scenarios the workflow's branches need", () => {
-    expect(names.map((n) => n.replace(".history.json", ""))).toEqual(expect.arrayContaining(EXPECTED))
+  it("has exactly the scenarios listed below (the refund one is replayed in agents/examples/refund)", () => {
+    expect(names.map((n) => n.replace(".history.json", ""))).toEqual([...EXPECTED].sort())
   })
 
   for (const file of names) {
@@ -22,15 +28,18 @@ describe("histories recorded with an earlier workflow", () => {
         workflowId: string
         history: unknown
       }
-      await expect(Worker.runReplayHistory({ workflowsPath, replayName: file }, history as never, workflowId))
+      await expect(Worker.runReplayHistory({ workflowBundle, replayName: file }, history as never, workflowId))
         .resolves.toBeUndefined()
     }, 60_000)
   }
 })
 
-/** Each is one branch of the workflow; removing a fixture removes the protection, so this list says so. */
+/** Each is one branch of the workflow (a lead, a member, a chat, a peer call); removing a fixture removes the protection, so this list says so. Not covered: the approval timing out. */
 const EXPECTED = [
   "chat-asks-and-is-answered",
+  "member-approved-twice",
+  "member-rejected",
+  "member-stopped-while-waiting",
   "peer-approved-by-b",
   "peer-stopped-with-its-caller",
   "peer-gives-up-after-its-time",

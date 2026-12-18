@@ -484,6 +484,7 @@ describe("a team trip", () => {
     expect(await run.result()).toMatchObject({ status: "succeeded" })
     expect((await run.result() as any).output.answer).toBe("Ana: succeeded, Ben: succeeded")
     await keepHistory(client, "trip", "team-approved")
+    await keepHistory(client, "trip.2.1", "member-approved-twice")
 
     // One invoice each, economy, at the API's own prices, to the event's city the day before it.
     expect(invoiced()).toEqual([
@@ -519,6 +520,7 @@ describe("a team trip", () => {
     await decide("rejected.2.1", true)
     expect((await run.result() as any).output.answer).toBe("Ana: succeeded, Ben: rejected")
     await keepHistory(client, "rejected", "team-one-rejected")
+    await keepHistory(client, "rejected.2.2", "member-rejected")
     expect(invoiced()).toEqual([expect.stringMatching(/^Ana\|/)])
   }, 180_000)
 
@@ -540,6 +542,7 @@ describe("a team trip", () => {
     await keepHistory(client, "stopped", "team-stopped")
     await until("stopped.2.1", "cancelled")
     await until("stopped.2.2", "cancelled")
+    await keepHistory(client, "stopped.2.1", "member-stopped-while-waiting")
     expect(invoiced()).toEqual([])
   }, 120_000)
 
