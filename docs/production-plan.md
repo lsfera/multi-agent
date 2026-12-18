@@ -14,7 +14,7 @@ when `DATABASE_URL` goes through a pooler).
 | --- | --- | --- |
 | P1a | live updates across instances: `ChangeBus`, `PgChangeBus` (LISTEN/NOTIFY) | done |
 | P1b | `Store.withLock` (Postgres advisory locks): the hook's count-and-start, A2A's per-job turn, the schedule reconcile; `DATABASE_POOL_MAX` (default 10) | done |
-| P1c | one runner of the sweeps at a time (decisions, lost runs, events, pruning); the events nudge across instances; refuse to start without Postgres and Temporal when OIDC is on | |
+| P1c | one runner of each sweep at a time (`Store.withLockIfFree`: decisions, lost runs, events, pruning); the events nudge across instances (`ChangeBus.nudge`, same NOTIFY channel); refuse to start without Postgres and Temporal when OIDC is on | done |
 | P2 | `/livez`, `/readyz`, worker health port, shutdown | |
 | P0 | spike: bundling the API and worker | |
 | P3 | images, CI build, `stack.yml` | |

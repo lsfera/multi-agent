@@ -120,4 +120,19 @@ describe("nudging from the store", () => {
       expect(rounds()).toBe(3)
     })
   })
+
+  it("tells the other instances too, when a write nudges", async () => {
+    const wake = await Effect.runPromise(Wake.make)
+    let told = 0
+    wake.relayTo(() => told++)
+    const inner = new MemoryStore()
+    seedDemo(inner, 0)
+    const store = withWake(inner, wake)
+    const pending = (await Effect.runPromise(store.listApprovals(tenantId("acme"), "pending")))[0]!
+    await Effect.runPromise(store.decideApproval({ ...pending, status: "approved", decidedBy: "alice" }))
+    expect(told).toBe(1)
+    // What another instance told us is not told on again.
+    wake.signal()
+    expect(told).toBe(1)
+  })
 })

@@ -1,6 +1,6 @@
 import type { AgentSpec, Skill } from "@agent-platform/arc-llm"
 import { type ApprovalId, type JobId, type RunEvent, type RunId, type TenantId } from "@agent-platform/contracts"
-import { Effect } from "effect"
+import { Effect, type Option } from "effect"
 import { Unavailable } from "../domain/errors"
 import type { StoredEvent } from "../domain/events"
 import { runId } from "../domain/ids"
@@ -296,6 +296,15 @@ export interface OutboxStore {
  */
 export interface LockStore {
   withLock<A, E, R>(key: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | Unavailable, R>
+  /**
+   * Runs the effect only if the lock is free right now, and says so with none when it is not (no waiting). For work one
+   * instance at a time need do, and that the others may skip: a sweep. The lock is let go when the effect ends, so an
+   * instance that dies is replaced by the next one that asks.
+   */
+  withLockIfFree<A, E, R>(
+    key: string,
+    effect: Effect.Effect<A, E, R>
+  ): Effect.Effect<Option.Option<A>, E | Unavailable, R>
 }
 
 /** The whole store: every port. A service asks for the one it uses (`store((s: RunStore) => ...)`). */
