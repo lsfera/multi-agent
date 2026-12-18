@@ -1,7 +1,31 @@
 # Production shape: several API instances, images, and a chart (design, 2026-12-18)
 
-Not built. Covers items 7 and 8 of "Next" in `dev-experience-plan.md` (deployable; more than one API instance) and the
+Phase 1a built; the rest is not. Covers items 7 and 8 of "Next" in `dev-experience-plan.md` (deployable; more than one API instance) and the
 review item "production shape". Items marked [Unverified] are not decisions.
+
+## Status (phased)
+
+Defaults taken for the five decisions below, so work can start; **none is confirmed by Luca**, and each is cheap to
+change before its phase: (1) per-instance rate limits behind an ingress limit; (2) spike the bundle first; (3) chart and
+`stack.yml`; (4) installer on Kubernetes later; (5) a direct Postgres connection exists (`DATABASE_URL_LISTEN` names one
+when `DATABASE_URL` goes through a pooler).
+
+| Phase | What | State |
+| --- | --- | --- |
+| P1a | live updates across instances: `ChangeBus`, `PgChangeBus` (LISTEN/NOTIFY) | done |
+| P1b | `Store.withLock`: the hook's count-and-start, A2A's `turns()`, the schedule reconcile | next |
+| P1c | one runner of the sweeps at a time (decisions, lost runs, events, pruning); the events nudge across instances; refuse to start without Postgres and Temporal when OIDC is on | |
+| P2 | `/livez`, `/readyz`, worker health port, shutdown | |
+| P0 | spike: bundling the API and worker | |
+| P3 | images, CI build, `stack.yml` | |
+| P4 | the chart and NetworkPolicy | |
+| P5 | the k3d CI tier | |
+
+Since this was written: delivery of domain events (`docs/domain-events.md`) added a dispatcher with a nudge (`edge/wake.ts`)
+and four timers (decisions, events, pruning, lost runs). With several instances the nudge reaches only the instance that
+wrote, so the timer finds the rest within 10 s; P1c makes the nudge cross instances through the same NOTIFY channel and
+puts the timers behind the one-runner lock. Event handlers are idempotent by event id, so a second dispatcher is only
+repeated work until then.
 
 ## Where it stands
 
@@ -11,7 +35,7 @@ review item "production shape". Items marked [Unverified] are not decisions.
 
 | What | Where | With two instances |
 | --- | --- | --- |
-| Live-update fan-out | `edge/events.ts` `ChangeHub` | an event reaches only the console connected to the instance that wrote |
+| Live-update fan-out | `edge/events.ts` `ChangeHub` | an event reaches only the console connected to the instance that wrote (**fixed in P1a**: `PgChangeBus`) |
 | A webhook's limit of runs | `edge/hooks.ts` per-job `Semaphore` | each instance lets one more in |
 | Calls of an admitted job (A2A) | `edge/a2a.ts` `turns()` | the same |
 | Schedule reconcile | `service/core.ts` `SchedulesTag` | two reconciles race on create and delete |

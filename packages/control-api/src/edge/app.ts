@@ -30,11 +30,13 @@ import * as integrations from "../service/integrations"
 import { withAuditLog } from "../store/audit-log"
 import type { Store } from "../store/store"
 import type { RunController } from "./controller"
-import { ChangeHub, withChangeEvents } from "./events"
+import { type ChangeBus, ChangeHub, withChangeEvents } from "./events"
 import { type Wake, withWake } from "./wake"
 
 export interface Deps {
   store: Store
+  /** Where live updates are said and heard. Absent: in this process only; several API instances need `PgChangeBus`. */
+  changes?: ChangeBus
   /** Nudged by a write that leaves something to deliver (edge/wake.ts). Absent: only the dispatcher's timer finds it. */
   wake?: Wake
   /** Who is told what happened (domain/events.ts). Absent: the log. */
@@ -83,7 +85,7 @@ const sameSecret = (given: string | undefined, expected: string) =>
 
 export function createApp(rawDeps: Deps) {
   // Writes through the app's store notify live subscribers. Writes that bypass the app (an in-process reporter) do not.
-  const hub = new ChangeHub()
+  const hub: ChangeBus = rawDeps.changes ?? new ChangeHub()
   const woken = withAuditLog(withChangeEvents(rawDeps.store, hub))
   const deps: Deps = { ...rawDeps, store: rawDeps.wake ? withWake(woken, rawDeps.wake) : woken }
   const runtime = ManagedRuntime.make(

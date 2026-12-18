@@ -9,8 +9,25 @@ import type { Store } from "../store/store"
 
 export type Topic = "runs" | "approvals" | "agents" | "settings" | "jobs" | "config" | "plugins" | "integrations"
 
-/** In-process fan-out per tenant. [Unverified for several API instances: that needs Postgres LISTEN/NOTIFY or similar behind this class.] */
-export class ChangeHub {
+export const ALL_TOPICS: ReadonlyArray<Topic> = [
+  "runs",
+  "approvals",
+  "agents",
+  "settings",
+  "jobs",
+  "config",
+  "plugins",
+  "integrations"
+]
+
+/** Where changes are said and heard. In-process (`ChangeHub`), or across API instances (`PgChangeBus`, edge/pg-bus.ts). */
+export interface ChangeBus {
+  subscribe(tenant: TenantId, listener: (t: Topic) => void): () => void
+  publish(tenant: TenantId, topic: Topic): void
+}
+
+/** In-process fan-out per tenant. */
+export class ChangeHub implements ChangeBus {
   private readonly listeners = new Map<TenantId, Set<(t: Topic) => void>>()
 
   subscribe(tenant: TenantId, listener: (t: Topic) => void): () => void {
@@ -32,6 +49,11 @@ export class ChangeHub {
       } catch { /* one broken subscriber must not stop the others */ }
     }
   }
+
+  /** Says every topic changed to everyone listening: after a gap in what was heard, a re-read finds what was missed. */
+  refreshAll(): void {
+    for (const tenant of [...this.listeners.keys()]) for (const topic of ALL_TOPICS) this.publish(tenant, topic)
+  }
 }
 
 /** The run an audit entry or a record names; an id that cannot be a run id names none. */
@@ -42,7 +64,7 @@ const runOf = (inner: Store, raw: string) =>
   })
 
 /** Store decorator: publishes after a write succeeded (and, for compare-and-set, only when it took effect). */
-export function withChangeEvents(inner: Store, hub: ChangeHub): Store {
+export function withChangeEvents(inner: Store, hub: ChangeBus): Store {
   const after = <A>(e: Effect.Effect<A, any>, notify: (a: A) => void) =>
     Effect.tap(e, (a) => Effect.sync(() => notify(a)))
   const runsChanged = (e: AuditEntry) =>
