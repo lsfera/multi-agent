@@ -77,7 +77,7 @@ later.
 | A handler fails or times out (10 s) | the event is counted, other handlers still get it, later events of that run wait | after the back-off (n x 10 s) the next round retries only the handlers that did not take it; at 8 it is parked and logged |
 | A handler is slow | the round waits for it (rounds are sequential) | the timeout bounds one call; a slow handler delays everything behind it. [Unverified at volume] |
 | A nudge is lost (restart, a lost NOTIFY) | delivery waits for the timer | at most 10 s |
-| Another instance wrote | it sends one NOTIFY for a burst of writes (`ChangeBus.nudge`), and every instance nudges its own dispatcher; the round runs on the one that holds the `sweep:delivering events` lock this tick | milliseconds; at most 10 s if the NOTIFY is lost |
+| Another instance wrote | it sends one NOTIFY for a burst of writes (`ChangeBus.nudge`), and every instance nudges its own dispatcher; the round runs on the one that holds the `sweep:delivering events` lock this tick (a holder that is mid-round hears the NOTIFY too, and rounds again) | milliseconds; at most 10 s if the NOTIFY is lost |
 | A round is slow (a handler near its 10 s timeout) | decisions are not held up (their own timer); events behind it wait | a slow handler delays other events, not decisions |
 | A stored event no longer reads as an event (its schema changed) | that row is parked and logged; the others go on | a person fixes or removes the row |
 | Postgres is unavailable | the write fails, so no event is made; a round fails and is logged | the next round |

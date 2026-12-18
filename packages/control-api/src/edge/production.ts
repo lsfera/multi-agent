@@ -15,10 +15,13 @@ export class MissingProductionSettings extends Data.TaggedError("MissingProducti
   }
 }
 
-/** Nothing when the settings fit the deployment, else what is missing. Without OIDC (development) nothing is required. */
+/** Nothing when the settings fit the deployment, else what is missing. Without OIDC (development), or with sample data, nothing is required. */
 export const requireProduction = (
-  { oidc, database, temporal }: { oidc: boolean; database: boolean; temporal: boolean }
+  { oidc, database, temporal, sample }: { oidc: boolean; database: boolean; temporal: boolean; sample: boolean }
 ): MissingProductionSettings | undefined => {
-  const missing = oidc ? [...(database ? [] : ["DATABASE_URL"]), ...(temporal ? [] : ["TEMPORAL_ADDRESS"])] : []
+  // Sample data is the explicit switch for a demo or a test (the console's OIDC e2e runs on it): its runs have no workflow.
+  const missing = oidc && !sample
+    ? [...(database ? [] : ["DATABASE_URL"]), ...(temporal ? [] : ["TEMPORAL_ADDRESS"])]
+    : []
   return missing.length > 0 ? new MissingProductionSettings({ missing }) : undefined
 }

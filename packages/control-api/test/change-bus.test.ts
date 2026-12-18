@@ -141,6 +141,21 @@ describe("live updates across API instances", () => {
     void a
   })
 
+  it("says it, and does not throw, when a nudge cannot be sent", async () => {
+    const problems: string[] = []
+    const bus = new PgChangeBus({
+      listenUrl: await postgres.database(),
+      query: () => Promise.reject(new Error("connection gone")),
+      nudgeMs: 5,
+      onProblem: (what) => problems.push(what)
+    })
+    bus.nudge()
+    bus.nudge()
+    await until(() => problems.length === 1)
+    expect(problems[0]).toContain("nudge could not be sent")
+    buses.push(bus)
+  })
+
   it("keeps tenants apart", async () => {
     const { a, b } = await instances(await postgres.database())
     const heard: string[] = []
