@@ -6,6 +6,7 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 - Everything is on latest as of 2026-12-17 (TypeScript 7, Vite 8, Vitest 5, Hono 5, Temporal SDK 1.28, Effect 4.2.1). `pnpm -r update --latest` respects the release-age gate.
 
 ## Layout
+- Package layering is a table in `packages/testing/test/architecture.test.ts` (runtime `dependencies` only; it runs in `pnpm -r test`): contracts, cedar, telemetry, arc-config and arc-a2a know nobody; arc-runtime knows contracts and cedar; arc-llm, arc-mcp and arc-db know the runtime, not each other; control-client and control-api never depend on each other; the console knows contracts only. A new package or dependency changes the table in the same change.
 - `packages/arc-runtime`: reusable agent runtime (generic `agentRun` Temporal workflow, registry, Effect core, Cedar policy layer).
 - `packages/control-api`: Hono API for the console; every route authorized by Cedar with the human as principal.
 - `apps/console`: the console (approver, operator, manager, tenant admin pages), built with `effect/ui` (experimental, in effect 4.2.1; guide in `node_modules/effect/ai-docs/src/90_ui`) on Vite; no React. Takes its shapes and types from `contracts` only (`view-types.ts`; lint rule: never from the API's package). Reads are `Query` services (`src/api/queries.ts`), changes `Command` services (`src/api/commands.ts`), each decoded against the contracts' schemas. Mandatory in v1.
