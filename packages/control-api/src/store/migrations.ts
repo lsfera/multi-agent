@@ -256,7 +256,8 @@ export const migrations: readonly Migration[] = [
     statements: [
       `CREATE TABLE IF NOT EXISTS outbox (
          seq bigserial PRIMARY KEY, id text NOT NULL UNIQUE, tenant text NOT NULL, doc jsonb NOT NULL,
-         created_at timestamptz NOT NULL DEFAULT now(), delivered_at timestamptz, attempts integer NOT NULL DEFAULT 0)`,
+         created_at timestamptz NOT NULL DEFAULT now(), delivered_at timestamptz, attempts integer NOT NULL DEFAULT 0,
+         taken_by text[] NOT NULL DEFAULT '{}')`,
       `CREATE INDEX IF NOT EXISTS outbox_pending ON outbox (seq) WHERE delivered_at IS NULL`
     ]
   }

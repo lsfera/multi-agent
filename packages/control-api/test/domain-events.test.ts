@@ -82,7 +82,7 @@ describe("delivering events", () => {
     expect(calls).toBe(MAX_DELIVERY_ATTEMPTS)
   })
 
-  it("delivers when the handler recovers, and a handler that took it is not asked again by a later failure elsewhere being fixed", async () => {
+  it("sends a retry only to the handler that has not taken the event", async () => {
     let down = true
     const seen: string[] = []
     const { app, decide } = setup([
@@ -91,11 +91,28 @@ describe("delivering events", () => {
     ])
     await decide()
     await app.deliverEvents()
+    await app.deliverEvents()
     down = false
     await app.deliverEvents()
     await app.deliverEvents()
-    // at least once: the first handler met it again when the second had failed, and not after it was delivered
-    expect(seen).toEqual(new Array(2).fill(`approval-decided:${approvalId("appr-1")}`))
+    expect(seen).toEqual([`approval-decided:${approvalId("appr-1")}`])
+  })
+
+  it("keeps the events of one run in order when the first fails", async () => {
+    const order: string[] = []
+    let down = true
+    const { app, store } = setup([{
+      name: "n",
+      handle: (e) => e._tag === "RunStarted" && down ? Effect.fail("down") : Effect.sync(() => void order.push(e._tag))
+    }])
+    const mine = { id: runId("not-in-the-sample-data") }
+    await Effect.runPromise(store.insertRunIfAbsent(run(mine)))
+    await Effect.runPromise(store.upsertRun(run({ ...mine, status: "succeeded", outcome: "done" })))
+    await app.deliverEvents() // RunStarted fails, so RunEnded of the same run waits
+    expect(order).toEqual([])
+    down = false
+    await app.deliverEvents()
+    expect(order).toEqual(["RunStarted", "RunEnded"])
   })
 
   it("does not make an event of a decision that lost", async () => {

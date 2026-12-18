@@ -350,8 +350,44 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       expect((await run(store.pendingEvents(100))).map((e) => e.event.id)).toEqual([second!.event.id])
       for (let i = 0; i < MAX_DELIVERY_ATTEMPTS - 1; i++) await run(store.eventFailed(second!.event.id))
       expect(await run(store.pendingEvents(100))).toHaveLength(1)
-      await run(store.eventFailed(second!.event.id))
+      expect(await run(store.eventFailed(second!.event.id))).toBe(MAX_DELIVERY_ATTEMPTS)
       expect(await run(store.pendingEvents(100))).toHaveLength(0)
+    })
+
+    it("remembers which handler took an event, once", async () => {
+      const { store } = await make()
+      await run(store.insertRunIfAbsent(mkRun(tenantOf())))
+      const [e] = await run(store.pendingEvents(10))
+      await run(store.eventTaken(e!.event.id, "chat"))
+      await run(store.eventTaken(e!.event.id, "chat"))
+      await run(store.eventTaken(e!.event.id, "log"))
+      expect((await run(store.pendingEvents(10)))[0]?.takenBy.slice().sort()).toEqual(["chat", "log"])
+    })
+
+    it("says an approval that is first reported decided was asked for and decided", async () => {
+      const { store } = await make()
+      await run(store.insertApprovalIfAbsent(mkApproval(tenantOf(), { status: "approved", decidedBy: "alice" })))
+      expect(await kinds(store)).toEqual(["ApprovalRequested", "ApprovalDecided"])
+    })
+
+    it("takes away what was delivered before a time, and nothing else", async () => {
+      const { store } = await make()
+      await run(store.insertRunIfAbsent(mkRun(tenantOf())))
+      await run(store.insertRunIfAbsent(mkRun(tenantOf())))
+      const [first] = await run(store.pendingEvents(10))
+      await run(store.eventDelivered(first!.event.id))
+      expect(await run(store.pruneEvents("2000-01-01T00:00:00.000Z"))).toBe(0)
+      expect(await run(store.pruneEvents("2999-01-01T00:00:00.000Z"))).toBe(1)
+      expect(await run(store.pendingEvents(10))).toHaveLength(1)
+    })
+
+    it("parks a row that no longer reads and goes on with the others", async () => {
+      const { store, sql } = await make()
+      if (!sql) return
+      await sql("INSERT INTO outbox (id, tenant, doc) VALUES ('old', 't', '{\"_tag\":\"Gone\"}')")
+      await run(store.insertRunIfAbsent(mkRun(tenantOf())))
+      expect(await kinds(store)).toEqual(["RunStarted"])
+      expect(await run(store.pendingEvents(10))).toHaveLength(1)
     })
 
     it("keeps a write and its events together or not at all", async () => {

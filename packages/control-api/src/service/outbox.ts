@@ -1,12 +1,13 @@
 import { Effect } from "effect"
-import type { DomainEvent } from "../domain/events"
+import { nowIso } from "../domain/clock"
+import { type DomainEvent, MAX_DELIVERY_ATTEMPTS } from "../domain/events"
 import type { OutboxStore } from "../store/store"
 import { store } from "./core"
 
 /**
- * Whoever wants to know what happened. Delivery is at least once and in order per sweep: a handler keeps the ids it
- * has met (`event.id`), since it may meet one again (another handler failed on it, or the API stopped before it was
- * marked). [Unverified for several API instances: two sweeps may deliver the same event.]
+ * Whoever wants to know what happened. Delivery is at least once: a handler that took an event is not sent it again
+ * (the store remembers who took it), but one that took it just before the API stopped may be, so it keeps the ids it
+ * has met (`event.id`). [Unverified for several API instances: two sweeps may hand the same event to the same handler.]
  */
 export interface EventHandler {
   readonly name: string
@@ -19,36 +20,52 @@ export const logHandler: EventHandler = {
   handle: (e) => Effect.logInfo("domain event", { kind: e._tag, id: e.id, tenant: e.tenant })
 }
 
+/** Events of one subject (the run an approval belongs to counts as its run) go in order. */
+const subjectOf = (e: DomainEvent) => `${e.tenant}/${e.runId}`
+
+/** How long a delivered event is kept. */
+const KEEP_DELIVERED_MS = 7 * 24 * 3600_000
+
 /**
- * Hands each event not yet delivered to every handler, and marks it delivered when all of them took it. One that a
- * handler failed on is counted and tried again at the next sweep, until the limit, then left (and logged) for a person.
- * Returns how many were delivered.
+ * Hands each event not yet delivered to the handlers that have not taken it, and marks it delivered when all have. A
+ * handler that fails is counted against the event and tried again at the next sweep, until the limit, then the event is
+ * left for a person (and logged as an error). Events of one run stay in order: after one fails, the later ones of the
+ * same run wait for the next sweep. Delivered events are removed after a week. Returns how many were delivered.
  */
-export const deliverEvents = (
-  handlers: ReadonlyArray<EventHandler>,
-  limit = 100
-) =>
+export const deliverEvents = (handlers: ReadonlyArray<EventHandler>, limit = 100) =>
   Effect.gen(function*() {
     const pending = yield* store((s: OutboxStore) => s.pendingEvents(limit))
+    const waiting = new Set<string>()
     let delivered = 0
-    for (const { event } of pending) {
-      const failed = yield* Effect.forEach(
-        handlers,
-        (h) =>
-          Effect.suspend(() => h.handle(event)).pipe(
-            Effect.timeout("10 seconds"),
-            Effect.as(undefined),
-            Effect.catchCause((cause) =>
-              Effect.logWarning(`handler ${h.name} failed on ${event.id}`, cause).pipe(Effect.as(h.name))
-            )
+    for (const { event, takenBy } of pending) {
+      if (waiting.has(subjectOf(event))) continue
+      const todo = handlers.filter((h) => !takenBy.includes(h.name))
+      const failed: string[] = []
+      for (const h of todo) {
+        const ok = yield* Effect.suspend(() => h.handle(event)).pipe(
+          Effect.timeout("10 seconds"),
+          Effect.as(true),
+          Effect.catchCause((cause) =>
+            Effect.logWarning(`handler ${h.name} failed on ${event.id}`, cause).pipe(Effect.as(false))
           )
-      ).pipe(Effect.map((names) => names.filter((n) => n !== undefined)))
+        )
+        if (ok) yield* store((s: OutboxStore) => s.eventTaken(event.id, h.name))
+        else failed.push(h.name)
+      }
       if (failed.length === 0) {
         yield* store((s: OutboxStore) => s.eventDelivered(event.id))
         delivered += 1
       } else {
-        yield* store((s: OutboxStore) => s.eventFailed(event.id))
+        waiting.add(subjectOf(event))
+        const attempts = yield* store((s: OutboxStore) => s.eventFailed(event.id))
+        if (attempts >= MAX_DELIVERY_ATTEMPTS) {
+          yield* Effect.logError(
+            `event ${event.id} of ${event.tenant} is parked: ${failed.join(", ")} failed on it ${attempts} times`
+          )
+        }
       }
     }
+    const now = yield* Effect.map(nowIso, (iso) => Date.parse(iso))
+    yield* store((s: OutboxStore) => s.pruneEvents(new Date(now - KEEP_DELIVERED_MS).toISOString()))
     return delivered
   })

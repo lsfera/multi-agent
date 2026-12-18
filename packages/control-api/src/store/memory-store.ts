@@ -10,8 +10,8 @@ import { Effect } from "effect"
 import { Unavailable } from "../domain/errors"
 import {
   approvalDecided,
-  approvalRequested,
   type DomainEvent,
+  eventsOfNewApproval,
   eventsOfReport,
   MAX_DELIVERY_ATTEMPTS,
   type StoredEvent
@@ -70,14 +70,25 @@ export class MemoryStore implements Store {
   jobDefinitions = new Map<string, JobDefinition>()
   versions = new Map<string, DefinitionVersion>()
   /** The outbox: kept with the write, by id (the same fact twice is one). */
-  outbox = new Map<string, { seq: number; at: string; event: DomainEvent; attempts: number; delivered: boolean }>()
+  outbox = new Map<
+    string,
+    { seq: number; at: string; event: DomainEvent; attempts: number; delivered: boolean; takenBy: Set<string> }
+  >()
 
   constructor(private readonly clock: () => string = () => new Date().toISOString()) {}
 
+  private lastSeq = 0
   private keep(events: ReadonlyArray<DomainEvent>) {
     for (const event of events) {
       if (!this.outbox.has(event.id)) {
-        this.outbox.set(event.id, { seq: this.outbox.size + 1, at: this.clock(), event, attempts: 0, delivered: false })
+        this.outbox.set(event.id, {
+          seq: ++this.lastSeq,
+          at: this.clock(),
+          event,
+          attempts: 0,
+          delivered: false,
+          takenBy: new Set()
+        })
       }
     }
   }
@@ -87,8 +98,20 @@ export class MemoryStore implements Store {
         .filter((e) => !e.delivered && e.attempts < MAX_DELIVERY_ATTEMPTS)
         .sort((a, b) => a.seq - b.seq)
         .slice(0, limit)
-        .map(({ seq, at, event }) => ({ seq, at, event }))
+        .map(({ seq, at, event, takenBy }) => ({ seq, at, event, takenBy: [...takenBy] }))
     )
+  eventTaken = (id: string, handler: string) => Effect.sync(() => void this.outbox.get(id)?.takenBy.add(handler))
+  pruneEvents = (before: string) =>
+    Effect.sync(() => {
+      let n = 0
+      for (const [id, e] of this.outbox) {
+        if (e.delivered && e.at < before) {
+          this.outbox.delete(id)
+          n += 1
+        }
+      }
+      return n
+    })
   eventDelivered = (id: string) =>
     Effect.sync(() => {
       const e = this.outbox.get(id)
@@ -98,6 +121,7 @@ export class MemoryStore implements Store {
     Effect.sync(() => {
       const e = this.outbox.get(id)
       if (e) e.attempts += 1
+      return e?.attempts ?? 0
     })
 
   // Copied both ways, as a database would, so a caller cannot change what is kept.
@@ -334,7 +358,7 @@ export class MemoryStore implements Store {
   insertApprovalIfAbsent = (a: Approval) => Effect.sync(() => {
     if (this.approvals.has(a.id)) return false
     this.approvals.set(a.id, a)
-    if (a.status === "pending") this.keep([approvalRequested(a)])
+    this.keep(eventsOfNewApproval(a))
     return true
   })
   decideApproval = (decided: Approval) => Effect.sync(() => {

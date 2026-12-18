@@ -270,10 +270,14 @@ export interface DefinitionStore {
 export interface OutboxStore {
   /** Events not yet delivered, oldest first, leaving out those that failed too often (`MAX_DELIVERY_ATTEMPTS`). */
   pendingEvents(limit: number): Effect.Effect<ReadonlyArray<StoredEvent>, Unavailable>
-  /** Every handler has met it. */
+  /** A handler has taken it (kept by name, so a retry does not send it again to that handler). */
+  eventTaken(id: string, handler: string): Effect.Effect<void, Unavailable>
+  /** Every handler has taken it. */
   eventDelivered(id: string): Effect.Effect<void, Unavailable>
-  /** A handler failed on it: counted, and tried again until the limit. */
-  eventFailed(id: string): Effect.Effect<void, Unavailable>
+  /** A handler failed on it: counted, and tried again until the limit. Returns how many failures it has now. */
+  eventFailed(id: string): Effect.Effect<number, Unavailable>
+  /** Takes away what was delivered before `before` (an ISO time), and says how many. Parked events stay. */
+  pruneEvents(before: string): Effect.Effect<number, Unavailable>
 }
 
 /** The whole store: every port. A service asks for the one it uses (`store((s: RunStore) => ...)`). */
