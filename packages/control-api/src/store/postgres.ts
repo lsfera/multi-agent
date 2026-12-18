@@ -368,6 +368,12 @@ export class PostgresStore implements Store {
     effect: Effect.Effect<A, E, R>
   ): Effect.Effect<Option.Option<A>, E | Unavailable, R> =>
     this.locks.tryWith(key, this.slots.withPermitsIfAvailable(1)(this.lockedOnce(key, effect))).pipe(
+      // Not having a slot is not the same as another instance holding the lock: it is said, since nothing else would.
+      Effect.tap((got) =>
+        Option.isSome(got) && Option.isNone(got.value)
+          ? Effect.logWarning(`lock ${key} skipped: this process holds as many locks as it may (maxLocks)`)
+          : Effect.void
+      ),
       Effect.map((got) => Option.flatten(Option.flatten(got)))
     )
 

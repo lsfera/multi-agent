@@ -63,7 +63,8 @@ const main = Effect.scoped(Effect.gen(function*() {
   const notProduction = requireProduction({
     oidc: Option.isSome(issuer),
     database: Option.isSome(databaseUrl),
-    temporal: Option.isSome(temporal)
+    temporal: Option.isSome(temporal),
+    sample: sampleData === "on"
   })
   if (notProduction) return yield* Effect.fail(notProduction)
   const { store, changes }: { store: Store; changes: ChangeBus | undefined } = yield* Option.match(databaseUrl, {
