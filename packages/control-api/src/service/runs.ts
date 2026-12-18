@@ -3,8 +3,8 @@ import type { RunId } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
 import type { ResourceRef } from "../authz"
 import { nowIso } from "../clock"
-import { Conflict, NotFound } from "../errors"
-import { ENDED_STATUSES } from "../store"
+import { BadRequest, Conflict, NotFound } from "../errors"
+import { ENDED_STATUSES, type RunsPage } from "../store"
 import type { AuditEntry, Run, RunDetail, RunEvent, User } from "../types"
 import { allowed, approvalRef, ControllerTag, filterAllowed, MAX_MESSAGE, parse, require_, store } from "./core"
 
@@ -17,12 +17,54 @@ export const ownRun = (user: User, id: RunId) =>
     (run) => run && run.tenant === user.tenant ? Effect.succeed(run) : Effect.fail(new NotFound())
   )
 
-export const listRuns = Effect.fn("api.listRuns")((user: User) =>
-  Effect.flatMap(
-    store((s) => s.listRuns(user.tenant)),
-    (runs) => filterAllowed(runs, (r) => allowed(user, "runs/read", runRef(r)))
-  )
-)
+/** Runs in one answer unless the caller asks for fewer or more, and the most a caller may ask for. */
+export const RUNS_PAGE = 200
+export const RUNS_PAGE_MAX = 1000
+/** Rows read for one answer, whatever the caller may see of them: a person who may read few runs gets a short page. */
+const RUNS_SCANNED_MAX = 5000
+
+/** `limit` and `before` as the caller wrote them. Anything else is refused, never taken as another number. */
+export const runsPageOf = (
+  query: { limit?: string | undefined; before?: string | undefined }
+): Effect.Effect<RunsPage, BadRequest> => {
+  const { limit: asked, before } = query
+  if (asked !== undefined && !/^\d+$/.test(asked)) {
+    return Effect.fail(new BadRequest({ reason: `limit is a whole number from 1 to ${RUNS_PAGE_MAX}` }))
+  }
+  const limit = asked === undefined ? RUNS_PAGE : Number(asked)
+  if (limit < 1 || limit > RUNS_PAGE_MAX) {
+    return Effect.fail(new BadRequest({ reason: `limit is a whole number from 1 to ${RUNS_PAGE_MAX}` }))
+  }
+  if (before === undefined) return Effect.succeed<RunsPage>({ limit })
+  const at = before.indexOf("|")
+  const startedAt = before.slice(0, at)
+  const id = before.slice(at + 1)
+  if (at < 1 || id === "" || Number.isNaN(Date.parse(startedAt))) {
+    return Effect.fail(new BadRequest({ reason: "before is the startedAt and the id of a run, joined by |" }))
+  }
+  return Effect.succeed<RunsPage>({ limit, before: { startedAt: new Date(startedAt).toISOString(), id } })
+}
+
+/**
+ * The newest runs this person may read, one page of them. The store pages by what exists; what a person may read is
+ * decided per run, so more is read until the page is full or nothing is left (or too much was read for one answer).
+ */
+export const listRuns = Effect.fn("api.listRuns")(function*(user: User, page: RunsPage = { limit: RUNS_PAGE }) {
+  const found: Run[] = []
+  const batchSize = Math.min(page.limit * 2, 500)
+  let before = page.before
+  let scanned = 0
+  while (found.length < page.limit && scanned < RUNS_SCANNED_MAX) {
+    const batch = yield* store((s) => s.listRuns(user.tenant, { limit: batchSize, before }))
+    scanned += batch.length
+    const readable = yield* filterAllowed(batch, (r) => allowed(user, "runs/read", runRef(r)))
+    found.push(...readable.slice(0, page.limit - found.length))
+    const last = batch.at(-1)
+    if (last === undefined || batch.length < batchSize) break
+    before = { startedAt: last.startedAt, id: last.id }
+  }
+  return found
+})
 
 /**
  * The step of the question a conversation is waiting on: the last thing said, when the agent said it. A question already

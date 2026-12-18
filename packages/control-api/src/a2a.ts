@@ -225,8 +225,8 @@ const send = (
     if (!input) {
       return yield* bad(`send data with ${Object.entries(a2a.input).map(([k, t]) => `${k}: ${t}`).join(", ")}`)
     }
-    const unended = (yield* store((s) => s.listRuns(job.tenant)))
-      .filter((r) => isRunOf(job.id, r.id) && !ENDED.has(stateOf(r)))
+    const unended = (yield* store((s) => s.listUnendedRuns()))
+      .filter((r) => r.tenant === job.tenant && isRunOf(job.id, r.id) && !ENDED.has(stateOf(r)))
     const going = unended.length < a2a.maxConcurrent
       ? unended
       : (yield* Effect.forEach(unended, current)).filter((r) => !ENDED.has(stateOf(r)))

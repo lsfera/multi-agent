@@ -258,6 +258,62 @@ describe("operator", () => {
     expect(t.controller.kills).toEqual(["run-1"])
   })
 
+  describe("pages of runs", () => {
+    const add = (id: string, requester: string, minute: number) =>
+      t.store.runs.set(runId(id), {
+        id: runId(id),
+        tenant: tenantId("acme"),
+        agentId: "refund-agent",
+        status: "succeeded",
+        startedAt: new Date(Date.UTC(2027, 0, 1, 0, minute)).toISOString(),
+        requester,
+        summary: {}
+      })
+    const list = async (who: string, query: string) => {
+      const res = await t.app.request(`/api/runs${query}`, { headers: t.as(who) })
+      return { status: res.status, body: await res.json() as Array<{ id: string; startedAt: string }> }
+    }
+    const cursor = (r: { id: string; startedAt: string }) => `before=${encodeURIComponent(`${r.startedAt}|${r.id}`)}`
+
+    it("holds the newest runs, a page at a time, each run once", async () => {
+      for (let i = 0; i < 7; i++) add(`p-${i}`, "dave", i)
+      const first = await list("bob", "?limit=3")
+      expect(first.body.map((r) => r.id)).toEqual(["p-6", "p-5", "p-4"])
+      const second = await list("bob", `?limit=3&${cursor(first.body.at(-1)!)}`)
+      expect(second.body.map((r) => r.id)).toEqual(["p-3", "p-2", "p-1"])
+      const rest = await list("bob", `?limit=3&${cursor(second.body.at(-1)!)}`)
+      expect(rest.body.map((r) => r.id).slice(0, 1)).toEqual(["p-0"])
+      expect((await list("bob", "")).body.length).toBe(9)
+    })
+
+    it("fills a page with what this person may read, however many other runs lie between", async () => {
+      // Mia reads only the runs she started.
+      add("m-1", "mia", 1)
+      add("m-2", "mia", 2)
+      add("m-3", "mia", 3)
+      for (let i = 10; i < 30; i++) add(`o-${i}`, "dave", i)
+      const first = await list("mia", "?limit=2")
+      expect(first.body.map((r) => r.id)).toEqual(["m-3", "m-2"])
+      const second = await list("mia", `?limit=2&${cursor(first.body.at(-1)!)}`)
+      expect(second.body.map((r) => r.id)).toEqual(["m-1"])
+    })
+
+    it("refuses a limit or a cursor that is not one", async () => {
+      for (const query of [
+        "?limit=0",
+        "?limit=1001",
+        "?limit=ten",
+        "?limit=2.5",
+        "?limit=-1",
+        "?before=nonsense",
+        "?before=|x",
+        "?before=2027-01-01T00:00:00Z|"
+      ]) {
+        expect((await list("bob", query)).status, query).toBe(400)
+      }
+    })
+  })
+
   it("cannot decide approvals", async () => {
     const res = await t.app.request("/api/approvals/appr-1/decision", {
       method: "POST",

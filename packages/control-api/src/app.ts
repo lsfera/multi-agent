@@ -254,7 +254,14 @@ export function createApp(rawDeps: Deps) {
   })
   const formLimit = bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: "too large" }, 413) })
   api.get("/me", (c) => withUser(c, svc.me))
-  api.get("/runs", (c) => withUser(c, svc.listRuns))
+  api.get(
+    "/runs",
+    (c) =>
+      withUser(c, (u) =>
+        svc.runsPageOf({ limit: c.req.query("limit"), before: c.req.query("before") }).pipe(
+          Effect.flatMap((page) => svc.listRuns(u, page))
+        ))
+  )
   api.get("/runs/:id", (c) => withId(c, RunIdSchema, (u, id) => svc.getRun(u, id, deps.traceUiUrl)))
   api.post("/runs/:id/messages", async (c) => {
     const body = await json(c)

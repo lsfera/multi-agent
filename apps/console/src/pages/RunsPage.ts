@@ -21,8 +21,14 @@ const ORDER: ReadonlyArray<Filter> = ["all", "active", "waiting", "failed", "tri
 
 const RunsPageMessage = UiSchema.TaggedEnum({
   ChoseFilter: { filter: FilterSchema },
-  UpdatedSearch: { search: Schema.String }
+  UpdatedSearch: { search: Schema.String },
+  ShowedOlder: {}
 })
+
+/** The runs asked for first, how many more each time, and the most the page holds (the API's own limit). */
+export const FIRST_RUNS = 100
+export const MORE_RUNS = 100
+export const MOST_RUNS = 1000
 
 /** Newest first, each lead followed by its members in the order they started. A member whose lead is not shown stands alone. */
 export const nested = (runs: ReadonlyArray<Run>): ReadonlyArray<{ readonly run: Run; readonly member: boolean }> => {
@@ -38,14 +44,15 @@ export const nested = (runs: ReadonlyArray<Run>): ReadonlyArray<{ readonly run: 
 /** Every run this person may read, newest first. */
 export const RunsPage = Html.component({
   name: "RunsPage",
-  model: Schema.Struct({ filter: FilterSchema, search: Schema.String }),
+  model: Schema.Struct({ filter: FilterSchema, search: Schema.String, limit: Schema.Number }),
   message: RunsPageMessage,
-  queries: { runs: { query: GetRuns, args: () => ({}) } }
+  queries: { runs: { query: GetRuns, args: ({ model }) => ({ limit: model.limit }) } }
 }).make({
-  init: () => ({ filter: "all" as const, search: "" }),
+  init: () => ({ filter: "all" as const, search: "", limit: FIRST_RUNS }),
   update: {
     ChoseFilter: ($, { filter }) => $.evolve({ filter }),
-    UpdatedSearch: ($, { search }) => $.evolve({ search })
+    UpdatedSearch: ($, { search }) => $.evolve({ search }),
+    ShowedOlder: ($) => $.evolve({ limit: Math.min($.model.limit + MORE_RUNS, MOST_RUNS) })
   },
   view: (h, model) =>
     h.section(
@@ -86,6 +93,13 @@ export const RunsPage = Html.component({
                 .attrs({ type: "search", "aria-label": "Find a run", placeholder: "Find by run, agent or person" })
                 .value(model.search)
                 .on("input", ({ value }) => RunsPageMessage.UpdatedSearch({ search: value }))
+            ),
+            // Nothing says how many there are: a full page may be all of them, or only the newest.
+            runs.length >= model.limit && h.div.key("older").class("row", "wrapping").children(
+              h.span.class("muted").children(`The newest ${runs.length} runs are listed.`),
+              model.limit < MOST_RUNS
+                ? h.button.class("button").on("click", RunsPageMessage.ShowedOlder()).children("Show older runs")
+                : h.span.class("muted").children("Older ones open from their address (#/runs/<id>).")
             ),
             newest.length === 0
               ? h.p.class("muted").children(`No run matches. Choose "All" or clear the search.`)

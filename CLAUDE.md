@@ -81,6 +81,9 @@ Portable multi-agent platform (TypeScript only: no Python binding or uv tooling)
 - The record (`RunEventSchema`, table `run_events`) is written by the activity that does the thing, the tool call before it is made; a write that cannot be recorded does not happen (`record` in audit, run parked or escalated). It holds content and is readable by whoever may read the run.
 - A spec with `conversation: true` gets `ask_user`; only the run's requester replies (`runs/reply`), and such a job starts by hand only.
 
+## Run lists
+- `GET /api/runs?limit=&before=` is one page, newest first (`limit` 1 to 1000, 200 when absent; `before` is `<startedAt>|<id>` of the last run of the page before). What a person may read is decided per run, so a page is filled from what they may read (at most 5000 rows read per answer). The console lists the newest 100 and asks for 100 more at a time up to 1000; older runs open from their address. Runs are never deleted: the record is append-only, so retention would be a decision about that, not about the list.
+
 ## Live updates
 - `GET /api/events` is server-sent events, authenticated by bearer. Events carry only a topic (`runs|approvals|agents|settings`) for the caller's tenant, never data; the console re-reads through the API (Cedar still authorizes). Published by the app's store decorator (`withChangeEvents`) only when a write took effect; in-process hub, so several API instances would need a shared bus [Unverified]. Console polls every 30 s as a safety net.
 
