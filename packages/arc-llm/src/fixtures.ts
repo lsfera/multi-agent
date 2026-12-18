@@ -1,5 +1,6 @@
 import { ModelResponseSchema } from "@agent-platform/contracts"
 import { Effect, Layer, Schema } from "effect"
+import { appendFileSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
@@ -63,10 +64,21 @@ export const gatewayFor = (mode: GatewayMode, dir: string, live?: ModelGatewaySe
 export const gatewayLayer = (mode: GatewayMode, dir: string, live?: ModelGatewayService) =>
   Layer.sync(ModelGateway, () => gatewayFor(mode, dir, live))
 
-/** A model stand-in for tests: a function from request to response. `n` counts calls, from 0. */
+/**
+ * A model stand-in for tests: a function from request to response. `n` counts calls, from 0.
+ * With TOKEN_PROFILE_FILE set, each request is also appended to that file as a line of JSON, for `pnpm --filter @agent-platform/arc-llm token-profile`
+ * (docs/harness-efficiency.md, H0). Nothing else changes; without it nothing is written.
+ */
 export const scriptedGateway = (f: (req: ModelRequest, n: number) => ModelResponse): ModelGatewayService => {
   let n = 0
-  return { complete: (req) => Effect.sync(() => f(req, n++)) }
+  return {
+    complete: (req) =>
+      Effect.sync(() => {
+        const file = process.env.TOKEN_PROFILE_FILE
+        if (file) appendFileSync(file, JSON.stringify(req) + "\n")
+        return f(req, n++)
+      })
+  }
 }
 
 export const toolCall = (

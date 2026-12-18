@@ -16,9 +16,9 @@ not a saving.
 
 | # | Lever | Evidence | Fit here | Verdict |
 | --- | --- | --- | --- | --- |
-| H0 | Measure tokens per step from the run record | the record already holds every request and its usage | a script, no runtime change | **Do first** |
+| H0 | Measure tokens per step | done on the examples' test runs: see "H0 result" below | `pnpm --filter @agent-platform/arc-llm token-profile` | **Done; needs real runs to finish** |
 | H1 | Provider prompt caching, cache-aware budget | caching assessment, A and B | small, already designed | **Do** (separate PR) |
-| H2 | Mask old tool results; the agent's own notes stay | JetBrains: masking about halves cost, solve rate equal or better than summarizing | very good: `note` is already the agent's memory | **Do, after H0 and H1** |
+| H2 | Mask old tool results; the agent's own notes stay | JetBrains: masking about halves cost, solve rate equal or better than summarizing | good fit, but **with the cache on it pays only for long runs with large results** (H0 result) | **Not yet; first H1, then only if real runs are long** |
 | H3 | Smaller results at the source (fields, concise form, paging) | Anthropic's tool-writing guidance | per connector, in `arc-db`, `arc-mcp`, integrations | **Do, per connector, driven by H0** |
 | H4 | Compact result encoding (tables instead of repeated keys) | mixed: big on uniform arrays, loses on nested data | one function (`dataJson`) | **Measure, then maybe** |
 | H5 | Several independent reads in one step | fewer round trips; each round trip re-sends the history | the largest structural change, touches the workflow | **Design, not now** |
@@ -27,7 +27,7 @@ not a saving.
 | H8 | Effort and model per agent, found by a sweep | Anthropic's cost guidance: the last lever, not the first | we have kept tests that run with a live model | **Later, per agent, with its tests** |
 | H9 | Programmatic tool calling, batch API | large for code-run tool use; batch is 50% for work nobody waits on | clashes with a policy check per call and with step-by-step approval | **No** |
 
-Order: H0 → H1 → H2 → H3 → (H4, H5 only if H0 shows they matter) → H8.
+Order: H0 → H1 → H3 → H8, with H2, H4 and H5 only if real runs show the need. (H0 changed the order: H2 came before H3 in the first draft.)
 
 ## Where the tokens go today
 
@@ -49,7 +49,7 @@ Consequences, in the order they matter:
 1. **Input is quadratic in the number of steps.** Step *k* re-sends the results of steps 1 to *k-1*. A run of 10 steps
    with 1,500-token results sends about 70,000 result tokens in total, though only 15,000 were ever produced.
 2. **Results are the long part.** The research below puts observations at roughly 84% of an agent turn in a coding
-   agent; our tool results (database rows, API pages) are likely similar [Unverified until H0].
+   agent; our tool results (database rows, API pages) may be similar [Not confirmed: the runs H0 could read are too short, see H0 result].
 3. **Old results are rarely read again.** The model wrote a `note` with each call, and the prompt tells it that the note
    is "your only memory of your reasoning on later steps". The harness already asks the model to do the summarizing
    that other systems pay a second model call for.
@@ -89,7 +89,60 @@ Consequences, in the order they matter:
   difference in performance on its research eval, and that multi-agent runs cost around 15 times a chat. So the goal is
   to stop paying for tokens that carry nothing, never to cap a run that needs them.
 
-## H0. Measure first
+## H0 result (2026-12-18)
+
+The tool is `pnpm --filter @agent-platform/arc-llm token-profile <requests.jsonl>`: it reads each request a run made, splits it
+into system, tool schemas, task, and each step's call, note and result, and projects a longer run of the same shape.
+Set `TOKEN_PROFILE_FILE=<file>` while running any test that uses `scriptedGateway` to collect requests. Tokens are
+characters / 3.5, an estimate; it does not need a key.
+
+**There are no real runs to profile.** The run record of the devcontainer's databases is empty (`run_events` has no
+rows in `platform` or `platform_demo`; the 129 runs in `platform` are sample data), the repository holds no recorded
+model calls, and the recorded Temporal histories are two to four steps made by a scripted brain. So the data below is
+68 requests from the test suites of the triage, refund, box and arc-llm packages: 36 runs, of which 9 had three steps
+or more and none more than five, with a scripted model and made-up tool results.
+
+**What it shows.**
+
+- **System prompt and tool schemas are 90% of what these runs send** (4,244 characters, about 1,200 tokens, at the median;
+  80 to 97% by run). Results are 4%, notes 1%. In 27 of the 36 runs, one or two steps, the figure is 92%.
+- Sent against made: a 5-step run sends 4.7 times what it made, a 3-step run 2.9 times.
+- The results in these runs are small (median 118 characters). Real ones are not: a database page or an API object is
+  hundreds to thousands, up to the 6,000-character cap. That is the number to get from real runs.
+
+**Projection** of a longer run built from these pieces (the table is the tool's own output; cache reads 0.1, writes 1.25;
+hiding keeps the last 3 results; each cell is a share of today's cost, 100):
+
+| result size | steps | sent today | hide old results | cache | cache + hide |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 500 characters | 5 | 8.0k | 100 | 39 | 39 |
+| 500 characters | 10 | 20.3k | 93 | 27 | 32 |
+| 500 characters | 20 | 57.9k | 79 | 20 | 23 |
+| 4,000 characters | 5 | 18.0k | 100 | 48 | 48 |
+| 4,000 characters | 10 | 65.3k | 75 | 31 | 38 |
+| 4,000 characters | 20 | 247.9k | 47 | 21 | 22 |
+| 4,000 characters | 40 | 965.2k | 28 | 16 | 12 |
+
+**What it changes in this document.**
+
+1. **Caching (H1) is the first and by far the largest lever** at every length and result size: about half the cost at 5
+   steps, a fifth at 20. This was already the caching assessment's conclusion; now it has numbers of the right shape.
+2. **Hiding old results (H2) does not pay once the cache is on**, except for long runs with large results (the 4,000
+   character rows at 20 steps or more). A block of hidden results rewrites the whole prefix at the write price. Without a
+   cache (a provider that has none, or a prefix that cannot be kept stable) hiding is worth 20 to 70% at 20 steps. The
+   quality argument for hiding (a smaller window, less to read past) is not in this table, and I have no measurement of it.
+3. **The fixed part matters more than I had assumed**: 1,200 tokens of system and tools at each step. After caching it
+   costs a tenth; before, trimming the tool schemas (a `note` property on every tool, descriptions) pays at every step.
+   That is a cheap lever to look at: measure a spec's schema size against its descriptors.
+4. **The one-call-per-step rule (H5) is the other multiplier** and its size is the same table read the other way: each
+   step avoided removes one request, the cost of the history so far.
+
+**What is still open.** The only way to settle H2, H3, H4 and H5 is runs with real results, a real model and real step
+counts. The tool is ready for them: a run's recorded requests (`TOKEN_PROFILE_FILE`, or `modelCall` events of the run
+record) go straight in. Until then the order above stands on the projection, and the projection is only as good as its
+assumptions (the cache lifetime holds between steps; results of the sizes shown).
+
+## H0. Measure first (the plan that this section carried out)
 
 Why: every number above is from somewhere else, and the order of H2 to H5 depends on where our tokens are.
 
@@ -237,9 +290,9 @@ except a script and a rule that a spec change that lowers effort needs its kept 
 
 | Step | Change | Needs |
 | --- | --- | --- |
-| 1 | H0: token profile over recorded runs, per example | a script, fixtures; no runtime change |
+| 1 | H0: token profile (done on test runs; redo on real runs) | `token-profile`, `TOKEN_PROFILE_FILE` |
 | 2 | H1: caching and cache-inclusive budget | the caching assessment, PR #41 |
-| 3 | H2: block masking, behind a spec flag, off by default | box contract change; kept tests; re-recording |
+| 3 | H2: block masking, behind a spec flag, off by default | only if real runs are long with large results; box contract change; kept tests; re-recording |
 | 4 | H3: result limits, markers and field choice per connector | per package; reviewed projection |
 | 5 | H8: effort sweep per agent | kept tests; after 2 to 4 |
 | later | H4, H5, H6, H7 | only if H0 shows the need |
@@ -253,7 +306,7 @@ the kept tests stay green.
    answer: yes, the record is what is audited; the model's view is an input, as the prompt text is.)
 2. H5 changes the one-call-per-step rule. Is that rule a product decision (easier to review a run step by step) or a
    convenience? The answer decides whether H5 is ever worth writing.
-3. Are there runs we can use as real samples for H0, or only the examples' recordings?
+3. Can you give me one real run to profile? (There is none in the repository or the devcontainer's databases: see H0 result.)
 
 ## Sources
 
