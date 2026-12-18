@@ -441,7 +441,7 @@ test("agents and jobs made in the console: a tenant admin writes them and a mana
   await expect(card).toContainText(/Test: the answer holds\s*answer: I-1/)
   await card.getByRole("button", { name: "Admit to catalog" }).click()
   await card.getByRole("button", { name: /Save/ }).click()
-  await expect(card).toContainText("the worker has not picked up the agent and its APIs")
+  await expect(card).toContainText("agent stock-helper is not registered")
   await page.getByRole("button", { name: "Sign out" }).click()
 
   await signIn(page, "Carol (tenant admin)")
