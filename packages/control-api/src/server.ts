@@ -7,7 +7,7 @@ import { serve } from "@hono/node-server"
 import { Cause, Config, Effect, Exit, Fiber, Option, Redacted, Schedule } from "effect"
 import { readFile } from "node:fs/promises"
 import { createApp, type Deps } from "./app"
-import { authMode, demoUsers, DevAuthenticator, NoSignIn } from "./auth"
+import { authMode, demoUsers, DevAuthenticator, listenHost, NoSignIn } from "./auth"
 import { RecordingController, type RunController, temporalControllerScoped } from "./controller"
 import { loadDataSources } from "./data-sources"
 import { Unavailable } from "./errors"
@@ -28,6 +28,7 @@ import { MemoryStore, seedDemo, type Store } from "./store"
 // then the app runtime, then the Temporal connection).
 const main = Effect.scoped(Effect.gen(function*() {
   const port = yield* Config.Number("PORT").pipe(Config.withDefault(8787))
+  const hostSetting = Option.getOrUndefined(yield* Config.option(Config.String("HOST")))
   const authSecret = yield* Config.Redacted("DEV_AUTH_SECRET").pipe(
     Config.withDefault(Redacted.make("dev-only-secret"))
   )
@@ -170,7 +171,7 @@ const main = Effect.scoped(Effect.gen(function*() {
   yield* Effect.tryPromise({ try: () => app.ready(), catch: (cause) => new Unavailable({ cause }) }) // a bad policy or config fails here, before we accept traffic
 
   yield* Effect.acquireRelease(
-    Effect.sync(() => serve({ fetch: app.fetch, port })),
+    Effect.sync(() => serve({ fetch: app.fetch, port, hostname: listenHost(signIn, hostSetting) })),
     (server) =>
       Effect.callback<void>((resume) => {
         server.close(() => resume(Effect.void))

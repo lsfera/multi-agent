@@ -126,7 +126,9 @@ describe("hook ingress: accepting", () => {
     const res = await post(event())
     expect(res.status).toBe(202)
     const { runId, duplicate } = await res.json()
-    expect(runId).toBe(hookRunId("ticket-hook", "evt-1"))
+    expect(runId).toBe(hookRunId("acme", "ticket-hook", "evt-1"))
+    // The same job name and event id of another tenant is another run.
+    expect(hookRunId("globex", "ticket-hook", "evt-1")).not.toBe(runId)
     expect(duplicate).toBe(false)
     expect(controller.started).toEqual([{
       runId,
@@ -358,7 +360,7 @@ describe("hook ingress: events as Stripe sends them", () => {
     const res = await postStripe(paid())
     expect(res.status).toBe(202)
     expect(controller.started[0]).toMatchObject({
-      runId: hookRunId("ticket-hook", "evt_1Paid"),
+      runId: hookRunId("acme", "ticket-hook", "evt_1Paid"),
       requester: "hook:ticket-hook",
       input: { channel: "hook", id: "cs_test_1", amount_total: 21200, client_reference_id: "FL-SYD-MEL-1" }
     })

@@ -51,6 +51,15 @@ describe("untrusted input is decoded", () => {
 })
 
 describe("approver", () => {
+  it("no longer sees a pending approval once its run has ended", async () => {
+    const pending = async () =>
+      (await (await t.app.request("/api/approvals?status=pending", { headers: t.as("alice") })).json()).length
+    expect(await pending()).toBe(1)
+    const run = t.store.runs.get(runId("run-1"))!
+    t.store.runs.set(run.id, { ...run, status: "cancelled" })
+    expect(await pending()).toBe(0)
+  })
+
   it("sees pending approvals and approves; the decision reaches the run", async () => {
     const list = await t.app.request("/api/approvals?status=pending", { headers: t.as("alice") })
     expect((await list.json()).length).toBe(1)

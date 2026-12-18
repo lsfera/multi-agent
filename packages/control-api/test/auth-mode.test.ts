@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest"
-import { authMode, NoSignIn } from "../src/auth"
+import { authMode, listenHost, NoSignIn } from "../src/auth"
+
+describe("where the API listens", () => {
+  it("is this machine only with the demo accounts, unless HOST says otherwise", () => {
+    expect(listenHost("dev", undefined)).toBe("127.0.0.1")
+    expect(listenHost("dev", "")).toBe("127.0.0.1")
+    expect(listenHost("dev", "0.0.0.0")).toBe("0.0.0.0")
+    expect(listenHost("oidc", undefined)).toBeUndefined()
+    expect(listenHost("oidc", "10.0.0.5")).toBe("10.0.0.5")
+  })
+})
 
 describe("how people sign in", () => {
   it("is OIDC with an issuer, whatever else says dev", () => {
