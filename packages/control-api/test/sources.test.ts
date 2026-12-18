@@ -20,11 +20,11 @@ import {
   loadDataSources,
   loadPluginCatalog,
   MemoryStore,
-  RecordingController,
   type Scopes,
   tenantId
 } from "../src"
 import type { DefinitionsView, JobView, PluginView } from "../src/domain/types"
+import { freshTemporal } from "./support/temporal"
 
 const manifest = {
   server: { id: "hosted-kb", name: "fake", version: "1.0.0" },
@@ -125,7 +125,7 @@ const setup = async () => {
   const dataSources: DataSourceCatalog = { list: () => sources }
   const plugins = await Effect.runPromise(loadPluginCatalog(root, staticSecrets({ "hosted-kb-acme": ["the-key"] })))
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
-  const controller = new RecordingController()
+  const { controller, probe } = await freshTemporal()
   const app = createApp({
     store,
     auth: devAuth,
@@ -229,7 +229,7 @@ const setup = async () => {
     })
   const change = (next: readonly Source[]) => (sources = next)
   /** The jobs whose schedules Temporal was last told to keep. */
-  const scheduled = () => (controller.synced.at(-1) ?? []).map((j) => j.job.id)
+  const scheduled = async () => (await probe.schedules()).map((j) => j.jobId)
   return {
     store,
     call,
@@ -473,10 +473,10 @@ describe("a hosted catalog server", () => {
       status: "admitted",
       versions: { integrations: { "hosted-kb": (await t.plugin()).hash } }
     })
-    expect(t.scheduled()).toEqual(["kb-nightly"])
+    expect(await t.scheduled()).toEqual(["kb-nightly"])
     await t.json("DELETE", "/api/plugins/hosted-kb/grant", "carol")
     expect((await t.job("kb-nightly")).admission.status).toBe("stale")
-    expect(t.scheduled()).toEqual([])
+    expect(await t.scheduled()).toEqual([])
   })
 
   it("is called with the key the manager admitted: binding another makes the admission stale", async () => {
@@ -491,7 +491,8 @@ describe("a hosted catalog server", () => {
     await t.bindKey("hosted-kb-acme-next")
     expect((await t.job("kb-nightly")).admission.status).toBe("stale")
     expect((await t.job()).admission.status).toBe("admitted")
-    expect(t.scheduled()).toEqual(["customer-check"])
+    // The stale job's schedule is gone; the other job is by hand, so it has none to keep.
+    expect(await t.scheduled()).toEqual([])
   })
 
   it("does not offer a tool another source offers", async () => {

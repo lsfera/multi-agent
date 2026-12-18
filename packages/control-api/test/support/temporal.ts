@@ -74,13 +74,29 @@ export async function freshTemporal() {
     close: (runId: RunId) => client.workflow.getHandle(runId).terminate("test: the run is over"),
     /** The schedules there are, by job id, with what each starts. */
     schedules: async (): Promise<Array<{ jobId: JobId; paused: boolean; args: Record<string, any> }>> => {
-      const out: Array<{ jobId: JobId; paused: boolean; args: Record<string, any> }> = []
-      for await (const s of client.schedule.list()) {
-        const d = await client.schedule.getHandle(s.scheduleId).describe()
-        const args = (d.action as { args?: unknown[] }).args?.[0] as Record<string, any>
-        out.push({ jobId: s.scheduleId.replace(/^job-/, "") as JobId, paused: d.state.paused, args })
+      type Row = { jobId: JobId; paused: boolean; args: Record<string, any> }
+      const once = async (): Promise<Row[]> => {
+        const out: Row[] = []
+        for await (const s of client.schedule.list()) {
+          try {
+            const d = await client.schedule.getHandle(s.scheduleId).describe()
+            const args = (d.action as { args?: unknown[] }).args?.[0] as Record<string, any>
+            out.push({ jobId: s.scheduleId.replace(/^job-/, "") as JobId, paused: d.state.paused, args })
+          } catch {
+            // deleted between the list and the describe
+          }
+        }
+        return out.sort((a, b) => a.jobId.localeCompare(b.jobId))
       }
-      return out.sort((a, b) => a.jobId.localeCompare(b.jobId))
+      // The list is eventually consistent, like the workflow list: read until it stops changing.
+      let last = await once()
+      for (let i = 0; i < 20; i++) {
+        await pause(100)
+        const next = await once()
+        if (JSON.stringify(next) === JSON.stringify(last)) return next
+        last = next
+      }
+      return last
     },
     client
   }

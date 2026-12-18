@@ -1,5 +1,6 @@
 // Who may read a run and speak in it, and what reading it gives back: the API's routes over a real Postgres. The engine
 // is only recorded here; the conversation end to end, on a real Temporal server, is in apps/worker.
+import type { RunId, TenantId } from "@agent-platform/contracts"
 import { type Postgres, startPostgres } from "@agent-platform/testing"
 import { Effect } from "effect"
 import pg from "pg"
@@ -7,12 +8,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { demoUsers, DevAuthenticator } from "../src/domain/auth"
 import type { RunDetail, RunEvent } from "../src/domain/types"
 import { createApp } from "../src/edge/app"
-import { RecordingController } from "../src/edge/controller"
 import { poolQueryable } from "../src/store/migrations"
 import { PostgresStore } from "../src/store/postgres"
+import { freshTemporal } from "./support/temporal"
 
 const auth = new DevAuthenticator("test", demoUsers)
-const controller = new RecordingController()
+let controller: Awaited<ReturnType<typeof freshTemporal>>["controller"]
+let probe: Awaited<ReturnType<typeof freshTemporal>>["probe"]
 let postgres: Postgres
 let pool: pg.Pool
 let app: ReturnType<typeof createApp>
@@ -35,8 +37,12 @@ const ingest = async (path: string, body: unknown) => {
 }
 
 /** A run that `requester` started and that is now in this state. */
-const run = (id: string, requester: string, status = "waiting_input") =>
-  ingest("/runs", {
+const run = async (id: string, requester: string, status = "waiting_input") => {
+  // The run's workflow is open in Temporal, as a run that is going has one.
+  await Effect.runPromise(
+    controller.start(id as RunId, { agentId: "clerk", tenant: "acme" as TenantId, requester, input: {} })
+  )
+  return ingest("/runs", {
     id,
     tenant: "acme",
     agentId: "clerk",
@@ -45,6 +51,7 @@ const run = (id: string, requester: string, status = "waiting_input") =>
     startedAt: "2027-01-01T00:00:00.000Z",
     summary: {}
   })
+}
 let n = 0
 const said = (runId: string, from: "user" | "agent", step: number, text: string): RunEvent => ({
   id: `${runId}:${++n}`,
@@ -58,6 +65,7 @@ const said = (runId: string, from: "user" | "agent", step: number, text: string)
 })
 
 beforeAll(async () => {
+  ;({ controller, probe } = await freshTemporal())
   postgres = await startPostgres()
   pool = new pg.Pool({ connectionString: await postgres.database(), max: 3 })
   // pool.end() returns before its connections have closed, so the server stopping at teardown ends them.
@@ -113,9 +121,9 @@ describe("speaking in a run", () => {
     }
     expect((await answer("mia", "r-talk", 1)).status).toBe(409)
     expect((await answer("mia", "r-talk", 2)).status).toBe(200)
-    expect(controller.messages).toEqual([{ runId: "r-talk", step: 2, text: "yes", by: "mia" }])
+    expect(await probe.signals("r-talk" as RunId, "message")).toEqual([{ step: 2, text: "yes", by: "mia" }])
     expect((await call("mia", "POST", "/api/runs/r-talk/end")).status).toBe(200)
-    expect(controller.kills).toEqual(["r-talk"])
+    expect(await probe.signals("r-talk" as RunId, "kill")).toHaveLength(1)
   })
 
   it("is over for a question once it is answered, before the run says it has moved on", async () => {
