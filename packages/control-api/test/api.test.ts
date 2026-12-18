@@ -7,26 +7,29 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { beforeEach, describe, expect, it } from "vitest"
 import { storeReporterLayer } from "../src"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src"
+import { createApp, demoUsers, DevAuthenticator, MemoryStore, seedDemo } from "../src"
 import { isAllowed as isAllowedEffect } from "../src/domain/authz"
 import { Unavailable } from "../src/domain/errors"
 import { approvalId, runId, tenantId } from "../src/domain/ids"
+import { freshTemporal, openSampleRuns } from "./support/temporal"
 
-function setup() {
+async function setup() {
   const store = new MemoryStore()
   seedDemo(store, Date.now())
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
-  const controller = new RecordingController()
+  // A real Temporal with a namespace of its own, and the sample runs going in it.
+  const { controller, probe } = await freshTemporal()
+  await openSampleRuns(controller)
   const app = createApp({ store, auth: devAuth, devAuth, controller, ingestToken: "ingest" })
   const as = (userId: string) => ({
     authorization: `Bearer ${devAuth.issue(userId, Date.now())}`,
     "content-type": "application/json"
   })
-  return { app, store, controller, as }
+  return { app, store, controller, probe, as }
 }
-let t: ReturnType<typeof setup>
-beforeEach(() => {
-  t = setup()
+let t: Awaited<ReturnType<typeof setup>>
+beforeEach(async () => {
+  t = await setup()
 })
 
 describe("authentication", () => {
@@ -70,8 +73,7 @@ describe("approver", () => {
       body: JSON.stringify({ approved: true, reason: "ok" })
     })
     expect(res.status).toBe(200)
-    expect(t.controller.approvals).toEqual([{
-      runId: "run-1",
+    expect(await t.probe.signals(runId("run-1"), "approval")).toEqual([{
       approvalId: "appr-1",
       approved: true,
       approver: "alice"
@@ -95,12 +97,12 @@ describe("approver", () => {
     // The decision stands: it is recorded, and the person is not asked to make it again.
     expect(res.status).toBe(200)
     await t.app.sweep()
-    expect(t.controller.approvals).toEqual([])
+    expect(await t.probe.signals(runId("run-1"), "approval")).toEqual([])
     t.controller.deliverApproval = delivered
     await t.app.sweep()
     await t.app.sweep()
-    expect(t.controller.approvals).toEqual([
-      { runId: "run-1", approvalId: "appr-1", approved: true, approver: "alice" }
+    expect(await t.probe.signals(runId("run-1"), "approval")).toEqual([
+      { approvalId: "appr-1", approved: true, approver: "alice" }
     ])
   })
 
@@ -141,7 +143,7 @@ describe("a run whose workflow ended without saying how", () => {
   it("is closed by the reconciliation, for a person to look at", async () => {
     await t.app.reconcileRuns()
     expect((await Effect.runPromise(t.store.getRun(runId("run-1"))))?.status).toBe("waiting_approval")
-    t.controller.closed.add(runId("run-1"))
+    await t.probe.close(runId("run-1")) // its workflow is over, and said nothing
     await t.app.reconcileRuns()
     await t.app.reconcileRuns()
     expect(await Effect.runPromise(t.store.getRun(runId("run-1")))).toMatchObject({
@@ -167,7 +169,7 @@ describe("separation of duties is a tenant setting", () => {
       body: JSON.stringify({ approved: true })
     })
     expect(res.status).toBe(403)
-    expect(t.controller.approvals.length).toBe(0)
+    expect(await t.probe.signals(runId("run-1"), "approval")).toHaveLength(0)
   })
 
   it("allows it when the tenant admin turns it off", async () => {
@@ -256,7 +258,7 @@ describe("operator", () => {
     const detail = await (await t.app.request("/api/runs/run-1", { headers: t.as("bob") })).json()
     expect(detail.audit.map((a: { step: string }) => a.step)).toContain("approval.requested")
     expect((await t.app.request("/api/runs/run-1/kill", { method: "POST", headers: t.as("bob") })).status).toBe(200)
-    expect(t.controller.kills).toEqual(["run-1"])
+    expect(await t.probe.signals(runId("run-1"), "kill")).toHaveLength(1)
   })
 
   describe("pages of runs", () => {
@@ -483,7 +485,7 @@ describe("concurrent decisions", () => {
       })
     const [a, b] = await Promise.all([post("alice"), post("dave")])
     expect([a.status, b.status].sort()).toEqual([200, 409])
-    expect(t.controller.approvals.length).toBe(1)
+    expect(await t.probe.signals(runId("run-1"), "approval")).toHaveLength(1)
   })
 })
 
@@ -510,7 +512,7 @@ describe("telemetry", () => {
       store,
       auth: devAuth,
       devAuth,
-      controller: new RecordingController(),
+      controller: (await freshTemporal()).controller,
       telemetry: TelemetryLive("test-api").pipe(Layer.provide(ConfigProvider.layer(env)))
     })
     await app.request("/api/runs", { headers: { authorization: `Bearer ${devAuth.issue("alice", Date.now())}` } })
@@ -538,14 +540,14 @@ describe("agent registration by workers", () => {
     }],
     limits: { maxSteps: 3, approvalTimeoutMs: 1000 }
   }
-  const setup = () => {
+  const setup = async () => {
     const store = new MemoryStore()
     const devAuth = new DevAuthenticator("s", demoUsers)
     const app = createApp({
       store,
       auth: devAuth,
       devAuth,
-      controller: new RecordingController(),
+      controller: (await freshTemporal()).controller,
       ingestToken: "ingest"
     })
     const viaApp = (url: string, init: RequestInit) => app.request(url.replace("http://api", ""), init)
@@ -554,7 +556,7 @@ describe("agent registration by workers", () => {
   }
 
   it("stores the agent once, however often the worker repeats it", async () => {
-    const { store, viaApp, agents } = setup()
+    const { store, viaApp, agents } = await setup()
     await postAgentRegistration("http://api", "ingest", registration, viaApp)
     await postAgentRegistration("http://api", "ingest", registration, viaApp)
     expect(await agents()).toMatchObject([{ id: "new-agent", capabilities: ["orders.read"] }])
@@ -562,7 +564,7 @@ describe("agent registration by workers", () => {
   })
 
   it("refuses a wrong token and a malformed body", async () => {
-    const { viaApp, agents } = setup()
+    const { viaApp, agents } = await setup()
     await expect(postAgentRegistration("http://api", "wrong", registration, viaApp)).rejects.toThrow(/403/)
     const bad = { ...registration, limits: { maxSteps: 0, approvalTimeoutMs: 1000 } }
     await expect(postAgentRegistration("http://api", "ingest", bad, viaApp)).rejects.toThrow(/400/)
