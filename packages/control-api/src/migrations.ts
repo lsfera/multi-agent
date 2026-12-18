@@ -242,6 +242,13 @@ export const migrations: readonly Migration[] = [
       `CREATE INDEX IF NOT EXISTS runs_unended ON runs (started_at)
          WHERE status NOT IN ('succeeded', 'failed', 'cancelled')`
     ]
+  },
+  {
+    version: 21,
+    name: "paging the runs of a tenant",
+    statements: [
+      `CREATE INDEX IF NOT EXISTS runs_tenant_page ON runs (tenant, started_at DESC, (id COLLATE "C") DESC)`
+    ]
   }
 ]
 

@@ -298,6 +298,19 @@ describe("operator", () => {
       expect(second.body.map((r) => r.id)).toEqual(["m-1"])
     })
 
+    it("lists every run still going whatever its age, only of this person's tenant and reading", async () => {
+      add("old-going", "mia", 0)
+      t.store.runs.set(runId("old-going"), { ...t.store.runs.get(runId("old-going"))!, status: "waiting_approval" })
+      for (let i = 1; i < 300; i++) add(`n-${i}`, "dave", i)
+      const page = await list("bob", "")
+      expect(page.body.some((r) => r.id === "old-going")).toBe(false)
+      const open = await list("bob", "?open=yes")
+      expect(open.body.map((r) => r.id)).toContain("old-going")
+      expect(open.body.every((r) => r.id === "old-going" || r.id === "run-1")).toBe(true)
+      expect((await list("mia", "?open=yes")).body.map((r) => r.id)).toEqual(["old-going"])
+      expect((await list("zed", "?open=yes")).body).toEqual([])
+    })
+
     it("refuses a limit or a cursor that is not one", async () => {
       for (const query of [
         "?limit=0",

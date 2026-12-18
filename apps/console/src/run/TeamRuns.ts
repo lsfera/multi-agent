@@ -3,7 +3,7 @@ import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { GetRuns } from "../api/queries"
+import { GetRun } from "../api/queries"
 import { Badge, RunLink } from "../ui"
 
 const TeamRunsMessage = UiSchema.TaggedEnum({ Noop: {} })
@@ -20,7 +20,18 @@ export const TeamRuns = Html.component({
   }),
   model: Schema.Struct({}),
   message: TeamRunsMessage,
-  queries: { runs: { query: GetRuns, args: () => ({}) } }
+  // Each member's run on its own: a lead of long ago has members the newest runs no longer include.
+  queries: {
+    members: {
+      queryMany: GetRun,
+      args: ({ props }) =>
+        props.events.flatMap((e) =>
+          e.kind === "delegation" && e.decision === "allow"
+            ? e.tasks.filter((t) => t.peer !== true).map((t) => ({ id: t.runId }))
+            : []
+        )
+    }
+  }
 }).make({
   init: () => ({}),
   update: { Noop: ($) => $.model },
@@ -33,7 +44,7 @@ export const TeamRuns = Html.component({
     const tasks = all.filter((t) => !isPeer(t))
     const elsewhere = all.filter(isPeer)
     const unanswered = h.props.trial ? "not sent" : h.props.ended ? "no answer recorded" : "waiting"
-    const runs = AsyncResult.isSuccess(h.queries.runs) ? h.queries.runs.value : []
+    const runs = h.queries.members.flatMap(({ result }) => AsyncResult.isSuccess(result) ? [result.value.run] : [])
     return h.div(
       elsewhere.length > 0 && h.div.key("peers").children(
         h.h4("Asked of peers"),

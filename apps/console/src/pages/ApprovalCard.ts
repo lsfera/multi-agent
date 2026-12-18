@@ -22,7 +22,8 @@ export const ApprovalCard = Html.component({
   model: Schema.Struct({ reason: Schema.String, error: Schema.NullOr(Schema.String) }),
   message: ApprovalCardMessage,
   events: ApprovalCardEvents,
-  queries: { runs: { query: GetRuns, args: () => ({}) } }
+  // A question waits on a run that is still going, and so does its lead: the runs going are all it needs.
+  queries: { runs: { query: GetRuns, args: () => ({ open: true }) } }
 }).make({
   init: () => ({ reason: "", error: null }),
   update: {
