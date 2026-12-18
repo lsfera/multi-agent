@@ -93,20 +93,20 @@ Consequences, in the order they matter:
 
 The tool is `pnpm --filter @agent-platform/arc-llm token-profile <requests.jsonl>`: it reads each request a run made, splits it
 into system, tool schemas, task, and each step's call, note and result, and projects a longer run of the same shape.
-Set `TOKEN_PROFILE_FILE=<file>` while running any test that uses `scriptedGateway` to collect requests. Tokens are
+Set `TOKEN_PROFILE_FILE=<absolute path>` while running any test that uses `scriptedGateway` to collect requests. Tokens are
 characters / 3.5, an estimate; it does not need a key.
 
 **There are no real runs to profile.** The run record of the devcontainer's databases is empty (`run_events` has no
 rows in `platform` or `platform_demo`; the 129 runs in `platform` are sample data), the repository holds no recorded
 model calls, and the recorded Temporal histories are two to four steps made by a scripted brain. So the data below is
-68 requests from the test suites of the triage, refund, box and arc-llm packages: 36 runs, of which 9 had three steps
-or more and none more than five, with a scripted model and made-up tool results.
+68 requests from the test suites of the triage, refund, box and arc-llm packages: 35 runs, of which 10 had three steps
+or more and none more than four, with a scripted model and made-up tool results.
 
 **What it shows.**
 
-- **System prompt and tool schemas are 90% of what these runs send** (4,244 characters, about 1,200 tokens, at the median;
-  80 to 97% by run). Results are 4%, notes 1%. In 27 of the 36 runs, one or two steps, the figure is 92%.
-- Sent against made: a 5-step run sends 4.7 times what it made, a 3-step run 2.9 times.
+- **System prompt and tool schemas are 91% of what these runs send** (4,244 characters, about 1,200 tokens, at the median;
+  80 to 97% by run). Results are 4%, notes 1%. In the 25 runs of one or two steps the figure is 90%.
+- Sent against made: a 4-step run sends 3.8 times what it made, a 3-step run 2.7 to 2.9 times.
 - The results in these runs are small (median 118 characters). Real ones are not: a database page or an API object is
   hundreds to thousands, up to the 6,000-character cap. That is the number to get from real runs.
 

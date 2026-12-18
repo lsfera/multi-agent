@@ -16,6 +16,8 @@ export interface HistoryProfile {
   noteChars: number
   resultChars: number
   errorChars: number
+  /** What the person answered an `ask_user` with. */
+  saidChars: number
 }
 
 export interface RequestProfile {
@@ -42,8 +44,16 @@ export interface RequestProfile {
 }
 
 const BLOCK = /^<untrusted_data kind="(task_input|note|tool_result|error)"(?: step="(\d+)")?>/
+const SAID = /^<user_message(?: step="(\d+)")?>/
 const CALL = /^(\d+)\. (\S+)/
 const LAST = /\nStep (\d+) of at most (\d+)\. Call the next tool\.$/
+
+/** The history part of a request: what only grows from one step of a run to the next. */
+const historyOf = (user: string): string => {
+  const from = user.indexOf("\nSteps so far:\n")
+  const to = user.lastIndexOf("\n\nStep ")
+  return from < 0 || to < from ? "" : user.slice(from, to)
+}
 
 export function profileRequest(req: ModelRequest): RequestProfile {
   const lines = req.user.split("\n")
@@ -51,7 +61,9 @@ export function profileRequest(req: ModelRequest): RequestProfile {
   const byStep = new Map<number, HistoryProfile>()
   const entry = (step: number, tool = "") => {
     let e = byStep.get(step)
-    if (!e) byStep.set(step, e = { step, tool, callChars: 0, noteChars: 0, resultChars: 0, errorChars: 0 })
+    if (!e) {
+      byStep.set(step, e = { step, tool, callChars: 0, noteChars: 0, resultChars: 0, errorChars: 0, saidChars: 0 })
+    }
     return e
   }
   lines.forEach((line, i) => {
@@ -59,14 +71,17 @@ export function profileRequest(req: ModelRequest): RequestProfile {
     const n = line.length + (i < lines.length - 1 ? 1 : 0)
     const block = BLOCK.exec(line)
     const call = CALL.exec(line)
+    const said = SAID.exec(line)
     if (block) {
       const [, kind, step] = block
       if (kind === "task_input") out.task += n
       else if (kind === "note") (out.notes += n, entry(Number(step)).noteChars += n)
       else if (kind === "tool_result") (out.results += n, entry(Number(step)).resultChars += n)
       else (out.errors += n, entry(Number(step)).errorChars += n)
-    } else if (line.startsWith("<user_message")) out.said += n
-    else if (call) {
+    } else if (said) {
+      out.said += n
+      if (said[1]) entry(Number(said[1])).saidChars += n
+    } else if (call) {
       out.calls += n
       entry(Number(call[1]), call[2]).callChars += n
       byStep.get(Number(call[1]))!.tool = call[2]!
@@ -76,7 +91,8 @@ export function profileRequest(req: ModelRequest): RequestProfile {
   const system = req.system.length
   const tools = JSON.stringify(req.tools).length
   const instructions = req.system.slice(0, req.system.indexOf("How you work:"))
-  const task = lines.find((l) => l.startsWith("<untrusted_data kind=\"task_input\"")) ?? ""
+  // What the run is about: the task input, or for a conversation the person's opening words.
+  const task = lines.find((l) => l.startsWith("<untrusted_data kind=\"task_input\"") || /^<user_message>/.test(l)) ?? ""
   return {
     model: req.model,
     runKey: `${req.provider ?? ""}|${req.model}|${instructions}|${task}`,
@@ -92,20 +108,28 @@ export function profileRequest(req: ModelRequest): RequestProfile {
 }
 
 /**
- * The requests of each run, in step order. Requests arrive as they were made: a run is the requests of one agent and
- * task whose steps keep rising, and the step that does not rise starts another run. Longest runs first.
+ * The requests of each run, in step order. Requests arrive as they were made, runs of one agent and task possibly
+ * interleaved: a request goes on the open run that has an earlier step and whose history it continues, else it starts
+ * another run. Two runs with the same history so far cannot be told apart, and are the same to a profile. Longest first.
  */
 export function groupRuns(requests: ReadonlyArray<ModelRequest>): RequestProfile[][] {
-  const open = new Map<string, RequestProfile[]>()
+  type Open = { steps: RequestProfile[]; history: string }
+  const open = new Map<string, Open[]>()
   const runs: RequestProfile[][] = []
   for (const r of requests) {
     const p = profileRequest(r)
-    const run = open.get(p.runKey)
-    if (run && p.step > run[run.length - 1]!.step) run.push(p)
-    else {
-      const fresh = [p]
-      open.set(p.runKey, fresh)
-      runs.push(fresh)
+    const history = historyOf(r.user)
+    // Runs of one agent and task can overlap: this request goes on the open run whose history it continues.
+    const mine = open.get(p.runKey)?.find((o) =>
+      p.step > o.steps[o.steps.length - 1]!.step && history.startsWith(o.history)
+    )
+    if (mine) {
+      mine.steps.push(p)
+      mine.history = history
+    } else {
+      const fresh = { steps: [p], history }
+      open.set(p.runKey, [...open.get(p.runKey) ?? [], fresh])
+      runs.push(fresh.steps)
     }
   }
   return runs.sort((a, b) => b.length - a.length || a[0]!.model.localeCompare(b[0]!.model))
@@ -140,7 +164,7 @@ export function profileRun(run: ReadonlyArray<RequestProfile>): RunProfile {
   const last = run[run.length - 1]!
   const sent = run.reduce((s, p) => s + p.total, 0)
   const made = last.system + last.tools + last.task +
-    last.history.reduce((s, h) => s + h.callChars + h.noteChars + h.resultChars + h.errorChars, 0)
+    last.history.reduce((s, h) => s + h.callChars + h.noteChars + h.resultChars + h.errorChars + h.saidChars, 0)
   const sum = (f: (p: RequestProfile) => number) => run.reduce((s, p) => s + f(p), 0)
   return {
     model: last.model,
