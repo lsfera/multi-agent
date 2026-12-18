@@ -578,9 +578,12 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
 
     it("does not use up the pool with waiters: the holder can still use the store", async () => {
       const { store, another } = await make()
-      const small = await another(3) // three connections, and twelve callers for one key
+      const small = await another(4) // four connections, and twelve callers over six keys: at most three locks at once
       const inside = (n: number) =>
-        small.withLock("k", small.getRun(toRunId(`not-there-${n}`)).pipe(Effect.andThen(Effect.sleep("10 millis"))))
+        small.withLock(
+          `k${n % 6}`,
+          small.getRun(toRunId(`not-there-${n}`)).pipe(Effect.andThen(Effect.sleep("10 millis")))
+        )
       await Promise.all(Array.from({ length: 12 }, (_, i) => run(inside(i))))
       void store
     })

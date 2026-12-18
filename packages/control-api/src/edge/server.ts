@@ -66,14 +66,12 @@ const main = Effect.scoped(Effect.gen(function*() {
         return { store: m, changes: undefined }
       }),
     onSome: (url) => Effect.gen(function*() {
+      const poolMax = yield* Config.Number("DATABASE_POOL_MAX").pipe(Config.withDefault(10))
       const pool = yield* Effect.acquireRelease(
-        Effect.map(
-          Config.Number("DATABASE_POOL_MAX").pipe(Config.withDefault(10)),
-          (max) => storePool(Redacted.value(url), max)
-        ),
+        Effect.sync(() => storePool(Redacted.value(url), poolMax)),
         (p) => Effect.promise(() => p.end().catch(() => {})) // a finalizer never fails
       )
-      const pgStore = new PostgresStore(poolQueryable(pool))
+      const pgStore = new PostgresStore(poolQueryable(pool), Math.max(1, Math.floor(poolMax / 2)))
       yield* pgStore.ensureSchema()
       // Live updates reach the console on every API instance. LISTEN needs a direct connection, which a
       // transaction-mode pooler in front of DATABASE_URL does not give: DATABASE_URL_LISTEN names one.

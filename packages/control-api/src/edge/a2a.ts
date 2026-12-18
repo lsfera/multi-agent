@@ -322,7 +322,7 @@ const opsFor = (d: A2aDeps, caller: Caller, buckets: TokenBuckets): A2aOps => {
   }
   return {
     // One at a time for a job, so calls arriving together are counted against its limit.
-    send: (request) => run(inTurn(caller.job.id, send(caller, request, buckets))),
+    send: (request) => run(inTurn(caller.job, send(caller, request, buckets))),
     get: (id) => run(following(caller).pipe(Effect.andThen(ownRun(caller, id)), Effect.flatMap(taskOf))),
     cancel: (id) =>
       run(Effect.gen(function*() {
@@ -344,8 +344,8 @@ const opsFor = (d: A2aDeps, caller: Caller, buckets: TokenBuckets): A2aOps => {
 }
 
 /** The work of one job after another, across API instances, so calls arriving together are counted against its limit. */
-const inTurn = <A, E, R>(job: string, work: Effect.Effect<A, E, R>) =>
-  Effect.flatMap(StoreTag, (s) => s.withLock(`a2a:${job}`, work))
+const inTurn = <A, E, R>(job: Job, work: Effect.Effect<A, E, R>) =>
+  Effect.flatMap(StoreTag, (s) => s.withLock(`a2a:${job.tenant}/${job.id}`, Effect.timeout(work, "60 seconds")))
 
 export function createA2aRoutes(d: A2aDeps) {
   const buckets = d.buckets ?? new TokenBuckets()

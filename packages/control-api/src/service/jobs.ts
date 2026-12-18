@@ -2,7 +2,7 @@ import { peerHost } from "@agent-platform/arc-a2a/peers"
 import { type Skill, specHash } from "@agent-platform/arc-llm"
 import { canonicalHash } from "@agent-platform/arc-runtime"
 import type { JobId, TenantId } from "@agent-platform/contracts"
-import { Effect, Ref, Schema, Semaphore } from "effect"
+import { Effect, Ref, Schema } from "effect"
 import { createHash, randomUUID } from "node:crypto"
 import type { ResourceRef } from "../domain/authz"
 import { nowIso } from "../domain/clock"
@@ -435,8 +435,8 @@ export const reconcileSchedules = Effect.gen(function*() {
     Effect.gen(function*() {
       yield* Ref.set(owed, false)
       yield* controller.syncSchedules(yield* activeJobs)
-    }).pipe(Effect.onError(() => Ref.set(owed, true)))
-  )
+    })
+  ).pipe(Effect.onError(() => Ref.set(owed, true))) // also when the lock itself could not be had
 }).pipe(Effect.withSpan("api.reconcileSchedules"))
 
 /**
