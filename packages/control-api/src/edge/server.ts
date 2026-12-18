@@ -114,7 +114,7 @@ const main = Effect.scoped(Effect.gen(function*() {
   // CONFIG_PROVIDER says where the documents are; SCOPES_FILE and JOBS_DIR locate them for the file provider.
   const jobsDir = yield* Config.option(Config.String("JOBS_DIR"))
   const scopesFile = yield* Config.String("SCOPES_FILE").pipe(
-    Config.withDefault(new URL("../../../config/scopes.json", import.meta.url).pathname)
+    Config.withDefault(new URL("../../../../config/scopes.json", import.meta.url).pathname)
   )
   const documents = yield* configProvider({
     documents: { "scopes.json": scopesFile },
@@ -129,7 +129,7 @@ const main = Effect.scoped(Effect.gen(function*() {
   }
 
   const catalogDir = yield* Config.String("CATALOG_DIR").pipe(
-    Config.withDefault(new URL("../../../mcp-catalog", import.meta.url).pathname)
+    Config.withDefault(new URL("../../../../mcp-catalog", import.meta.url).pathname)
   )
   const plugins = yield* loadPluginCatalog(catalogDir, secrets)
   const dataSources = yield* loadDataSources(

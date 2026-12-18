@@ -31,12 +31,12 @@ tenant**, and come from **git or the console**, where tenant admins create and e
 ## Iterations
 **S1. Runtime.** Loader, spec field, prompt, `read_skill`, versions.
 Files: `arc-llm/src/{spec,prompt,brain,box}.ts` and box golden cases (a prompt change is a contract change),
-`control-api/src/{definitions,versions,service/jobs}.ts`, `apps/worker/src/{sources,program}.ts`, `docs/agent-spec.md`.
+`control-api/src/{service/definitions,domain/versions,service/jobs}.ts`, `apps/worker/src/{sources,program}.ts`, `docs/agent-spec.md`.
 Reuse: how data sources are loaded and versioned (`sources.ts`), how `ask_user` is offered (`prompt.ts`, `brain.ts`).
 
 **S2. Console.** A Skills page (list, read, create, edit, delete; git ones read-only), a picker in the agent form,
 skill text and changes on the admission screen, loaded skills on the run page.
-Files: `control-api/src/{app,definitions,store,postgres,migrations,events}.ts` (a new numbered migration and the store
+Files: `control-api/src/{edge/app,service/definitions,store/store,store/postgres,store/migrations,edge/events}.ts` (a new numbered migration and the store
 contract test), `policy/` if a new resource is needed (allow and deny tests), `apps/console`.
 
 **S3. Review the existing agents** (`agents/specs`, triage, refund). Their instructions are short (under 1.4 KB), so move

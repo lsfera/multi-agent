@@ -50,7 +50,7 @@ share, the peer takes the smaller of it and its own.
 ## Iterations
 **A0.** Spike `@a2a-js/sdk` 1.3.0: spec 1.0, and serving from Hono without Express [both unverified]; else hand-write
 the operations. New `packages/arc-a2a`, the only importer (lint rule).
-**A1. Inbound.** `control-api/src/{hooks,jobs,scopes,server,service-tokens}.ts`, `policy/`, `docs/jobs.md`. Done when a
+**A1. Inbound.** `control-api/src/{edge/hooks,domain/jobs,domain/scopes,edge/server,edge/service-tokens}.ts`, `policy/`, `docs/jobs.md`. Done when a
 standard client runs an admitted job, sees the approval pause and gets the result.
 **A2. Outbound.** Peer catalog, `peers`, workflow branch, versions.
 `arc-llm`, `arc-runtime/src/{workflow,core,activities,schemas}.ts`, `contracts`, `control-api`, `apps/worker`.
