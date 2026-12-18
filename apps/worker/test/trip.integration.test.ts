@@ -35,6 +35,7 @@ import { join } from "node:path"
 import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { program } from "../src/program"
+import { keepHistory } from "./histories"
 
 const TASK_QUEUE = "trip-test"
 const root = new URL("../../../", import.meta.url)
@@ -482,6 +483,7 @@ describe("a team trip", () => {
     }
     expect(await run.result()).toMatchObject({ status: "succeeded" })
     expect((await run.result() as any).output.answer).toBe("Ana: succeeded, Ben: succeeded")
+    await keepHistory(client, "trip", "team-approved")
 
     // One invoice each, economy, at the API's own prices, to the event's city the day before it.
     expect(invoiced()).toEqual([
@@ -516,6 +518,7 @@ describe("a team trip", () => {
     await decide("rejected.2.1", true)
     await decide("rejected.2.1", true)
     expect((await run.result() as any).output.answer).toBe("Ana: succeeded, Ben: rejected")
+    await keepHistory(client, "rejected", "team-one-rejected")
     expect(invoiced()).toEqual([expect.stringMatching(/^Ana\|/)])
   }, 180_000)
 
@@ -534,6 +537,7 @@ describe("a team trip", () => {
     await until("stopped.2.2", "waiting_approval")
     await ok("dave", "POST", "/api/runs/stopped/end")
     expect(await run.result()).toMatchObject({ status: "cancelled" })
+    await keepHistory(client, "stopped", "team-stopped")
     await until("stopped.2.1", "cancelled")
     await until("stopped.2.2", "cancelled")
     expect(invoiced()).toEqual([])
@@ -569,6 +573,7 @@ describe("a team trip", () => {
     const before = await directory.trips()
     const run = await start("tried", REQUEST, { trial: {} })
     expect(await run.result()).toMatchObject({ status: "would_write" })
+    await keepHistory(client, "tried", "team-trial-stops-at-a-write")
     expect((await detail("tried.2.1")).events.at(-1)).toMatchObject({ kind: "would_write" })
     expect(invoiced()).toEqual([])
     expect(await directory.trips()).toEqual(before)

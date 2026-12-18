@@ -27,6 +27,7 @@ import { join } from "node:path"
 import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { program } from "../src/program"
+import { keepHistory } from "./histories"
 
 const TASK_QUEUE = "a2a-test"
 const root = new URL("../../../", import.meta.url)
@@ -402,6 +403,7 @@ describe("an agent asking a peer on another platform", () => {
       status: "succeeded",
       output: { answer: `succeeded: invoice for ${FLIGHT}` }
     })
+    await keepHistory(temporalClient, "ask-1", "peer-approved-by-b")
     expect(travel.invoices.size).toBe(1)
     const { events } = await callerDetail("ask-1")
     expect(events.find((e: any) => e.kind === "delegation")).toMatchObject({ tasks: [{ agent: "billing" }] })
@@ -452,6 +454,7 @@ describe("an agent asking a peer on another platform", () => {
     await vi.waitFor(async () => expect(await statusOnB(task)).toBe("waiting_approval"), { timeout: 60_000 })
     await run.signal("kill")
     expect(await run.result()).toMatchObject({ status: "cancelled" })
+    await keepHistory(temporalClient, "ask-3", "peer-stopped-with-its-caller")
     await vi.waitFor(async () => expect(await statusOnB(task)).toBe("cancelled"), { timeout: 60_000 })
     expect(travel.invoices.size).toBe(0)
   }, 180_000)
@@ -461,6 +464,7 @@ describe("an agent asking a peer on another platform", () => {
     const run = await ask("hasty", "ask-4")
     const task = await taskOfRun("ask-4")
     expect(await run.result()).toMatchObject({ status: "escalated" })
+    await keepHistory(temporalClient, "ask-4", "peer-gives-up-after-its-time")
     await vi.waitFor(async () => expect(await statusOnB(task)).toBe("cancelled"), { timeout: 60_000 })
     expect(travel.invoices.size).toBe(0)
   }, 180_000)

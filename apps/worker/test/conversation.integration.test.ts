@@ -27,6 +27,7 @@ import { join } from "node:path"
 import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { program } from "../src/program"
+import { keepHistory } from "./histories"
 
 const TASK_QUEUE = "conversation-test"
 
@@ -320,6 +321,7 @@ describe("a conversation", () => {
     expect(done.audit.map((a) => `${a.step} ${a.outcome}`)).toContain("message.received dave")
     expect(received).toEqual(["/items"])
     expect((await call("dave", "POST", `/api/runs/${runId}/messages`, { text: "B", question })).status).toBe(409)
+    await keepHistory(client, runId, "chat-asks-and-is-answered")
   }, 90_000)
 
   it("can be ended by the person who started it", async () => {
