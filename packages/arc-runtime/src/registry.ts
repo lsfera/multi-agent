@@ -39,10 +39,13 @@ export class AgentRegistry {
    * Checks are in `whyRefused`, a plain function, so `register` holds the same ones.
    */
   add(declaration: AgentDeclaration, impls: Record<string, ToolImpl>): Effect.Effect<this, RegistryError> {
-    const reason = this.whyRefused(declaration, impls)
-    return reason === undefined
-      ? Effect.sync(() => this.keep(declaration, impls))
-      : Effect.fail(new RegistryError({ reason }))
+    // Checked when the effect runs, not when it is built: two of them for one id cannot both pass.
+    return Effect.suspend(() => {
+      const reason = this.whyRefused(declaration, impls)
+      return reason === undefined
+        ? Effect.succeed(this.keep(declaration, impls))
+        : Effect.fail(new RegistryError({ reason }))
+    })
   }
 
   /** The same as `add`, for a declaration written in code (tests, examples): it throws RegistryError, so a bad one never starts. */

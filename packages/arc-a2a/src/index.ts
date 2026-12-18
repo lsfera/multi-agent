@@ -142,10 +142,8 @@ const handlerFor = (ops: A2aOps): A2ARequestHandler =>
 
 /** Answers one JSON-RPC request. `version` is the `A2A-Version` header: only 1.0 is spoken. */
 export const serveRpc = async (ops: A2aOps, body: unknown, version: string | undefined): Promise<object> => {
-  // Parsed JSON that is not an object (null, a number, a list, a string) is no request: not for the library to meet.
-  if (!isObject(body)) return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } }
   if (version !== PROTOCOL_VERSION) {
-    const id = (typeof body.id === "string" || typeof body.id === "number") ? body.id : null
+    const id = isObject(body) && (typeof body.id === "string" || typeof body.id === "number") ? body.id : null
     return {
       jsonrpc: "2.0",
       id,
@@ -154,6 +152,8 @@ export const serveRpc = async (ops: A2aOps, body: unknown, version: string | und
       )
     }
   }
+  // Parsed JSON that is not an object (null, a number, a list, a string) is no request: not for the library to meet.
+  if (!isObject(body)) return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } }
   const answer = await new JsonRpcTransportHandler(handlerFor(ops)).handle(
     body,
     new ServerCallContext({ requestedVersion: version })
