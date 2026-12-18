@@ -4,7 +4,12 @@ import { ConfigProvider, Layer } from "effect"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { describe, expect, it } from "vitest"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src"
+import { createApp, demoUsers, DevAuthenticator, MemoryStore, seedDemo } from "../src"
+import { freshTemporal, openSampleRuns } from "./support/temporal"
+
+// A real Temporal, a namespace of its own for this file.
+const temporal = await freshTemporal()
+await openSampleRuns(temporal.controller) // the sample runs are going, as in a deployment
 
 /** Keeps the log records posted to it, as an OTLP/HTTP collector would receive them. */
 const collector = async () => {
@@ -45,7 +50,7 @@ describe("traceability of console actions", () => {
       store,
       auth: devAuth,
       devAuth,
-      controller: new RecordingController(),
+      controller: temporal.controller,
       telemetry: TelemetryLive("test-api").pipe(
         Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({
           OTEL_EXPORTER_OTLP_ENDPOINT: otlp.url,

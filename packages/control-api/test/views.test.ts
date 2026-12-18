@@ -14,7 +14,11 @@ import {
 } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { createApp, decodeJob, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src"
+import { createApp, decodeJob, demoUsers, DevAuthenticator, MemoryStore, seedDemo } from "../src"
+import { freshTemporal } from "./support/temporal"
+
+// A real Temporal, a namespace of its own for this file.
+const temporal = await freshTemporal()
 
 // The console decodes every answer with these schemas, so what the API really answers must fit them: this runs the
 // real handlers and reads the answers the way the console does.
@@ -72,7 +76,7 @@ describe("what the console reads", () => {
       store,
       auth: devAuth,
       devAuth,
-      controller: new RecordingController(),
+      controller: temporal.controller,
       jobs: [gitJob],
       scopes: {
         levels: ["organization", "tenant", "team"],

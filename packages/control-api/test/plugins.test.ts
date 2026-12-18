@@ -1,15 +1,11 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import {
-  createApp,
-  demoUsers,
-  DevAuthenticator,
-  MemoryStore,
-  type PluginCatalog,
-  RecordingController,
-  seedDemo
-} from "../src"
+import { createApp, demoUsers, DevAuthenticator, MemoryStore, type PluginCatalog, seedDemo } from "../src"
 import type { Grant, PluginView } from "../src/domain/types"
+import { freshTemporal } from "./support/temporal"
+
+// A real Temporal, a namespace of its own for this file.
+const temporal = await freshTemporal()
 
 const entry = {
   id: "kb",
@@ -47,7 +43,7 @@ const setup = () => {
     store,
     auth: devAuth,
     devAuth,
-    controller: new RecordingController(),
+    controller: temporal.controller,
     plugins,
     scopes: {
       levels: ["organization", "tenant"],

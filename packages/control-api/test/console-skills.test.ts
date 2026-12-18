@@ -1,8 +1,12 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, RecordingController, seedDemo } from "../src"
+import { createApp, demoUsers, DevAuthenticator, MemoryStore, seedDemo } from "../src"
 import type { DefinitionsView, JobView } from "../src/domain/types"
 import { usableSkills } from "../src/service/sources"
+import { freshTemporal } from "./support/temporal"
+
+// A real Temporal, a namespace of its own for this file.
+const temporal = await freshTemporal()
 
 // Skills written in the console: who may write one, what an agent may name, and what a change does to an admission.
 
@@ -34,7 +38,7 @@ const setup = () => {
     store,
     auth: devAuth,
     devAuth,
-    controller: new RecordingController(),
+    controller: temporal.controller,
     ingestToken: "ingest",
     scopes: scopes as never,
     skills: { list: () => [inGit] }

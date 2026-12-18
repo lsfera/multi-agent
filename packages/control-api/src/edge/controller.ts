@@ -204,10 +204,12 @@ export const temporalControllerScoped = (
 export async function createTemporalController(
   address = process.env.TEMPORAL_ADDRESS ?? "localhost:7233",
   queueBase = process.env.TASK_QUEUE ?? "agent-runs",
-  scope = process.env.SCHEDULE_SCOPE
+  scope = process.env.SCHEDULE_SCOPE,
+  namespace?: string
 ): Promise<RunController> {
   const prefix = schedulePrefix(scope)
-  return fromClient(new Client({ connection: await Connection.connect({ address }) }), queueBase, prefix)
+  const client = new Client({ connection: await Connection.connect({ address }), ...(namespace ? { namespace } : {}) })
+  return fromClient(client, queueBase, prefix)
 }
 
 export class RecordingController implements RunController {
