@@ -34,6 +34,8 @@ import { ChangeHub, withChangeEvents } from "./events"
 
 export interface Deps {
   store: Store
+  /** Who is told what happened (domain/events.ts). Absent: the log. */
+  eventHandlers?: ReadonlyArray<svc.EventHandler>
   auth: Authenticator
   controller: RunController
   /** Present only in dev: enables POST /auth/dev-login. */
@@ -401,6 +403,9 @@ export function createApp(rawDeps: Deps) {
     ready: () => runtime.runPromise(svc.reconcileSchedules),
     /** Finishes what an outage left undone: decisions that did not reach their run. */
     sweep: () => runtime.runPromise(svc.deliverDecisions),
+    /** Hands the events kept with writes to their handlers (the log, unless `Deps.eventHandlers` says otherwise). */
+    deliverEvents: () =>
+      runtime.runPromise(svc.deliverEvents(rawDeps.eventHandlers ?? [svc.logHandler])).then(() => undefined),
     /** Closes the runs whose workflow ended without saying how. */
     reconcileRuns: () => runtime.runPromise(svc.reconcileRuns),
     /** Runs a program on the app's runtime, so its spans and logs are exported like the API's own. */

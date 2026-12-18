@@ -1,5 +1,14 @@
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { Unavailable } from "../domain/errors"
+import {
+  approvalDecided,
+  approvalRequested,
+  type DomainEvent,
+  DomainEventSchema,
+  eventsOfReport,
+  MAX_DELIVERY_ATTEMPTS,
+  type StoredEvent
+} from "../domain/events"
 import type {
   Agent,
   ApiIntegration,
@@ -55,6 +64,17 @@ import { migrate, migrations, type Queryable } from "./migrations"
 export type { Queryable } from "./migrations"
 
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v))
+/** Keeps events in the transaction of the write that made them; one already kept (same id) is the same fact. */
+const keepEvents = async (query: Queryable["query"], events: ReadonlyArray<DomainEvent>) => {
+  for (const e of events) {
+    await query("INSERT INTO outbox (id, tenant, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (id) DO NOTHING", [
+      e.id,
+      e.tenant,
+      JSON.stringify(e)
+    ])
+  }
+}
+
 const json = (v: unknown) => (v === undefined ? null : JSON.stringify(v))
 const opt = <T>(v: T | null): T | undefined => (v === null ? undefined : v)
 
@@ -274,6 +294,14 @@ export class PostgresStore implements Store {
     })
   }
 
+  /** A write and the events it made, together or not at all. */
+  private atomically<A>(fn: (q: Queryable["query"]) => Promise<A>): Effect.Effect<A, Unavailable> {
+    return Effect.tryPromise({
+      try: () => this.db.transaction((tx) => fn(tx.query)),
+      catch: (cause) => new Unavailable({ cause })
+    })
+  }
+
   claimWrite = (w: LedgerWrite) =>
     this.q(
       "INSERT INTO write_ledger (tenant, key, run_id, tool) VALUES ($1,$2,$3,$4) ON CONFLICT (tenant, key) DO NOTHING RETURNING key",
@@ -326,25 +354,34 @@ export class PostgresStore implements Store {
       Effect.map((rows) => rows[0] ? runFrom(rows[0]) : undefined)
     )
   insertRunIfAbsent = (r: Run) =>
-    this.q(
-      `INSERT INTO runs (id, tenant, agent_id, status, outcome, started_at, requester, summary, trial, parent)
+    this.atomically(async (query) => {
+      const { rows } = await query(
+        `INSERT INTO runs (id, tenant, agent_id, status, outcome, started_at, requester, summary, trial, parent)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10) ON CONFLICT (id) DO NOTHING RETURNING id`,
-      [
-        r.id,
-        r.tenant,
-        r.agentId,
-        r.status,
-        r.outcome ?? null,
-        r.startedAt,
-        r.requester,
-        json(r.summary),
-        r.trial === true,
-        r.parent ?? null
-      ]
-    ).pipe(Effect.map((rows) => rows.length === 1))
+        [
+          r.id,
+          r.tenant,
+          r.agentId,
+          r.status,
+          r.outcome ?? null,
+          r.startedAt,
+          r.requester,
+          json(r.summary),
+          r.trial === true,
+          r.parent ?? null
+        ]
+      )
+      if (rows.length !== 1) return false
+      await keepEvents(query, eventsOfReport(undefined, r))
+      return true
+    })
   upsertRun = (r: Run) =>
-    this.q(
-      `INSERT INTO runs (id, tenant, agent_id, status, outcome, started_at, requester, summary, trial, parent)
+    this.atomically(async (query) => {
+      // Locked, so the status this report is judged against is the one it replaces.
+      const before = await query("SELECT status FROM runs WHERE id = $1 FOR UPDATE", [r.id])
+      const known = Schema.decodeUnknownOption(Schema.Struct({ status: RunStatusSchema }))(before.rows[0])
+      const { rows } = await query(
+        `INSERT INTO runs (id, tenant, agent_id, status, outcome, started_at, requester, summary, trial, parent)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10)
      ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, outcome = EXCLUDED.outcome, summary = EXCLUDED.summary,
        started_at = EXCLUDED.started_at
@@ -352,19 +389,23 @@ export class PostgresStore implements Store {
        AND (runs.status NOT IN ('succeeded', 'failed', 'cancelled')
          OR (runs.status = EXCLUDED.status AND runs.outcome IS NOT DISTINCT FROM EXCLUDED.outcome))
      RETURNING id`, // the rule of domain/run.ts (applyReport): a run id never moves between tenants, an ended run stays ended, a trial is one from its start
-      [
-        r.id,
-        r.tenant,
-        r.agentId,
-        r.status,
-        r.outcome ?? null,
-        r.startedAt,
-        r.requester,
-        json(r.summary),
-        r.trial === true,
-        r.parent ?? null
-      ]
-    ).pipe(Effect.map((rows) => rows.length > 0))
+        [
+          r.id,
+          r.tenant,
+          r.agentId,
+          r.status,
+          r.outcome ?? null,
+          r.startedAt,
+          r.requester,
+          json(r.summary),
+          r.trial === true,
+          r.parent ?? null
+        ]
+      )
+      if (rows.length === 0) return false
+      await keepEvents(query, eventsOfReport(Option.getOrUndefined(known), r))
+      return true
+    })
 
   listAudit = (runId: RunId) =>
     this.q("SELECT run_id, ts, step, outcome FROM audit WHERE run_id = $1 ORDER BY seq", [runId]).pipe(
@@ -406,30 +447,58 @@ export class PostgresStore implements Store {
       Effect.map((rows) => rows[0] ? approvalFrom(rows[0]) : undefined)
     )
   insertApprovalIfAbsent = (a: Approval) =>
-    this.q(
-      `INSERT INTO approvals (id, run_id, tenant, requester, amount, status, tool, tool_description, summary, decided_by, decided_at, reason)
+    this.atomically(async (query) => {
+      const { rows } = await query(
+        `INSERT INTO approvals (id, run_id, tenant, requester, amount, status, tool, tool_description, summary, decided_by, decided_at, reason)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12) ON CONFLICT (id) DO NOTHING RETURNING id`,
-      [
-        a.id,
-        a.runId,
-        a.tenant,
-        a.requester,
-        a.amount,
-        a.status,
-        a.tool ?? null,
-        a.toolDescription ?? null,
-        json(a.summary),
-        a.decidedBy ?? null,
-        a.decidedAt ?? null,
-        a.reason ?? null
-      ]
-    ).pipe(Effect.map((rows) => rows.length === 1))
+        [
+          a.id,
+          a.runId,
+          a.tenant,
+          a.requester,
+          a.amount,
+          a.status,
+          a.tool ?? null,
+          a.toolDescription ?? null,
+          json(a.summary),
+          a.decidedBy ?? null,
+          a.decidedAt ?? null,
+          a.reason ?? null
+        ]
+      )
+      if (rows.length !== 1) return false
+      if (a.status === "pending") await keepEvents(query, [approvalRequested(a)])
+      return true
+    })
   /** The compare-and-set is the WHERE clause: of two concurrent deciders exactly one gets a row back. */
   decideApproval = (d: Approval) =>
+    this.atomically(async (query) => {
+      const { rows } = await query(
+        `UPDATE approvals SET status = $2, decided_by = $3, decided_at = $4, reason = $5, to_deliver = true WHERE id = $1 AND status = 'pending' RETURNING id`,
+        [d.id, d.status, d.decidedBy ?? null, d.decidedAt ?? null, d.reason ?? null]
+      )
+      if (rows.length !== 1) return false
+      if (d.status !== "pending") await keepEvents(query, [approvalDecided({ ...d, status: d.status })])
+      return true
+    })
+
+  pendingEvents = (limit: number) =>
     this.q(
-      `UPDATE approvals SET status = $2, decided_by = $3, decided_at = $4, reason = $5, to_deliver = true WHERE id = $1 AND status = 'pending' RETURNING id`,
-      [d.id, d.status, d.decidedBy ?? null, d.decidedAt ?? null, d.reason ?? null]
-    ).pipe(Effect.map((rows) => rows.length === 1))
+      "SELECT seq, created_at, doc FROM outbox WHERE delivered_at IS NULL AND attempts < $1 ORDER BY seq LIMIT $2",
+      [MAX_DELIVERY_ATTEMPTS, limit]
+    ).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({
+        seq: Schema.NumberFromString,
+        created_at: Schema.instanceOf(Date),
+        doc: DomainEventSchema
+      })))),
+      Effect.mapError((cause) => new Unavailable({ cause })),
+      Effect.map((rows) => rows.map((r): StoredEvent => ({ seq: r.seq, at: r.created_at.toISOString(), event: r.doc })))
+    )
+  eventDelivered = (id: string) =>
+    this.q("UPDATE outbox SET delivered_at = now() WHERE id = $1", [id]).pipe(Effect.asVoid)
+  eventFailed = (id: string) =>
+    this.q("UPDATE outbox SET attempts = attempts + 1 WHERE id = $1", [id]).pipe(Effect.asVoid)
 
   listUndelivered = () =>
     this.q(`SELECT ${APPROVAL_COLS} FROM approvals WHERE to_deliver ORDER BY decided_at, id LIMIT 100`)

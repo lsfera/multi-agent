@@ -8,6 +8,14 @@ import {
 } from "@agent-platform/contracts"
 import { Effect } from "effect"
 import { Unavailable } from "../domain/errors"
+import {
+  approvalDecided,
+  approvalRequested,
+  type DomainEvent,
+  eventsOfReport,
+  MAX_DELIVERY_ATTEMPTS,
+  type StoredEvent
+} from "../domain/events"
 import { runId } from "../domain/ids"
 import { applyReport, isEnded } from "../domain/run"
 import type {
@@ -61,6 +69,36 @@ export class MemoryStore implements Store {
   skillDefinitions = new Map<string, SkillDefinition>()
   jobDefinitions = new Map<string, JobDefinition>()
   versions = new Map<string, DefinitionVersion>()
+  /** The outbox: kept with the write, by id (the same fact twice is one). */
+  outbox = new Map<string, { seq: number; at: string; event: DomainEvent; attempts: number; delivered: boolean }>()
+
+  constructor(private readonly clock: () => string = () => new Date().toISOString()) {}
+
+  private keep(events: ReadonlyArray<DomainEvent>) {
+    for (const event of events) {
+      if (!this.outbox.has(event.id)) {
+        this.outbox.set(event.id, { seq: this.outbox.size + 1, at: this.clock(), event, attempts: 0, delivered: false })
+      }
+    }
+  }
+  pendingEvents = (limit: number) =>
+    Effect.sync((): ReadonlyArray<StoredEvent> =>
+      [...this.outbox.values()]
+        .filter((e) => !e.delivered && e.attempts < MAX_DELIVERY_ATTEMPTS)
+        .sort((a, b) => a.seq - b.seq)
+        .slice(0, limit)
+        .map(({ seq, at, event }) => ({ seq, at, event }))
+    )
+  eventDelivered = (id: string) =>
+    Effect.sync(() => {
+      const e = this.outbox.get(id)
+      if (e) e.delivered = true
+    })
+  eventFailed = (id: string) =>
+    Effect.sync(() => {
+      const e = this.outbox.get(id)
+      if (e) e.attempts += 1
+    })
 
   // Copied both ways, as a database would, so a caller cannot change what is kept.
   insertVersion = (v: DefinitionVersion) =>
@@ -249,13 +287,16 @@ export class MemoryStore implements Store {
     Effect.sync(() => {
       if (this.runs.has(run.id)) return false
       this.runs.set(run.id, run)
+      this.keep(eventsOfReport(undefined, run))
       return true
     })
   upsertRun = (run: Run) =>
     Effect.sync(() => {
-      const next = applyReport(this.runs.get(run.id), run)
+      const known = this.runs.get(run.id)
+      const next = applyReport(known, run)
       if (next === undefined) return false
       this.runs.set(run.id, next)
+      this.keep(eventsOfReport(known, next))
       return true
     })
   listAudit = (runId: RunId) => Effect.sync(() => this.audit.filter((a) => a.runId === runId))
@@ -293,6 +334,7 @@ export class MemoryStore implements Store {
   insertApprovalIfAbsent = (a: Approval) => Effect.sync(() => {
     if (this.approvals.has(a.id)) return false
     this.approvals.set(a.id, a)
+    if (a.status === "pending") this.keep([approvalRequested(a)])
     return true
   })
   decideApproval = (decided: Approval) => Effect.sync(() => {
@@ -300,6 +342,7 @@ export class MemoryStore implements Store {
     if (!current || current.status !== "pending") return false
     this.approvals.set(decided.id, decided)
     this.undelivered.add(decided.id)
+    if (decided.status !== "pending") this.keep([approvalDecided({ ...decided, status: decided.status })])
     return true
   })
   private readonly undelivered = new Set<ApprovalId>()
