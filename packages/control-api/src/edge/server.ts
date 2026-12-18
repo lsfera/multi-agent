@@ -79,7 +79,8 @@ const main = Effect.scoped(Effect.gen(function*() {
         Effect.sync(() =>
           new PgChangeBus({
             listenUrl: Redacted.value(listenUrl),
-            query: (text, params) => pool.query(text, params)
+            query: (text, params) => pool.query(text, params),
+            onProblem: (what, cause) => Effect.runFork(Effect.logWarning(what, cause))
           })
         ),
         (b) => Effect.promise(() => b.close())
