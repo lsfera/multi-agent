@@ -5,10 +5,12 @@ import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { beforeEach, describe, expect, it } from "vitest"
-import { createApp, decodeJob, demoUsers, DevAuthenticator, type Job, loadJobs, MemoryStore, seedDemo } from "../src"
+import { type Agent, createApp, decodeJob, demoUsers, DevAuthenticator, type Job, loadJobs, seedDemoInto } from "../src"
 import { isAllowed as isAllowedEffect } from "../src/domain/authz"
 import { Unavailable } from "../src/domain/errors"
 import { jobId, runId, tenantId } from "../src/domain/ids"
+import type { Store } from "../src/store/store"
+import { freshStore } from "./support/store"
 import { freshTemporal } from "./support/temporal"
 
 const job = (over: Record<string, unknown> = {}) => ({
@@ -65,8 +67,22 @@ describe("job definitions", () => {
   })
 })
 
-async function setup(jobs: Job[], store = new MemoryStore(), temporal?: Awaited<ReturnType<typeof freshTemporal>>) {
-  if (store.agents.length === 0) seedDemo(store, Date.now())
+const acme = tenantId("acme")
+/** Changes the agents the store knows, as a worker registering them again would. */
+const mapAgents = async (store: Store, f: (a: Agent) => Agent) => {
+  for (const a of await Effect.runPromise(store.listAgents(acme))) await Effect.runPromise(store.upsertAgent(f(a)))
+}
+const removeAgents = async (store: Store) => {
+  for (const a of await Effect.runPromise(store.listAgents(acme))) {
+    await Effect.runPromise(store.deleteAgent(acme, a.id))
+  }
+}
+
+async function setup(jobs: Job[], given?: Store, temporal?: Awaited<ReturnType<typeof freshTemporal>>) {
+  const store = given ?? (await freshStore()).store
+  if ((await Effect.runPromise(store.listAgents(acme))).length === 0) {
+    await Effect.runPromise(seedDemoInto(store, Date.now()))
+  }
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const { controller, probe } = temporal ?? await freshTemporal()
   const app = createApp({ store, auth: devAuth, devAuth, controller, jobs, ingestToken: "ingest" })
@@ -87,8 +103,9 @@ async function setup(jobs: Job[], store = new MemoryStore(), temporal?: Awaited<
     return call("POST", `/${jobId}/admit`, "mia", { release, ...body })
   }
   /** What a worker sends: the agent as the store knows it, with what changed. */
-  const register = (over: Record<string, unknown> = {}) => {
-    const { capabilities, ...agent } = store.agents.find((a) => a.id === "refund-agent")!
+  const register = async (over: Record<string, unknown> = {}) => {
+    const known = (await Effect.runPromise(store.listAgents(acme))).find((a) => a.id === "refund-agent")!
+    const { capabilities, ...agent } = known
     return app.request("/internal/agents", {
       method: "POST",
       headers: { "x-ingest-token": "ingest", "content-type": "application/json" },
@@ -199,15 +216,15 @@ describe("catalog admission", () => {
   })
 
   it("a changed agent spec makes it stale too, when both hashes are known", async () => {
-    t.store.agents = t.store.agents.map((a) => (a.id === "refund-agent" ? { ...a, specHash: "sha256:one" } : a))
+    await mapAgents(t.store, (a) => (a.id === "refund-agent" ? { ...a, specHash: "sha256:one" } : a))
     await t.admit("refund-nightly", grants)
     expect((await t.call("POST", "/refund-nightly/run", "bob")).status).toBe(200)
-    t.store.agents = t.store.agents.map((a) => (a.id === "refund-agent" ? { ...a, specHash: "sha256:two" } : a))
+    await mapAgents(t.store, (a) => (a.id === "refund-agent" ? { ...a, specHash: "sha256:two" } : a))
     expect((await t.call("POST", "/refund-nightly/run", "bob")).status).toBe(403)
   })
 
   it("a worker registering a changed agent removes the schedule at once; an unchanged one touches nothing", async () => {
-    t.store.agents = t.store.agents.map((a) => (a.id === "refund-agent" ? { ...a, specHash: "sha256:one" } : a))
+    await mapAgents(t.store, (a) => (a.id === "refund-agent" ? { ...a, specHash: "sha256:one" } : a))
     await t.admit("refund-nightly", grants)
     expect((await t.register()).status).toBe(200)
     const realSync = t.controller.syncSchedules
@@ -220,7 +237,7 @@ describe("catalog admission", () => {
   })
 
   it("checks schedules again on the next announcement when the check failed", async () => {
-    t.store.agents = t.store.agents.map((a) => (a.id === "refund-agent" ? { ...a, specHash: "sha256:one" } : a))
+    await mapAgents(t.store, (a) => (a.id === "refund-agent" ? { ...a, specHash: "sha256:one" } : a))
     await t.admit("refund-nightly", grants)
     const working = t.controller.syncSchedules
     t.controller.syncSchedules = () => Effect.fail(new Unavailable({ cause: "temporal is down" }))
@@ -292,17 +309,15 @@ describe("catalog admission", () => {
       (await t.call("POST", "/refund-nightly/admit", "bob", { ...grants, waiveApproval: ["payments.refund"] })).status
     ).toBe(403)
     // A write that cannot be repeated safely always waits for a person.
-    const [known] = t.store.agents
-    t.store.agents = t.store.agents.map((a) => ({
+    await mapAgents(t.store, (a) => ({
       ...a,
       tools: a.tools.map((x) => x.name === "payments.refund" ? { ...x, atMostOnce: true } : x)
     }))
-    expect(known).toBeDefined()
     expect((await t.admit("refund-nightly", { ...grants, waiveApproval: ["payments.refund"] })).status).toBe(400)
   })
 
   it("is not admitted before a worker has registered its agent, or the admission would go stale as it does", async () => {
-    t.store.agents = []
+    await removeAgents(t.store)
     const refused = await t.admit("refund-nightly", { ...grants, waiveApproval: ["payments.refund"] })
     expect(refused.status).toBe(409)
     expect(JSON.stringify(await refused.json())).toContain("is not registered")
@@ -326,22 +341,20 @@ describe("catalog admission", () => {
     for (const id of ["refund-nightly", "sched-only"]) await t.admit(`${id}`, grants)
     expect((await t.call("POST", "/sched-only/run", "bob")).status).toBe(409)
     expect((await t.call("POST", "/refund-nightly/run", "zed")).status).toBe(404)
-    t.store.agents = []
+    await removeAgents(t.store)
     expect((await t.call("POST", "/refund-nightly/run", "bob")).status).toBe(409)
     expect(await t.probe.started()).toEqual([])
   })
 
   const listed = async () =>
     (await (await t.call("GET", "", "mia")).json())[0] as { release: string; admission: { status: string } }
-  const specIs = (specHash: string) => {
-    t.store.agents = t.store.agents.map((a) => (a.id === "refund-agent" ? { ...a, specHash } : a))
-  }
+  const specIs = (specHash: string) => mapAgents(t.store, (a) => (a.id === "refund-agent" ? { ...a, specHash } : a))
 
   it("admits only the release the manager looked at", async () => {
     const seen = (await listed()).release
     expect(seen).toMatch(/^sha256:[0-9a-f]{64}$/)
     expect((await t.call("POST", "/refund-nightly/admit", "mia", grants)).status).toBe(400) // none named
-    specIs("sha256:one") // the agent changes after the manager looked
+    await specIs("sha256:one") // the agent changes after the manager looked
     expect((await t.call("POST", "/refund-nightly/admit", "mia", { ...grants, release: seen })).status).toBe(409)
     expect(await t.store.listAdmissions(tenantId("acme")).pipe(Effect.runPromise)).toEqual([])
     expect((await listed()).release).not.toBe(seen)
@@ -349,7 +362,7 @@ describe("catalog admission", () => {
   })
 
   it("gives every run of an admitted job its release, scheduled or started by hand", async () => {
-    specIs("sha256:one")
+    await specIs("sha256:one")
     await t.admit("refund-nightly", grants)
     const release = { id: (await listed()).release, agent: "sha256:one" }
     expect((await t.probe.schedules())[0]!.args.release).toEqual(release)

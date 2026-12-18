@@ -1,9 +1,11 @@
 import { decodeSpec, specHash } from "@agent-platform/arc-llm"
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { createApp, decodeJob, demoUsers, DevAuthenticator, type Job, MemoryStore, seedDemo } from "../src"
+import { createApp, decodeJob, demoUsers, DevAuthenticator, type Job } from "../src"
+import { tenantId } from "../src/domain/ids"
 import { jobHash } from "../src/domain/jobs"
 import type { IntegrationsView, JobView, VersionInfo } from "../src/domain/types"
+import { freshStore } from "./support/store"
 import { freshTemporal } from "./support/temporal"
 
 const agent = (over: Record<string, unknown> = {}) => ({
@@ -30,8 +32,7 @@ const hashOf = (over: Record<string, unknown> = {}) => Effect.runPromise(Effect.
 const FULL = /^sha256:[0-9a-f]{64}$/
 
 const setup = async (gitJobs: Job[] = []) => {
-  const store = new MemoryStore()
-  seedDemo(store, Date.now())
+  const { store, pool } = await freshStore({ sample: true })
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const { controller, probe } = await freshTemporal()
   const app = createApp({ store, auth: devAuth, devAuth, controller, jobs: gitJobs, ingestToken: "ingest" })
@@ -94,6 +95,7 @@ const setup = async (gitJobs: Job[] = []) => {
     call("POST", "/api/jobs/stock-daily/admit", "mia", { release: (await listed())[0]!.release, ...grants, ...over })
   return {
     store,
+    pool,
     controller,
     probe,
     call,
@@ -198,7 +200,8 @@ describe("immutable versions", () => {
     const t = await setup()
     expect((await t.register()).status).toBe(200)
     expect((await t.content("agent", await hashOf())).id).toBe("stock-helper")
-    expect(t.store.agents.find((a) => a.id === "stock-helper")).not.toHaveProperty("spec")
+    expect((await Effect.runPromise(t.store.listAgents(tenantId("acme")))).find((a) => a.id === "stock-helper")).not
+      .toHaveProperty("spec")
 
     const claimed = await t.register({ instructions: "Something else." }, { specHash: await hashOf(), name: "x" })
     expect(claimed.status).toBe(400)
@@ -222,8 +225,12 @@ describe("immutable versions", () => {
     const t = await setup()
     await t.addIntegration()
     await t.call("POST", "/api/definitions/agents", "carol", agent())
-    const kept = [...t.store.versions.values()].find((v) => v.kind === "agent")!
-    ;(kept.content as { instructions: string }).instructions = "Changed underneath."
+    // The versions are append-only at the database; the test lifts that to damage one, as a faulty disk would.
+    await t.pool.query("ALTER TABLE definition_versions DISABLE TRIGGER USER")
+    await t.pool.query(
+      `UPDATE definition_versions SET content = jsonb_set(content, '{instructions}', '"Changed underneath."') WHERE kind = 'agent'`
+    )
+    await t.pool.query("ALTER TABLE definition_versions ENABLE TRIGGER USER")
     expect((await t.read("agent", await hashOf())).status).toBe(500)
   })
 })

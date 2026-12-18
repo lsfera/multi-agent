@@ -1,8 +1,9 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, seedDemo } from "../src"
+import { createApp, demoUsers, DevAuthenticator } from "../src"
 import type { DefinitionsView, JobView } from "../src/domain/types"
 import { usableSkills } from "../src/service/sources"
+import { freshStore } from "./support/store"
 import { freshTemporal } from "./support/temporal"
 
 // A real Temporal, a namespace of its own for this file.
@@ -30,9 +31,8 @@ const scopes = {
   tenants: { acme: { teams: [], secrets: [], skills: ["refunds"] } }
 } as const
 
-const setup = () => {
-  const store = new MemoryStore()
-  seedDemo(store, Date.now())
+const setup = async () => {
+  const { store } = await freshStore({ sample: true })
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const app = createApp({
     store,
@@ -84,7 +84,7 @@ const setup = () => {
 
 describe("skills written in the console", () => {
   it("are written by a tenant admin only", async () => {
-    const t = setup()
+    const t = await setup()
     expect((await t.create(mine, "mia")).status).toBe(403)
     expect((await t.create(mine, "bob")).status).toBe(403)
     expect((await t.create()).status).toBe(200)
@@ -94,7 +94,7 @@ describe("skills written in the console", () => {
   })
 
   it("are listed beside the tenant's skills from git, which they cannot replace", async () => {
-    const t = setup()
+    const t = await setup()
     await t.create()
     expect((await t.view()).skills.map((s) => [s.id, s.origin])).toEqual([["greetings", "console"], ["refunds", "git"]])
     expect((await t.create({ ...mine, id: "refunds" })).status).toBe(409)
@@ -105,7 +105,7 @@ describe("skills written in the console", () => {
   })
 
   it("are refused with a bad id, no text or more than 16 KB", async () => {
-    const t = setup()
+    const t = await setup()
     for (
       const bad of [
         { id: "Bad Id" },
@@ -118,7 +118,7 @@ describe("skills written in the console", () => {
   })
 
   it("reach a worker with their content, which one in git does not", async () => {
-    const t = setup()
+    const t = await setup()
     await t.create()
     const served = await t.worker()
     expect(served.find((s) => s.id === "greetings")!.skill).toEqual(mine)
@@ -126,7 +126,7 @@ describe("skills written in the console", () => {
   })
 
   it("cannot be deleted while an agent reads them", async () => {
-    const t = setup()
+    const t = await setup()
     await t.create()
     expect((await t.call("POST", "/api/definitions/agents", "carol", agent)).status).toBe(200)
     const refused = await t.call("DELETE", "/api/definitions/skills/greetings", "carol")
@@ -137,7 +137,7 @@ describe("skills written in the console", () => {
   })
 
   it("make an admission stale when changed, and show the manager both texts", async () => {
-    const t = setup()
+    const t = await setup()
     await t.create()
     await t.call("POST", "/api/definitions/agents", "carol", agent)
     await t.register()
@@ -172,7 +172,7 @@ describe("skills written in the console", () => {
 
 describe("a trial of an agent whose skill was just changed", () => {
   it("waits until the worker serves the new text", async () => {
-    const t = setup()
+    const t = await setup()
     await t.create()
     await t.call("POST", "/api/definitions/agents", "carol", agent)
     await t.register()
@@ -188,7 +188,7 @@ describe("a trial of an agent whose skill was just changed", () => {
 
 describe("a skill taken out of an agent", () => {
   it("can be deleted before any worker serves the new spec", async () => {
-    const t = setup()
+    const t = await setup()
     await t.create()
     await t.call("POST", "/api/definitions/agents", "carol", agent)
     await t.register()
@@ -201,7 +201,7 @@ describe("a skill taken out of an agent", () => {
 
 describe("a skill in git added under an id the console had", () => {
   it("leaves a tenant that does not have it its own", async () => {
-    const t = setup()
+    const t = await setup()
     await t.store.insertSkillDefinition({
       tenant: "globex" as never,
       id: "refunds",
@@ -219,7 +219,7 @@ describe("a skill in git added under an id the console had", () => {
   })
 
   it("is the one in force for a tenant that has it", async () => {
-    const t = setup()
+    const t = await setup()
     await t.store.insertSkillDefinition({
       tenant: "acme" as never,
       id: "refunds",

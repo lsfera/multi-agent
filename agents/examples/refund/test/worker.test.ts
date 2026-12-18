@@ -1,6 +1,6 @@
 import { Brain, CedarPolicyLive, fixedLimits, type RunResult, runtimeLayer } from "@agent-platform/arc-runtime"
 import { runWorker } from "@agent-platform/arc-runtime/worker"
-import { MemoryStore, storeReporterLayer, tenantId } from "@agent-platform/control-api"
+import { storeReporterLayer, tenantId } from "@agent-platform/control-api"
 import { Client, Connection } from "@temporalio/client"
 import { Cause, Effect, Exit, Fiber, Layer } from "effect"
 import { randomUUID } from "node:crypto"
@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest"
 import { ScriptedRefundBrain } from "../src/brain"
 import { demoServices } from "../src/demo-services"
 import { buildRegistry } from "../src/domain"
-import { address } from "./harness"
+import { address, freshStore } from "./harness"
 
 describe("worker entrypoint", () => {
   it("fails startup before polling when the services do not build", async () => {
@@ -18,7 +18,7 @@ describe("worker entrypoint", () => {
       policy: CedarPolicyLive,
       limits: fixedLimits(1000),
       brain: Layer.effect(Brain, Effect.fail("brain config invalid")),
-      reporter: storeReporterLayer(new MemoryStore())
+      reporter: storeReporterLayer(await freshStore())
     })
     const exit = await Effect.runPromiseExit(Effect.scoped(runWorker({ layer: broken, taskQueue: "never", address })))
     expect(Exit.isFailure(exit)).toBe(true)
@@ -28,7 +28,7 @@ describe("worker entrypoint", () => {
   // Against the harness's Temporal server, like the scenarios.
   it("runs a refund end to end, then drains and releases everything when interrupted", async () => {
     const taskQueue = `worker-${randomUUID()}`
-    const store = new MemoryStore()
+    const store = await freshStore()
     const layer = runtimeLayer({
       tenant: "acme",
       registry: buildRegistry(demoServices()),

@@ -14,7 +14,8 @@ import {
 } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { createApp, decodeJob, demoUsers, DevAuthenticator, MemoryStore, seedDemo } from "../src"
+import { createApp, decodeJob, demoUsers, DevAuthenticator } from "../src"
+import { freshStore } from "./support/store"
 import { freshTemporal } from "./support/temporal"
 
 // A real Temporal, a namespace of its own for this file.
@@ -59,8 +60,7 @@ const entry = {
 
 describe("what the console reads", () => {
   it("fits the schemas, on every answer", async () => {
-    const store = new MemoryStore()
-    seedDemo(store, Date.now())
+    const { store } = await freshStore({ sample: true })
     const devAuth = new DevAuthenticator("test-secret", demoUsers)
     const gitJob = await Effect.runPromise(decodeJob({
       id: "nightly",

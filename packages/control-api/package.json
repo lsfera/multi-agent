@@ -6,7 +6,8 @@
   "description": "Control API for the web console: runs, approvals, audit, settings. DRAFT foundation.",
   "exports": {
     ".": "./src/index.ts",
-    "./types": "./src/domain/types.ts"
+    "./types": "./src/domain/types.ts",
+    "./testing": "./src/testing.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

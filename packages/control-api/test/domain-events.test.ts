@@ -1,9 +1,10 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore, type Run, seedDemo } from "../src"
+import { createApp, demoUsers, DevAuthenticator, type Run } from "../src"
 import { type DomainEvent, eventsOfReport, MAX_DELIVERY_ATTEMPTS } from "../src/domain/events"
 import { approvalId, runId, tenantId } from "../src/domain/ids"
 import type { EventHandler } from "../src/service"
+import { freshStore } from "./support/store"
 import { freshTemporal, openSampleRuns } from "./support/temporal"
 
 // A real Temporal, a namespace of its own for this file.
@@ -38,12 +39,13 @@ describe("eventsOfReport", () => {
   })
 })
 
-function setup(handlers: ReadonlyArray<EventHandler>) {
-  // A clock the test moves, so the wait after a failure passes at once.
-  let now = Date.parse("2026-12-18T10:00:00.000Z")
-  const later = () => void (now += 10 * 60_000)
-  const store = new MemoryStore(() => new Date(now).toISOString())
-  seedDemo(store, Date.now())
+async function setup(handlers: ReadonlyArray<EventHandler>) {
+  const { store, pool } = await freshStore({ sample: true })
+  // The sample data's own events were delivered long ago: what a test sees is what it did.
+  await pool.query("UPDATE outbox SET delivered_at = now()")
+  // The wait after a failure passes at once: the last attempt is a day old.
+  const later = () =>
+    pool.query("UPDATE outbox SET last_attempt_at = now() - interval '1 day' WHERE delivered_at IS NULL")
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const app = createApp({
     store,
@@ -69,7 +71,7 @@ function setup(handlers: ReadonlyArray<EventHandler>) {
 describe("delivering events", () => {
   it("hands a decision's event to each handler once, and then it is done", async () => {
     const seen: DomainEvent[] = []
-    const { app, decide } = setup([{ name: "rec", handle: (e) => Effect.sync(() => void seen.push(e)) }])
+    const { app, decide } = await setup([{ name: "rec", handle: (e) => Effect.sync(() => void seen.push(e)) }])
     expect((await decide()).status).toBe(200)
     await app.deliverEvents()
     await app.deliverEvents()
@@ -84,18 +86,18 @@ describe("delivering events", () => {
 
   it("tries again what a handler failed on, until the limit, then leaves it", async () => {
     let calls = 0
-    const { app, decide, later } = setup([{ name: "flaky", handle: () => (calls++, Effect.fail("down")) }])
+    const { app, decide, later } = await setup([{ name: "flaky", handle: () => (calls++, Effect.fail("down")) }])
     await decide()
     for (let i = 0; i < MAX_DELIVERY_ATTEMPTS + 3; i++) {
       await app.deliverEvents()
-      later()
+      await later()
     }
     expect(calls).toBe(MAX_DELIVERY_ATTEMPTS)
   })
 
   it("does not call a handler that is down again at once, however often it is nudged", async () => {
     let calls = 0
-    const { app, decide } = setup([{ name: "flaky", handle: () => (calls++, Effect.fail("down")) }])
+    const { app, decide } = await setup([{ name: "flaky", handle: () => (calls++, Effect.fail("down")) }])
     await decide()
     for (let i = 0; i < 20; i++) await app.deliverEvents()
     expect(calls).toBe(1)
@@ -104,18 +106,18 @@ describe("delivering events", () => {
   it("sends a retry only to the handler that has not taken the event", async () => {
     let down = true
     const seen: string[] = []
-    const { app, decide, later } = setup([
+    const { app, decide, later } = await setup([
       { name: "ok", handle: (e) => Effect.sync(() => void seen.push(e.id)) },
       { name: "later", handle: () => (down ? Effect.fail("down") : Effect.void) }
     ])
     await decide()
     await app.deliverEvents()
-    later()
+    await later()
     await app.deliverEvents()
     down = false
-    later()
+    await later()
     await app.deliverEvents()
-    later()
+    await later()
     await app.deliverEvents()
     expect(seen).toEqual([`approval-decided:${approvalId("appr-1")}`])
   })
@@ -123,7 +125,7 @@ describe("delivering events", () => {
   it("keeps the events of one run in order when the first fails", async () => {
     const order: string[] = []
     let down = true
-    const { app, store, later } = setup([{
+    const { app, store, later } = await setup([{
       name: "n",
       handle: (e) => e._tag === "RunStarted" && down ? Effect.fail("down") : Effect.sync(() => void order.push(e._tag))
     }])
@@ -133,14 +135,14 @@ describe("delivering events", () => {
     await app.deliverEvents() // RunStarted fails, so RunEnded of the same run waits
     expect(order).toEqual([])
     down = false
-    later()
+    await later()
     await app.deliverEvents()
     expect(order).toEqual(["RunStarted", "RunEnded"])
   })
 
   it("does not make an event of a decision that lost", async () => {
     const seen: DomainEvent[] = []
-    const { app, decide } = setup([{ name: "rec", handle: (e) => Effect.sync(() => void seen.push(e)) }])
+    const { app, decide } = await setup([{ name: "rec", handle: (e) => Effect.sync(() => void seen.push(e)) }])
     await decide()
     expect((await decide()).status).not.toBe(200)
     await app.deliverEvents()

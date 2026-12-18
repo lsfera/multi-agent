@@ -321,7 +321,7 @@ export interface Store
     LockStore
 {}
 
-export { seedDemo } from "./demo-data"
+export { demoData, seedDemo, seedDemoInto } from "./demo-data"
 export { MemoryStore } from "./memory-store"
 // Re-exported so importers keep one place. These modules import only types from this one: keep it so (no runtime cycle).
 export { newestFirst } from "./store-rules"

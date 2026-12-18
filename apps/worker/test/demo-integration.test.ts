@@ -1,9 +1,10 @@
 // The demo setup against the control API, over the travel demo's own files: what one demo saved earlier is replaced
 // when another wants more of the same API, and then left alone.
-import { createApp, demoUsers, DevAuthenticator, MemoryStore } from "@agent-platform/control-api"
-import { Effect } from "effect"
+import { createApp, createTemporalController, demoUsers, DevAuthenticator } from "@agent-platform/control-api"
+import { openStore } from "@agent-platform/control-api/testing"
+import { startPostgres, startTemporal } from "@agent-platform/testing"
 import { readFile } from "node:fs/promises"
-import { beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import type { Call } from "../src/client"
 import { setUpIntegration } from "../src/demo-integration"
 
@@ -18,13 +19,24 @@ const wantedBy = async (file: string) => {
 }
 
 const auth = new DevAuthenticator("test", demoUsers)
+// Real Postgres and Temporal. No run is started here; a saved or removed integration reconciles the schedules, of
+// which there are none.
+const postgres = await startPostgres()
+const temporal = await startTemporal()
+const { store, pool } = await openStore(postgres.url("postgres"))
 const app = createApp({
-  // No run is started here; a saved or removed integration reconciles the schedules, of which there are none.
-  controller: { syncSchedules: () => Effect.void } as unknown as Parameters<typeof createApp>[0]["controller"],
-  store: new MemoryStore(),
+  controller: await createTemporalController(temporal.address),
+  store,
   auth,
   devAuth: auth,
   ingestTokens: { acme: "acme-token" }
+})
+
+afterAll(async () => {
+  await app.dispose()
+  await pool.end().catch(() => {})
+  await postgres.stop()
+  await temporal.stop()
 })
 
 let admin: Call

@@ -10,7 +10,8 @@ import {
   runtimeLayer,
   workflowsPath
 } from "@agent-platform/arc-runtime"
-import { startTemporal } from "@agent-platform/testing"
+import { openStore } from "@agent-platform/control-api/testing"
+import { type Postgres, startPostgres, startTemporal } from "@agent-platform/testing"
 import { Client, Connection } from "@temporalio/client"
 import { NativeConnection, Worker } from "@temporalio/worker"
 import type { Layer } from "effect"
@@ -23,6 +24,20 @@ import { buildRegistry, type RefundServices, refundTools } from "../src/domain"
 const temporal = await startTemporal()
 afterAll(() => temporal.stop())
 export const address = temporal.address
+
+// A real Postgres for the API's store, started when a test first asks for one, and a database of its own for each.
+let postgres: Promise<Postgres> | undefined
+const pools: Array<() => Promise<unknown>> = []
+afterAll(async () => {
+  await Promise.all(pools.map((close) => close()))
+  if (postgres) await (await postgres).stop()
+})
+export const freshStore = async () => {
+  postgres ??= startPostgres()
+  const opened = await openStore((await postgres).url("postgres"))
+  pools.push(opened.close)
+  return opened.store
+}
 
 export interface Wiring {
   services: RefundServices

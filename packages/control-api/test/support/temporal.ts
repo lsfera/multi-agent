@@ -3,7 +3,7 @@ import { Client, Connection, WorkflowNotFoundError } from "@temporalio/client"
 import { Effect } from "effect"
 import { randomUUID } from "node:crypto"
 import { inject } from "vitest"
-import { createTemporalController, MemoryStore, type RunController, seedDemo } from "../../src"
+import { createTemporalController, demoData, type RunController } from "../../src"
 
 // The real Temporal of the run (global-temporal.ts), as a test uses it: a namespace of its own, the real controller on
 // it, and a probe that reads back what Temporal stored. No worker runs: a test checks what the API asked Temporal for.
@@ -111,9 +111,7 @@ export async function freshTemporal() {
  * is decided only while its run's workflow is open, and the decision is a signal to that workflow.
  */
 export const openSampleRuns = async (controller: RunController) => {
-  const sample = new MemoryStore()
-  seedDemo(sample, 0)
-  for (const run of sample.runs.values()) {
+  for (const run of demoData(0).runs) {
     await Effect.runPromise(controller.start(run.id, {
       agentId: run.agentId,
       tenant: run.tenant,

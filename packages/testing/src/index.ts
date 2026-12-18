@@ -20,6 +20,8 @@ const address = (container: StartedTestContainer, port: number) =>
 export const startPostgres = async () => {
   const container = await new GenericContainer(POSTGRES_IMAGE)
     .withEnvironment({ POSTGRES_USER: "platform", POSTGRES_PASSWORD: PASSWORD, POSTGRES_DB: "platform" })
+    // Many tests, each with a database and a pool of its own: more than the default of 100 connections.
+    .withCommand(["postgres", "-c", "max_connections=400", "-c", "fsync=off"])
     .withExposedPorts(5432)
     // Said twice: once by the server that sets the database up, once by the one that stays.
     .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/, 2))

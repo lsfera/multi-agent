@@ -1,8 +1,9 @@
 import { Effect, Fiber } from "effect"
 import { describe, expect, it } from "vitest"
-import { MemoryStore, type Run, seedDemo } from "../src"
+import { type Run } from "../src"
 import { runId, tenantId } from "../src/domain/ids"
 import { dispatchOnWake, Wake, withWake } from "../src/edge/wake"
+import { freshStore } from "./support/store"
 
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
 /** Waits until `ok` holds (up to 3 s), then a moment more to see that nothing else follows. */
@@ -99,8 +100,7 @@ describe("nudging from the store", () => {
   })
 
   it("nudges for a write that took effect, and not for one that did not", async () => {
-    const inner = new MemoryStore()
-    seedDemo(inner, Date.now())
+    const { store: inner } = await freshStore({ sample: true })
     await dispatching("30 seconds", async ({ wake, rounds }) => {
       const store = withWake(inner, wake)
       await until(() => rounds() === 1)
@@ -125,8 +125,7 @@ describe("nudging from the store", () => {
     const wake = await Effect.runPromise(Wake.make)
     let told = 0
     wake.relayTo(() => told++)
-    const inner = new MemoryStore()
-    seedDemo(inner, 0)
+    const { store: inner } = await freshStore({ sample: 0 })
     const store = withWake(inner, wake)
     const pending = (await Effect.runPromise(store.listApprovals(tenantId("acme"), "pending")))[0]!
     await Effect.runPromise(store.decideApproval({ ...pending, status: "approved", decidedBy: "alice" }))

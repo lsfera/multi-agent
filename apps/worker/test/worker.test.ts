@@ -12,10 +12,11 @@ import {
   createTemporalController,
   demoUsers,
   DevAuthenticator,
-  MemoryStore,
-  runId
+  runId,
+  tenantId
 } from "@agent-platform/control-api"
-import { startTemporal, testCatalogRoot } from "@agent-platform/testing"
+import { openStore } from "@agent-platform/control-api/testing"
+import { startPostgres, startTemporal, testCatalogRoot } from "@agent-platform/testing"
 import { serve } from "@hono/node-server"
 import { Client, Connection } from "@temporalio/client"
 import { ConfigProvider, Effect, Fiber } from "effect"
@@ -88,7 +89,16 @@ const spec = {
 // One real Temporal for the file: the API starts runs on it, and the worker below serves them.
 const server = await startTemporal()
 const auth = new DevAuthenticator("test", demoUsers)
-const store = new MemoryStore()
+// The API's store is a real Postgres, as a deployment has.
+const postgres = await startPostgres()
+const { store, pool } = await openStore(postgres.url("postgres"))
+const acme = tenantId("acme")
+const agents = async () => Effect.runPromise(store.listAgents(acme))
+const audit = async (run: string) => Effect.runPromise(store.listAudit(runId(run)))
+const versions = async () =>
+  (await pool.query("SELECT kind, hash, name FROM definition_versions")).rows as Array<
+    { kind: string; hash: string; name: string }
+  >
 const allowedHosts: Record<string, string[]> = { "api-acme-stock": ["127.0.0.1"] }
 const app = createApp({
   store,
@@ -144,6 +154,8 @@ afterAll(async () => {
   upstream.close()
   model.close()
   await app.dispose()
+  await pool.end().catch(() => {})
+  await postgres.stop()
   await server.stop()
 })
 
@@ -328,10 +340,10 @@ describe("the worker", () => {
     )
     try {
       await new Promise((r) => setTimeout(r, 500))
-      expect(store.agents).toEqual([])
+      expect(await agents()).toEqual([])
       await addStock()
-      await expect.poll(() => store.agents.map((a) => a.id), { timeout: 20_000 }).toEqual(["stock-assistant"])
-      const { specHash, integrations } = store.agents[0]!
+      await expect.poll(async () => (await agents()).map((a) => a.id), { timeout: 20_000 }).toEqual(["stock-assistant"])
+      const { specHash, integrations } = (await agents())[0]!
 
       const result = await temporal.client.workflow.execute("agentRun", {
         taskQueue: tenantQueue(env.TASK_QUEUE, "acme"),
@@ -348,24 +360,26 @@ describe("the worker", () => {
       expect(result).toMatchObject({ status: "succeeded", output: { answer: "I-1 is out of stock" } })
       expect(received).toEqual([{ url: "/items", key: KEY }])
       // The run says which versions it used, and the agent's can be read back.
-      const summary = store.runs.get(runId("generic-worker-run"))!.summary
+      const summary = (await Effect.runPromise(store.getRun(runId("generic-worker-run"))))!.summary
       expect(summary).toMatchObject({
         spec: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
         release: "sha256:the-release",
         job: "sha256:the-job",
         "integration.stock": expect.stringMatching(/^sha256:[0-9a-f]{64}$/)
       })
-      expect(store.audit.filter((a) => a.runId === "generic-worker-run" && a.step === "versions").map((a) => a.outcome))
+      expect((await audit("generic-worker-run")).filter((a) => a.step === "versions").map((a) => a.outcome))
         .toEqual([`release sha256:the-release job sha256:the-job integration.stock ${summary["integration.stock"]}`])
-      expect([...store.versions.values()]).toContainEqual(
+      expect(await versions()).toContainEqual(
         expect.objectContaining({ kind: "agent", hash: summary.spec, name: "stock-assistant" })
       )
-      expect([...store.versions.values()]).toContainEqual(
+      expect(await versions()).toContainEqual(
         expect.objectContaining({ kind: "integration", hash: summary["integration.stock"], name: "stock" })
       )
       expect(prompts.join()).toContain("I-2")
       expect(prompts.join()).not.toContain(KEY)
-      expect(store.audit.map((a) => `${a.step} ${a.outcome}`)).toContain("tool:stock.listItems ok")
+      expect((await audit("generic-worker-run")).map((a) => `${a.step} ${a.outcome}`)).toContain(
+        "tool:stock.listItems ok"
+      )
 
       // A release admitted for another agent, another API version or one more API: nothing is asked or called.
       const asked = [prompts.length, received.length]
@@ -388,7 +402,7 @@ describe("the worker", () => {
           }]
         })
         expect(refused).toMatchObject({ status: "parked" })
-        expect(store.audit.filter((a) => a.runId === `other-release-${n}`).map((a) => `${a.step} ${a.outcome}`))
+        expect((await audit(`other-release-${n}`)).map((a) => `${a.step} ${a.outcome}`))
           .toContain("release parked")
       }
       expect([prompts.length, received.length]).toEqual(asked)
@@ -406,7 +420,7 @@ describe("the worker", () => {
           workflowId: "ended-during-an-outage",
           args: [{ agentId: "stock-assistant", tenant: "acme", requester: "dave", input: { question: "What is out?" } }]
         })
-        expect(store.runs.get(runId("ended-during-an-outage"))?.status).toBe("succeeded")
+        expect((await Effect.runPromise(store.getRun(runId("ended-during-an-outage"))))?.status).toBe("succeeded")
       } finally {
         store.upsertRun = upsert
       }
@@ -425,7 +439,7 @@ describe("the worker", () => {
       REST_INTERNAL_HOSTS: "127.0.0.1",
       OLLAMA_URL: modelUrl
     }
-    const ids = () => store.agents.map((a) => a.id).sort()
+    const ids = async () => (await agents()).map((a) => a.id).sort()
     const worker = Effect.runFork(
       program.pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env })))
     )
@@ -444,7 +458,7 @@ describe("the worker", () => {
       expect((await asCarol("/api/definitions/agents/made-here", "DELETE")).status).toBe(200)
       // Longer than one look, so the worker has had the chance to register it again.
       await new Promise((r) => setTimeout(r, 7_000))
-      expect(ids()).not.toContain("made-here")
+      expect(await ids()).not.toContain("made-here")
     } finally {
       await Effect.runPromise(Fiber.interrupt(worker))
     }
@@ -461,7 +475,7 @@ describe("the worker", () => {
       REST_INTERNAL_HOSTS: "127.0.0.1",
       OLLAMA_URL: modelUrl
     }
-    const ids = () => store.agents.map((a) => a.id).sort()
+    const ids = async () => (await agents()).map((a) => a.id).sort()
     const worker = Effect.runFork(
       program.pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env })))
     )
@@ -513,7 +527,7 @@ describe("the worker", () => {
       expect(await run).toMatchObject({ status: "succeeded", output: { answer: "I-1 is out of stock" } })
       // Two steps, two calls: the one under way when the worker stopped was not asked again.
       expect(prompts.length).toBe(2)
-      await expect.poll(() => store.agents.map((a) => a.id), { timeout: 30_000 }).toContain("added-meanwhile")
+      await expect.poll(async () => (await agents()).map((a) => a.id), { timeout: 30_000 }).toContain("added-meanwhile")
       expect((await asCarol("/api/definitions/agents/added-meanwhile", "DELETE")).status).toBe(200)
     } finally {
       await Effect.runPromise(Fiber.interrupt(worker))
@@ -591,7 +605,7 @@ describe("the worker", () => {
 
       expect(await run).toMatchObject({ status: "parked" })
       expect(received).toEqual([])
-      expect(store.audit.filter((a) => a.runId === "changed-run").map((a) => `${a.step} ${a.outcome}`))
+      expect((await audit("changed-run")).map((a) => `${a.step} ${a.outcome}`))
         .toContain("definitions_changed parked")
     } finally {
       await Effect.runPromise(Fiber.interrupt(worker))

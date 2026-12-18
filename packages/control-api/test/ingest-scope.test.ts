@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest"
-import { createApp, demoUsers, DevAuthenticator, MemoryStore } from "../src"
+import { createApp, demoUsers, DevAuthenticator } from "../src"
 import { runId, tenantId } from "../src/domain/ids"
+import { freshStore } from "./support/store"
 
 // A worker's credential belongs to one tenant: what it reports or reads is that tenant's.
-const setup = () => {
-  const store = new MemoryStore()
+const setup = async () => {
+  const { store } = await freshStore()
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const app = createApp({
     store,
@@ -36,7 +37,7 @@ const run = (over: Record<string, unknown> = {}) => ({
 
 describe("an ingest credential is tied to a tenant", () => {
   it("takes its own tenant's reports and refuses another's", async () => {
-    const t = setup()
+    const t = await setup()
     expect((await t.post("/runs", "acme-token", run())).status).toBe(200)
     expect((await Effect_run(t.store.getRun(runId("run-1"))))?.tenant).toBe("acme")
     // globex's worker names acme's tenant: refused, nothing written
@@ -50,7 +51,7 @@ describe("an ingest credential is tied to a tenant", () => {
   })
 
   it("refuses record and audit entries of another tenant's run, and of a run no one reported", async () => {
-    const t = setup()
+    const t = await setup()
     await t.post("/runs", "acme-token", run())
     const audit = { runId: "run-1", ts: "2026-12-15T10:00:01.000Z", step: "x", outcome: "y" }
     expect((await t.post("/audit", "acme-token", audit)).status).toBe(200)
@@ -71,7 +72,7 @@ describe("an ingest credential is tied to a tenant", () => {
   })
 
   it("reads only its own tenant's limits, grants, integrations, databases, definitions and bindings", async () => {
-    const t = setup()
+    const t = await setup()
     for (const path of ["limits", "plugins/grants", "integrations", "databases", "definitions/agents"]) {
       expect((await t.get(`/${path}?tenant=acme`, "acme-token")).status, path).toBe(200)
       expect((await t.get(`/${path}?tenant=acme`, "globex-token")).status, path).toBe(403)
@@ -82,7 +83,7 @@ describe("an ingest credential is tied to a tenant", () => {
   })
 
   it("knows no other credential", async () => {
-    const t = setup()
+    const t = await setup()
     for (const token of ["", "dev-ingest", "globex"]) {
       expect((await t.get("/limits?tenant=acme", token)).status, token).toBe(403)
     }
@@ -90,10 +91,11 @@ describe("an ingest credential is tied to a tenant", () => {
 })
 
 describe("a run's status only moves forward, in its own tenant", () => {
-  const status = async (t: ReturnType<typeof setup>) => (await Effect_run(t.store.getRun(runId("run-1"))))?.status
+  const status = async (t: Awaited<ReturnType<typeof setup>>) =>
+    (await Effect_run(t.store.getRun(runId("run-1"))))?.status
 
   it("keeps an ended run ended, and takes the same last report again", async () => {
-    const t = setup()
+    const t = await setup()
     await t.post("/runs", "acme-token", run())
     await t.post("/runs", "acme-token", run({ status: "succeeded", outcome: "succeeded" }))
     // a late report from an earlier step, or a retry of one, does not reopen it
@@ -107,7 +109,7 @@ describe("a run's status only moves forward, in its own tenant", () => {
   })
 
   it("moves while it is under way, and keeps who asked and the trial flag from its first report", async () => {
-    const t = setup()
+    const t = await setup()
     await t.post("/runs", "acme-token", run({ trial: true }))
     await t.post("/runs", "acme-token", run({ status: "waiting_approval", requester: "mallory", trial: false }))
     const now = await Effect_run(t.store.getRun(runId("run-1")))
@@ -115,7 +117,7 @@ describe("a run's status only moves forward, in its own tenant", () => {
   })
 
   it("never moves a run id to another tenant", async () => {
-    const unscoped = new MemoryStore()
+    const { store: unscoped } = await freshStore()
     await Effect_run(unscoped.upsertRun({ ...run(), id: runId("run-1"), tenant: tenantId("acme") } as never))
     const moved = await Effect_run(
       unscoped.upsertRun({ ...run({ tenant: "globex" }), id: runId("run-1"), tenant: tenantId("globex") } as never)

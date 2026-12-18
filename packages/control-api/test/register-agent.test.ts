@@ -1,6 +1,8 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { MemoryStore, registerAgent } from "../src"
+import { registerAgent } from "../src"
+import { tenantId } from "../src/domain/ids"
+import { freshStore } from "./support/store"
 
 const declaration = {
   id: "a",
@@ -13,13 +15,13 @@ const declaration = {
 
 describe("registerAgent", () => {
   it("keeps the agent for the tenant", async () => {
-    const store = new MemoryStore()
+    const { store } = await freshStore()
     await Effect.runPromise(registerAgent(store, "acme", declaration))
-    expect(store.agents.map((a) => a.id)).toEqual(["a"])
+    expect((await Effect.runPromise(store.listAgents(tenantId("acme")))).map((a) => a.id)).toEqual(["a"])
   })
 
   it("reports a bad tenant as a bad request, not as the store being down", async () => {
-    const out = await Effect.runPromise(Effect.flip(registerAgent(new MemoryStore(), "", declaration)))
+    const out = await Effect.runPromise(Effect.flip(registerAgent((await freshStore()).store, "", declaration)))
     expect(out._tag).toBe("BadRequest")
   })
 })
