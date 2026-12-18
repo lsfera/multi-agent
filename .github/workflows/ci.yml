@@ -80,7 +80,7 @@ jobs:
       - name: Install Chromium
         run: pnpm --filter @agent-platform/console exec playwright install --with-deps chromium
       - name: Run e2e (control API with dev auth + Vite dev server, no Temporal needed)
-        run: pnpm --filter @agent-platform/console e2e   # dev login, then the OIDC flow against a fake provider
+        run: pnpm --filter @agent-platform/console e2e   # dev login, then the OIDC flow against Dex
       - name: Upload report on failure
         if: failure()
         uses: actions/upload-artifact@v4

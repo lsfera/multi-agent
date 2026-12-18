@@ -3,12 +3,13 @@ import { fileURLToPath } from "node:url"
 
 const jobsDir = fileURLToPath(new URL("./e2e/jobs", import.meta.url))
 // The repository's own catalog ships no server; the catalog test grants the test entry (packages/testing/catalog).
+const directoryFile = fileURLToPath(new URL("../../deploy/compose/dev-directory.json", import.meta.url))
 const catalogDir = fileURLToPath(new URL("../../packages/testing/catalog", import.meta.url))
 
 // Browser e2e: real control API (in-memory store with its sample data, dev auth, recording controller) + Vite dev server.
 // The demo data is mutated by the tests, so they run serially in one worker, in file order.
 // PW_CHROMIUM_PATH points at a preinstalled Chromium; CI uses `playwright install chromium` instead.
-// E2E_MODE=oidc runs the sign-in flow against a fake OpenID Connect provider instead of dev login.
+// E2E_MODE=oidc runs the sign-in flow against Dex, a real OpenID Connect provider (in Docker), instead of dev login.
 const oidc = process.env.E2E_MODE === "oidc"
 const chromiumPath = process.env.PW_CHROMIUM_PATH
 
@@ -27,8 +28,9 @@ export default defineConfig({
   webServer: [
     ...(oidc
       ? [{
-        command: "pnpm exec tsx e2e/fake-idp.ts",
-        url: "http://localhost:5556/keys",
+        command: "bash e2e/dex-server.sh",
+        url: "http://localhost:5556/dex/.well-known/openid-configuration",
+        timeout: 120_000,
         reuseExistingServer: !process.env.CI
       }]
       : []),
@@ -43,9 +45,11 @@ export default defineConfig({
           DATABASE_URL: "",
           JOBS_DIR: jobsDir,
           CATALOG_DIR: catalogDir,
-          OIDC_ISSUER: "http://localhost:5556",
+          OIDC_ISSUER: "http://localhost:5556/dex",
           OIDC_CLIENT_ID: "console",
           OIDC_USER_CLAIM: "name",
+          // Dex's accounts carry no groups: tenant and roles come from the same directory the Compose stand-in uses.
+          OIDC_DIRECTORY_FILE: directoryFile,
           // With OIDC the API refuses to start unless both are set, non-empty and not the dev defaults. Throwaway values: nothing else talks to this API.
           INGEST_TOKENS: "acme=e2e-ingest-token",
           INSTALLER_TOKEN: "e2e-installer-token",
