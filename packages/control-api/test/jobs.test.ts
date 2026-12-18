@@ -304,7 +304,13 @@ describe("catalog admission", () => {
     t.store.agents = []
     expect(
       (await t.admit("refund-nightly", { ...grants, waiveApproval: ["payments.refund"] })).status
-    ).toBe(400)
+    ).toBe(409)
+    expect(await t.store.listAdmissions(tenantId("acme")).pipe(Effect.runPromise)).toEqual([])
+  })
+
+  it("is not admitted before a worker has registered its agent, or the admission would go stale as it does", async () => {
+    t.store.agents = []
+    expect((await t.admit("refund-nightly", grants)).status).toBe(409)
     expect(await t.store.listAdmissions(tenantId("acme")).pipe(Effect.runPromise)).toEqual([])
   })
 
