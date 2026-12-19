@@ -6,7 +6,7 @@ import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Bind, Unbind } from "../api/commands"
 import { GetConfig } from "../api/queries"
-import { failureText, Loading, Problem } from "../ui"
+import { failureText, Loading, PageHeader, Problem } from "../ui"
 
 const title = (s: ScopeView) => s.level === "tenant" ? "Tenant" : `${s.level === "team" ? "Team" : "Job"} ${s.scopeId}`
 
@@ -108,7 +108,7 @@ export const KeysPage = Html.component({
   update: ($) => $.model,
   view: (h) =>
     h.section(
-      h.h2("Keys"),
+      PageHeader(h, "Keys"),
       h.p.class("muted").children(
         "Which secret pays for and unlocks what. The most specific setting wins, unless a wider one forbids override. "
           + "Only names are shown; a job whose key changes has to be admitted again."

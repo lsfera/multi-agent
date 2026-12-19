@@ -14,7 +14,7 @@ import { CreateIntegration, DeleteIntegration, PreviewIntegration } from "../api
 import { GetIntegrations } from "../api/queries"
 import { freeId, slug } from "../forms"
 import { short } from "../short"
-import { ConfirmButton, failureText, Loading, Problem } from "../ui"
+import { ConfirmButton, failureText, Loading, PageHeader, Problem } from "../ui"
 import { type BodyField, defaultChoices, type FieldChoice, keepOf, payloadOf } from "./bodyChoices"
 
 // ---- A saved integration ----
@@ -693,8 +693,9 @@ export const IntegrationsPage = Html.component({
   },
   view: (h, m) =>
     h.section(
-      h.h2("APIs"),
-      h.p.class("muted").children(
+      PageHeader(
+        h,
+        "APIs",
         "REST APIs turned into agent tools from their OpenAPI document. Agents get them through the generic worker, "
           + "which calls only the operations listed here. One that changes something (anything but a GET) is asked "
           + "for approval on every call."

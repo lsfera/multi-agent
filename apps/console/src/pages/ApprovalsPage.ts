@@ -4,7 +4,7 @@ import { AsyncResult } from "effect/reactivity"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { GetApprovals } from "../api/queries"
-import { Badge, failureText, Loading, Problem, RunLink, when } from "../ui"
+import { Badge, EmptyState, failureText, Loading, PageHeader, Problem, RunLink, when } from "../ui"
 import { ApprovalCard } from "./ApprovalCard"
 
 const ApprovalsPageMessage = UiSchema.TaggedEnum({
@@ -34,7 +34,7 @@ export const ApprovalsPage = Html.component({
         .sort((a, b) => (b.decidedAt ?? "").localeCompare(a.decidedAt ?? ""))
       : []
     return h.section(
-      h.h2("Approvals waiting for you"),
+      PageHeader(h, "Approvals waiting for you"),
       model.decided !== null && h.p.class("notice").attr("role", "status").children(
         `You ${model.decided.approved ? "approved" : "rejected"} ${
           model.decided.approval.tool ?? "the action"
@@ -47,7 +47,11 @@ export const ApprovalsPage = Html.component({
         onFailure: (f) => Problem(h, failureText(f)),
         onSuccess: ({ value }) =>
           value.length === 0
-            ? h.p.class("muted").children("Nothing is waiting.")
+            ? EmptyState(
+              h,
+              "Nothing is waiting.",
+              "An approval appears here when an agent asks for one you may decide."
+            )
             : value.map((approval) =>
               ApprovalCard(h, {
                 key: approval.id,

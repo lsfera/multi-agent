@@ -27,6 +27,23 @@ export const failureText = <A>(result: AsyncResult.Failure<A, { readonly message
     onSome: (e) => e.message
   })
 
+/**
+ * The top of every page: its name as the one heading the page opens with, and under it, in a sentence or two, what the
+ * page is for. Pages do not make their own headings, so every page starts the same way.
+ */
+export const PageHeader = <M>(h: Html.H<M>, title: string, description?: string) =>
+  h.div.class("page-header").children(
+    h.h2(title),
+    description === undefined ? null : h.p.class("lead").children(description)
+  )
+
+/** What a list says when it has nothing in it: one plain sentence, and where to go next, never a blank space. */
+export const EmptyState = <M>(h: Html.H<M>, title: string, hint?: string) =>
+  h.div.class("empty").children(
+    h.p.class("empty-title").children(title),
+    hint === undefined ? null : h.p.class("muted").children(hint)
+  )
+
 /** A status as a small coloured word. */
 export const Badge = <M>(h: Html.H<M>, text: string) =>
   h.span.class("badge", `badge-${text}`).children(text.replaceAll("_", " "))

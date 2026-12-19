@@ -7,7 +7,7 @@ import { DeleteSkill, SaveSkill } from "../api/commands"
 import { GetDefinitions } from "../api/queries"
 import { DEFAULT_SKILL_TEXT } from "../forms"
 import { short } from "../short"
-import { ConfirmButton, failureText, Loading, Missing, Problem } from "../ui"
+import { ConfirmButton, failureText, Loading, Missing, PageHeader, Problem } from "../ui"
 
 /** Text a person wrote: the template as it stands says nothing an agent could follow. */
 const written = (text: string) => text.trim() !== "" && text.trim() !== DEFAULT_SKILL_TEXT.trim()
@@ -176,7 +176,7 @@ export const SkillsPage = Html.component({
   },
   view: (h, m) =>
     h.section(
-      h.h2("Skills"),
+      PageHeader(h, "Skills"),
       h.p.class("muted").children(
         "A skill is instructions an agent reads when it needs them: it sees each skill's name and when to read it. "
           + "What a skill says is followed, so write it as you would instructions. It gives no tool and changes no "

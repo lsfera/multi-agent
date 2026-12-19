@@ -9,7 +9,7 @@ import { GetJobs } from "../api/queries"
 import { AppRoute, openRun } from "../routes"
 import { short } from "../short"
 import { exact } from "../time"
-import { Badge, ConfirmButton, failureText, Loading, Problem, RunLink } from "../ui"
+import { Badge, ConfirmButton, failureText, Loading, PageHeader, Problem, RunLink } from "../ui"
 import { NewJobForm } from "./NewJobForm"
 
 const at = (iso: string | undefined) => iso ? exact(iso) : "none"
@@ -461,8 +461,9 @@ export const JobsPage = Html.component({
     const user: User = h.props.user
     const admin = user.roles.includes("tenant_admin")
     return h.section(
-      h.h2("Jobs"),
-      h.p.class("muted").children(
+      PageHeader(
+        h,
+        "Jobs",
         "A job is a workflow defined in git or made here by a tenant administrator. It enters the catalog when a "
           + "manager admits it and assigns who may view, edit and run it. Runs are then authorized by those "
           + "assignments; writes inside a run still need a human approval wherever policy says so."

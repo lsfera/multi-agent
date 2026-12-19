@@ -7,7 +7,7 @@ import { DeleteAgent } from "../api/commands"
 import { GetDefinitions } from "../api/queries"
 import { DEFAULT_MODEL } from "../forms"
 import { short } from "../short"
-import { aria, ConfirmButton, failureText, Loading, Problem } from "../ui"
+import { aria, ConfirmButton, failureText, Loading, PageHeader, Problem } from "../ui"
 import { AgentForm, membersOf, PeersSchema, suggestedModel } from "./agents/AgentForm"
 import { AgentTests } from "./agents/AgentTests"
 import { failedWith } from "./agents/helpers"
@@ -139,8 +139,9 @@ export const AgentsPage = Html.component({
   },
   view: (h, m) =>
     h.section(
-      h.h2("Agents"),
-      h.p.class("muted").children(
+      PageHeader(
+        h,
+        "Agents",
         "Agents made here are stored by the platform and served by the generic worker. Try one here: it reads for "
           + "real and stops before its first change. To run it for others, make a job for it under Jobs; a manager "
           + "admits the job. Agents defined in git are changed in git, not here."

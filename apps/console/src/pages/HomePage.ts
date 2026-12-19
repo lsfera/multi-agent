@@ -5,7 +5,7 @@ import { Html } from "effect/ui/html"
 import { GetAgentTests, GetDefinitions, GetJobs, GetRuns } from "../api/queries"
 import { pageHref } from "../nav"
 import { AppRoute } from "../routes"
-import { Badge, failureText, Loading, Problem, RunLink, when } from "../ui"
+import { Badge, failureText, Loading, PageHeader, Problem, RunLink, when } from "../ui"
 import { type BuildFacts, buildSteps, needsManager } from "./home"
 
 type H = Html.H<never>
@@ -82,7 +82,7 @@ export const HomePage = Html.component({
         : AsyncResult.isFailure(runs)
         ? failureText(runs)
         : undefined
-      return h.section(h.h2("Start"), failed !== undefined ? Problem(h, failed) : Loading(h))
+      return h.section(PageHeader(h, "Start"), failed !== undefined ? Problem(h, failed) : Loading(h))
     }
     const allRuns = AsyncResult.isSuccess(runs) ? runs.value : []
     const facts: BuildFacts = {
@@ -99,7 +99,7 @@ export const HomePage = Html.component({
     const waiting = manager ? needsManager(jobs.value) : []
     const recent = [...allRuns].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt)).slice(0, 5)
     return h.section(
-      h.h2("Start"),
+      PageHeader(h, "Start"),
       manager && h.div.class("card").attr("aria-label", "waiting for a manager").children(
         h.h3("Waiting for a manager"),
         waiting.length === 0

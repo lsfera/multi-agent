@@ -5,7 +5,7 @@ import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { GetRuns } from "../api/queries"
 import { runHref } from "../routes"
-import { aria, Badge, failureText, Loading, Problem, when } from "../ui"
+import { aria, Badge, EmptyState, failureText, Loading, PageHeader, Problem, when } from "../ui"
 
 /** The lists a person usually looks for: what is going on, what waits for someone, what went wrong. */
 const FilterSchema = Schema.Literals(["all", "active", "waiting", "failed", "trials"])
@@ -56,15 +56,16 @@ export const RunsPage = Html.component({
   },
   view: (h, model) =>
     h.section(
-      h.h2("Runs"),
+      PageHeader(h, "Runs"),
       AsyncResult.match(h.queries.runs, {
         onInitial: () => Loading(h),
         onFailure: (f) => Problem(h, failureText(f)),
         onSuccess: ({ value: runs }) => {
           if (runs.length === 0) {
-            return h.p.class("muted").children(
-              "No runs yet. A run appears here when someone starts a job, a schedule or a webhook starts one, or an "
-                + "agent is tried."
+            return EmptyState(
+              h,
+              "No runs yet.",
+              "A run appears here when someone starts a job, a schedule or a webhook starts one, or an agent is tried."
             )
           }
           const words = model.search.trim().toLowerCase()
