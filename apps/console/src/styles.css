@@ -199,3 +199,19 @@ tr.member td:first-child { padding-left: 1.75rem; }
 /* Fields take the theme's colours, not the browser's own grey. */
 input:not([type=checkbox]):not([type=radio]), select, textarea { background: var(--surface); color: var(--text); }
 input:disabled, select:disabled, textarea:disabled { opacity: .45; cursor: default; }
+
+/* A job's card: who and what at the top, then blocks of facts, each with its own name, then what can be done. */
+.job { gap: .9rem; }
+.job-head { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
+.job-title { display: grid; gap: .15rem; min-width: 0; }
+.job-title h3 { margin: 0; font-size: 1.1rem; color: var(--text-strong); }
+.job .lead { max-width: 60rem; }
+.facts { display: grid; gap: .4rem; padding-top: .7rem; border-top: 1px solid var(--border-soft); }
+.facts h4 { margin: 0; font-size: .72rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.facts dl { grid-template-columns: minmax(8rem, 13rem) minmax(0, 1fr); gap: .45rem 1.2rem; }
+.facts dt { font-size: .88rem; }
+.facts dd { overflow-wrap: anywhere; line-height: 1.4; }
+/* Long texts (an agent's instructions) scroll inside the card instead of stretching it. */
+.facts dd.wrap { max-height: 14rem; overflow: auto; }
+.actions { flex-wrap: wrap; padding-top: .8rem; border-top: 1px solid var(--border-soft); }
+@media (max-width: 700px) { .facts dl { grid-template-columns: 1fr; gap: .1rem; } .facts dd { margin-bottom: .5rem; } }

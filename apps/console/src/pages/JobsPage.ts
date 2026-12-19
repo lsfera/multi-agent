@@ -259,18 +259,40 @@ const JobCard = Html.component({
     const versions = job.admission.versions
     const entry = (term: string, ...detail: View.Children<typeof JobCardMessage.Type, never>) =>
       h.div.key(term).children(h.dt(term), h.dd(...detail))
-    return h.div.class("card").attr("aria-label", `job ${job.id}`).children(
-      h.div(
-        h.strong(job.name),
-        " ",
-        h.span.class("muted").children(`${job.id} · agent ${job.agentId}`),
-        " ",
+    // A titled block of facts; with nothing to say, no block.
+    const facts = (title: string, ...detail: View.Children<typeof JobCardMessage.Type, never>) =>
+      detail.some((d) => d !== false && d !== null && d !== undefined)
+        ? h.section.key(title).class("facts").children(h.h4(title), h.dl(...detail))
+        : null
+    return h.div.class("card", "job").attr("aria-label", `job ${job.id}`).children(
+      h.div.class("job-head").children(
+        h.div.class("job-title").children(
+          h.h3(job.name),
+          h.span.class("muted").children(`${job.id} · agent ${job.agentId}`)
+        ),
         h.span.class("badge", `badge-${admitted ? "approved" : "pending"}`).children(STATUS_TEXT[status])
       ),
-      job.description !== undefined && job.description !== "" && h.div.class("muted").children(job.description),
-      h.dl(
+      job.description !== undefined && job.description !== "" && h.p.class("lead").children(job.description),
+      facts(
+        "When it runs",
         entry("Trigger", trigger(job)),
         h.div.key("Input").children(h.dt("Input"), h.dd.class("wrap").children(lines(job.input) || "none")),
+        s && admitted && entry(
+          "Schedule",
+          `${s.paused ? "paused" : "active"} · overlap ${s.overlap} · next ${at(s.nextRuns?.[0])} · last ${
+            at(s.lastRunAt)
+          }`
+        ),
+        s && !admitted && entry("Schedule", "not running until a manager admits this job"),
+        admitted && (job.admission.waivedTools?.length ?? 0) > 0 && entry(
+          "Approval waived",
+          `${
+            (job.admission.waivedTools ?? []).join(", ")
+          } (scheduled runs only; runs started by hand still ask a human)`
+        )
+      ),
+      facts(
+        "What the agent does",
         job.agent && entry("Agent may call", job.agent.tools.join(", ")),
         job.agent?.team && h.div.key("Team").children(
           h.dt("Team, admitted with it"),
@@ -315,6 +337,25 @@ const JobCard = Html.component({
               )
             )
           )
+        )
+      ),
+      facts(
+        "Release",
+        !admitted && entry("Release", `${short(job.release)} · not admitted`),
+        admitted && versions && entry(
+          "Admitted versions",
+          [
+            ...(versions.release ? [["release", versions.release] as const] : []),
+            ["job", versions.job] as const,
+            ...(versions.agent ? [["agent", versions.agent] as const] : []),
+            ...Object.entries(versions.integrations ?? {})
+          ].map(([name, hash]) => `${name} ${short(hash)}`).join(" · ")
+        ),
+        grants && admitted && entry(
+          "Assignments",
+          `view: ${grants.view.join(", ") || "-"} · edit: ${grants.edit.join(", ") || "-"} · run: ${
+            grants.run.join(", ") || "-"
+          } · admitted by ${job.admission.approvedBy ?? ""}`
         ),
         job.test && h.div.key("Test: the answer holds").children(
           h.dt("Test: the answer holds"),
@@ -344,42 +385,13 @@ const JobCard = Html.component({
               )
             )
           )
-        ),
-        !admitted && entry("Release", `${short(job.release)} · not admitted`),
-        s && admitted && entry(
-          "Schedule",
-          `${s.paused ? "paused" : "active"} · overlap ${s.overlap} · next ${at(s.nextRuns?.[0])} · last ${
-            at(s.lastRunAt)
-          }`
-        ),
-        s && !admitted && entry("Schedule", "not running until a manager admits this job"),
-        admitted && (job.admission.waivedTools?.length ?? 0) > 0 && entry(
-          "Approval waived",
-          `${
-            (job.admission.waivedTools ?? []).join(", ")
-          } (scheduled runs only; runs started by hand still ask a human)`
-        ),
-        admitted && versions && entry(
-          "Admitted versions",
-          [
-            ...(versions.release ? [["release", versions.release] as const] : []),
-            ["job", versions.job] as const,
-            ...(versions.agent ? [["agent", versions.agent] as const] : []),
-            ...Object.entries(versions.integrations ?? {})
-          ].map(([name, hash]) => `${name} ${short(hash)}`).join(" · ")
-        ),
-        grants && admitted && entry(
-          "Assignments",
-          `view: ${grants.view.join(", ") || "-"} · edit: ${grants.edit.join(", ") || "-"} · run: ${
-            grants.run.join(", ") || "-"
-          } · admitted by ${job.admission.approvedBy ?? ""}`
         )
       ),
       status === "stale" && h.p.class("error").children(
         "Something changed after it was admitted: the job, its agent, the keys it uses or an API it reads. It is out "
           + "of the catalog until a manager admits it again."
       ),
-      h.div.class("row").children(
+      h.div.class("row", "actions").children(
         admitted && job.manual && has(grants?.run ?? []) && (
           job.chat
             ? h.a.class("button", "primary").attr("href", AppRoute.Chat.href({ search: { job: job.id } }))
