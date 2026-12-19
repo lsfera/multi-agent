@@ -1,7 +1,8 @@
 import { Clock, Effect, Option, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Component, Subscription, UiSchema } from "effect/ui"
+import { Component, Subscription, UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { type Paged } from "./list"
 import { runHref } from "./routes"
 import { ago, exact } from "./time"
 
@@ -43,6 +44,64 @@ export const EmptyState = <M>(h: Html.H<M>, title: string, hint?: string) =>
     h.p.class("empty-title").children(title),
     hint === undefined ? null : h.p.class("muted").children(hint)
   )
+
+/**
+ * A part of a card that opens and closes: its name and, beside it, a line that says what is inside, so the closed
+ * card still tells enough to know whether to open it. The browser keeps it open or shut across redraws. `open`: how it
+ * starts.
+ */
+export const Accordion = <M>(
+  h: Html.H<M>,
+  options: { readonly title: string; readonly hint?: string; readonly open?: boolean },
+  ...body: View.Children<M, never>
+) =>
+  h.details.key(options.title).class("accordion").attr("open", options.open === true ? "" : undefined).children(
+    h.summary.children(
+      h.span.class("accordion-title").children(options.title),
+      options.hint === undefined ? null : h.span.class("muted", "accordion-hint").children(options.hint)
+    ),
+    h.div.class("accordion-body").children(...body)
+  )
+
+/** A box to search a list in. What is typed comes back as a message on every keystroke. */
+export const SearchBox = <M>(
+  h: Html.H<M>,
+  options: {
+    readonly label: string
+    readonly placeholder: string
+    readonly value: string
+    readonly onInput: (value: string) => M
+  }
+) =>
+  h.input
+    .attrs({ type: "search", "aria-label": options.label, placeholder: options.placeholder })
+    .value(options.value)
+    .on("input", ({ value }) => options.onInput(value))
+
+/**
+ * Where a person is in a long list, and the way to the pages on either side. A list of one page shows only its count,
+ * since there is nowhere to go.
+ */
+export const Pager = <M>(
+  h: Html.H<M>,
+  options: { readonly noun: string; readonly paged: Paged<unknown>; readonly previous: M; readonly next: M }
+) => {
+  const { paged } = options
+  const where = paged.total === 0
+    ? `No ${options.noun}`
+    : paged.pageCount === 1
+    ? `${paged.total} ${options.noun}`
+    : `${paged.from}–${paged.to} of ${paged.total} ${options.noun}`
+  return h.div.class("pager").attrs({ role: "group", "aria-label": `Pages of ${options.noun}` }).children(
+    h.span.class("muted").attr("role", "status").children(where),
+    paged.pageCount > 1 && h.div.key("buttons").class("row").children(
+      h.button.attr("type", "button").disabled(paged.page === 0).on("click", options.previous).children("Previous"),
+      h.span.class("muted").children(`Page ${paged.page + 1} of ${paged.pageCount}`),
+      h.button.attr("type", "button").disabled(paged.page >= paged.pageCount - 1).on("click", options.next)
+        .children("Next")
+    )
+  )
+}
 
 /** A status as a small coloured word. */
 export const Badge = <M>(h: Html.H<M>, text: string) =>

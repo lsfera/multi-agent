@@ -6,10 +6,22 @@ import { Command, UiSchema, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { AdmitJob, DeleteJob, PauseJob, RevokeJob, RunJob, RunTests, TestRelease } from "../api/commands"
 import { GetJobs } from "../api/queries"
+import { matches, paginate } from "../list"
 import { AppRoute, openRun } from "../routes"
 import { short } from "../short"
 import { exact } from "../time"
-import { Badge, ConfirmButton, failureText, Loading, PageHeader, Problem, RunLink } from "../ui"
+import {
+  Accordion,
+  Badge,
+  ConfirmButton,
+  failureText,
+  Loading,
+  PageHeader,
+  Pager,
+  Problem,
+  RunLink,
+  SearchBox
+} from "../ui"
 import { NewJobForm } from "./NewJobForm"
 
 const at = (iso: string | undefined) => iso ? exact(iso) : "none"
@@ -259,10 +271,10 @@ const JobCard = Html.component({
     const versions = job.admission.versions
     const entry = (term: string, ...detail: View.Children<typeof JobCardMessage.Type, never>) =>
       h.div.key(term).children(h.dt(term), h.dd(...detail))
-    // A titled block of facts; with nothing to say, no block.
-    const facts = (title: string, ...detail: View.Children<typeof JobCardMessage.Type, never>) =>
+    // A block of facts that opens and closes, with a line on what is in it; with nothing to say, no block.
+    const facts = (title: string, hint: string, ...detail: View.Children<typeof JobCardMessage.Type, never>) =>
       detail.some((d) => d !== false && d !== null && d !== undefined)
-        ? h.section.key(title).class("facts").children(h.h4(title), h.dl(...detail))
+        ? Accordion(h, { title, hint }, h.dl(...detail))
         : null
     return h.div.class("card", "job").attr("aria-label", `job ${job.id}`).children(
       h.div.class("job-head").children(
@@ -275,6 +287,7 @@ const JobCard = Html.component({
       job.description !== undefined && job.description !== "" && h.p.class("lead").children(job.description),
       facts(
         "When it runs",
+        trigger(job),
         entry("Trigger", trigger(job)),
         h.div.key("Input").children(h.dt("Input"), h.dd.class("wrap").children(lines(job.input) || "none")),
         s && admitted && entry(
@@ -293,6 +306,9 @@ const JobCard = Html.component({
       ),
       facts(
         "What the agent does",
+        job.agent
+          ? `${job.agent.tools.length} tools${job.agent.team ? `, a team of ${job.agent.team.length}` : ""}`
+          : "",
         job.agent && entry("Agent may call", job.agent.tools.join(", ")),
         job.agent?.team && h.div.key("Team").children(
           h.dt("Team, admitted with it"),
@@ -341,6 +357,7 @@ const JobCard = Html.component({
       ),
       facts(
         "Release",
+        `${short(job.release)} · ${STATUS_TEXT[status]}`,
         !admitted && entry("Release", `${short(job.release)} · not admitted`),
         admitted && versions && entry(
           "Admitted versions",
@@ -454,20 +471,31 @@ const JobCard = Html.component({
 
 // ---- The page ----
 
-const JobsPageMessage = UiSchema.TaggedEnum({ ClickedNewJob: {}, ClosedNewJob: {} })
+const JobsPageMessage = UiSchema.TaggedEnum({
+  ClickedNewJob: {},
+  ClosedNewJob: {},
+  UpdatedSearch: { search: Schema.String },
+  WentToPage: { page: Schema.Number }
+})
+
+/** What a search looks in, for a job. */
+const searchable = (j: JobView) => [j.id, j.name, j.agentId, j.description, trigger(j), STATUS_TEXT[j.admission.status]]
 
 /** The jobs the reader may see: what each does, how it was admitted, and what the reader may do with it. */
 export const JobsPage = Html.component({
   name: "JobsPage",
   props: Schema.Struct({ user: UserSchema }),
-  model: Schema.Struct({ adding: Schema.Boolean }),
+  model: Schema.Struct({ adding: Schema.Boolean, search: Schema.String, page: Schema.Number }),
   message: JobsPageMessage,
   queries: { jobs: { query: GetJobs, args: () => ({}) } }
 }).make({
-  init: () => ({ adding: false }),
+  init: () => ({ adding: false, search: "", page: 0 }),
   update: {
     ClickedNewJob: ($) => $.evolve({ adding: true }),
-    ClosedNewJob: ($) => $.evolve({ adding: false })
+    ClosedNewJob: ($) => $.evolve({ adding: false }),
+    // A new search starts from its first page.
+    UpdatedSearch: ($, { search }) => $.evolve({ search, page: 0 }),
+    WentToPage: ($, { page }) => $.evolve({ page })
   },
   view: (h, m) => {
     const user: User = h.props.user
@@ -491,15 +519,37 @@ export const JobsPage = Html.component({
       AsyncResult.match(h.queries.jobs, {
         onInitial: () => Loading(h),
         onFailure: (f) => Problem(h, failureText(f)),
-        onSuccess: ({ value: jobs }) =>
-          jobs.length === 0
-            ? h.p.class("muted").children(
+        onSuccess: ({ value: jobs }) => {
+          if (jobs.length === 0) {
+            return h.p.class("muted").children(
               "No jobs are visible to you. ",
               admin
                 ? "Make one for an agent with New job."
                 : "A job appears here once a manager has admitted it and let one of your roles view it."
             )
-            : h.div(...jobs.map((job) => JobCard(h, { key: job.id, props: { job, user } })))
+          }
+          const found = jobs.filter((j) => matches(m.search, searchable(j)))
+          const paged = paginate(found, m.page)
+          return h.div(
+            h.div.class("row", "wrapping", "filters").children(
+              SearchBox(h, {
+                label: "Find a job",
+                placeholder: "Find by name, agent, trigger or status",
+                value: m.search,
+                onInput: (search) => JobsPageMessage.UpdatedSearch({ search })
+              }),
+              Pager(h, {
+                noun: "jobs",
+                paged,
+                previous: JobsPageMessage.WentToPage({ page: paged.page - 1 }),
+                next: JobsPageMessage.WentToPage({ page: paged.page + 1 })
+              })
+            ),
+            found.length === 0
+              ? h.p.class("muted").children("No job matches. Clear the search.")
+              : h.div(...paged.items.map((job) => JobCard(h, { key: job.id, props: { job, user } })))
+          )
+        }
       })
     )
   }

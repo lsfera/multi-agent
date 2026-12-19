@@ -201,17 +201,34 @@ input:not([type=checkbox]):not([type=radio]), select, textarea { background: var
 input:disabled, select:disabled, textarea:disabled { opacity: .45; cursor: default; }
 
 /* A job's card: who and what at the top, then blocks of facts, each with its own name, then what can be done. */
-.job { gap: .9rem; }
+.job { gap: 0; }
+.job > * { margin-top: .7rem; }
+.job > :first-child { margin-top: 0; }
+.job > .accordion + .accordion { margin-top: 0; }
 .job-head { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
 .job-title { display: grid; gap: .15rem; min-width: 0; }
 .job-title h3 { margin: 0; font-size: 1.1rem; color: var(--text-strong); }
 .job .lead { max-width: 60rem; }
-.facts { display: grid; gap: .4rem; padding-top: .7rem; border-top: 1px solid var(--border-soft); }
-.facts h4 { margin: 0; font-size: .72rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-.facts dl { grid-template-columns: minmax(8rem, 13rem) minmax(0, 1fr); gap: .45rem 1.2rem; }
-.facts dt { font-size: .88rem; }
-.facts dd { overflow-wrap: anywhere; line-height: 1.4; }
+/* A part of a card that opens: its name and what is inside on one line, the facts when opened. */
+.accordion { border-top: 1px solid var(--border-soft); }
+.accordion > summary { display: flex; gap: .8rem; align-items: baseline; padding: .6rem 0; cursor: pointer; list-style: none; }
+.accordion > summary::-webkit-details-marker { display: none; }
+.accordion > summary::before { content: "▸"; color: var(--muted); width: .8rem; flex: none; transition: transform .12s; }
+.accordion[open] > summary::before { transform: rotate(90deg); }
+.accordion > summary:hover .accordion-title { color: var(--link); }
+.accordion > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.accordion-title { font-weight: 600; font-size: .9rem; flex: none; }
+.accordion-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.accordion[open] .accordion-hint { display: none; }
+.accordion-body { padding: 0 0 .8rem 1.4rem; display: grid; gap: .4rem; }
+.accordion-body dl { grid-template-columns: minmax(8rem, 13rem) minmax(0, 1fr); gap: .45rem 1.2rem; }
+.accordion-body dt { font-size: .88rem; }
+.accordion-body dd { overflow-wrap: anywhere; line-height: 1.4; }
 /* Long texts (an agent's instructions) scroll inside the card instead of stretching it. */
-.facts dd.wrap { max-height: 14rem; overflow: auto; }
+.accordion-body dd.wrap { max-height: 14rem; overflow: auto; }
+.accordion-body ul { margin: 0; padding-left: 1.1rem; display: grid; gap: .5rem; }
+/* Where a person is in a list. */
+.pager { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
+.pager .row { align-items: center; }
+@media (max-width: 700px) { .accordion-body { padding-left: 0; } .accordion-body dl { grid-template-columns: 1fr; gap: .1rem; } .accordion-body dd { margin-bottom: .5rem; } }
 .actions { flex-wrap: wrap; padding-top: .8rem; border-top: 1px solid var(--border-soft); }
-@media (max-width: 700px) { .facts dl { grid-template-columns: 1fr; gap: .1rem; } .facts dd { margin-bottom: .5rem; } }

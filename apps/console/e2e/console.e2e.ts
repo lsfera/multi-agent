@@ -714,6 +714,7 @@ test("skills: a tenant admin writes one, an agent reads it, and a manager sees w
   await nav.getByRole("link", { name: "Jobs" }).click()
   const card = page.getByLabel("job sign-reply")
   await expect(card).toContainText("Skills, followed as instructions")
+  await card.getByText("What the agent does").click() // the facts open on a click
   await card.getByText("Writing to a customer").click()
   await expect(card).toContainText("Sign with your own name.")
   await card.getByRole("button", { name: "Admit to catalog" }).click()
@@ -733,6 +734,7 @@ test("skills: a tenant admin writes one, an agent reads it, and a manager sees w
   await nav.getByRole("link", { name: "Jobs" }).click()
   await expect(card).toContainText("changed since admitted")
   await expect(card.getByLabel("skill desk-tone")).toContainText("changed")
+  await card.getByText("What the agent does").click()
   await card.getByText("What was admitted").click()
   await expect(card).toContainText("Sign with your own name.")
   await page.getByRole("button", { name: "Sign out" }).click()
@@ -779,4 +781,22 @@ test("a theme chosen in one tab reaches the others", async ({ context, page }) =
   await page.getByLabel("Theme").selectOption("dark")
   await expect(other.getByLabel("Theme")).toHaveValue("dark")
   await expect(other.locator("html")).toHaveAttribute("data-theme", "dark")
+})
+
+test("jobs and APIs: a search narrows the list and a part of a card opens on a click", async ({ page }) => {
+  await signIn(page, "Mia (manager)")
+  const nav = page.getByRole("navigation")
+  await nav.getByRole("link", { name: "Jobs" }).click()
+  const card = page.getByLabel("job refund-check")
+  await expect(page.getByRole("group", { name: "Pages of jobs" })).toContainText(/\d+ jobs/)
+  // Closed, a part says what is inside; opened, it shows it.
+  const when = card.getByText("When it runs")
+  await expect(card.getByText("Trigger", { exact: true })).toBeHidden()
+  await when.click()
+  await expect(card.getByText("Trigger", { exact: true })).toBeVisible()
+  await page.getByLabel("Find a job").fill("no such job anywhere")
+  await expect(page.getByText("No job matches.")).toBeVisible()
+  await expect(card).toHaveCount(0)
+  await page.getByLabel("Find a job").fill("refund")
+  await expect(page.getByLabel("job refund-check")).toBeVisible()
 })
