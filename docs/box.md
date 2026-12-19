@@ -135,6 +135,32 @@ It runs every case against the image with the settings above, on a network with 
 and checks that it has no shell, does not run as root, does not start without its settings, listens on `PORT` and stops
 when asked. Two more tests are only for a Node image. CI does not build or scan the image yet.
 
+## In another language [Unverified]
+
+Not a decision: the box is TypeScript on Node today, and a port to Go or Rust would work. The advice is to wait.
+
+**Today.** One esbuild bundle run by Node 26 in a `FROM scratch` image (the local build is 213 MB, almost all of it the
+Node binary). The box's own code is 156 lines; the logic is in `packages/arc-llm` (`prompt.ts`, `brain.ts`, `box.ts`,
+`spec.ts`, about 900 lines), which the worker also runs in its own process when `BOX_URL` is not set.
+
+**What a port gains.** A static binary of roughly 10 to 20 MB [typical for Go or Rust, not built here], and no Node runtime
+in the attack surface: Node's permission flags guard from inside the process, and a static binary has no shell, no libc and
+no interpreter to guard.
+
+**What it costs.**
+
+- Two implementations of the prompt and the brain, kept in step by the conformance cases alone. A prompt change is a
+  contract change ([above](#what-the-schema-cannot-say)) and would be made twice.
+- The cases pin what is easy to get subtly wrong elsewhere: data written as ECMAScript's `JSON.stringify` writes it
+  (number spelling, number-like member names first), cuts at UTF-16 units that stop one unit short rather than through a
+  surrogate pair, and the exact wording of the prompt and of each `problem`. `contracts/conformance/box.v1` has four
+  files, and whether they cover these edges is not checked.
+- The box decodes requests with the same `arc-llm` types as the worker; a port would decode against the JSON Schema.
+
+**When to do it.** After the contract leaves draft and the cases cover the number, truncation and wording edges. First step
+then: a spike in Go that passes `BOX_IMAGE=... pnpm --filter @agent-platform/box test` unchanged, and a comparison of size
+and scanner findings with the Node image.
+
 ## Open
 
 - A box for each run, and a runtime port with one adapter per place it can run. Today the worker knows a URL.
