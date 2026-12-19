@@ -4,7 +4,7 @@ import { fileConfig, staticConfig, staticSecrets } from "@agent-platform/arc-con
 import { dbCatalogRoot, loadSource } from "@agent-platform/arc-db"
 import { decodeSpec, ModelGateway, openAICompatGateway, routingGateway } from "@agent-platform/arc-llm"
 import { loadEntry } from "@agent-platform/arc-mcp"
-import { tenantQueue } from "@agent-platform/arc-runtime"
+import { tenantQueue, workflowsPath } from "@agent-platform/arc-runtime"
 import { boxServer } from "@agent-platform/box/server"
 import { reply } from "@agent-platform/box/step"
 import {
@@ -19,6 +19,7 @@ import { openStore } from "@agent-platform/control-api/testing"
 import { startPostgres, startTemporal, testCatalogRoot } from "@agent-platform/testing"
 import { serve } from "@hono/node-server"
 import { Client, Connection } from "@temporalio/client"
+import { bundleWorkflowCode } from "@temporalio/worker"
 import { ConfigProvider, Effect, Fiber } from "effect"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
@@ -447,6 +448,58 @@ describe("the worker", () => {
     // Stopped: the probe port is closed with the rest.
     await expect(probe("/livez")).rejects.toThrow()
   }, 60_000)
+
+  it("runs a workflow from code built ahead, with no workflow source read at start", async () => {
+    // What an image does: the workflow's code is built at image time and the worker is only told where it is.
+    const { code } = await bundleWorkflowCode({ workflowsPath })
+    const bundle = join(folder, "workflow-bundle.js")
+    await writeFile(bundle, code)
+    const env = {
+      TEMPORAL_ADDRESS: temporal.address,
+      TASK_QUEUE: "prebuilt-bundle-test",
+      WORKFLOW_BUNDLE: bundle,
+      CONTROL_API_URL: apiUrl,
+      INGEST_TOKEN: "ingest",
+      AGENTS_DIR: folder,
+      REST_INTERNAL_HOSTS: "127.0.0.1",
+      OLLAMA_URL: modelUrl
+    }
+    const worker = Effect.runFork(
+      program.pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env })))
+    )
+    try {
+      await expect.poll(async () => (await agents()).map((a) => a.id), { timeout: 20_000 }).toContain("stock-assistant")
+      const result = await temporal.client.workflow.execute("agentRun", {
+        taskQueue: tenantQueue(env.TASK_QUEUE, "acme"),
+        workflowId: "prebuilt-bundle-run",
+        args: [{ agentId: "stock-assistant", tenant: "acme", requester: "dave", input: { question: "What is out?" } }]
+      })
+      expect(result).toMatchObject({ status: "succeeded", output: { answer: "I-1 is out of stock" } })
+    } finally {
+      await Effect.runPromise(Fiber.interrupt(worker))
+    }
+
+    // The file is what the worker uses: where there is none, it does not start (it does not fall back to the source).
+    const missing = Effect.runFork(
+      program.pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromEnv({
+            env: { ...env, TASK_QUEUE: "missing-bundle-test", WORKFLOW_BUNDLE: join(folder, "absent.js") }
+          })
+        )
+      )
+    )
+    try {
+      const exit = await Promise.race([
+        Effect.runPromise(Fiber.await(missing)),
+        new Promise<undefined>((r) => setTimeout(r, 30_000))
+      ])
+      expect(exit?._tag).toBe("Failure")
+    } finally {
+      await Effect.runPromise(Fiber.interrupt(missing))
+    }
+  }, 90_000)
 
   it("picks up an agent made in the console while it runs, and drops it once deleted", async () => {
     const env = {

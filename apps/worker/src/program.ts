@@ -110,6 +110,11 @@ const localCatalogs = Effect.gen(function*() {
 export const program = Effect.scoped(Effect.gen(function*() {
   const address = yield* Config.String("TEMPORAL_ADDRESS").pipe(Config.withDefault("localhost:7233"))
   const taskQueue = yield* Config.String("TASK_QUEUE").pipe(Config.withDefault("agent-runs"))
+  // WORKFLOW_BUNDLE (none): the workflow's code built ahead (`bundleWorkflowCode`), for an image without the source.
+  const workflowBundle = Option.filter(
+    yield* Config.option(Config.String("WORKFLOW_BUNDLE")),
+    (path) => path.trim() !== "" // a templated deployment often sets it empty: that is not set
+  )
   // HEALTH_PORT (none): a port for /livez and /readyz, for the probes of a deployment.
   const health = new WorkerHealth()
   const healthPort = yield* Config.option(Config.Number("HEALTH_PORT"))
@@ -298,6 +303,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
           taskQueue: tenantQueue(taskQueue, api.tenant),
           address,
           onPolling: health.isPolling,
+          ...(Option.isSome(workflowBundle) ? { workflowBundle: workflowBundle.value } : {}),
           // Starting again for a new agent must not cancel a call under way for another. As long as a model call may
           // take.
           drainTime: "2 minutes"

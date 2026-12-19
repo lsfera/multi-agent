@@ -16,7 +16,7 @@ when `DATABASE_URL` goes through a pooler).
 | P1b | `Store.withLock` (Postgres advisory locks): the hook's count-and-start, A2A's per-job turn, the schedule reconcile; `DATABASE_POOL_MAX` (default 10) | done |
 | P1c | one runner of each sweep at a time (`Store.withLockIfFree`: decisions, lost runs, events, pruning); the events nudge across instances (`ChangeBus.nudge`, same NOTIFY channel); refuse to start without Postgres and Temporal when OIDC is on | done |
 | P2 | `/livez`, `/readyz` (API and hook port), worker `HEALTH_PORT`, shutdown that drains first (`DRAIN_SECONDS`) | done |
-| P0 | spike: bundling the API and worker | |
+| P0 | spike: bundling the API and worker | done: bundle (b) works; `deploy/bundle/build.mjs`, `WORKFLOW_BUNDLE` |
 | P3 | images, CI build, `stack.yml` | |
 | P4 | the chart and NetworkPolicy | |
 | P5 | the k3d CI tier | |
@@ -109,6 +109,27 @@ Four images and a content layer:
     fast. [Unverified] for: the Cedar WebAssembly module, Temporal's workflow bundle (it needs the workflow source, so
     build it at image time with `bundleWorkflowCode` and pass `workflowBundle`), and `effect/ui` in the console.
   - Recommendation: spike (b); fall back to (a) if one of those three costs more than a day.
+  - **Result of the spike (P0): (b) works, and none of the three cost a day.** `deploy/bundle/build.mjs <api|worker> <dir>`
+    makes one file for each, with everything inlined except Temporal's native worker and the Cedar module.
+    - *API*: `api.mjs` is 7.1 MB. Started with only `@cedar-policy/cedar-wasm` in `node_modules` (13 MB), it served
+      `/livez` and `/readyz` (ready: store and Temporal), and refused `/api/me` without sign-in.
+    - *Cedar*: it loads by `require` at run time, so it stays a real package in the image. Nothing else is needed.
+    - *Temporal*: the worker bundle is 5.7 MB. The workflow's code is built at image time with `bundleWorkflowCode`
+      (2 MB, `workflow-bundle.js`) and the worker reads it from `WORKFLOW_BUNDLE` (`runWorker`'s `workflowBundle`; without
+      it the worker bundles from source as before). A real workflow ran from it in the bundled worker, and the test
+      `runs a workflow from code built ahead` breaks when the file is wrong. `@temporalio/worker` stays external: it
+      has a native part, and with its dependencies it is most of the image (about 290 MB, of which core-bridge is 163 MB
+      for every platform; keeping one platform's binary is [Unverified]). A checkout with `pnpm deploy --prod` of the
+      worker was 454 MB, and compiles at every start.
+    - *Console*: not part of this. It is a static Vite build already (`pnpm --filter @agent-platform/console build`), so
+      the image for it is files behind a web server, and `effect/ui` needs nothing from this recipe.
+    - *What the bundle breaks*: every path built from `import.meta.url` (policy, scopes, the catalogs, `AGENTS_DIR`)
+      points into the bundle's folder. Each already has an environment setting, so the image sets all of them:
+      `POLICY_DIR`, `SCOPES_FILE`, `CATALOG_DIR`, `DB_CATALOG_DIR`, `SKILLS_DIR`, `PEER_CATALOG_DIR`, `AGENTS_DIR`
+      (and `JOBS_DIR` where jobs are files). The API failed with "no scopes.json" until `SCOPES_FILE` was set.
+    - *Build step*: the workflow's source imports TypeScript without extensions, so the build runs with `tsx`. The image
+      itself has no `tsx`, no source and no compiler.
+    - *Not measured*: start time against `tsx`, and the bundle's memory.
 - Base image pinned by digest; non-root user; read-only root file system; no shell where (b) allows it. Images built in
   CI on every merge to `main`, tagged with the commit, with an SBOM and a vulnerability scan; the digest is what a
   release names.
