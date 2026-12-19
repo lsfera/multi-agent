@@ -73,7 +73,7 @@ jobs:
       - name: Scan the api image (reported, not blocking yet)
         if: always()
         continue-on-error: true
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25   # v0.36.0
         with:
           scan-type: image
           image-ref: agent-api:dev
@@ -83,7 +83,7 @@ jobs:
       - name: Scan the worker image (reported, not blocking yet)
         if: always()
         continue-on-error: true
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25   # v0.36.0
         with:
           scan-type: image
           image-ref: agent-worker:dev
@@ -93,7 +93,7 @@ jobs:
       - name: Scan the console image (reported, not blocking yet)
         if: always()
         continue-on-error: true
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25   # v0.36.0
         with:
           scan-type: image
           image-ref: agent-console:dev
