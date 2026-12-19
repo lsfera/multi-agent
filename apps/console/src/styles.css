@@ -232,3 +232,9 @@ input:disabled, select:disabled, textarea:disabled { opacity: .45; cursor: defau
 .pager .row { align-items: center; }
 @media (max-width: 700px) { .accordion-body { padding-left: 0; } .accordion-body dl { grid-template-columns: 1fr; gap: .1rem; } .accordion-body dd { margin-bottom: .5rem; } }
 .actions { flex-wrap: wrap; padding-top: .8rem; border-top: 1px solid var(--border-soft); }
+/* What each role may do with a job: a mark, the word, and the roles as chips. */
+.grant { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; padding: .1rem 0; }
+.grant-icon { display: inline-flex; width: 1.1rem; justify-content: center; color: var(--accent); }
+.icon { width: 1rem; height: 1rem; display: block; }
+.grant-kind { min-width: 2.2rem; color: var(--muted); font-size: .85rem; }
+.grant .chip { font-size: .8rem; color: var(--text); background: var(--chip); border-color: transparent; padding: .05rem .5rem; }

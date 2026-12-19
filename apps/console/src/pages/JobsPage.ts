@@ -7,6 +7,7 @@ import { Html } from "effect/ui/html"
 import { AdmitJob, DeleteJob, PauseJob, RevokeJob, RunJob, RunTests, TestRelease } from "../api/commands"
 import { GetJobs } from "../api/queries"
 import { matches, paginate } from "../list"
+import { canOpen } from "../nav"
 import { AppRoute, openRun } from "../routes"
 import { short } from "../short"
 import { exact } from "../time"
@@ -15,6 +16,7 @@ import {
   Badge,
   ConfirmButton,
   failureText,
+  Icon,
   Loading,
   PageHeader,
   Pager,
@@ -115,7 +117,15 @@ const AdmitForm = Html.component({
       m.seen !== h.props.release &&
         h.p.class("error").children("It changed while this was open: close and open it again."),
       h.table(
-        h.thead(h.tr(["Role", "View", "Edit", "Run"].map((c) => h.th.key(c).children(c)))),
+        h.thead(h.tr(
+          h.th("Role"),
+          ...KINDS.map((k) =>
+            h.th.key(k).children(
+              h.span.class("grant-icon").children(Icon(h, k)),
+              k === "view" ? " View" : k === "edit" ? " Edit" : " Run"
+            )
+          )
+        )),
         h.tbody(ASSIGNABLE.map((r) =>
           h.tr.key(r).children(
             h.td(r),
@@ -280,7 +290,11 @@ const JobCard = Html.component({
       h.div.class("job-head").children(
         h.div.class("job-title").children(
           h.h3(job.name),
-          h.span.class("muted").children(`${job.id} · agent ${job.agentId}`)
+          h.span.class("muted").children(
+            `${job.id} · agent `,
+            // The agent's page, for whoever has one.
+            canOpen(user, "Agents") ? h.a.attr("href", AppRoute.Agents.href()).children(job.agentId) : job.agentId
+          )
         ),
         h.span.class("badge", `badge-${admitted ? "approved" : "pending"}`).children(STATUS_TEXT[status])
       ),
@@ -338,7 +352,7 @@ const JobCard = Html.component({
           h.dd.children(
             ...job.skills.map((s) =>
               h.div.key(s.id).attr("aria-label", `skill ${s.id}`).children(
-                h.strong(s.id),
+                h.strong(canOpen(user, "Skills") ? h.a.attr("href", AppRoute.Skills.href()).children(s.id) : s.id),
                 SKILL_STATE[s.state] !== "" &&
                   [" ", h.span.class("badge", "badge-pending").children(SKILL_STATE[s.state])],
                 s.text !== undefined && h.details(
@@ -370,9 +384,16 @@ const JobCard = Html.component({
         ),
         grants && admitted && entry(
           "Assignments",
-          `view: ${grants.view.join(", ") || "-"} · edit: ${grants.edit.join(", ") || "-"} · run: ${
-            grants.run.join(", ") || "-"
-          } · admitted by ${job.admission.approvedBy ?? ""}`
+          ...KINDS.map((k) =>
+            h.div.key(k).class("grant").children(
+              h.span.class("grant-icon").children(Icon(h, k)),
+              h.span.class("grant-kind").children(k),
+              grants[k].length === 0
+                ? h.span.class("muted").children("nobody")
+                : grants[k].map((r) => h.span.key(r).class("chip").children(r))
+            )
+          ),
+          h.div.key("by").class("muted").children(`admitted by ${job.admission.approvedBy ?? ""}`)
         ),
         job.test && h.div.key("Test: the answer holds").children(
           h.dt("Test: the answer holds"),
@@ -484,12 +505,12 @@ const searchable = (j: JobView) => [j.id, j.name, j.agentId, j.description, trig
 /** The jobs the reader may see: what each does, how it was admitted, and what the reader may do with it. */
 export const JobsPage = Html.component({
   name: "JobsPage",
-  props: Schema.Struct({ user: UserSchema }),
+  props: Schema.Struct({ user: UserSchema, find: Schema.String }),
   model: Schema.Struct({ adding: Schema.Boolean, search: Schema.String, page: Schema.Number }),
   message: JobsPageMessage,
   queries: { jobs: { query: GetJobs, args: () => ({}) } }
 }).make({
-  init: () => ({ adding: false, search: "", page: 0 }),
+  init: ($) => ({ adding: false, search: $.props.find, page: 0 }),
   update: {
     ClickedNewJob: ($) => $.evolve({ adding: true }),
     ClosedNewJob: ($) => $.evolve({ adding: false }),

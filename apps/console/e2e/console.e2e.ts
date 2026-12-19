@@ -335,6 +335,7 @@ test("apis: a tenant admin makes an integration from an OpenAPI document, choosi
   await expect(card).toContainText("Parcels on their way")
   await expect(card).toContainText("changes something")
   await expect(card).toContainText("Key api-acme-parcels as Authorization: bearer")
+  await expect(card.getByRole("link", { name: "api-acme-parcels" })).toHaveAttribute("href", "#/keys") // the key, on its page
   await expect(card).toContainText("Fixed: mode = payment")
   await expect(card).toContainText("amount → items[0][unit_amount] (×100)")
   await expect(card).toContainText("Keeps from the answer: id, url")
@@ -798,5 +799,11 @@ test("jobs and APIs: a search narrows the list and a part of a card opens on a c
   await expect(page.getByText("No job matches.")).toBeVisible()
   await expect(card).toHaveCount(0)
   await page.getByLabel("Find a job").fill("refund")
+  await expect(page.getByLabel("job refund-check")).toBeVisible()
+  // Links between pages: a job to its agent, and a link that arrives with the search already typed.
+  await card.getByRole("link", { name: "refund-agent" }).click()
+  await expect(page.getByRole("heading", { name: "Agents" })).toBeVisible()
+  await page.goto("/#/jobs?find=refund-agent")
+  await expect(page.getByLabel("Find a job")).toHaveValue("refund-agent")
   await expect(page.getByLabel("job refund-check")).toBeVisible()
 })

@@ -43,6 +43,9 @@ export const pages: ReadonlyArray<Page> = [
 export const visiblePages = (user: User): ReadonlyArray<Page> =>
   pages.filter((p) => p.roles.some((r) => user.roles.includes(r)))
 
+/** Whether this person has the page, so a link to it is shown only to someone it leads to. */
+export const canOpen = (user: User, id: PageId): boolean => visiblePages(user).some((p) => p.id === id)
+
 /** A page's address. */
 export const pageHref = (id: PageId): string => AppRoute[id].href()
 

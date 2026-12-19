@@ -103,6 +103,27 @@ export const Pager = <M>(
   )
 }
 
+/** The marks for what a role may do with a job. They take the colour of the text around them; the word beside each says the same. */
+export const Icon = <M>(h: Html.H<M>, name: "view" | "edit" | "run") => {
+  const svg = h.svg.class("icon").attrs({
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": "2",
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+    "aria-hidden": "true"
+  })
+  return name === "view"
+    ? svg.children(
+      h.path.attr("d", "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"),
+      h.circle.attrs({ cx: "12", cy: "12", r: "3" })
+    )
+    : name === "edit"
+    ? svg.children(h.path.attr("d", "M12 20h9"), h.path.attr("d", "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"))
+    : svg.children(h.path.attr("d", "M6 4l14 8-14 8z"))
+}
+
 /** A status as a small coloured word. */
 export const Badge = <M>(h: Html.H<M>, text: string) =>
   h.span.class("badge", `badge-${text}`).children(text.replaceAll("_", " "))

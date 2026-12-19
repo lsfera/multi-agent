@@ -188,11 +188,12 @@ const Shell = Html.component({
           Chat: (r) =>
             ChatPage(h, { key: `chat?${r.search.job ?? ""}`, props: { user, job: r.search.job ?? null, run: null } }),
           ChatRun: (r) => ChatPage(h, { key: `chat:${r.params.id}`, props: { user, job: null, run: r.params.id } }),
-          Apis: () => IntegrationsPage(h, { key: "apis" }),
+          Apis: (r) =>
+            IntegrationsPage(h, { key: `apis?${r.search.find ?? ""}`, props: { user, find: r.search.find ?? "" } }),
           Catalog: () => CatalogPage(h, { key: "catalog" }),
-          Agents: () => AgentsPage(h, { key: "agents" }),
+          Agents: () => AgentsPage(h, { key: "agents", props: { user } }),
           Skills: () => SkillsPage(h, { key: "skills" }),
-          Jobs: () => JobsPage(h, { key: "jobs", props: { user } }),
+          Jobs: (r) => JobsPage(h, { key: `jobs?${r.search.find ?? ""}`, props: { user, find: r.search.find ?? "" } }),
           Keys: () => KeysPage(h, { key: "keys" }),
           Settings: () => SettingsPage(h, { key: "settings" })
         })

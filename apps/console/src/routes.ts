@@ -18,11 +18,12 @@ export const AppRoute = Route.union({
   Chat: Route.make("/chat", { search: { job: Schema.optional(Schema.String) } }),
   /** A run's chat, beside its record. */
   ChatRun: Route.make("/chat/:id", { params: { id: Schema.String } }),
-  Apis: Route.make("/apis"),
+  /** `find`: what the search box starts with, so a link can arrive at the list already narrowed. */
+  Apis: Route.make("/apis", { search: { find: Schema.optional(Schema.String) } }),
   Catalog: Route.make("/catalog"),
   Agents: Route.make("/agents"),
   Skills: Route.make("/skills"),
-  Jobs: Route.make("/jobs"),
+  Jobs: Route.make("/jobs", { search: { find: Schema.optional(Schema.String) } }),
   Keys: Route.make("/keys"),
   Settings: Route.make("/settings"),
   NotFound: Route.make("/*")

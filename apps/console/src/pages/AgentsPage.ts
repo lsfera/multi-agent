@@ -1,4 +1,10 @@
-import { AgentSpecDataSchema, SavedAgentSchema, SkillViewSchema, ToolChoiceSchema } from "@agent-platform/contracts"
+import {
+  AgentSpecDataSchema,
+  SavedAgentSchema,
+  SkillViewSchema,
+  ToolChoiceSchema,
+  UserSchema
+} from "@agent-platform/contracts"
 import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, UiSchema } from "effect/ui"
@@ -6,6 +12,8 @@ import { Html } from "effect/ui/html"
 import { DeleteAgent } from "../api/commands"
 import { GetDefinitions } from "../api/queries"
 import { DEFAULT_MODEL } from "../forms"
+import { canOpen } from "../nav"
+import { AppRoute } from "../routes"
 import { short } from "../short"
 import { aria, ConfirmButton, failureText, Loading, PageHeader, Problem } from "../ui"
 import { AgentForm, membersOf, PeersSchema, suggestedModel } from "./agents/AgentForm"
@@ -34,7 +42,9 @@ const AgentCard = Html.component({
     skills: Schema.Array(SkillViewSchema),
     peers: PeersSchema,
     canChange: Schema.Boolean,
-    canTry: Schema.Boolean
+    canTry: Schema.Boolean,
+    /** Whether the reader has the Jobs page, so the way to this agent's jobs is shown. */
+    canOpenJobs: Schema.Boolean
   }),
   model: Schema.Struct({
     editing: Schema.Boolean,
@@ -97,6 +107,9 @@ const AgentCard = Html.component({
       h.div.class("wrap").children(a.spec.instructions),
       h.div.class("muted").children(`Tools: ${a.spec.tools.join(", ")}`),
       (a.spec.skills?.length ?? 0) > 0 && h.div.class("muted").children(`Skills: ${(a.spec.skills ?? []).join(", ")}`),
+      h.props.canOpenJobs && h.div.children(
+        h.a.attr("href", AppRoute.Jobs.href({ search: { find: a.id } })).children("Jobs of this agent")
+      ),
       h.details(h.summary("JSON"), h.pre(JSON.stringify(a.spec, null, 2))),
       h.div.class("row").children(
         canTry && h.button.class("primary").attr("type", "button").attr("aria-expanded", aria(m.trying && a.ready))
@@ -128,6 +141,7 @@ const AgentsPageMessage = UiSchema.TaggedEnum({ ClickedNew: {}, ClosedForm: {} }
 /** Agents made in the console: made, changed, tried and tested here, and served by the generic worker. */
 export const AgentsPage = Html.component({
   name: "AgentsPage",
+  props: Schema.Struct({ user: UserSchema }),
   model: Schema.Struct({ adding: Schema.Boolean }),
   message: AgentsPageMessage,
   queries: { view: { query: GetDefinitions, args: () => ({}) } }
@@ -183,7 +197,8 @@ export const AgentsPage = Html.component({
                   skills: view.skills,
                   peers: view.peers,
                   canChange: view.canCreate,
-                  canTry: view.canTry
+                  canTry: view.canTry,
+                  canOpenJobs: canOpen(h.props.user, "Jobs")
                 }
               })
             )

@@ -4,7 +4,8 @@ import {
   ApiOperationSchema,
   ApiPreviewSchema,
   ClassificationSchema,
-  IntegrationsViewSchema
+  IntegrationsViewSchema,
+  UserSchema
 } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
@@ -14,6 +15,8 @@ import { CreateIntegration, DeleteIntegration, PreviewIntegration } from "../api
 import { GetIntegrations } from "../api/queries"
 import { freeId, slug } from "../forms"
 import { matches, paginate } from "../list"
+import { canOpen } from "../nav"
+import { AppRoute } from "../routes"
 import { short } from "../short"
 import { Accordion, ConfirmButton, failureText, Loading, PageHeader, Pager, Problem, SearchBox } from "../ui"
 import { type BodyField, defaultChoices, type FieldChoice, keepOf, payloadOf } from "./bodyChoices"
@@ -33,7 +36,9 @@ const IntegrationCard = Html.component({
   name: "IntegrationCard",
   props: Schema.Struct({
     integration: ApiIntegrationViewSchema,
-    canDelete: Schema.Boolean
+    canDelete: Schema.Boolean,
+    /** Whether the reader has the Keys page, so the key this sends is a link to it. */
+    canOpenKeys: Schema.Boolean
   }),
   model: Schema.Struct({ error: Schema.NullOr(Schema.String) }),
   message: IntegrationCardMessage
@@ -58,9 +63,15 @@ const IntegrationCard = Html.component({
       h.div.class("muted").children(
         !i.subscription
           ? "No key"
-          : i.subscription.scheme
-          ? `Key ${i.subscription.secret} as Authorization: ${i.subscription.scheme}`
-          : `Key ${i.subscription.secret} in ${i.subscription.header}`
+          : [
+            "Key ",
+            h.props.canOpenKeys
+              ? h.a.attr("href", AppRoute.Keys.href()).children(i.subscription.secret)
+              : i.subscription.secret,
+            i.subscription.scheme
+              ? ` as Authorization: ${i.subscription.scheme}`
+              : ` in ${i.subscription.header}`
+          ]
       ),
       !i.keyPermitted && h.p.class("error").children("This key may no longer be sent to this host."),
       Accordion(
@@ -708,11 +719,12 @@ const searchable = (i: Integration) => [
 /** REST APIs turned into agent tools from their OpenAPI document. */
 export const IntegrationsPage = Html.component({
   name: "IntegrationsPage",
+  props: Schema.Struct({ user: UserSchema, find: Schema.String }),
   model: Schema.Struct({ adding: Schema.Boolean, search: Schema.String, page: Schema.Number }),
   message: IntegrationsPageMessage,
   queries: { view: { query: GetIntegrations, args: () => ({}) } }
 }).make({
-  init: () => ({ adding: false, search: "", page: 0 }),
+  init: ($) => ({ adding: false, search: $.props.find, page: 0 }),
   update: {
     ClickedNew: ($) => $.evolve({ adding: true }),
     ClosedWizard: ($) => $.evolve({ adding: false }),
@@ -764,7 +776,10 @@ export const IntegrationsPage = Html.component({
             view.integrations.length > 0 && found.length === 0 &&
               h.p.key("none").class("muted").children("No API matches. Clear the search."),
             ...paged.items.map((integration) =>
-              IntegrationCard(h, { key: integration.id, props: { integration, canDelete: view.canCreate } })
+              IntegrationCard(h, {
+                key: integration.id,
+                props: { integration, canDelete: view.canCreate, canOpenKeys: canOpen(h.props.user, "Keys") }
+              })
             )
           )
         }
