@@ -21,16 +21,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v2     # installs tools from mise.toml
-      - name: Cache Cedar CLI
-        id: cedar-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/bin/cedar
-          key: cedar-cli-${{ runner.os }}-v1
-      - name: Install Cedar CLI
-        # Compiles from source (a few minutes the first time). Replace with a release binary once one is confirmed.
-        if: steps.cedar-cache.outputs.cache-hit != 'true'
-        run: cargo install cedar-policy-cli --locked
       - name: Check
         run: mise run check
 

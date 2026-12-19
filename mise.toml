@@ -8,7 +8,8 @@ k3d = "latest"
 opentofu = "latest"
 # Claude Code CLI via npm (the devcontainer feature has no version option, so it cannot be pinned).
 "npm:@anthropic-ai/claude-code" = "2.1.346"
-# Cedar CLI: install a release binary (e.g. via mise github backend: "github:cedar-policy/cedar") or cargo install cedar-policy-cli (needs Rust). Not wired yet.
+# Cedar CLI: the release binary, pinned to the version of @cedar-policy/cedar-wasm (packages/cedar). Move both together.
+"github:cedar-policy/cedar" = "cedar-policy-cli-v4.15.0"
 
 # One entry point for CI and local use: `mise run <task>` (`mise tasks` lists them). Replaces the justfile.
 [tasks.up]
