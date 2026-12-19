@@ -2,7 +2,7 @@
   // Debug configurations. They run the pnpm package scripts; the debugger attaches to the child
   // processes, and tsx means breakpoints work without a build.
   // "Demo" needs no services: in-memory store with demo data, recording controller, dev login. Only installing and
-  // calling a catalog MCP server needs the stand-ins (postgres, dex-mcp) and Docker: run `just up` on the host.
+  // calling a catalog MCP server needs the stand-ins (postgres, dex-mcp) and Docker: run `mise run up` on the host.
   // The MCP values below are the public dev secrets of deploy/compose/dex-mcp.yaml.
   // "Stand-ins" uses the devcontainer's Postgres and Temporal (DATABASE_URL, TEMPORAL_ADDRESS from the container).
   "version": "0.2.0",

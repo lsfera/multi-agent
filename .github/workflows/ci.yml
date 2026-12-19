@@ -32,7 +32,7 @@ jobs:
         if: steps.cedar-cache.outputs.cache-hit != 'true'
         run: cargo install cedar-policy-cli --locked
       - name: Check
-        run: just check
+        run: mise run check
 
   containers:
     name: Tests against real services (Testcontainers)
@@ -146,7 +146,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v2
-      - run: just k3d-up
+      - run: mise run k3d-up
       - run: echo "TODO - apply deploy/k3d manifests and run egress and gateway tests"
       - if: always()
-        run: just k3d-down
+        run: mise run k3d-down

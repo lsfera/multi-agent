@@ -28,7 +28,7 @@ The rest of this page does the same by hand, to see each role do its part.
 ## Before you start
 
 - Ollama is running on the host with a model that supports tools. These steps use `qwen3.8:27b-mlx`.
-- Temporal is reachable. The dev container sets `TEMPORAL_ADDRESS`; elsewhere run `just up` and
+- Temporal is reachable. The dev container sets `TEMPORAL_ADDRESS`; elsewhere run `mise run up` and
   `export TEMPORAL_ADDRESS=localhost:7233`.
 - Stop other example workers. They poll the same task queue and would take this job without knowing its agent.
 
