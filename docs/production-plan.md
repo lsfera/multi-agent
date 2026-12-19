@@ -17,7 +17,7 @@ when `DATABASE_URL` goes through a pooler).
 | P1c | one runner of each sweep at a time (`Store.withLockIfFree`: decisions, lost runs, events, pruning); the events nudge across instances (`ChangeBus.nudge`, same NOTIFY channel); refuse to start without Postgres and Temporal when OIDC is on | done |
 | P2 | `/livez`, `/readyz` (API and hook port), worker `HEALTH_PORT`, shutdown that drains first (`DRAIN_SECONDS`) | done |
 | P0 | spike: bundling the API and worker | done: bundle (b) works; `deploy/bundle/build.mjs`, `WORKFLOW_BUNDLE` |
-| P3 | images, CI build, `stack.yml` | |
+| P3 | images, CI build, `stack.yml` | done (not pushed to a registry) |
 | P4 | the chart and NetworkPolicy | |
 | P5 | the k3d CI tier | |
 
@@ -133,6 +133,28 @@ Four images and a content layer:
 - Base image pinned by digest; non-root user; read-only root file system; no shell where (b) allows it. Images built in
   CI on every merge to `main`, tagged with the commit, with an SBOM and a vulnerability scan; the digest is what a
   release names.
+- **As built (P3)**: one file, `deploy/images/Dockerfile`, with a target for each image: `api` (405 MB), `worker`
+  (765 MB), `console` (91 MB, nginx running as nobody, the Vite build), `content` (copies itself to `/shared` and stops;
+  it is the Node base plus the files, so it shares the API's layers on a node) and `gateway` (the dev stack's routes).
+  - `api` and `worker` are the Node base (pinned by digest) with the bundle from `deploy/bundle/build.mjs` and a
+    `node_modules` made by `pnpm deploy --prod` of two small workspace packages (`deploy/modules/api`,
+    `deploy/modules/worker`: Cedar's module, and for the worker Temporal's native one), so the versions are the
+    lockfile's. They run as `node` (uid 1000), start with `node` as process 1 (SIGTERM reaches it: both exited 0 on
+    `docker compose stop`), and have no source, `tsx` or compiler. `policy/` is in the image (it must match the
+    code); everything else is `/content`, through the `*_DIR` and `SCOPES_FILE` settings the image sets.
+  - Not done: no registry push (nothing here says where, and publishing is yours to decide), no SBOM, no shell removal
+    (the base has one; the box's `FROM scratch` recipe does not fit a native module), no read-only root file system
+    (that is the chart's `securityContext`, and then P4 shows what needs a `tmp` volume). The base has fixed
+    packages that lag Debian's, as the box's does; the scan below says by how much.
+  - `deploy/compose/stack.yml` runs all of it on the local stand-ins (`up --build --wait`: Postgres, Temporal, content,
+    API, worker, console, gateway on :8080) and `deploy/compose/stack-smoke.sh` checks it from inside its network:
+    the console, `/auth/config`, a 401 on `/api/me` and `/api/events`, the hook port (`/hooks`, `/a2a`), and each
+    process's own probes (the API on both ports, the worker). The worker came up ready with the repository's specs.
+    It does not run an agent: that needs a model, which the stack does not have.
+  - CI: the job `images` builds the stack, runs the smoke and scans `api`, `worker` and `console` with Trivy
+    (HIGH and CRITICAL with a fix; reported, not blocking until we have seen what it says).
+  - Docker-outside-of-docker note: a bind mount of a file from a devcontainer is refused by the host's Docker, so the
+    gateway's config is baked into its image, and the smoke runs inside the network (a published port is on the host).
 - `installer` is not in the first set: it drives a Docker daemon, which a cluster does not give a pod. A Kubernetes
   installer (a Deployment per granted server) is a separate design; until then catalog servers are hosted by their
   publisher or installed by an installer running beside a Docker host.

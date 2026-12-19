@@ -1,0 +1,26 @@
+# Only what the builds read is sent to Docker.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!packages
+!apps
+!deploy/modules
+!deploy/bundle
+!deploy/images
+!deploy/compose/stack-gateway.conf
+!policy
+!config
+!jobs
+!agents/specs
+!skills
+!db-catalog
+!peer-catalog
+!mcp-catalog
+**/node_modules
+**/dist
+**/.env*
+**/*.log
+**/e2e/
+**/playwright-report/
+**/test-results/

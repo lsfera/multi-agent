@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Checks the running dev stack (deploy/compose/stack.yml) from inside its network, so it works wherever Docker does,
+# including a devcontainer whose published ports the shell cannot reach:
+#   docker compose -f deploy/compose/stack.yml up --build --wait -d && deploy/compose/stack-smoke.sh
+set -euo pipefail
+stack=(docker compose -f "$(dirname "$0")/stack.yml")
+failed=0
+
+# status of GET (or POST with a body) <path> on the gateway
+status() {
+  local method=$1 path=$2 out
+  if [ "$method" = POST ]; then
+    out=$("${stack[@]}" exec -T gateway wget -S -O- --post-data='{}' "http://127.0.0.1:8080$path" 2>&1 || true)
+  else
+    out=$("${stack[@]}" exec -T gateway wget -S -O- "http://127.0.0.1:8080$path" 2>&1 || true)
+  fi
+  echo "$out" | grep -oE 'HTTP/1\.[01] [0-9]{3}' | tail -1 | grep -oE '[0-9]{3}$' || echo 000
+}
+expect() { # method path wanted
+  local got
+  got=$(status "$1" "$2")
+  if [ "$got" = "$3" ]; then echo "ok   $1 $2 -> $got"; else echo "FAIL $1 $2 -> $got (wanted $3)"; failed=1; fi
+}
+
+expect GET /                        200   # the console, through the gateway
+expect GET /auth/config             200   # the API, through the gateway
+expect GET /api/me                  401   # the API refuses without sign-in
+expect GET /api/events              401   # the stream route is the API's too
+expect POST /hooks/none             404   # the hook port answers (no such job)
+expect GET /a2a/none/.well-known/agent-card.json 401   # A2A is on the hook port and refuses without a token
+
+# what each process says about itself, on its own port
+probe() { # service port path
+  "${stack[@]}" exec -T "$1" node -e "fetch('http://127.0.0.1:$2$3').then(r=>r.text().then(t=>{console.log(r.status,t);process.exit(r.ok?0:1)}),()=>process.exit(1))"
+}
+for check in "api 8787 /livez" "api 8787 /readyz" "api 8788 /readyz" "worker 8090 /livez" "worker 8090 /readyz"; do
+  # shellcheck disable=SC2086
+  if out=$(probe $check); then echo "ok   $check -> $out"; else echo "FAIL $check -> ${out:-no answer}"; failed=1; fi
+done
+
+# Signed in through the gateway (dev sign-in): the API answers, and the live-update stream starts at once with the
+# right type (a buffering gateway would hold the first bytes back).
+if out=$("${stack[@]}" exec -T worker node -e "
+const base = 'http://gateway:8080'
+const login = await fetch(base + '/auth/dev-login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ userId: 'alice' }) })
+const { token } = await login.json()
+const headers = { authorization: 'Bearer ' + token }
+const me = await fetch(base + '/api/me', { headers })
+const started = Date.now()
+const ac = new AbortController()
+const stream = await fetch(base + '/api/events', { headers, signal: ac.signal })
+const took = Date.now() - started
+ac.abort()
+const type = stream.headers.get('content-type') ?? ''
+const ok = me.status === 200 && stream.status === 200 && type.startsWith('text/event-stream') && took < 2000
+console.log('me', me.status, 'events', stream.status, type, took + 'ms')
+process.exit(ok ? 0 : 1)
+" --input-type=module 2>&1); then echo "ok   signed in: $out"; else echo "FAIL signed in: $out"; failed=1; fi
+
+# The worker read the content volume: it has agents (the API could not have started without its scopes file).
+if out=$(probe worker 8090 /readyz) && echo "$out" | grep -qE '"registered":[1-9]'; then echo "ok   worker serves agents from /content"; else echo "FAIL worker serves no agents: $out"; failed=1; fi
+exit $failed

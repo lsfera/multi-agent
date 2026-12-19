@@ -1,0 +1,91 @@
+# The whole platform from its own images, on the local stand-ins (docs/production-plan.md, P3):
+#   docker compose -f deploy/compose/stack.yml up --build --wait
+# then http://localhost:8080 (the console; dev sign-in), /api and /auth to the API, /hooks and /a2a to the hook port.
+# Dev only: dev sign-in, development tokens, Postgres and Temporal with no safeguards. The worker is live but not ready
+# until the console has an API integration an agent needs (agents/specs): see its probe on :8090.
+name: agent-platform-stack
+
+x-build: &build
+  context: ../..
+  dockerfile: deploy/images/Dockerfile
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16@sha256:00ba258a66dac104fd5171074a0084462a64a1369d8513f3d0a634e2f24d15bc
+    environment:
+      POSTGRES_USER: platform
+      POSTGRES_PASSWORD: platform
+      POSTGRES_DB: platform
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U platform"]
+      interval: 3s
+      retries: 20
+
+  temporal:
+    image: temporalio/temporal@sha256:ab03d4a30532dab7c630599232e4c85b860e8bc874e0d3cb839855d7c373ac00   # latest when pinned; move it on purpose
+    command: ["server", "start-dev", "--ip", "0.0.0.0"]
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "localhost:7233"]
+      interval: 3s
+      retries: 30
+
+  content:                       # fills the shared volume, then stops
+    build: { <<: *build, target: content }
+    image: agent-content:dev
+    volumes: ["content:/shared"]
+
+  api:
+    build: { <<: *build, target: api }
+    image: agent-api:dev
+    environment:
+      AUTH_MODE: dev
+      API_HOST: 0.0.0.0
+      DATABASE_URL: postgres://platform:platform@postgres:5432/platform
+      TEMPORAL_ADDRESS: temporal:7233
+      INGEST_TOKEN: dev-ingest
+      DRAIN_SECONDS: "2"
+    volumes: ["content:/content:ro"]
+    depends_on:
+      content: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+      temporal: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/readyz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 3s
+      retries: 30
+    stop_grace_period: 20s
+
+  worker:
+    build: { <<: *build, target: worker }
+    image: agent-worker:dev
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      CONTROL_API_URL: http://api:8787
+      INGEST_TOKEN: dev-ingest
+      TENANT: acme
+      HEALTH_PORT: "8090"
+    ports: ["127.0.0.1:8090:8090"]
+    volumes: ["content:/content:ro"]
+    depends_on:
+      content: { condition: service_completed_successfully }
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8090/livez').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 3s
+      retries: 30
+    stop_grace_period: 150s
+
+  console:
+    build: { <<: *build, target: console }
+    image: agent-console:dev
+
+  gateway:
+    build: { <<: *build, target: gateway }
+    image: agent-gateway:dev
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      api: { condition: service_healthy }
+      console: { condition: service_started }
+
+volumes:
+  content:
