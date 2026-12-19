@@ -212,6 +212,46 @@ Four images and a content layer:
 
 Each is its own branch from `main`, merged when CI is green, as before.
 
+## Opinionated tools evaluated [Unverified]
+
+From the repository as it is, without trying the tools; facts about them are from memory and may be dated. Not decisions.
+
+### Migrations
+
+The runner in `packages/control-api/src/store/migrations.ts` already has what such tools sell: numbered migrations, a
+checksum that refuses an edited one, one transaction each under an advisory lock (so instances can start together), and a
+refusal to start on a newer database. The audit triggers and plpgsql functions are part of the schema.
+
+| Tool | Opinion | Fit |
+| --- | --- | --- |
+| Drizzle Kit, Prisma Migrate | a schema in their DSL generates the migrations | Poor: forces an ORM in place of the Effect store; triggers and functions are not first-class |
+| Atlas | declarative or versioned, lints destructive changes, `atlas.sum` | Decent, the closest to what exists; triggers and functions may be a paid tier; replaces 23 released migrations that are never edited |
+| Flyway, Liquibase | mature, SQL-file first | Poor: a JVM, nothing gained |
+| dbmate, goose, node-pg-migrate | plain files, a version table, a lock | Neutral: equal to the runner, so the swap costs more than it gains |
+| pgroll | zero-downtime expand and contract | Later, only if rolling upgrades must never block |
+| Squawk | lints migration SQL for lock-heavy or unsafe changes | Best fit: adds an opinion, replaces nothing |
+
+Lean: keep the runner. Add Squawk to the static CI job (a small script extracts the SQL of each new migration from the
+TypeScript strings). In the chart (Part 4) run migrations once, as a hook or init Job, not at every API start, and change
+a column as expand, deploy, contract. Moving the SQL into `.sql` files would help editors and diffs, but the checksum
+covers the statement text, so it must keep the existing hashes.
+
+### Other areas
+
+| Area | Today | Option | Lean |
+| --- | --- | --- | --- |
+| Updates of digests and actions | pinned by hand (P3); most actions on moving tags | Renovate or Dependabot | Yes, first: the pins will rot; `minimumReleaseAge` in `pnpm-workspace.yaml` matches Renovate's |
+| Releases and changelog | Conventional Commits, no automation | release-please | When something is published |
+| Packaging (Part 4) | none | Helm, checked with kubeconform, helm-unittest and chart-testing | Helm: every managed Kubernetes takes it |
+| Cluster policy | none | kube-linter or Polaris in CI, Kyverno later | Cheap; checks the non-root and read-only settings of Part 4 |
+| Task runner | `just` (draft), `mise.toml`, pnpm scripts | mise tasks | Fold `just` into mise |
+| Monorepo caching | `pnpm -r` | Turborepo or Nx | Not yet: CI tests take about 3m40s, mostly container start |
+| Lint and format | oxlint and dprint | Biome | No: dprint with Effect style is decided |
+| Supply chain | Trivy scan | Syft (SBOM), cosign (signing) | With the registry decision |
+| Cloud infrastructure | documented only | OpenTofu or Pulumi (TypeScript) | Later, its own phase |
+
+Order: Renovate; Squawk and the migrate-once rule; `just` into mise; Helm lint tools with Part 4.
+
 ## Decisions for Luca
 
 1. Rate limits: accept up to N× across instances behind an ingress limit (recommended), or a shared counter?
