@@ -1,5 +1,6 @@
 import { NativeConnection, Worker } from "@temporalio/worker"
 import { Data, Duration, Effect, type Layer, type Scope } from "effect"
+import { readFileSync } from "node:fs"
 import { createRuntimeActivities } from "./activities"
 import type { RuntimeServices } from "./services"
 import { workflowsPath } from "./workflows-path"
@@ -19,6 +20,11 @@ export interface WorkerOptions<E> {
   readonly drainTime?: Duration.Input
   /** Told when the worker starts polling its queue (true) and when it stops (false): what a readiness probe reports. */
   readonly onPolling?: (polling: boolean) => void
+  /**
+   * A file of the workflow's code, built ahead by `bundleWorkflowCode` (the image build). Without it the worker bundles
+   * the workflow from its source at start, which needs the source and the build tools in the image.
+   */
+  readonly workflowBundle?: string
 }
 
 const start = <A>(stage: string, f: () => Promise<A>) =>
@@ -49,7 +55,9 @@ export const runWorker = <E>(
         Worker.create({
           connection,
           taskQueue: o.taskQueue,
-          workflowsPath,
+          ...(o.workflowBundle === undefined
+            ? { workflowsPath }
+            : { workflowBundle: { code: readFileSync(o.workflowBundle, "utf8") } }),
           activities: rt.activities,
           ...(o.drainTime === undefined ? {} : { shutdownGraceTime: Duration.toMillis(o.drainTime) })
         })
