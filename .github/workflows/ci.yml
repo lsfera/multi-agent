@@ -55,6 +55,55 @@ jobs:
       - name: Tests
         run: pnpm -r test
 
+  images:
+    name: Images build and the whole platform runs from them (Compose stack)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # api, worker, console, content and gateway are built from deploy/images/Dockerfile and run against Postgres and
+      # Temporal stand-ins; the smoke script then asks the gateway and each process's probes. Nothing is pushed.
+      - name: Build and start the stack
+        run: docker compose -f deploy/compose/stack.yml up --build --wait -d
+      - name: Smoke
+        run: deploy/compose/stack-smoke.sh
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f deploy/compose/stack.yml logs --no-color --tail=200
+      - name: Scan the api image (reported, not blocking yet)
+        if: always()
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: image
+          image-ref: agent-api:dev
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+      - name: Scan the worker image (reported, not blocking yet)
+        if: always()
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: image
+          image-ref: agent-worker:dev
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+      - name: Scan the console image (reported, not blocking yet)
+        if: always()
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: image
+          image-ref: agent-console:dev
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+      - name: Stop
+        if: always()
+        run: docker compose -f deploy/compose/stack.yml down -v
+
   public-mcp:
     name: Public MCP server still matches its review (not blocking)
     runs-on: ubuntu-latest

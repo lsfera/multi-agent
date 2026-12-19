@@ -1,0 +1,103 @@
+# The platform's images (docs/production-plan.md, Part 2). Build from the repository root, one target each:
+#   docker build -f deploy/images/Dockerfile --target api     -t agent-api .
+#   docker build -f deploy/images/Dockerfile --target worker  -t agent-worker .
+#   docker build -f deploy/images/Dockerfile --target console -t agent-console .
+#   docker build -f deploy/images/Dockerfile --target content -t agent-content .
+#   docker build -f deploy/images/Dockerfile --target gateway -t agent-gateway .   (dev stack only)
+# (The box has its own: apps/box/Dockerfile.)
+#
+# api and worker: our code and its third-party code are one bundled file (deploy/bundle/build.mjs). Only Temporal's native
+# worker and Cedar's WebAssembly module stay packages, from the lockfile (deploy/modules/*). No source, no tsx, no compiler.
+# content: what the platform reads from disk (config, jobs, agent specs, skills, catalogs). Not baked into api or worker:
+# every one of them must hold the same copy, so each starts after an init step that copies the one content image to a
+# shared volume (`/content`), and the *_DIR settings below point there.
+#
+# Bases are pinned by digest: move them on purpose. Not root; nothing writes to the image.
+ARG NODE_IMAGE=node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
+ARG NGINX_IMAGE=nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+
+FROM ${NODE_IMAGE} AS deps
+WORKDIR /src
+RUN npm install --global pnpm@12.29.0
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages ./packages
+COPY apps ./apps
+COPY deploy/modules ./deploy/modules
+# --ignore-scripts: nothing here needs an install script; esbuild, swc and the Vite bundler bring their binaries as packages.
+RUN pnpm install --frozen-lockfile --ignore-scripts \
+  --filter "@agent-platform/worker..." \
+  --filter "@agent-platform/control-api..." \
+  --filter "@agent-platform/box..." \
+  --filter "@agent-platform/console..." \
+  --filter "@agent-platform/api-modules..." \
+  --filter "@agent-platform/worker-modules..."
+
+FROM deps AS bundle
+COPY deploy/bundle ./deploy/bundle
+RUN cd packages/control-api && node --import tsx ../../deploy/bundle/build.mjs api /out
+RUN cd apps/worker && node --import tsx ../../deploy/bundle/build.mjs worker /out
+RUN pnpm --filter @agent-platform/api-modules deploy --prod --legacy /modules/api \
+  && pnpm --filter @agent-platform/worker-modules deploy --prod --legacy /modules/worker
+
+# ---- api: the control API (8787) and the hook port (8788) ----
+FROM ${NODE_IMAGE} AS api
+WORKDIR /app
+COPY --from=bundle /modules/api/node_modules ./node_modules
+COPY --from=bundle /out/api.mjs ./api.mjs
+COPY policy ./policy
+ENV NODE_ENV=production \
+  POLICY_DIR=/app/policy \
+  SCOPES_FILE=/content/config/scopes.json \
+  JOBS_DIR=/content/jobs \
+  CATALOG_DIR=/content/mcp-catalog \
+  DB_CATALOG_DIR=/content/db-catalog \
+  SKILLS_DIR=/content/skills \
+  PEER_CATALOG_DIR=/content/peer-catalog
+USER node
+EXPOSE 8787 8788
+ENTRYPOINT ["node", "/app/api.mjs"]
+
+# ---- worker: the generic worker (HEALTH_PORT for its probes) ----
+FROM ${NODE_IMAGE} AS worker
+WORKDIR /app
+COPY --from=bundle /modules/worker/node_modules ./node_modules
+COPY --from=bundle /out/worker.mjs /out/workflow-bundle.js ./
+COPY policy ./policy
+ENV NODE_ENV=production \
+  WORKFLOW_BUNDLE=/app/workflow-bundle.js \
+  POLICY_DIR=/app/policy \
+  AGENTS_DIR=/content/agents/specs \
+  CATALOG_DIR=/content/mcp-catalog \
+  DB_CATALOG_DIR=/content/db-catalog \
+  SKILLS_DIR=/content/skills \
+  PEER_CATALOG_DIR=/content/peer-catalog
+USER node
+ENTRYPOINT ["node", "/app/worker.mjs"]
+
+# ---- console: the built site, behind a web server that runs as nobody; /api, /auth and /hooks are the gateway's ----
+FROM deps AS console-build
+RUN pnpm --filter @agent-platform/console build
+
+FROM ${NGINX_IMAGE} AS console
+COPY --from=console-build /src/apps/console/dist /usr/share/nginx/html
+COPY deploy/images/console.nginx.conf /etc/nginx/conf.d/default.conf
+EXPOSE 8080
+
+# ---- gateway: the routes an ingress would give, for the dev stack (deploy/compose/stack.yml) ----
+FROM ${NGINX_IMAGE} AS gateway
+COPY deploy/compose/stack-gateway.conf /etc/nginx/conf.d/default.conf
+EXPOSE 8080
+
+# ---- content: copy it to a shared volume, then stop ----
+FROM ${NODE_IMAGE} AS content
+COPY config /content/config
+COPY jobs /content/jobs
+COPY agents/specs /content/agents/specs
+COPY skills /content/skills
+COPY db-catalog /content/db-catalog
+COPY peer-catalog /content/peer-catalog
+COPY mcp-catalog /content/mcp-catalog
+RUN mkdir /shared && chown node:node /shared
+USER node
+# `cp -a /content/. /shared/` is the whole job: the volume is the init container's to fill.
+ENTRYPOINT ["cp", "-a", "/content/.", "/shared/"]
