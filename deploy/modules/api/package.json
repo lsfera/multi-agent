@@ -4,6 +4,6 @@
   "version": "0.0.0",
   "description": "What the API image still loads from node_modules next to its bundle (deploy/images/Dockerfile): the Cedar module. Versions are the lockfile's.",
   "dependencies": {
-    "@cedar-policy/cedar-wasm": "4.15.0"
+    "@cedar-policy/cedar-wasm": "4.16.0"
   }
 }
