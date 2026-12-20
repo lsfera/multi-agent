@@ -548,7 +548,18 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     it("runs the work of different keys together", async () => {
       const { store } = await make()
       const state = { inside: 0, most: 0 }
-      await Promise.all(["a", "b", "c"].map((k) => run(store.withLock(k, guarded(state)))))
+      // Each holds until all three are inside (or a few seconds pass), so a slow connection cannot hide an overlap.
+      const together = (k: string) =>
+        store.withLock(
+          k,
+          Effect.gen(function*() {
+            state.inside += 1
+            state.most = Math.max(state.most, state.inside)
+            for (let i = 0; i < 200 && state.inside < 3; i++) yield* Effect.sleep("25 millis")
+            state.inside -= 1
+          })
+        )
+      await Promise.all(["a", "b", "c"].map((k) => run(together(k))))
       expect(state.most).toBe(3)
     })
 
