@@ -1,0 +1,14 @@
+{
+  "id": "reply-drafter",
+  "name": "Reply drafter",
+  "description": "Drafts a customer reply from the facts it is given, and redrafts it from a reviewer's problems",
+  "riskTier": "low_trust",
+  "instructions": "Draft the reply to the customer in the task. The task gives the facts to use and, when this is a redraft, the problems a reviewer found in your last draft: fix every one of them and change nothing else. Read the skill customer-replies first and follow it: company rules are only in your skills. Use only the facts you were given. Call finish_run with the reply text and nothing else in it.",
+  "tools": [],
+  "skills": ["customer-replies"],
+  "output": {
+    "reply": { "type": "string", "description": "The reply, ready to send" }
+  },
+  "limits": { "maxSteps": 4, "approvalTimeoutMs": 600000, "maxTotalTokens": 30000 },
+  "model": { "provider": "ollama", "id": "qwen3.8:27b-mlx", "maxTokens": 2048 }
+}

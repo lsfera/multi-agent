@@ -53,6 +53,7 @@ export const ALLOWED: Record<string, readonly string[]> = {
   ],
   "refund-example": ["arc-llm", "arc-runtime", "control-client", "telemetry"],
   "dependencies-example": ["arc-config", "arc-llm", "arc-mcp"],
+  "patterns-example": ["arc-llm"],
   "revenue-example": ["arc-llm"],
   "staff-example": ["arc-config", "arc-db", "arc-llm"],
   "support-example": ["arc-config", "arc-db", "arc-llm"],

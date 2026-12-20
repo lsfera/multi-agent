@@ -29,6 +29,7 @@
   },
   "devDependencies": {
     "@agent-platform/box": "workspace:*",
+    "@agent-platform/patterns-example": "workspace:*",
     "@agent-platform/revenue-example": "workspace:*",
     "@agent-platform/supply-example": "workspace:*",
     "@agent-platform/testing": "workspace:*",

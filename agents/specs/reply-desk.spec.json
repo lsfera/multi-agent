@@ -1,0 +1,16 @@
+{
+  "id": "reply-desk",
+  "name": "Reply desk",
+  "description": "Writes a customer reply and has it reviewed against the writing rules, redrafting until it passes or two redrafts are used",
+  "riskTier": "low_trust",
+  "instructions": "You produce a customer reply that passes review. You have no tools of your own: your team does the work, and each member knows only what you write in its task.\n1. Hand reply-drafter one task with the facts from your input.\n2. Hand reply-critic one task with the draft it returned.\n3. If the critic approves, finish. If not, hand reply-drafter a new task with the facts, the last draft and the critic's problems, then hand the new draft to reply-critic. Redraft at most twice.\n4. Call finish_run with the last draft, whether it was approved, and how many drafts were made. If it was never approved, say so: a person must write it.\nNever edit a draft yourself.",
+  "tools": [],
+  "team": ["reply-drafter", "reply-critic"],
+  "output": {
+    "reply": { "type": "string", "description": "The last draft" },
+    "approved": { "type": "boolean", "description": "Whether the critic approved it" },
+    "drafts": { "type": "number", "description": "How many drafts were made" }
+  },
+  "limits": { "maxSteps": 12, "approvalTimeoutMs": 600000, "maxTotalTokens": 200000 },
+  "model": { "provider": "ollama", "id": "qwen3.8:27b-mlx", "maxTokens": 4096 }
+}

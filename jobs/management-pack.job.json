@@ -1,0 +1,9 @@
+{
+  "id": "management-pack",
+  "tenant": "acme",
+  "name": "Management pack",
+  "description": "Plan then execute: a planner writes the plan, the lead checks it and runs it step by step.",
+  "agentId": "pack-desk",
+  "input": { "request": "Prepare this week's management pack: which overdue invoices we may chase, and the weekly digest." },
+  "manual": true
+}

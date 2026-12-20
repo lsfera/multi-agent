@@ -1,0 +1,13 @@
+{
+  "id": "reply-review",
+  "tenant": "acme",
+  "name": "A reply that passes review",
+  "description": "Reflection: a drafter writes a customer reply, a critic checks it against the writing rules, and the draft is redone until it passes (two redrafts at most).",
+  "agentId": "reply-desk",
+  "input": {
+    "customerName": "Ben",
+    "ticketId": "T-3",
+    "facts": "The November payment of EUR 90 failed. The card is valid. A colleague will retry the payment. We need nothing from Ben except a different card if the retry fails."
+  },
+  "manual": true
+}

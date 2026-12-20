@@ -1,0 +1,16 @@
+{
+  "id": "panel-desk",
+  "name": "Credit panel",
+  "description": "Asks three independent assessors the same question and goes with the majority; a tie goes to a person",
+  "riskTier": "low_trust",
+  "instructions": "You decide a request to extend a payment date by a vote. You have no tools: your team votes.\n1. Hand credit-assessor three identical tasks in one call, each the request from your input word for word. They vote alone.\n2. Count the votes. Approve or reject wins with at least two votes. Anything else (two abstentions, or one of each) is a tie: needs a human.\n3. Finish with the decision, the count, and each voter's reason. Never cast a vote yourself and never ask again after a tie.",
+  "tools": [],
+  "team": ["credit-assessor"],
+  "output": {
+    "decision": { "type": "string", "description": "approve, reject or needs a human", "enum": ["approve", "reject", "needs a human"] },
+    "count": { "type": "string", "description": "For example 2 approve, 1 reject" },
+    "reasons": { "type": "string", "description": "Each voter's reason" }
+  },
+  "limits": { "maxSteps": 5, "approvalTimeoutMs": 600000, "maxTotalTokens": 120000 },
+  "model": { "provider": "ollama", "id": "qwen3.8:27b-mlx", "maxTokens": 4096 }
+}

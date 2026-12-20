@@ -1,0 +1,9 @@
+{
+  "id": "credit-panel",
+  "tenant": "acme",
+  "name": "Credit extension panel",
+  "description": "Voting: three assessors vote alone on a request to pay later, and the majority decides.",
+  "agentId": "panel-desk",
+  "input": { "request": "Ben Okafor (customer C-2) asks to pay invoice INV-2041 two weeks later. May we allow it?" },
+  "manual": true
+}

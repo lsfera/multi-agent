@@ -10,7 +10,7 @@ import { parseEnv } from "node:util"
 
 // One command per demo, instead of five launch configurations: the control API, the generic worker, the console, the
 // demo's own API when it has one, then the demo's setup (demo-test). Ctrl-C stops them all.
-//   pnpm demo <holidays|travel|travel-stripe|trip|supply|revenue> [--fresh] [--memory]
+//   pnpm demo <holidays|travel|travel-stripe|trip|supply|revenue|patterns> [--fresh] [--memory]
 // Data is kept between restarts in a database of its own (platform_demo) next to the devcontainer's, unless --memory.
 // --fresh empties it first. Temporal is the devcontainer's, so schedules of admitted jobs are kept there too.
 // `supply` is two platforms, each with its own API, worker, console, database (platform_supply_a, _b) and task queue.
@@ -99,6 +99,16 @@ const DEMOS: Readonly<Record<string, Demo>> = {
       "Sign in as Dave. From Jobs run \"Chase overdue invoices\" (a lead agent and its team), and approve each reminder as Alice.",
       "Send the lead webhook with: pnpm --filter @agent-platform/revenue-example send-lead L-501 (then approve the write as Alice).",
       "\"Weekly revenue digest\" runs on its schedule, or by hand from Jobs."
+    ].join("\n")
+  },
+  patterns: {
+    // The same made-up back office as revenue, for the four orchestration patterns.
+    platforms: single("agents/examples/patterns/demo.json"),
+    fakeApi: "@agent-platform/revenue-example",
+    needs: [],
+    then: [
+      "Sign in as Dave and run, from Jobs: \"A reply that passes review\" (reflection), \"Front desk routing\" (routing),",
+      "\"Management pack\" (plan then execute) and \"Credit extension panel\" (voting). Open each run to see its members."
     ].join("\n")
   },
   holidays: {

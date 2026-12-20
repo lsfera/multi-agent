@@ -1,0 +1,9 @@
+{
+  "id": "front-desk",
+  "tenant": "acme",
+  "name": "Front desk routing",
+  "description": "Routing: the request goes to the one specialist that handles it, or to nobody.",
+  "agentId": "front-desk",
+  "input": { "request": "Which of Ada Rossi's invoices are overdue, and how much?" },
+  "manual": true
+}
