@@ -17,7 +17,7 @@
   "dependencies": {
     "@agent-platform/cedar": "workspace:*",
     "@agent-platform/contracts": "workspace:*",
-    "@cedar-policy/cedar-wasm": "4.15.0",
+    "@cedar-policy/cedar-wasm": "4.16.0",
     "@temporalio/activity": "^1.28.0",
     "@temporalio/worker": "^1.28.0",
     "@temporalio/workflow": "^1.28.0",

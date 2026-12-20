@@ -9,7 +9,7 @@ opentofu = "latest"
 # Claude Code CLI via npm (the devcontainer feature has no version option, so it cannot be pinned).
 "npm:@anthropic-ai/claude-code" = "2.1.353"
 # Cedar CLI: the release binary, pinned to the version of @cedar-policy/cedar-wasm (packages/cedar). Move both together.
-"github:cedar-policy/cedar" = "cedar-policy-cli-v4.15.0"
+"github:cedar-policy/cedar" = "cedar-policy-cli-v4.16.0"
 # Squawk: lints the SQL of new migrations (mise run migration-lint).
 "github:sbdchd/squawk" = "2.75.0"
 

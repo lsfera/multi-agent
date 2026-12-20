@@ -25,7 +25,7 @@
     "@agent-platform/cedar": "workspace:*",
     "@agent-platform/contracts": "workspace:*",
     "@agent-platform/telemetry": "workspace:*",
-    "@cedar-policy/cedar-wasm": "4.15.0",
+    "@cedar-policy/cedar-wasm": "4.16.0",
     "@hono/node-server": "^2.1.13",
     "@temporalio/client": "^1.28.0",
     "effect": "4.2.1",
