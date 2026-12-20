@@ -274,6 +274,7 @@ const checksum = (m: Migration) => createHash("sha256").update(JSON.stringify(m.
 
 /** Arbitrary constant for pg_advisory_xact_lock: serializes concurrent starters (several API instances booting together). */
 const LOCK_KEY = 7_262_015
+const LOCK_TIMEOUT = "5s"
 
 /**
  * Applies pending migrations in order, each in its own transaction under an advisory lock. Fails (and applies nothing further) if an
@@ -287,6 +288,8 @@ export async function migrate(db: Queryable, list: readonly Migration[] = migrat
   for (const m of sorted) {
     await db.transaction(async (tx) => {
       await tx.query("SELECT pg_advisory_xact_lock($1)", [LOCK_KEY])
+      // A migration that cannot get its table lock fails and rolls back, rather than queueing every query behind it (Squawk's rule, .squawk.toml).
+      await tx.query(`SET LOCAL lock_timeout = '${LOCK_TIMEOUT}'`)
       const { rows } = await tx.query("SELECT checksum FROM schema_migrations WHERE version = $1", [m.version])
       if (rows[0]) {
         if (rows[0].checksum !== checksum(m)) {
@@ -306,6 +309,31 @@ export async function migrate(db: Queryable, list: readonly Migration[] = migrat
   if (rows[0] && Number(rows[0].v) > sorted.length) {
     throw new Error("database schema is newer than this version of the API")
   }
+}
+
+/**
+ * Whether every migration of this code is recorded, unedited. A pure read: it changes nothing. A database that is
+ * ahead of this code passes (during a rolling update the old instances run on the new schema, which only adds).
+ * For an instance that does not migrate itself (`MIGRATE=off`, the migration having run once as its own job).
+ */
+export async function checkMigrated(db: Queryable, list: readonly Migration[] = migrations): Promise<void> {
+  const { rows: found } = await db.query("SELECT to_regclass('schema_migrations') IS NOT NULL AS there")
+  const recorded = found[0]?.there
+    ? (await db.query("SELECT version, checksum FROM schema_migrations")).rows
+    : []
+  const sums = new Map<number, string>(
+    recorded.map((r: { version: number; checksum: string }) => [Number(r.version), r.checksum])
+  )
+  const behind = list.filter((m) => !sums.has(m.version)).map((m) => m.version)
+  if (behind.length > 0) {
+    throw new Error(
+      `the database is not migrated (missing ${
+        behind.join(", ")
+      }): run the migration once (MIGRATE=only) before starting this version`
+    )
+  }
+  const edited = list.find((m) => sums.get(m.version) !== checksum(m))
+  if (edited) throw new Error(`migration ${edited.version} (${edited.name}) was edited after it was applied`)
 }
 
 /**

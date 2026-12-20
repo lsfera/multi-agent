@@ -62,7 +62,7 @@ import {
 import { JobSchema } from "../domain/jobs"
 import { intact } from "../domain/versions"
 import { KeyedLocks } from "./locks"
-import { migrate, migrations, type Queryable } from "./migrations"
+import { checkMigrated, migrate, migrations, type Queryable } from "./migrations"
 export type { Queryable } from "./migrations"
 
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v))
@@ -293,6 +293,14 @@ export class PostgresStore implements Store {
   /** Applies pending migrations (see migrations.ts). Run once at startup, before serving. */
   ensureSchema(): Effect.Effect<void, Unavailable> {
     return Effect.tryPromise({ try: () => migrate(this.db, migrations), catch: (cause) => new Unavailable({ cause }) })
+  }
+
+  /** For an instance that leaves the migrating to a job of its own: fails unless every migration is already applied. */
+  requireMigrated(): Effect.Effect<void, Unavailable> {
+    return Effect.tryPromise({
+      try: () => checkMigrated(this.db, migrations),
+      catch: (cause) => new Unavailable({ cause })
+    })
   }
 
   // Rows come back as `unknown`: each read decodes them against the table's row schema, so nothing is used undecoded.

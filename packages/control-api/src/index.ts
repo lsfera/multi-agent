@@ -23,7 +23,7 @@ export {
 export { registerAgent, storeReporterLayer } from "./edge/reporter"
 export { TokenBuckets } from "./edge/throttle"
 export { draftIntegration } from "./service/integrations"
-export { migrate, type Migration, migrations, poolQueryable, storePool } from "./store/migrations"
+export { checkMigrated, migrate, type Migration, migrations, poolQueryable, storePool } from "./store/migrations"
 export { PostgresStore, type Queryable } from "./store/postgres"
 export {
   type ApprovalStore,

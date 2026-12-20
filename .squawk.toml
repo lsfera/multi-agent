@@ -1,0 +1,4 @@
+# Squawk (`mise run migration-lint`). The runner sets lock_timeout for every migration (migrations.ts), so a migration
+# that cannot get its lock fails and rolls back instead of queueing every query behind it. statement_timeout is not set:
+# a backfill may take as long as it takes, and the runner holds no other work.
+excluded_rules = ["require-lock-timeout", "require-statement-timeout"]

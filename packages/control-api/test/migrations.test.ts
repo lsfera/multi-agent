@@ -1,7 +1,7 @@
 import { startPostgres } from "@agent-platform/testing"
 import pg from "pg"
 import { afterAll, describe, expect, it, vi } from "vitest"
-import { migrate, type Migration, migrations, poolQueryable, type Queryable, storePool } from "../src"
+import { checkMigrated, migrate, type Migration, migrations, poolQueryable, type Queryable, storePool } from "../src"
 
 const postgres = await startPostgres()
 const pools: pg.Pool[] = []
@@ -67,6 +67,20 @@ describe("migrations", () => {
     await expect(migrate(db)).rejects.toThrow(/newer than this version/)
   })
 
+  it("gives up on a table lock it cannot get, and records nothing", async () => {
+    const db = await fresh()
+    await migrate(db)
+    const holder = await db.lease()
+    await holder.query("BEGIN")
+    await holder.query("LOCK TABLE runs IN ACCESS EXCLUSIVE MODE")
+    const started = Date.now()
+    await expect(migrate(db, [...migrations, v2])).rejects.toThrow(/lock timeout/)
+    expect(Date.now() - started).toBeLessThan(15_000) // not queued behind the lock for good
+    await holder.query("ROLLBACK")
+    holder.release()
+    expect(await applied(db)).toEqual(migrations.map((m) => m.version))
+  }, 30_000)
+
   it("rejects gaps in versions", async () => {
     await expect(migrate(await fresh(), [{ version: next + 5, name: "x", statements: [] }])).rejects.toThrow(
       /without gaps/
@@ -79,6 +93,35 @@ describe("migrations", () => {
     await db.query("DROP TABLE schema_migrations") // same tables as before the tool existed, no bookkeeping
     await migrate(db)
     expect(await applied(db)).toEqual(migrations.map((m) => m.version))
+  })
+})
+
+describe("checking without migrating", () => {
+  it("fails on an empty database and on one behind the code, and changes nothing", async () => {
+    const db = await fresh()
+    await expect(checkMigrated(db)).rejects.toThrow(/not migrated/)
+    const tables = async () =>
+      (await db.query("SELECT count(*)::int AS n FROM pg_tables WHERE schemaname = 'public'")).rows[0].n
+    expect(await tables()).toBe(0) // it did not create even its bookkeeping table
+    await migrate(db, migrations.slice(0, -1))
+    await expect(checkMigrated(db)).rejects.toThrow(new RegExp(`missing ${migrations.length}\\b`))
+  })
+
+  it("passes on a migrated database, and on one that is ahead (a rolling update runs old code on the new schema)", async () => {
+    const db = await fresh()
+    await migrate(db)
+    await checkMigrated(db)
+    await migrate(db, [...migrations, v2])
+    await checkMigrated(db)
+  })
+
+  it("refuses an edited released migration", async () => {
+    const db = await fresh()
+    await migrate(db)
+    await expect(
+      checkMigrated(db, migrations.map((m, i) => i === 0 ? { ...m, statements: [...m.statements, "SELECT 1"] } : m))
+    )
+      .rejects.toThrow(/edited after it was applied/)
   })
 })
 
