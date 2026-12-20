@@ -19,7 +19,7 @@ jobs:
     name: Static checks (schema, policy)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01     # v5     # installs tools from mise.toml
       - name: Check
         run: mise run check
@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
       # Tests start their own Postgres, Temporal and Dex (packages/testing).
       - name: Install dependencies
@@ -50,7 +50,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # api, worker, console, content and gateway are built from deploy/images/Dockerfile and run against Postgres and
       # Temporal stand-ins; the smoke script then asks the gateway and each process's probes. Nothing is pushed.
       - name: Build and start the stack
@@ -101,7 +101,7 @@ jobs:
     # Someone else runs that server: a failure here is something to look at, never a reason to hold a change.
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @agent-platform/arc-mcp exec vitest run test/public.test.ts
@@ -113,7 +113,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
       - run: pnpm install --frozen-lockfile
       - name: Install Chromium
@@ -134,7 +134,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
       - run: mise run k3d-up
       - run: echo "TODO - apply deploy/k3d manifests and run egress and gateway tests"
