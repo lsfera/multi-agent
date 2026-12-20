@@ -469,7 +469,7 @@ importers:
         version: link:../contracts
       '@anthropic-ai/sdk':
         specifier: ^1.21.0
-        version: 1.21.0(zod@4.6.7)
+        version: 1.23.0(zod@4.6.7)
       effect:
         specifier: 4.2.1
         version: 4.2.1
@@ -765,8 +765,8 @@ packages:
       pg:
         optional: true
 
-  '@anthropic-ai/sdk@1.21.0':
-    resolution: {integrity: sha512-9hYt+VatxGY+JGHesj7HWZ8UIi42o0uXMrJdVISjrmye/XnquLUIm2wowj33yeMN6X8DDxeAFCeRNz0J+MStbw==}
+  '@anthropic-ai/sdk@1.23.0':
+    resolution: {integrity: sha512-R0eEORr+MLywbXVkUHniDBcCpsan3kLsBrgTS9UUkrCXpO63ZNkN45CfbfRYGZQb47bg2tsBkjYESmUgxJad9A==}
     hasBin: true
     peerDependencies:
       zod: ^3.25.0 || ^4.0.0
@@ -2877,7 +2877,7 @@ snapshots:
       '@grpc/grpc-js': 1.14.7
       pg: 8.23.1
 
-  '@anthropic-ai/sdk@1.21.0(zod@4.6.7)':
+  '@anthropic-ai/sdk@1.23.0(zod@4.6.7)':
     dependencies:
       '@opentelemetry/api': 1.10.0
       json-schema-to-ts: 3.1.1
