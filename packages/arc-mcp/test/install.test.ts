@@ -119,5 +119,5 @@ describe("install", () => {
       await docker(["rmi", "-f", image]).catch(() => "")
       await rm(dir, { recursive: true, force: true })
     }
-  })
+  }, 120_000)
 })

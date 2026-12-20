@@ -28,8 +28,13 @@ async function readUntil(res: Response, done: (text: string) => boolean, ms = 15
   const dec = new TextDecoder()
   let text = ""
   const deadline = Date.now() + ms
+  // One read stays pending until it answers: a read that lost the race against the timer and was asked again would
+  // take its chunk with it.
+  let pending: ReturnType<typeof reader.read> | undefined
   while (!done(text) && Date.now() < deadline) {
-    const next = await Promise.race([reader.read(), new Promise<undefined>((r) => setTimeout(() => r(undefined), 100))])
+    pending ??= reader.read()
+    const next = await Promise.race([pending, new Promise<undefined>((r) => setTimeout(() => r(undefined), 100))])
+    if (next) pending = undefined
     if (next && !next.done) text += dec.decode(next.value)
     if (next?.done) break
   }
