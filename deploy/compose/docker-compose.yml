@@ -24,7 +24,7 @@ services:
   # TODO event bus: removed for now (Temporal covers retries, timers and signals). Candidates if needed: NATS JetStream, or a Postgres outbox.
 
   garage:                                # object store stand-in (S3 API; audit export, policy bundles)
-    image: dxflrs/garage:v2.0.0          # [Unverified] tag; TODO pin after checking releases
+    image: dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013          # [Unverified] tag; TODO pin after checking releases
     volumes:
       - ./garage.toml:/etc/garage.toml:ro
       - garage-meta:/var/lib/garage/meta
