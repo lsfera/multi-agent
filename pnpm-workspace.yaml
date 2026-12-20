@@ -9,7 +9,7 @@ minimumReleaseAge: 1440
 
 # Pinned below the release-age window at the time of writing. Remove when no longer needed.
 overrides:
-  caniuse-lite: 1.0.30001832
+  caniuse-lite: 1.0.30001835
   minimizer-webpack-plugin: 5.16.0
 
 # Packages allowed to run install scripts (native binaries, codegen).
