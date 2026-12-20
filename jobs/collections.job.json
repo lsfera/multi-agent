@@ -1,0 +1,9 @@
+{
+  "id": "collections",
+  "tenant": "acme",
+  "name": "Chase overdue invoices",
+  "description": "A lead agent and its team: an analyst picks the overdue invoices, a writer drafts each reminder, a sender sends it once a person approves. All of the data is made up.",
+  "agentId": "collections-desk",
+  "input": {},
+  "manual": true
+}

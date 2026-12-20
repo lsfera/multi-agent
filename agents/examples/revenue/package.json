@@ -1,0 +1,26 @@
+{
+  "name": "@agent-platform/revenue-example",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Use cases 09 to 11: a collections desk (a lead agent and its team), lead qualification on a webhook and a weekly digest, over a made-up back office (DRAFT).",
+  "exports": {
+    ".": "./src/api.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "api": "tsx src/main.ts",
+    "send-lead": "tsx src/send-lead.ts"
+  },
+  "dependencies": {
+    "@agent-platform/arc-llm": "workspace:*",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Acme back office (all of it made up)", "version": "1" },
+  "servers": [{ "url": "http://localhost:8898" }],
+  "paths": {
+    "/billing/overdue": {
+      "get": {
+        "operationId": "listOverdue",
+        "summary": "Invoices past their due date, with the reminders already sent"
+      }
+    },
+    "/billing/reminders": {
+      "post": {
+        "operationId": "sendReminder",
+        "summary": "Send a customer one payment reminder for an invoice",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["invoiceId", "amount", "message"],
+                "properties": {
+                  "invoiceId": { "type": "string", "description": "An invoice id from listOverdue" },
+                  "amount": { "type": "number", "description": "That invoice's amount, exactly" },
+                  "message": { "type": "string", "description": "The reminder the customer reads, up to 1500 characters" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/crm/leads": {
+      "get": {
+        "operationId": "listLeads",
+        "summary": "Sales leads, and whether each is qualified yet"
+      }
+    },
+    "/crm/leads/{leadId}": {
+      "get": {
+        "operationId": "getLead",
+        "summary": "One lead: company, size, source and what they wrote",
+        "parameters": [{ "name": "leadId", "in": "path", "required": true, "schema": { "type": "string" } }]
+      }
+    },
+    "/crm/leads/{leadId}/qualification": {
+      "post": {
+        "operationId": "qualifyLead",
+        "summary": "Record a lead's score, tier and next step",
+        "parameters": [{ "name": "leadId", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["score", "tier", "nextStep"],
+                "properties": {
+                  "score": { "type": "integer", "description": "0 to 100" },
+                  "tier": { "type": "string", "enum": ["hot", "warm", "cold"] },
+                  "nextStep": { "type": "string", "description": "What sales does next, in one sentence" }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

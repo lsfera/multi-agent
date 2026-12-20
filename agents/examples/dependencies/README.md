@@ -32,7 +32,7 @@ MCP_PUBLIC=on pnpm --filter @agent-platform/arc-mcp exec vitest run test/public.
 
 1. Start **Stand-ins: API + Console + generic worker** in VS Code. It uses a local Ollama model, so no model key.
 2. As the tenant administrator, open **Catalog** and grant **DeepWiki**. It is ready at once.
-3. As the manager, open **Jobs** and admit **Dependency review**, then run it. Change `repository` to another public
+3. As the manager (Mia), open **Jobs** and admit **Dependency review**, giving the operator role the right to run it (a manager cannot give their own role that right). Then sign in as an operator (Bob or Dave) and run it. Change `repository` to another public
    repository (`owner/repo`) in a copy of the job file to try one of your own.
 4. Open the run: the topics and the questions it asked, the skill it read, and the verdict with what was not found.
 

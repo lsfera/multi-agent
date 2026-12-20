@@ -93,6 +93,28 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))
 
+  agents/examples/revenue:
+    dependencies:
+      '@agent-platform/arc-llm':
+        specifier: workspace:*
+        version: link:../../../packages/arc-llm
+      effect:
+        specifier: 4.2.1
+        version: 4.2.1
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      tsx:
+        specifier: ^4.23.16
+        version: 4.23.16
+      typescript:
+        specifier: ^7.0.2
+        version: 7.1.2
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))
+
   agents/examples/staff:
     dependencies:
       '@agent-platform/arc-config':
@@ -354,6 +376,9 @@ importers:
       '@agent-platform/box':
         specifier: workspace:*
         version: link:../box
+      '@agent-platform/revenue-example':
+        specifier: workspace:*
+        version: link:../../agents/examples/revenue
       '@agent-platform/supply-example':
         specifier: workspace:*
         version: link:../../agents/examples/supply

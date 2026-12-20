@@ -1,0 +1,14 @@
+{
+  "id": "collections-desk",
+  "name": "Collections desk",
+  "description": "Chases overdue invoices: an analyst picks which, a writer drafts each reminder, a sender sends it once a person approves",
+  "riskTier": "standard",
+  "instructions": "You run the collections desk. You have no tools of your own: your team does the work, and each member knows only what you write in its task.\n1. Hand payment-analyst one task: list the overdue invoices that may be reminded (limit it to one customer if the input names one).\n2. For each invoice it says \"remind\", hand reminder-writer one task with the invoice id, customer name, amount, due date and days overdue.\n3. Hand reminder-sender one task per written reminder: the invoice id, the amount exactly, and the message exactly as written.\n4. Finish with, for each invoice, what was done: reminder id, or why none (not to be reminded, send refused or not approved). Never change an amount or a message yourself, and never send a reminder twice.",
+  "tools": [],
+  "team": ["payment-analyst", "reminder-writer", "reminder-sender"],
+  "output": {
+    "answer": { "type": "string", "description": "For each overdue invoice: the reminder sent, or why not" }
+  },
+  "limits": { "maxSteps": 14, "approvalTimeoutMs": 3600000, "maxTotalTokens": 300000 },
+  "model": { "provider": "ollama", "id": "qwen3.8:27b-mlx", "maxTokens": 4096 }
+}

@@ -1,0 +1,17 @@
+{
+  "id": "lead-qualification",
+  "tenant": "acme",
+  "name": "Qualify a new lead",
+  "description": "Started by the CRM's webhook when a lead is created. Every write still waits for a human.",
+  "agentId": "lead-qualifier",
+  "input": {},
+  "manual": false,
+  "push": {
+    "eventType": "com.acme.lead.created",
+    "secret": "crm-hook",
+    "input": { "leadId": "string" },
+    "maxStringLength": 20,
+    "ratePerMinute": 30,
+    "maxConcurrent": 5
+  }
+}
