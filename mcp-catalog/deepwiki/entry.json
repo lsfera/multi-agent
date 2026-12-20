@@ -1,0 +1,22 @@
+{
+  "id": "deepwiki",
+  "title": "DeepWiki: questions about a public GitHub repository",
+  "publisher": "Cognition (DeepWiki)",
+  "description": "Answers a question about the code and documentation of a public GitHub repository, and lists the topics of its generated wiki.",
+  "license": "Terms of service not reviewed",
+  "source": {
+    "kind": "manual",
+    "url": "https://docs.devin.ai/work-with-devin/deepwiki-mcp"
+  },
+  "version": "4.0.2",
+  "hosted": {
+    "url": "https://mcp.deepwiki.com/mcp"
+  },
+  "assessment": [
+    "A public server run by someone else, with no key: it can change, be slow or be down at any time, and what it says is a generated answer, not a fact.",
+    "Public repositories only. The repository name and the question the model writes are sent to it, so nothing private may be put in either: use it for open-source code, never for ours.",
+    "Only two of its three read tools are offered. The third returns a repository's whole wiki and would fill a model's context.",
+    "Its newer tools that act in a user's organization need a user's OAuth token and are not offered.",
+    "Its terms of service have not been reviewed."
+  ]
+}

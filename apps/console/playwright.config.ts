@@ -2,7 +2,7 @@ import { defineConfig } from "@playwright/test"
 import { fileURLToPath } from "node:url"
 
 const jobsDir = fileURLToPath(new URL("./e2e/jobs", import.meta.url))
-// The repository's own catalog ships no server; the catalog test grants the test entry (packages/testing/catalog).
+// The repository's own catalog ships only a hosted server, with nothing to install; the catalog test grants the test entry (packages/testing/catalog).
 const directoryFile = fileURLToPath(new URL("../../deploy/compose/dev-directory.json", import.meta.url))
 const catalogDir = fileURLToPath(new URL("../../packages/testing/catalog", import.meta.url))
 

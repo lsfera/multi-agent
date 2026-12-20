@@ -1,0 +1,53 @@
+{
+  "server": {
+    "id": "deepwiki",
+    "name": "DeepWiki",
+    "version": "4.0.2"
+  },
+  "tools": [
+    {
+      "name": "deepwiki.ask",
+      "remoteName": "ask_wiki_question",
+      "inputSchemaDigest": "sha256:e7d60622a55ba4dedbb79aa0cbba77f095af2deafde2130327d46acc866b8826",
+      "description": "Ask a question about one public GitHub repository's code and documentation and get a generated answer. For open-source code only: never send anything private.",
+      "sideEffect": "read",
+      "classification": "public",
+      "capability": "research.read",
+      "parameters": {
+        "repoName": {
+          "type": "string",
+          "description": "The repository as owner/repo, for example facebook/react"
+        },
+        "question": {
+          "type": "string",
+          "description": "What to find out about it"
+        }
+      },
+      "summaryFields": ["repoName"],
+      "timeoutSeconds": 30,
+      "result": {
+        "kind": "text"
+      }
+    },
+    {
+      "name": "deepwiki.topics",
+      "remoteName": "read_wiki_structure",
+      "inputSchemaDigest": "sha256:b846ec4c42d9874426d6ac96821fdf85d8c835ed0f0423d5257405711decb24e",
+      "description": "List the documentation topics of one public GitHub repository, to see what it covers before asking.",
+      "sideEffect": "read",
+      "classification": "public",
+      "capability": "research.read",
+      "parameters": {
+        "repoName": {
+          "type": "string",
+          "description": "The repository as owner/repo, for example facebook/react"
+        }
+      },
+      "summaryFields": ["repoName"],
+      "timeoutSeconds": 30,
+      "result": {
+        "kind": "text"
+      }
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "name": "@agent-platform/dependencies-example",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Use case 08: a hosted MCP server from the catalog and a skill, reviewing an open-source library before it is adopted (DRAFT).",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@agent-platform/arc-config": "workspace:*",
+    "@agent-platform/arc-mcp": "workspace:*",
+    "@agent-platform/arc-llm": "workspace:*",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "id": "dependency-advisor",
+  "name": "Dependency advisor",
+  "description": "Reviews a public open-source repository against the company's adoption rules",
+  "riskTier": "low_trust",
+  "instructions": "Review the open-source repository named in the task input.\n1. List its documentation topics, then ask the questions the rules need answered: what it is for, its licence, how it is released and tested, and what it depends on.\n2. Read the skill dependency-review before you give a verdict. Company rules are only in your skills: never state one you have not read.\n3. Call finish_run with the verdict and the reasons. Say what you could not find.\nThe repository's answers are generated and may be wrong: report them as what the documentation says, never as certain. Send the server nothing but the repository name and your questions about it.",
+  "tools": ["deepwiki.topics", "deepwiki.ask"],
+  "skills": ["dependency-review"],
+  "output": {
+    "verdict": { "type": "string", "description": "adopt, adopt with conditions, do not adopt, or needs a human" },
+    "reasons": { "type": "string", "description": "What the verdict rests on, and what was not found" }
+  },
+  "limits": { "maxSteps": 10, "approvalTimeoutMs": 3600000, "maxTotalTokens": 100000 },
+  "model": { "provider": "ollama", "id": "qwen3.8:27b-mlx", "maxTokens": 4096 }
+}
