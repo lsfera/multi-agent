@@ -63,7 +63,7 @@ Plan 1 is done); `pnpm demo supply` starts two API + worker pairs with separate 
 - Real Temporal and Postgres, scripted model; test first for A1 and A2. The chain succeeds; A waits while B's purchase
   order awaits approval; rejection reaches the order agent; a repeated send makes one run; kill on A cancels on B; B down
   past the timeout escalates; wrong client, other tenant, unadmitted job and hop 4 are refused; over-cap order denied.
-- `pnpm -r typecheck`, `pnpm -r test`, `pnpm lint`, `pnpm format:check`, `just check`; the A2A test kit on A1
+- `pnpm -r typecheck`, `pnpm -r test`, `pnpm lint`, `pnpm format:check`, `mise run check`; the A2A test kit on A1
   [unverified it fits this subset]. By hand: `pnpm demo supply`, approve on platform B.
 
 ## Limits

@@ -2,7 +2,7 @@
 # DRAFT, untested. Installs pinned tools. Pin real versions in mise.toml before relying on this.
 set -euo pipefail
 
-# mise manages tool versions (node, pnpm, just, kubectl, helm, k3d, opentofu ...)
+# mise manages tool versions (node, pnpm, kubectl, helm, k3d, opentofu ...)
 # [Unverified] pin: prefer a pinned mise release over piping the installer
 # Name lookups can fail in the first seconds of a new container: retry every download.
 fetch() { curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "$1"; }
@@ -30,4 +30,4 @@ fi
 # TypeScript workspace
 if [ -f pnpm-workspace.yaml ]; then mise exec -- pnpm install; fi
 
-echo "Ready. Stand-ins are already running (dev depends on them). Try: just check"
+echo "Ready. Stand-ins are already running (dev depends on them). Try: mise run check"

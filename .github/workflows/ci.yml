@@ -21,18 +21,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v2     # installs tools from mise.toml
-      - name: Cache Cedar CLI
-        id: cedar-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/bin/cedar
-          key: cedar-cli-${{ runner.os }}-v1
-      - name: Install Cedar CLI
-        # Compiles from source (a few minutes the first time). Replace with a release binary once one is confirmed.
-        if: steps.cedar-cache.outputs.cache-hit != 'true'
-        run: cargo install cedar-policy-cli --locked
       - name: Check
-        run: just check
+        run: mise run check
 
   containers:
     name: Tests against real services (Testcontainers)
@@ -146,7 +136,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v2
-      - run: just k3d-up
+      - run: mise run k3d-up
       - run: echo "TODO - apply deploy/k3d manifests and run egress and gateway tests"
       - if: always()
-        run: just k3d-down
+        run: mise run k3d-down

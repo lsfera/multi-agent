@@ -2,11 +2,42 @@
 [tools]
 node = "lts"
 pnpm = "latest"
-just = "latest"
 kubectl = "latest"
 helm = "latest"
 k3d = "latest"
 opentofu = "latest"
 # Claude Code CLI via npm (the devcontainer feature has no version option, so it cannot be pinned).
 "npm:@anthropic-ai/claude-code" = "2.1.346"
-# Cedar CLI: install a release binary (e.g. via mise github backend: "github:cedar-policy/cedar") or cargo install cedar-policy-cli (needs Rust). Not wired yet.
+# Cedar CLI: the release binary, pinned to the version of @cedar-policy/cedar-wasm (packages/cedar). Move both together.
+"github:cedar-policy/cedar" = "cedar-policy-cli-v4.15.0"
+
+# One entry point for CI and local use: `mise run <task>` (`mise tasks` lists them). Replaces the justfile.
+[tasks.up]
+description = "Tier 1: Compose stand-ins. Run from the HOST; inside the devcontainer they already run (docker-outside-of-docker would resolve bind mounts against host paths)"
+run = "docker compose -f deploy/compose/docker-compose.yml up -d"
+
+[tasks.down]
+description = "Stop the Compose stand-ins"
+run = "docker compose -f deploy/compose/docker-compose.yml down"
+
+[tasks.schema-check]
+description = "Contracts (JSON Schema): every file parses"
+run = "node -e \"const fs=require('fs');for(const f of fs.readdirSync('contracts/schema'))JSON.parse(fs.readFileSync('contracts/schema/'+f));console.log('schemas parse')\""
+
+[tasks.policy-test]
+description = "Cedar schema and policy validation (needs the cedar CLI). TODO: add `cedar authorize` cases (policy/tests/*.json), incl. a read tool and a write tool without approval"
+run = "cedar validate --schema policy/schema.cedarschema --schema-format cedar --policies policy/baseline.cedar"
+
+[tasks.check]
+description = "Schema and policy checks (extend with: pnpm -r typecheck, pnpm -r test, conformance suite)"
+depends = ["schema-check", "policy-test"]
+
+# Tier 2: k3d cluster for egress lock-down, network policy and gateway tests.
+# NOTE: k3d under docker-outside-of-docker needs kubeconfig/network handling [Unverified]
+[tasks.k3d-up]
+description = "Create the k3d cluster"
+run = "k3d cluster create agent-platform --agents 1 --servers 1"
+
+[tasks.k3d-down]
+description = "Delete the k3d cluster"
+run = "k3d cluster delete agent-platform"

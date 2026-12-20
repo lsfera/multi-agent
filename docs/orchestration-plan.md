@@ -182,7 +182,7 @@ may not have (its `search-flight` takes plain strings for origin, destination an
   - delegating to a non-member is refused; depth and child-count limits hold; token budget counts children;
   - killing the lead cancels members; a trial with a writing member ends `would_write` and calls nothing;
   - another tenant's agent cannot be a member; the restricted/low_trust rule has allow and deny tests.
-- `pnpm -r typecheck`, `pnpm -r test`, `pnpm lint`, `pnpm format:check`, `just check` (CI), console e2e in T2.
+- `pnpm -r typecheck`, `pnpm -r test`, `pnpm lint`, `pnpm format:check`, `mise run check` (CI), console e2e in T2.
 - The trip scenario above passes in CI (scripted) and is run live with `pnpm demo trip`.
 - By hand: chat with `trip-desk`, approve both invoices, open each member run from its page.
 

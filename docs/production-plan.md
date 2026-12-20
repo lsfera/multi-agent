@@ -30,7 +30,7 @@ repeated work until then.
 ## Where it stands
 
 - The API and the worker start with `tsx` from a checkout. The only image is the box. There is no chart; the k3d tier is a
-  `justfile` line.
+  `mise.toml` task.
 - The API keeps six things in its own process, so a second instance would be wrong in six ways:
 
 | What | Where | With two instances |
