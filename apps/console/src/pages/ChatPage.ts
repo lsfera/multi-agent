@@ -11,7 +11,7 @@ import { AppRoute, openRun, runHref } from "../routes"
 import { isActive, type Item, linked, transcriptOf } from "../run/model"
 import { RunRecord } from "../run/RunRecord"
 import { notFoundYet } from "../run/RunView"
-import { Badge, failureText, Loading, Problem, when } from "../ui"
+import { Badge, failureText, Loading, PageHeader, Problem, when } from "../ui"
 
 // ---- Starting a chat ----
 
@@ -87,7 +87,7 @@ const ChatStart = Html.component({
     const user: User = h.props.user
     const jobs = h.queries.jobs
     if (!AsyncResult.isSuccess(jobs)) {
-      return h.section(h.h2("Chat"), AsyncResult.isFailure(jobs) ? Problem(h, failureText(jobs)) : Loading(h))
+      return h.section(PageHeader(h, "Chat"), AsyncResult.isFailure(jobs) ? Problem(h, failureText(jobs)) : Loading(h))
     }
     const chats = jobs.value.filter((j) => j.chat)
     const mayStart = chats
@@ -101,7 +101,7 @@ const ChatStart = Html.component({
       .filter((r) => r.requester === user.id && agents.has(r.agentId))
       .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
     return h.section(
-      h.h2("Chat"),
+      PageHeader(h, "Chat"),
       mayStart.length === 0 && h.p.class("muted").children(
         "There is no agent you may talk to yet. A job whose agent holds a conversation appears here once a manager has "
           + "admitted it and let your role run it."

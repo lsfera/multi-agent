@@ -6,7 +6,7 @@ import { Command, Component, Head, Query, Router, UiSchema } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
 import { GetApprovals, GetAuthConfig, GetDevUsers } from "./api/queries"
 import { ResumeSession, SignInAsDevUser, SignOut, StartOidcSignIn } from "./api/session"
-import { pageFor, pageHref, pageOf, titleOf, visiblePages } from "./nav"
+import { type NavGroup, pageFor, pageHref, pageOf, titleOf, visiblePages } from "./nav"
 import { AgentsPage } from "./pages/AgentsPage"
 import { ApprovalsPage } from "./pages/ApprovalsPage"
 import { CatalogPage } from "./pages/CatalogPage"
@@ -143,28 +143,38 @@ const Shell = Html.component({
     const current = route === undefined ? undefined : pageOf(route)
     const waiting = AsyncResult.isSuccess(h.queries.pending) ? h.queries.pending.value.length : 0
     const wide = route?._tag === "ChatRun"
-    return h.div(
-      h.header(
-        h.strong("Agent platform"),
+    const groupTitle: Record<NavGroup, string> = { work: "Work", build: "Build", govern: "Govern" }
+    const groups = (["work", "build", "govern"] as const)
+      .map((g) => ({ group: g, items: tabs.filter((t) => t.group === g) }))
+      .filter((g) => g.items.length > 0)
+    return h.div.class("shell").children(
+      h.aside.class("sidebar").children(
+        h.strong.class("brand").children("Agent platform"),
         h.nav.attr("aria-label", "Pages").children(
-          tabs.flatMap((t, i) => [
-            i > 0 && tabs[i - 1]?.group !== t.group
-              ? h.span.key(`gap-${t.id}`).class("nav-gap").attr("aria-hidden", "true")
-              : null,
-            h.a.key(t.id)
-              .attr("href", pageHref(t.id))
-              .class("tab", t.id === current && "active")
-              .attr("aria-current", t.id === current ? "page" : undefined)
-              .children(
-                t.label,
-                t.id === "Approvals" && waiting > 0 &&
-                  h.span.class("count").children(String(waiting), h.span.class("sr-only").children(" waiting"))
+          groups.map((g) =>
+            h.div.key(g.group).class("nav-group").children(
+              h.span.class("nav-title").children(groupTitle[g.group]),
+              g.items.map((t) =>
+                h.a.key(t.id)
+                  .attr("href", pageHref(t.id))
+                  .class("tab", t.id === current && "active")
+                  .attr("aria-current", t.id === current ? "page" : undefined)
+                  .children(
+                    t.label,
+                    t.id === "Approvals" && waiting > 0 &&
+                      h.span.class("count").children(String(waiting), h.span.class("sr-only").children(" waiting"))
+                  )
               )
-          ])
+            )
+          )
         ),
-        h.span.class("muted").children(`${user.displayName} · ${user.tenant}`),
-        ThemePicker(h, { key: "theme" }),
-        h.button.on("click", ShellMessage.ClickedSignOut()).children("Sign out")
+        h.div.class("account").children(
+          h.span.class("muted").children(`${user.displayName} · ${user.tenant}`),
+          h.div.class("row").children(
+            ThemePicker(h, { key: "theme" }),
+            h.button.on("click", ShellMessage.ClickedSignOut()).children("Sign out")
+          )
+        )
       ),
       h.main.class(wide && "wide").children(
         tabs.length === 0 && h.p("Your account has no console role."),
@@ -178,11 +188,12 @@ const Shell = Html.component({
           Chat: (r) =>
             ChatPage(h, { key: `chat?${r.search.job ?? ""}`, props: { user, job: r.search.job ?? null, run: null } }),
           ChatRun: (r) => ChatPage(h, { key: `chat:${r.params.id}`, props: { user, job: null, run: r.params.id } }),
-          Apis: () => IntegrationsPage(h, { key: "apis" }),
+          Apis: (r) =>
+            IntegrationsPage(h, { key: `apis?${r.search.find ?? ""}`, props: { user, find: r.search.find ?? "" } }),
           Catalog: () => CatalogPage(h, { key: "catalog" }),
-          Agents: () => AgentsPage(h, { key: "agents" }),
+          Agents: () => AgentsPage(h, { key: "agents", props: { user } }),
           Skills: () => SkillsPage(h, { key: "skills" }),
-          Jobs: () => JobsPage(h, { key: "jobs", props: { user } }),
+          Jobs: (r) => JobsPage(h, { key: `jobs?${r.search.find ?? ""}`, props: { user, find: r.search.find ?? "" } }),
           Keys: () => KeysPage(h, { key: "keys" }),
           Settings: () => SettingsPage(h, { key: "settings" })
         })

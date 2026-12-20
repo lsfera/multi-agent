@@ -1,7 +1,8 @@
 import { Clock, Effect, Option, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Component, Subscription, UiSchema } from "effect/ui"
+import { Component, Subscription, UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { type Paged } from "./list"
 import { runHref } from "./routes"
 import { ago, exact } from "./time"
 
@@ -26,6 +27,102 @@ export const failureText = <A>(result: AsyncResult.Failure<A, { readonly message
     onNone: () => "Something went wrong. Reload the page to try again.",
     onSome: (e) => e.message
   })
+
+/**
+ * The top of every page: its name as the one heading the page opens with, and under it, in a sentence or two, what the
+ * page is for. Pages do not make their own headings, so every page starts the same way.
+ */
+export const PageHeader = <M>(h: Html.H<M>, title: string, description?: string) =>
+  h.div.class("page-header").children(
+    h.h2(title),
+    description === undefined ? null : h.p.class("lead").children(description)
+  )
+
+/** What a list says when it has nothing in it: one plain sentence, and where to go next, never a blank space. */
+export const EmptyState = <M>(h: Html.H<M>, title: string, hint?: string) =>
+  h.div.class("empty").children(
+    h.p.class("empty-title").children(title),
+    hint === undefined ? null : h.p.class("muted").children(hint)
+  )
+
+/**
+ * A part of a card that opens and closes: its name and, beside it, a line that says what is inside, so the closed
+ * card still tells enough to know whether to open it. The browser keeps it open or shut across redraws. `open`: how it
+ * starts.
+ */
+export const Accordion = <M>(
+  h: Html.H<M>,
+  options: { readonly title: string; readonly hint?: string; readonly open?: boolean },
+  ...body: View.Children<M, never>
+) =>
+  h.details.key(options.title).class("accordion").attr("open", options.open === true ? "" : undefined).children(
+    h.summary.children(
+      h.span.class("accordion-title").children(options.title),
+      options.hint === undefined ? null : h.span.class("muted", "accordion-hint").children(options.hint)
+    ),
+    h.div.class("accordion-body").children(...body)
+  )
+
+/** A box to search a list in. What is typed comes back as a message on every keystroke. */
+export const SearchBox = <M>(
+  h: Html.H<M>,
+  options: {
+    readonly label: string
+    readonly placeholder: string
+    readonly value: string
+    readonly onInput: (value: string) => M
+  }
+) =>
+  h.input
+    .attrs({ type: "search", "aria-label": options.label, placeholder: options.placeholder })
+    .value(options.value)
+    .on("input", ({ value }) => options.onInput(value))
+
+/**
+ * Where a person is in a long list, and the way to the pages on either side. A list of one page shows only its count,
+ * since there is nowhere to go.
+ */
+export const Pager = <M>(
+  h: Html.H<M>,
+  options: { readonly noun: string; readonly paged: Paged<unknown>; readonly previous: M; readonly next: M }
+) => {
+  const { paged } = options
+  const where = paged.total === 0
+    ? `No ${options.noun}`
+    : paged.pageCount === 1
+    ? `${paged.total} ${options.noun}`
+    : `${paged.from}–${paged.to} of ${paged.total} ${options.noun}`
+  return h.div.class("pager").attrs({ role: "group", "aria-label": `Pages of ${options.noun}` }).children(
+    h.span.class("muted").attr("role", "status").children(where),
+    paged.pageCount > 1 && h.div.key("buttons").class("row").children(
+      h.button.attr("type", "button").disabled(paged.page === 0).on("click", options.previous).children("Previous"),
+      h.span.class("muted").children(`Page ${paged.page + 1} of ${paged.pageCount}`),
+      h.button.attr("type", "button").disabled(paged.page >= paged.pageCount - 1).on("click", options.next)
+        .children("Next")
+    )
+  )
+}
+
+/** The marks for what a role may do with a job. They take the colour of the text around them; the word beside each says the same. */
+export const Icon = <M>(h: Html.H<M>, name: "view" | "edit" | "run") => {
+  const svg = h.svg.class("icon").attrs({
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": "2",
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+    "aria-hidden": "true"
+  })
+  return name === "view"
+    ? svg.children(
+      h.path.attr("d", "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"),
+      h.circle.attrs({ cx: "12", cy: "12", r: "3" })
+    )
+    : name === "edit"
+    ? svg.children(h.path.attr("d", "M12 20h9"), h.path.attr("d", "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"))
+    : svg.children(h.path.attr("d", "M6 4l14 8-14 8z"))
+}
 
 /** A status as a small coloured word. */
 export const Badge = <M>(h: Html.H<M>, text: string) =>

@@ -6,10 +6,24 @@ import { Command, UiSchema, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { AdmitJob, DeleteJob, PauseJob, RevokeJob, RunJob, RunTests, TestRelease } from "../api/commands"
 import { GetJobs } from "../api/queries"
+import { matches, paginate } from "../list"
+import { canOpen } from "../nav"
 import { AppRoute, openRun } from "../routes"
 import { short } from "../short"
 import { exact } from "../time"
-import { Badge, ConfirmButton, failureText, Loading, Problem, RunLink } from "../ui"
+import {
+  Accordion,
+  Badge,
+  ConfirmButton,
+  failureText,
+  Icon,
+  Loading,
+  PageHeader,
+  Pager,
+  Problem,
+  RunLink,
+  SearchBox
+} from "../ui"
 import { NewJobForm } from "./NewJobForm"
 
 const at = (iso: string | undefined) => iso ? exact(iso) : "none"
@@ -103,7 +117,15 @@ const AdmitForm = Html.component({
       m.seen !== h.props.release &&
         h.p.class("error").children("It changed while this was open: close and open it again."),
       h.table(
-        h.thead(h.tr(["Role", "View", "Edit", "Run"].map((c) => h.th.key(c).children(c)))),
+        h.thead(h.tr(
+          h.th("Role"),
+          ...KINDS.map((k) =>
+            h.th.key(k).children(
+              h.span.class("grant-icon").children(Icon(h, k)),
+              k === "view" ? " View" : k === "edit" ? " Edit" : " Run"
+            )
+          )
+        )),
         h.tbody(ASSIGNABLE.map((r) =>
           h.tr.key(r).children(
             h.td(r),
@@ -259,18 +281,48 @@ const JobCard = Html.component({
     const versions = job.admission.versions
     const entry = (term: string, ...detail: View.Children<typeof JobCardMessage.Type, never>) =>
       h.div.key(term).children(h.dt(term), h.dd(...detail))
-    return h.div.class("card").attr("aria-label", `job ${job.id}`).children(
-      h.div(
-        h.strong(job.name),
-        " ",
-        h.span.class("muted").children(`${job.id} · agent ${job.agentId}`),
-        " ",
+    // A block of facts that opens and closes, with a line on what is in it; with nothing to say, no block.
+    const facts = (title: string, hint: string, ...detail: View.Children<typeof JobCardMessage.Type, never>) =>
+      detail.some((d) => d !== false && d !== null && d !== undefined)
+        ? Accordion(h, { title, hint }, h.dl(...detail))
+        : null
+    return h.div.class("card", "job").attr("aria-label", `job ${job.id}`).children(
+      h.div.class("job-head").children(
+        h.div.class("job-title").children(
+          h.h3(job.name),
+          h.span.class("muted").children(
+            `${job.id} · agent `,
+            // The agent's page, for whoever has one.
+            canOpen(user, "Agents") ? h.a.attr("href", AppRoute.Agents.href()).children(job.agentId) : job.agentId
+          )
+        ),
         h.span.class("badge", `badge-${admitted ? "approved" : "pending"}`).children(STATUS_TEXT[status])
       ),
-      job.description !== undefined && job.description !== "" && h.div.class("muted").children(job.description),
-      h.dl(
+      job.description !== undefined && job.description !== "" && h.p.class("lead").children(job.description),
+      facts(
+        "When it runs",
+        trigger(job),
         entry("Trigger", trigger(job)),
         h.div.key("Input").children(h.dt("Input"), h.dd.class("wrap").children(lines(job.input) || "none")),
+        s && admitted && entry(
+          "Schedule",
+          `${s.paused ? "paused" : "active"} · overlap ${s.overlap} · next ${at(s.nextRuns?.[0])} · last ${
+            at(s.lastRunAt)
+          }`
+        ),
+        s && !admitted && entry("Schedule", "not running until a manager admits this job"),
+        admitted && (job.admission.waivedTools?.length ?? 0) > 0 && entry(
+          "Approval waived",
+          `${
+            (job.admission.waivedTools ?? []).join(", ")
+          } (scheduled runs only; runs started by hand still ask a human)`
+        )
+      ),
+      facts(
+        "What the agent does",
+        job.agent
+          ? `${job.agent.tools.length} tools${job.agent.team ? `, a team of ${job.agent.team.length}` : ""}`
+          : "",
         job.agent && entry("Agent may call", job.agent.tools.join(", ")),
         job.agent?.team && h.div.key("Team").children(
           h.dt("Team, admitted with it"),
@@ -300,7 +352,7 @@ const JobCard = Html.component({
           h.dd.children(
             ...job.skills.map((s) =>
               h.div.key(s.id).attr("aria-label", `skill ${s.id}`).children(
-                h.strong(s.id),
+                h.strong(canOpen(user, "Skills") ? h.a.attr("href", AppRoute.Skills.href()).children(s.id) : s.id),
                 SKILL_STATE[s.state] !== "" &&
                   [" ", h.span.class("badge", "badge-pending").children(SKILL_STATE[s.state])],
                 s.text !== undefined && h.details(
@@ -315,6 +367,33 @@ const JobCard = Html.component({
               )
             )
           )
+        )
+      ),
+      facts(
+        "Release",
+        `${short(job.release)} · ${STATUS_TEXT[status]}`,
+        !admitted && entry("Release", `${short(job.release)} · not admitted`),
+        admitted && versions && entry(
+          "Admitted versions",
+          [
+            ...(versions.release ? [["release", versions.release] as const] : []),
+            ["job", versions.job] as const,
+            ...(versions.agent ? [["agent", versions.agent] as const] : []),
+            ...Object.entries(versions.integrations ?? {})
+          ].map(([name, hash]) => `${name} ${short(hash)}`).join(" · ")
+        ),
+        grants && admitted && entry(
+          "Assignments",
+          ...KINDS.map((k) =>
+            h.div.key(k).class("grant").children(
+              h.span.class("grant-icon").children(Icon(h, k)),
+              h.span.class("grant-kind").children(k),
+              grants[k].length === 0
+                ? h.span.class("muted").children("nobody")
+                : grants[k].map((r) => h.span.key(r).class("chip").children(r))
+            )
+          ),
+          h.div.key("by").class("muted").children(`admitted by ${job.admission.approvedBy ?? ""}`)
         ),
         job.test && h.div.key("Test: the answer holds").children(
           h.dt("Test: the answer holds"),
@@ -344,42 +423,13 @@ const JobCard = Html.component({
               )
             )
           )
-        ),
-        !admitted && entry("Release", `${short(job.release)} · not admitted`),
-        s && admitted && entry(
-          "Schedule",
-          `${s.paused ? "paused" : "active"} · overlap ${s.overlap} · next ${at(s.nextRuns?.[0])} · last ${
-            at(s.lastRunAt)
-          }`
-        ),
-        s && !admitted && entry("Schedule", "not running until a manager admits this job"),
-        admitted && (job.admission.waivedTools?.length ?? 0) > 0 && entry(
-          "Approval waived",
-          `${
-            (job.admission.waivedTools ?? []).join(", ")
-          } (scheduled runs only; runs started by hand still ask a human)`
-        ),
-        admitted && versions && entry(
-          "Admitted versions",
-          [
-            ...(versions.release ? [["release", versions.release] as const] : []),
-            ["job", versions.job] as const,
-            ...(versions.agent ? [["agent", versions.agent] as const] : []),
-            ...Object.entries(versions.integrations ?? {})
-          ].map(([name, hash]) => `${name} ${short(hash)}`).join(" · ")
-        ),
-        grants && admitted && entry(
-          "Assignments",
-          `view: ${grants.view.join(", ") || "-"} · edit: ${grants.edit.join(", ") || "-"} · run: ${
-            grants.run.join(", ") || "-"
-          } · admitted by ${job.admission.approvedBy ?? ""}`
         )
       ),
       status === "stale" && h.p.class("error").children(
         "Something changed after it was admitted: the job, its agent, the keys it uses or an API it reads. It is out "
           + "of the catalog until a manager admits it again."
       ),
-      h.div.class("row").children(
+      h.div.class("row", "actions").children(
         admitted && job.manual && has(grants?.run ?? []) && (
           job.chat
             ? h.a.class("button", "primary").attr("href", AppRoute.Chat.href({ search: { job: job.id } }))
@@ -442,27 +492,39 @@ const JobCard = Html.component({
 
 // ---- The page ----
 
-const JobsPageMessage = UiSchema.TaggedEnum({ ClickedNewJob: {}, ClosedNewJob: {} })
+const JobsPageMessage = UiSchema.TaggedEnum({
+  ClickedNewJob: {},
+  ClosedNewJob: {},
+  UpdatedSearch: { search: Schema.String },
+  WentToPage: { page: Schema.Number }
+})
+
+/** What a search looks in, for a job. */
+const searchable = (j: JobView) => [j.id, j.name, j.agentId, j.description, trigger(j), STATUS_TEXT[j.admission.status]]
 
 /** The jobs the reader may see: what each does, how it was admitted, and what the reader may do with it. */
 export const JobsPage = Html.component({
   name: "JobsPage",
-  props: Schema.Struct({ user: UserSchema }),
-  model: Schema.Struct({ adding: Schema.Boolean }),
+  props: Schema.Struct({ user: UserSchema, find: Schema.String }),
+  model: Schema.Struct({ adding: Schema.Boolean, search: Schema.String, page: Schema.Number }),
   message: JobsPageMessage,
   queries: { jobs: { query: GetJobs, args: () => ({}) } }
 }).make({
-  init: () => ({ adding: false }),
+  init: ($) => ({ adding: false, search: $.props.find, page: 0 }),
   update: {
     ClickedNewJob: ($) => $.evolve({ adding: true }),
-    ClosedNewJob: ($) => $.evolve({ adding: false })
+    ClosedNewJob: ($) => $.evolve({ adding: false }),
+    // A new search starts from its first page.
+    UpdatedSearch: ($, { search }) => $.evolve({ search, page: 0 }),
+    WentToPage: ($, { page }) => $.evolve({ page })
   },
   view: (h, m) => {
     const user: User = h.props.user
     const admin = user.roles.includes("tenant_admin")
     return h.section(
-      h.h2("Jobs"),
-      h.p.class("muted").children(
+      PageHeader(
+        h,
+        "Jobs",
         "A job is a workflow defined in git or made here by a tenant administrator. It enters the catalog when a "
           + "manager admits it and assigns who may view, edit and run it. Runs are then authorized by those "
           + "assignments; writes inside a run still need a human approval wherever policy says so."
@@ -478,15 +540,37 @@ export const JobsPage = Html.component({
       AsyncResult.match(h.queries.jobs, {
         onInitial: () => Loading(h),
         onFailure: (f) => Problem(h, failureText(f)),
-        onSuccess: ({ value: jobs }) =>
-          jobs.length === 0
-            ? h.p.class("muted").children(
+        onSuccess: ({ value: jobs }) => {
+          if (jobs.length === 0) {
+            return h.p.class("muted").children(
               "No jobs are visible to you. ",
               admin
                 ? "Make one for an agent with New job."
                 : "A job appears here once a manager has admitted it and let one of your roles view it."
             )
-            : h.div(...jobs.map((job) => JobCard(h, { key: job.id, props: { job, user } })))
+          }
+          const found = jobs.filter((j) => matches(m.search, searchable(j)))
+          const paged = paginate(found, m.page)
+          return h.div(
+            h.div.class("row", "wrapping", "filters").children(
+              SearchBox(h, {
+                label: "Find a job",
+                placeholder: "Find by name, agent, trigger or status",
+                value: m.search,
+                onInput: (search) => JobsPageMessage.UpdatedSearch({ search })
+              }),
+              Pager(h, {
+                noun: "jobs",
+                paged,
+                previous: JobsPageMessage.WentToPage({ page: paged.page - 1 }),
+                next: JobsPageMessage.WentToPage({ page: paged.page + 1 })
+              })
+            ),
+            found.length === 0
+              ? h.p.class("muted").children("No job matches. Clear the search.")
+              : h.div(...paged.items.map((job) => JobCard(h, { key: job.id, props: { job, user } })))
+          )
+        }
       })
     )
   }

@@ -4,7 +4,8 @@ import {
   ApiOperationSchema,
   ApiPreviewSchema,
   ClassificationSchema,
-  IntegrationsViewSchema
+  IntegrationsViewSchema,
+  UserSchema
 } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
@@ -13,8 +14,11 @@ import { Html, HtmlFiles } from "effect/ui/html"
 import { CreateIntegration, DeleteIntegration, PreviewIntegration } from "../api/commands"
 import { GetIntegrations } from "../api/queries"
 import { freeId, slug } from "../forms"
+import { matches, paginate } from "../list"
+import { canOpen } from "../nav"
+import { AppRoute } from "../routes"
 import { short } from "../short"
-import { ConfirmButton, failureText, Loading, Problem } from "../ui"
+import { Accordion, ConfirmButton, failureText, Loading, PageHeader, Pager, Problem, SearchBox } from "../ui"
 import { type BodyField, defaultChoices, type FieldChoice, keepOf, payloadOf } from "./bodyChoices"
 
 // ---- A saved integration ----
@@ -32,7 +36,9 @@ const IntegrationCard = Html.component({
   name: "IntegrationCard",
   props: Schema.Struct({
     integration: ApiIntegrationViewSchema,
-    canDelete: Schema.Boolean
+    canDelete: Schema.Boolean,
+    /** Whether the reader has the Keys page, so the key this sends is a link to it. */
+    canOpenKeys: Schema.Boolean
   }),
   model: Schema.Struct({ error: Schema.NullOr(Schema.String) }),
   message: IntegrationCardMessage
@@ -57,33 +63,50 @@ const IntegrationCard = Html.component({
       h.div.class("muted").children(
         !i.subscription
           ? "No key"
-          : i.subscription.scheme
-          ? `Key ${i.subscription.secret} as Authorization: ${i.subscription.scheme}`
-          : `Key ${i.subscription.secret} in ${i.subscription.header}`
+          : [
+            "Key ",
+            h.props.canOpenKeys
+              ? h.a.attr("href", AppRoute.Keys.href()).children(i.subscription.secret)
+              : i.subscription.secret,
+            i.subscription.scheme
+              ? ` as Authorization: ${i.subscription.scheme}`
+              : ` in ${i.subscription.header}`
+          ]
       ),
       !i.keyPermitted && h.p.class("error").children("This key may no longer be sent to this host."),
-      h.ul(i.tools.map((t) =>
-        h.li.key(t.name).children(
-          h.strong(t.name),
-          `: ${t.description} `,
-          h.span.class("muted").children(
-            `(${t.classification}${
-              t.method !== undefined && t.method !== "GET" ? `, ${t.method}, changes something` : ""
-            }${t.amountParam ? `, amount in ${t.amountParam}` : ""}${t.encoding === "form" ? ", form encoded" : ""})`
-          ),
-          (t.fixed?.length ?? 0) > 0 && h.div.class("muted").children(
-            `Fixed: ${(t.fixed ?? []).map((x) => `${x.field} = ${String(x.value)}`).join(", ")}`
-          ),
-          t.parameters.some((p) => p.field || p.scale) && h.div.class("muted").children(
-            `Gives: ${
-              t.parameters.filter((p) => p.in === "body").map((p) =>
-                `${p.name}${p.field ? ` → ${p.field}` : ""}${p.scale ? ` (×${p.scale})` : ""}`
-              ).join(", ")
-            }`
-          ),
-          t.keep && h.div.class("muted").children(`Keeps from the answer: ${t.keep.join(", ")}`)
-        )
-      )),
+      Accordion(
+        h,
+        {
+          title: "Operations",
+          hint: `${i.tools.length} offered${
+            i.tools.some((t) => t.method !== undefined && t.method !== "GET")
+              ? `, ${i.tools.filter((t) => t.method !== undefined && t.method !== "GET").length} change something`
+              : ""
+          }`
+        },
+        h.ul(i.tools.map((t) =>
+          h.li.key(t.name).children(
+            h.strong(t.name),
+            `: ${t.description} `,
+            h.span.class("muted").children(
+              `(${t.classification}${
+                t.method !== undefined && t.method !== "GET" ? `, ${t.method}, changes something` : ""
+              }${t.amountParam ? `, amount in ${t.amountParam}` : ""}${t.encoding === "form" ? ", form encoded" : ""})`
+            ),
+            (t.fixed?.length ?? 0) > 0 && h.div.class("muted").children(
+              `Fixed: ${(t.fixed ?? []).map((x) => `${x.field} = ${String(x.value)}`).join(", ")}`
+            ),
+            t.parameters.some((p) => p.field || p.scale) && h.div.class("muted").children(
+              `Gives: ${
+                t.parameters.filter((p) => p.in === "body").map((p) =>
+                  `${p.name}${p.field ? ` → ${p.field}` : ""}${p.scale ? ` (×${p.scale})` : ""}`
+                ).join(", ")
+              }`
+            ),
+            t.keep && h.div.class("muted").children(`Keeps from the answer: ${t.keep.join(", ")}`)
+          )
+        ))
+      ),
       h.props.canDelete && h.div.class("row").children(
         ConfirmButton(h, {
           key: "delete",
@@ -677,24 +700,43 @@ const IntegrationWizard = Html.component({
 
 // ---- The page ----
 
-const IntegrationsPageMessage = UiSchema.TaggedEnum({ ClickedNew: {}, ClosedWizard: {} })
+const IntegrationsPageMessage = UiSchema.TaggedEnum({
+  ClickedNew: {},
+  ClosedWizard: {},
+  UpdatedSearch: { search: Schema.String },
+  WentToPage: { page: Schema.Number }
+})
+
+/** What a search looks in, for an integration: who and where it is, and what it offers. */
+const searchable = (i: Integration) => [
+  i.id,
+  i.title,
+  i.baseUrl,
+  i.createdBy,
+  ...i.tools.flatMap((t) => [t.name, t.description])
+]
 
 /** REST APIs turned into agent tools from their OpenAPI document. */
 export const IntegrationsPage = Html.component({
   name: "IntegrationsPage",
-  model: Schema.Struct({ adding: Schema.Boolean }),
+  props: Schema.Struct({ user: UserSchema, find: Schema.String }),
+  model: Schema.Struct({ adding: Schema.Boolean, search: Schema.String, page: Schema.Number }),
   message: IntegrationsPageMessage,
   queries: { view: { query: GetIntegrations, args: () => ({}) } }
 }).make({
-  init: () => ({ adding: false }),
+  init: ($) => ({ adding: false, search: $.props.find, page: 0 }),
   update: {
     ClickedNew: ($) => $.evolve({ adding: true }),
-    ClosedWizard: ($) => $.evolve({ adding: false })
+    ClosedWizard: ($) => $.evolve({ adding: false }),
+    // A new search starts from its first page.
+    UpdatedSearch: ($, { search }) => $.evolve({ search, page: 0 }),
+    WentToPage: ($, { page }) => $.evolve({ page })
   },
   view: (h, m) =>
     h.section(
-      h.h2("APIs"),
-      h.p.class("muted").children(
+      PageHeader(
+        h,
+        "APIs",
         "REST APIs turned into agent tools from their OpenAPI document. Agents get them through the generic worker, "
           + "which calls only the operations listed here. One that changes something (anything but a GET) is asked "
           + "for approval on every call."
@@ -702,8 +744,10 @@ export const IntegrationsPage = Html.component({
       AsyncResult.match(h.queries.view, {
         onInitial: () => Loading(h),
         onFailure: (f) => Problem(h, failureText(f)),
-        onSuccess: ({ value: view }) =>
-          h.div(
+        onSuccess: ({ value: view }) => {
+          const found = view.integrations.filter((i) => matches(m.search, searchable(i)))
+          const paged = paginate(found, m.page)
+          return h.div(
             view.integrations.length === 0 && h.p.class("muted").children(
               "No API integrations yet.",
               view.canCreate ? " Start with its OpenAPI 3 document in JSON: paste it or choose the file." : ""
@@ -715,10 +759,30 @@ export const IntegrationsPage = Html.component({
               props: { keys: view.keys, taken: view.integrations.map((i) => i.id) },
               onEmit: { Closed: () => IntegrationsPageMessage.ClosedWizard() }
             }),
-            ...view.integrations.map((integration) =>
-              IntegrationCard(h, { key: integration.id, props: { integration, canDelete: view.canCreate } })
+            view.integrations.length > 0 && h.div.key("find").class("row", "wrapping", "filters").children(
+              SearchBox(h, {
+                label: "Find an API",
+                placeholder: "Find by name, address or operation",
+                value: m.search,
+                onInput: (search) => IntegrationsPageMessage.UpdatedSearch({ search })
+              }),
+              Pager(h, {
+                noun: "APIs",
+                paged,
+                previous: IntegrationsPageMessage.WentToPage({ page: paged.page - 1 }),
+                next: IntegrationsPageMessage.WentToPage({ page: paged.page + 1 })
+              })
+            ),
+            view.integrations.length > 0 && found.length === 0 &&
+              h.p.key("none").class("muted").children("No API matches. Clear the search."),
+            ...paged.items.map((integration) =>
+              IntegrationCard(h, {
+                key: integration.id,
+                props: { integration, canDelete: view.canCreate, canOpenKeys: canOpen(h.props.user, "Keys") }
+              })
             )
           )
+        }
       })
     )
 })

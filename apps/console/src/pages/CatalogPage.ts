@@ -6,7 +6,7 @@ import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Bind, GrantPlugin, RemovePlugin, TryPluginTool } from "../api/commands"
 import { GetConfig, GetPlugins } from "../api/queries"
-import { ConfirmButton, failureText, Loading, Problem } from "../ui"
+import { ConfirmButton, failureText, Loading, PageHeader, Problem } from "../ui"
 
 const statusOf = (p: PluginView): { text: string; badge: string } => {
   const g = p.grant
@@ -322,7 +322,7 @@ export const CatalogPage = Html.component({
   update: ($) => $.model,
   view: (h) =>
     h.section(
-      h.h2("Catalog"),
+      PageHeader(h, "Catalog"),
       h.p.class("muted").children(
         "MCP servers this platform can run or reach. Nothing is installed or called until a tenant administrator has "
           + "reviewed an entry and granted it."

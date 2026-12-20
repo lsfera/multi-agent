@@ -4,7 +4,7 @@ import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { SaveSettings } from "../api/commands"
 import { GetAgents, GetSettings } from "../api/queries"
-import { failureText, Loading, Problem } from "../ui"
+import { failureText, Loading, PageHeader, Problem } from "../ui"
 
 const SettingsPageMessage = UiSchema.TaggedEnum({
   ToggledSeparation: { on: Schema.Boolean },
@@ -60,7 +60,7 @@ export const SettingsPage = Html.component({
   },
   view: (h, model) =>
     h.section(
-      h.h2("Tenant settings"),
+      PageHeader(h, "Tenant settings"),
       AsyncResult.match(h.queries.settings, {
         onInitial: () => Loading(h),
         onFailure: (f) => Problem(h, failureText(f)),
