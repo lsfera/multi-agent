@@ -1,0 +1,67 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "timezone": "Europe/Rome",
+  "schedule": ["before 6am on monday"],
+  "labels": ["dependencies"],
+  "prConcurrentLimit": 6,
+  "semanticCommits": "enabled",
+  "semanticCommitType": "chore",
+  "semanticCommitScope": "deps",
+  "minimumReleaseAge": "1 day",
+  "internalChecksFilter": "strict",
+  "dependencyDashboard": true,
+  "lockFileMaintenance": { "enabled": true, "schedule": ["before 6am on the first day of the month"] },
+  "vulnerabilityAlerts": { "labels": ["dependencies", "security"], "schedule": ["at any time"] },
+  "customManagers": [
+    {
+      "description": "The Playwright image that runs the console's browser, which must stay at the version of @playwright/test",
+      "customType": "regex",
+      "managerFilePatterns": ["/^apps/console/e2e/browser-server\\.sh$/"],
+      "matchStrings": ["IMAGE=\\$\\{PLAYWRIGHT_IMAGE:-(?<depName>[^:}]+):(?<currentValue>[^}]+)\\}"],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "description": "The Cedar CLI release in mise.toml, whose tags are cedar-policy-cli-v<version>",
+      "customType": "regex",
+      "managerFilePatterns": ["/^mise\\.toml$/"],
+      "matchStrings": ["\"github:cedar-policy/cedar\" = \"cedar-policy-cli-v(?<currentValue>[^\"]+)\""],
+      "depNameTemplate": "cedar-policy/cedar",
+      "datasourceTemplate": "github-tags",
+      "extractVersionTemplate": "^cedar-policy-cli-v(?<version>.+)$"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "The Cedar CLI and the wasm build are one version: they move in one pull request",
+      "matchPackageNames": ["cedar-policy/cedar", "@cedar-policy/cedar-wasm"],
+      "groupName": "cedar"
+    },
+    {
+      "description": "Temporal's client, worker and workflow packages are released together",
+      "matchPackageNames": ["/^@temporalio\\//"],
+      "groupName": "temporal"
+    },
+    {
+      "description": "The Playwright package and the image that runs its browser must match",
+      "matchPackageNames": ["@playwright/test", "mcr.microsoft.com/playwright"],
+      "groupName": "playwright"
+    },
+    {
+      "description": "Effect 4's UI is experimental and exact-pinned: a person decides when to move, from the dashboard",
+      "matchPackageNames": ["effect", "/^@effect\\//"],
+      "groupName": "effect",
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "The base images of the Dockerfiles and the Compose stack are pinned by digest",
+      "matchDatasources": ["docker"],
+      "pinDigests": true
+    },
+    {
+      "description": "Major versions come on their own, labelled, so none is merged with the routine ones",
+      "matchUpdateTypes": ["major"],
+      "labels": ["dependencies", "major"]
+    }
+  ]
+}
