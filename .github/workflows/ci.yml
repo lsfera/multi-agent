@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2     # installs tools from mise.toml
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01     # v5     # installs tools from mise.toml
       - name: Check
         run: mise run check
 
@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
       # Tests start their own Postgres, Temporal and Dex (packages/testing).
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -102,7 +102,7 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @agent-platform/arc-mcp exec vitest run test/public.test.ts
         env:
@@ -114,7 +114,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
       - run: pnpm install --frozen-lockfile
       - name: Install Chromium
         run: pnpm --filter @agent-platform/console exec playwright install --with-deps chromium
@@ -135,7 +135,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
       - run: mise run k3d-up
       - run: echo "TODO - apply deploy/k3d manifests and run egress and gateway tests"
       - if: always()
