@@ -21,6 +21,7 @@ import { createApp, type Deps } from "./app"
 import { RecordingController, type RunController, temporalControllerScoped } from "./controller"
 import type { ChangeBus } from "./events"
 import { createHookApp } from "./hooks"
+import { migrateOnly } from "./migrate"
 import { directoryMapping, discover, groupsMapping, OidcAuthenticator } from "./oidc"
 import { PgChangeBus } from "./pg-bus"
 import { requireProduction } from "./production"
@@ -81,7 +82,9 @@ const main = Effect.scoped(Effect.gen(function*() {
         (p) => Effect.promise(() => p.end().catch(() => {})) // a finalizer never fails
       )
       const pgStore = new PostgresStore(poolQueryable(pool), Math.max(1, Math.floor(poolMax / 2)))
-      yield* pgStore.ensureSchema()
+      // MIGRATE=off: the schema was made once by a job of its own (MIGRATE=only), so no instance changes it; each only checks.
+      const migrateMode = yield* Config.Literals(["on", "off"], "MIGRATE").pipe(Config.withDefault("on"))
+      yield* migrateMode === "on" ? pgStore.ensureSchema() : pgStore.requireMigrated()
       // Live updates reach the console on every API instance. LISTEN needs a direct connection, which a
       // transaction-mode pooler in front of DATABASE_URL does not give: DATABASE_URL_LISTEN names one.
       const listenUrl = yield* Config.Redacted("DATABASE_URL_LISTEN").pipe(Config.withDefault(url))
@@ -290,7 +293,8 @@ const main = Effect.scoped(Effect.gen(function*() {
 
 // The edge: run the program, and turn termination signals into fiber interruption so finalizers run.
 let drain: (() => Promise<void>) | undefined
-const fiber = Effect.runFork(main)
+// MIGRATE=only is the migration job: it applies the migrations and ends, serving nothing (edge/migrate.ts).
+const fiber = Effect.runFork(process.env.MIGRATE === "only" ? migrateOnly : main)
 let stopping = false
 const stop = () => Effect.runPromise(Fiber.interrupt(fiber)).then(() => process.exit(0))
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

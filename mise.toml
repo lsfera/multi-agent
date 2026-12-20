@@ -10,6 +10,8 @@ opentofu = "latest"
 "npm:@anthropic-ai/claude-code" = "2.1.346"
 # Cedar CLI: the release binary, pinned to the version of @cedar-policy/cedar-wasm (packages/cedar). Move both together.
 "github:cedar-policy/cedar" = "cedar-policy-cli-v4.15.0"
+# Squawk: lints the SQL of new migrations (mise run migration-lint).
+"github:sbdchd/squawk" = "2.75.0"
 
 # One entry point for CI and local use: `mise run <task>` (`mise tasks` lists them). Replaces the justfile.
 [tasks.up]
@@ -29,8 +31,8 @@ description = "Cedar schema and policy validation (needs the cedar CLI). TODO: a
 run = "cedar validate --schema policy/schema.cedarschema --schema-format cedar --policies policy/baseline.cedar"
 
 [tasks.check]
-description = "Schema and policy checks (extend with: pnpm -r typecheck, pnpm -r test, conformance suite)"
-depends = ["schema-check", "policy-test"]
+description = "Schema, policy and migration checks (extend with: pnpm -r typecheck, pnpm -r test, conformance suite)"
+depends = ["schema-check", "policy-test", "migration-lint"]
 
 # Tier 2: k3d cluster for egress lock-down, network policy and gateway tests.
 # NOTE: k3d under docker-outside-of-docker needs kubeconfig/network handling [Unverified]
@@ -41,3 +43,7 @@ run = "k3d cluster create agent-platform --agents 1 --servers 1"
 [tasks.k3d-down]
 description = "Delete the k3d cluster"
 run = "k3d cluster delete agent-platform"
+
+[tasks.migration-lint]
+description = "Squawk over the SQL of migrations added since the last release (unsafe or lock-heavy changes)"
+run = "node packages/control-api/scripts/lint-migrations.mjs"

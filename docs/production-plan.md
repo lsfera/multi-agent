@@ -231,9 +231,17 @@ refusal to start on a newer database. The audit triggers and plpgsql functions a
 | pgroll | zero-downtime expand and contract | Later, only if rolling upgrades must never block |
 | Squawk | lints migration SQL for lock-heavy or unsafe changes | Best fit: adds an opinion, replaces nothing |
 
-Lean: keep the runner. Add Squawk to the static CI job (a small script extracts the SQL of each new migration from the
-TypeScript strings). In the chart (Part 4) run migrations once, as a hook or init Job, not at every API start, and change
-a column as expand, deploy, contract. Moving the SQL into `.sql` files would help editors and diffs, but the checksum
+Lean: keep the runner. **Done:** Squawk runs in the static CI job (`mise run migration-lint`, inside `mise run check`;
+`packages/control-api/scripts/lint-migrations.mjs` takes the SQL of the migrations after the last released one, 23, out of
+the TypeScript strings; `.squawk.toml`), and the runner sets `lock_timeout` (5 s) for each migration, so one that cannot
+get its lock fails and rolls back instead of queueing every query behind it. **Done:** `MIGRATE=only` is the migration
+job (the API's own image and file; it needs `DATABASE_URL` and nothing else, applies the migrations and ends), and an API
+with `MIGRATE=off` only checks that every migration is recorded, and refuses to start otherwise; a database that is
+ahead passes the check, which is the rolling-update case. The default stays `MIGRATE=on` (each start migrates), so
+development and Compose are unchanged. **For the chart (Part 4):** run the job as a Helm pre-install/pre-upgrade hook and
+start the API and the hook port with `MIGRATE=off`. Change a column as expand, deploy, contract. A new index on a table
+that already holds rows cannot use `CONCURRENTLY` (the runner uses a transaction): mark it `-- squawk-ignore
+require-concurrent-index-creation` with the reason. Moving the SQL into `.sql` files would help editors and diffs, but the checksum
 covers the statement text, so it must keep the existing hashes.
 
 ### Other areas
