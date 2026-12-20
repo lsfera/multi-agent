@@ -1,0 +1,11 @@
+{
+  "id": "billing-helper",
+  "name": "Billing helper",
+  "description": "Answers a question about a customer's overdue invoices",
+  "riskTier": "low_trust",
+  "instructions": "Answer the billing question in the task from the overdue invoices: call listOverdue once and use only what it returns. Give the invoice ids, amounts in EUR, due dates and reminders sent for the customer asked about, or say there is nothing overdue for them. Never state what you did not read.",
+  "tools": ["backoffice.listOverdue"],
+  "output": { "answer": { "type": "string", "description": "What is overdue for the customer, or that nothing is" } },
+  "limits": { "maxSteps": 5, "approvalTimeoutMs": 600000, "maxTotalTokens": 30000 },
+  "model": { "provider": "ollama", "id": "qwen3.8:27b-mlx", "maxTokens": 2048 }
+}

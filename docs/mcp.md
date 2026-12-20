@@ -30,7 +30,11 @@ publisher runs, at an address the entry gives, so nothing is installed.
 
 ## Entries
 
-`mcp-catalog/` ships no entry. The first one, a Postgres knowledge base, was removed (Luca, 2026-12-14: not useful).
+`mcp-catalog/` ships one entry, `deepwiki`: a server hosted by its publisher (Cognition's DeepWiki, no key) that answers
+questions about a public GitHub repository. It is a hosted entry, so nothing is installed and Docker is not needed.
+The dependency advisor uses it ([use case 08](../agents/examples/dependencies/README.md)). Of the server's three read
+tools two are offered, because the third returns a repository's whole wiki, and its terms of service have not been
+reviewed [Unverified]. A Postgres knowledge base was the first entry and was removed (Luca, 2026-12-14: not useful).
 `pnpm --filter @agent-platform/installer mcp-catalog add <id>` drafts an entry; review it and pin the image by digest
 before installing. Only folders are entries: `mcp-catalog/README.md` is not one.
 

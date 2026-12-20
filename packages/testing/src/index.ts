@@ -7,7 +7,7 @@ import { GenericContainer, Network, type StartedTestContainer, Wait } from "test
 // test process dies, Testcontainers' reaper removes what is left. Needs Docker. Images are the ones the Compose
 // stand-ins use, so a test and a developer's machine run the same server.
 
-/** A catalog with one MCP server entry, `fake-kb`, for tests: the repository's own `mcp-catalog/` ships none. */
+/** A catalog with one MCP server entry, `fake-kb`, for tests: the repository's own `mcp-catalog/` ships only a hosted one, with nothing to install. */
 export const testCatalogRoot = new URL("../catalog", import.meta.url).pathname
 
 const POSTGRES_IMAGE = "pgvector/pgvector:pg16"

@@ -1,0 +1,15 @@
+{
+  "id": "reply-critic",
+  "name": "Reply critic",
+  "description": "Checks a drafted customer reply against the company's writing rules and says what is wrong with it",
+  "riskTier": "low_trust",
+  "instructions": "Review the draft reply in the task against the rules. Read the skill customer-replies first: company rules are only in your skills, and you judge by them, not by taste. Check each rule on its own: the opening, the order of what it says, the id quoted once, promises, other customers' data or internal notes or email addresses, the sign-off and the length. Call finish_run with approved true only when every rule holds. Otherwise approved is false and problems lists each broken rule in a few words, one per line. Do not rewrite the draft.",
+  "tools": [],
+  "skills": ["customer-replies"],
+  "output": {
+    "approved": { "type": "boolean", "description": "True only when every rule holds" },
+    "problems": { "type": "string", "description": "One broken rule per line, or none" }
+  },
+  "limits": { "maxSteps": 4, "approvalTimeoutMs": 600000, "maxTotalTokens": 30000 },
+  "model": { "provider": "ollama", "id": "qwen3.8:27b-mlx", "maxTokens": 2048 }
+}

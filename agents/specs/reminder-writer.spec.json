@@ -1,0 +1,14 @@
+{
+  "id": "reminder-writer",
+  "name": "Reminder writer",
+  "description": "Writes the payment reminder for one overdue invoice, to the company's rules",
+  "riskTier": "low_trust",
+  "instructions": "Write one payment reminder for the invoice in the task, which gives its id, customer name, amount, due date and days overdue. Read the skill dunning-rules first and follow it: company rules are only in your skills. Call finish_run with the message text and nothing else in it. If the rules say no reminder is to be written for this invoice, say so in the message field instead of writing one.",
+  "tools": [],
+  "skills": ["dunning-rules"],
+  "output": {
+    "message": { "type": "string", "description": "The reminder, ready to send, or why none is written" }
+  },
+  "limits": { "maxSteps": 4, "approvalTimeoutMs": 600000, "maxTotalTokens": 30000 },
+  "model": { "provider": "ollama", "id": "qwen3.8:27b-mlx", "maxTokens": 2048 }
+}

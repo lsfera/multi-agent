@@ -1,0 +1,9 @@
+{
+  "id": "dependency-review",
+  "tenant": "acme",
+  "name": "Dependency review",
+  "description": "Is an open-source library fit to adopt under the company's rules? Reads the repository's generated wiki.",
+  "agentId": "dependency-advisor",
+  "input": { "repository": "colinhacks/zod" },
+  "manual": true
+}

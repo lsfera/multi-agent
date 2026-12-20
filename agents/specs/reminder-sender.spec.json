@@ -1,0 +1,13 @@
+{
+  "id": "reminder-sender",
+  "name": "Reminder sender",
+  "description": "Sends one written reminder for one invoice; a person approves it",
+  "riskTier": "standard",
+  "instructions": "Send the reminder in the task. Call sendReminder once with the invoice id, the invoice's amount exactly as the task gives it, and the message exactly as the task gives it. A person approves the send. Never change an amount or a message, and never send twice. Finish with the reminder's id, or with why nothing was sent.",
+  "tools": ["backoffice.sendReminder"],
+  "output": {
+    "answer": { "type": "string", "description": "The reminder id, or why nothing was sent" }
+  },
+  "limits": { "maxSteps": 5, "approvalTimeoutMs": 3600000, "maxTotalTokens": 30000 },
+  "model": { "provider": "ollama", "id": "qwen3.8:27b-mlx", "maxTokens": 2048 }
+}

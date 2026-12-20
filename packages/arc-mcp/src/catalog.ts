@@ -108,7 +108,7 @@ const listTools = (server: string, client: Client) =>
   })
 
 interface InputSchema {
-  properties?: Record<string, { type?: unknown; enum?: unknown }>
+  properties?: Record<string, { type?: unknown; enum?: unknown; anyOf?: unknown }>
   required?: readonly string[]
 }
 
@@ -139,17 +139,33 @@ export const outgoing = (tool: ServedTool, args: Args, server: string, taskId: s
   }
 }
 
+/**
+ * The types a property takes: its own, or each alternative's when it is a choice (`anyOf`, as a repository given as
+ * one name or a list of them). A parameter the manifest declares as one of them is accepted; a choice never widens what
+ * the model is told, which is the manifest's.
+ */
+const typesOf = (property: { type?: unknown; anyOf?: unknown } | undefined): readonly unknown[] =>
+  property === undefined
+    ? []
+    : property.type !== undefined
+    ? [property.type]
+    : Array.isArray(property.anyOf)
+    ? property.anyOf.map((alternative: { type?: unknown }) => alternative?.type)
+    : []
+
 /** The manifest's parameters must be something the server accepts, and cover everything it requires. */
-const parameterProblem = (tool: ServedTool, schema: InputSchema): string | undefined => {
+export const parameterProblem = (tool: ServedTool, schema: InputSchema): string | undefined => {
   const properties = schema.properties ?? {}
   const key = keyArgument(tool)
   if (key !== undefined && properties[key]?.type !== "string") {
     return `the server takes no string argument ${key} to hold the idempotency key`
   }
   for (const [name, p] of Object.entries(tool.parameters)) {
-    const type = properties[name]?.type
-    if (type === undefined) return `parameter ${name} is not one the server takes`
-    if ((type === "integer" ? "number" : type) !== p.type) return `parameter ${name} has another type on the server`
+    const types = typesOf(properties[name]).filter((t) => t !== undefined)
+    if (types.length === 0) return `parameter ${name} is not one the server takes`
+    if (!types.some((type) => (type === "integer" ? "number" : type) === p.type)) {
+      return `parameter ${name} has another type on the server`
+    }
   }
   for (const [name, value] of Object.entries(tool.fixed ?? {})) {
     const property = properties[name]
