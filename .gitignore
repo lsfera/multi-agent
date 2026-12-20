@@ -17,3 +17,4 @@ test-results/
 
 # Local secrets for debugging
 .env
+apps/console/showcase/videos/

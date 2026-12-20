@@ -9,7 +9,8 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "e2e": "playwright test && E2E_MODE=oidc playwright test"
+    "e2e": "playwright test && E2E_MODE=oidc playwright test",
+    "showcase": "playwright test -c playwright.showcase.config.ts"
   },
   "dependencies": {
     "@agent-platform/contracts": "workspace:*",
