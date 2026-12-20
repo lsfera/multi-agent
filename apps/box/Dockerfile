@@ -4,7 +4,7 @@
 # Node comes from a base pinned by digest. The libraries under it are brought up to Debian's latest fixes while building,
 # because the Node image lags them: rebuild with `--no-cache-filter rootfs` to take new ones, and move the digest for a
 # new Node. So two builds can differ; what a release would name is the digest of the built image.
-ARG NODE_IMAGE=node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
+ARG NODE_IMAGE=node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 
 FROM ${NODE_IMAGE} AS build
 WORKDIR /src
