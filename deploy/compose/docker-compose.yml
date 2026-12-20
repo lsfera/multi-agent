@@ -4,7 +4,7 @@
 name: agent-platform
 services:
   postgres:
-    image: pgvector/pgvector:pg16        # state, registry, approvals, audit (append-only table locally)
+    image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30        # state, registry, approvals, audit (append-only table locally)
     environment:
       POSTGRES_USER: platform
       POSTGRES_PASSWORD: platform
@@ -17,7 +17,7 @@ services:
       retries: 10
 
   temporal:                              # durable-step candidate A (the engine choice is still open)
-    image: temporalio/temporal:latest
+    image: temporalio/temporal:latest@sha256:6a61f3ebaed5f315cec908d140fc2837d2f81ff8bacd006cbbcb9ad7285ed1fa
     command: ["server", "start-dev", "--ip", "0.0.0.0"]
     ports: ["7233:7233", "8233:8233"]
 
@@ -32,14 +32,14 @@ services:
     ports: ["3900:3900"]                 # S3 API. First run needs a one-time layout assign (see garage.toml)
 
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:latest
+    image: otel/opentelemetry-collector-contrib:latest@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
     command: ["--config=/etc/otel/config.yaml"]
     volumes: ["./otel-collector.yaml:/etc/otel/config.yaml:ro"]
     ports: ["4317:4317", "4318:4318"]
     depends_on: [jaeger]
 
   jaeger:
-    image: jaegertracing/all-in-one:latest  # v1 image; v2 is jaegertracing/jaeger. TODO pin
+    image: jaegertracing/all-in-one:latest@sha256:ab6f1a1f0fb49ea08bcd19f6b84f6081d0d44b364b6de148e1798eb5816bacac  # v1 image; v2 is jaegertracing/jaeger. TODO pin
     environment:
       COLLECTOR_OTLP_ENABLED: "true"
     ports: ["16686:16686"]
