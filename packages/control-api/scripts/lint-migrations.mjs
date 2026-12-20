@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url"
 const FIRST_CHECKED = 24
 const args = process.argv.slice(2)
 const from = args.includes("--all") ? 1 : Number(args[args.indexOf("--from") + 1] || FIRST_CHECKED)
-const { migrations } = await import(fileURLToPath(new URL("../src/store/migrations.ts", import.meta.url)))
+const { migrations } = await import(fileURLToPath(new URL("../src/store/migration-list.ts", import.meta.url)))
 
 const dir = mkdtempSync(join(tmpdir(), "migrations-"))
 try {
