@@ -705,10 +705,11 @@ export const PackBlockerSchema = Schema.Struct({
     "database",
     "peer",
     "tool",
-    "rule"
+    "rule",
+    "in_use"
   ]),
   reason: Schema.String,
-  /** The parts it stands in the way of. */
+  /** The parts it stands in the way of. None for `in_use`: something that is not of the pack needs one it takes away. */
   parts: list(PartRef),
   /** The setting to change, when it is one. */
   setting: Schema.optional(Schema.String),
@@ -717,7 +718,10 @@ export const PackBlockerSchema = Schema.Struct({
   /** What to add under the tenant in `config/scopes.json`, when that lifts it. */
   scopes: Schema.optional(Schema.String)
 })
-/** What installing a pack would do, before anything is done. */
+/**
+ * What installing a pack would do, before anything is done. For a tenant that has the pack, that is an upgrade, or other
+ * settings for the same pack. A removal has a plan too, in which every part goes.
+ */
 export const PackPlanSchema = Schema.Struct({
   pack: Schema.Struct({
     id: Schema.String,
@@ -726,12 +730,38 @@ export const PackPlanSchema = Schema.Struct({
     hash: Schema.String,
     origin: PackOriginSchema
   }),
-  /** What it would add, in order, each with the version it would have. */
-  parts: list(Schema.Struct({ ...PackPartSchema.fields, version: Schema.String })),
-  /** What its agents would be told: the instructions of each, and the text of each skill. */
-  texts: list(Schema.Struct({ kind: Schema.Literals(["agent", "skill"]), id: Schema.String, text: Schema.String })),
+  /** What the tenant has of it now. */
+  installed: Schema.optional(
+    Schema.Struct({ version: Schema.String, hash: Schema.String, origin: PackOriginSchema })
+  ),
+  /**
+   * Its parts, in order, each with the version it would have, and after them those it takes away, each with the version
+   * it has. One that stays the `same` is not written: a job that uses only such parts stays admitted.
+   */
+  parts: list(Schema.Struct({
+    ...PackPartSchema.fields,
+    version: Schema.String,
+    change: Schema.Literals(["add", "change", "same", "remove"])
+  })),
+  /** What its agents would be told: the instructions of each, and the text of each skill. `was`: what it is told now. */
+  texts: list(Schema.Struct({
+    kind: Schema.Literals(["agent", "skill"]),
+    id: Schema.String,
+    text: Schema.String,
+    was: Schema.optional(Schema.String)
+  })),
   blockers: list(PackBlockerSchema),
   todo: list(PackTodoSchema),
-  /** Identity of all of the above for this tenant: installing names it, so what is installed is what was read. */
+  /** What it interrupts. */
+  interrupts: Schema.Struct({
+    /** Jobs admitted now that no longer would be: a manager admits each again, unless it is taken away. */
+    admissions: list(Schema.String),
+    /** Runs under way that would stop, as after any change to what their agent is made of. */
+    runs: Schema.Number
+  }),
+  /**
+   * Identity of all of the above for this tenant, but for the number of runs: installing names it, so what is installed
+   * is what was read.
+   */
   hash: Schema.String
 })

@@ -34,6 +34,7 @@ import {
   JobsTag,
   keepVersion,
   MAX_MESSAGE,
+  oneAtATime,
   parse,
   PeersTag,
   reconcileSchedules,
@@ -167,7 +168,7 @@ export const createAgent = Effect.fn("api.createAgent")(function*(user: User, bo
   // The hash ties this entry to the runs of the agent, which carry it.
   yield* audit(user, `agent ${spec.id} created (${describe(spec)})`, at)
   return { ok: true }
-})
+}, oneAtATime)
 
 /**
  * Saves an agent again under its id: a new version. Its jobs' admissions go stale once a worker serves it, as for any
@@ -195,7 +196,7 @@ export const updateAgent = Effect.fn("api.updateAgent")(function*(user: User, id
   }
   yield* audit(user, `agent ${id} changed (${describe(spec)})`, at)
   return { ok: true }
-})
+}, oneAtATime)
 
 const InputSchema = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number, Schema.Boolean]))
 
@@ -267,7 +268,7 @@ export const deleteAgent = Effect.fn("api.deleteAgent")(function*(user: User, id
   })
   yield* audit(user, `agent ${id} deleted`, yield* nowIso)
   return { ok: true }
-})
+}, oneAtATime)
 
 const Overlap = Schema.Literals(["skip", "buffer_one", "allow_all"])
 const CreateJob = Schema.Struct({
@@ -361,50 +362,58 @@ export const createJob = Effect.fn("api.createJob")(function*(user: User, body: 
   if (!(yield* store((s: DefinitionStore) => s.insertJobDefinition(saved)))) return yield* Effect.fail(taken)
   yield* audit(user, `job ${job.id} created (agent ${job.agentId})`, at)
   return { ok: true }
-})
+}, oneAtATime)
 
 /**
  * Saves a job again under its id: a new version, and another release, so its admission is stale and its schedule
  * removed until a manager admits it again.
  */
-export const updateJob = Effect.fn("api.updateJob")(function*(user: User, id: JobId, body: unknown) {
-  yield* require_(user, "definitions/write", ref(user, id))
-  const sent = yield* checkedJob(user, body)
-  if (sent.id !== id) return yield* bad("the id cannot change: make a new job instead")
-  const saved = (yield* store((s: DefinitionStore) => s.listJobDefinitions(user.tenant))).find((d) => d.id === id)
-  if (!saved) {
-    const inGit = (yield* JobsTag).some((j) => j.tenant === user.tenant && j.id === id)
-    return yield* Effect.fail(inGit ? new Conflict({ reason: "this job is defined in git" }) : new NotFound())
-  }
-  const job = keptFrom(saved.job, sent)
-  if (jobHash(saved.job) === jobHash(job)) return { ok: true }
-  yield* requireNotOfPack(user.tenant, "job", id)
-  yield* keepVersion(user.tenant, user.id, jobVersion(job))
-  const at = yield* nowIso
-  if (
-    !(yield* store((s: DefinitionStore) => s.updateJobDefinition({ ...saved, job, updatedBy: user.id, updatedAt: at })))
-  ) {
-    return yield* Effect.fail(new NotFound())
-  }
-  yield* audit(user, `job ${id} changed (agent ${job.agentId})`, at)
-  yield* reconcileSchedules
-  return { ok: true }
-})
+export const updateJob = Effect.fn("api.updateJob")(
+  function*(user: User, id: JobId, body: unknown) {
+    yield* require_(user, "definitions/write", ref(user, id))
+    const sent = yield* checkedJob(user, body)
+    if (sent.id !== id) return yield* bad("the id cannot change: make a new job instead")
+    const saved = (yield* store((s: DefinitionStore) => s.listJobDefinitions(user.tenant))).find((d) => d.id === id)
+    if (!saved) {
+      const inGit = (yield* JobsTag).some((j) => j.tenant === user.tenant && j.id === id)
+      return yield* Effect.fail(inGit ? new Conflict({ reason: "this job is defined in git" }) : new NotFound())
+    }
+    const job = keptFrom(saved.job, sent)
+    if (jobHash(saved.job) === jobHash(job)) return { ok: true }
+    yield* requireNotOfPack(user.tenant, "job", id)
+    yield* keepVersion(user.tenant, user.id, jobVersion(job))
+    const at = yield* nowIso
+    if (
+      !(yield* store((s: DefinitionStore) =>
+        s.updateJobDefinition({ ...saved, job, updatedBy: user.id, updatedAt: at })
+      ))
+    ) {
+      return yield* Effect.fail(new NotFound())
+    }
+    yield* audit(user, `job ${id} changed (agent ${job.agentId})`, at)
+    return { ok: true }
+  },
+  oneAtATime,
+  Effect.tap(() => reconcileSchedules)
+)
 
-export const deleteJob = Effect.fn("api.deleteJob")(function*(user: User, id: JobId) {
-  yield* require_(user, "definitions/write", ref(user, id))
-  const made = yield* store((s: DefinitionStore) => s.listJobDefinitions(user.tenant))
-  if (!made.some((d) => d.id === id)) {
-    const inGit = (yield* JobsTag).some((j) => j.tenant === user.tenant && j.id === id)
-    return yield* Effect.fail(inGit ? new Conflict({ reason: "this job is defined in git" }) : new NotFound())
-  }
-  yield* requireNotOfPack(user.tenant, "job", id)
-  yield* store((s: DefinitionStore) => s.deleteJobDefinition(user.tenant, id))
-  yield* store((s: DefinitionStore) => s.deleteAdmission(user.tenant, id))
-  yield* audit(user, `job ${id} deleted`, yield* nowIso)
-  yield* reconcileSchedules
-  return { ok: true }
-})
+export const deleteJob = Effect.fn("api.deleteJob")(
+  function*(user: User, id: JobId) {
+    yield* require_(user, "definitions/write", ref(user, id))
+    const made = yield* store((s: DefinitionStore) => s.listJobDefinitions(user.tenant))
+    if (!made.some((d) => d.id === id)) {
+      const inGit = (yield* JobsTag).some((j) => j.tenant === user.tenant && j.id === id)
+      return yield* Effect.fail(inGit ? new Conflict({ reason: "this job is defined in git" }) : new NotFound())
+    }
+    yield* requireNotOfPack(user.tenant, "job", id)
+    yield* store((s: DefinitionStore) => s.deleteJobDefinition(user.tenant, id))
+    yield* store((s: DefinitionStore) => s.deleteAdmission(user.tenant, id))
+    yield* audit(user, `job ${id} deleted`, yield* nowIso)
+    return { ok: true }
+  },
+  oneAtATime,
+  Effect.tap(() => reconcileSchedules)
+)
 
 /** For a worker: what each console agent of its tenant says. */
 export const workerAgentDefinitions = Effect.fn("api.workerAgentDefinitions")((tenant: TenantId) =>
@@ -437,69 +446,80 @@ const checkedSkill = (tenant: TenantId, body: unknown) =>
     return skill
   })
 
-export const createSkill = Effect.fn("api.createSkill")(function*(user: User, body: unknown) {
-  yield* require_(user, "definitions/write", ref(user, "-"))
-  const skill = yield* checkedSkill(user.tenant, body)
-  const written = yield* store((s: DefinitionStore) => s.listSkillDefinitions(user.tenant))
-  const taken = new Conflict({ reason: "a skill with this id already exists" })
-  if (written.some((d) => d.id === skill.id)) return yield* Effect.fail(taken)
-  if (written.length >= MAX_TENANT_SKILLS) return yield* bad(`no more than ${MAX_TENANT_SKILLS} skills`)
-  const version = skillVersion(skill)
-  yield* keepVersion(user.tenant, user.id, version)
-  const at = yield* nowIso
-  const made: SkillDefinition = { tenant: user.tenant, id: skill.id, skill, createdBy: user.id, createdAt: at }
-  if (!(yield* store((s: DefinitionStore) => s.insertSkillDefinition(made)))) return yield* Effect.fail(taken)
-  yield* audit(user, `skill ${skill.id} created (${version.hash})`, at)
-  yield* reconcileSchedules
-  return { ok: true }
-})
+export const createSkill = Effect.fn("api.createSkill")(
+  function*(user: User, body: unknown) {
+    yield* require_(user, "definitions/write", ref(user, "-"))
+    const skill = yield* checkedSkill(user.tenant, body)
+    const written = yield* store((s: DefinitionStore) => s.listSkillDefinitions(user.tenant))
+    const taken = new Conflict({ reason: "a skill with this id already exists" })
+    if (written.some((d) => d.id === skill.id)) return yield* Effect.fail(taken)
+    if (written.length >= MAX_TENANT_SKILLS) return yield* bad(`no more than ${MAX_TENANT_SKILLS} skills`)
+    const version = skillVersion(skill)
+    yield* keepVersion(user.tenant, user.id, version)
+    const at = yield* nowIso
+    const made: SkillDefinition = { tenant: user.tenant, id: skill.id, skill, createdBy: user.id, createdAt: at }
+    if (!(yield* store((s: DefinitionStore) => s.insertSkillDefinition(made)))) return yield* Effect.fail(taken)
+    yield* audit(user, `skill ${skill.id} created (${version.hash})`, at)
+    return { ok: true }
+  },
+  oneAtATime,
+  Effect.tap(() => reconcileSchedules)
+)
 
 /** Saves a skill again under its id: a new version, so admissions of jobs whose agent names it are stale at once. */
-export const updateSkill = Effect.fn("api.updateSkill")(function*(user: User, id: string, body: unknown) {
-  yield* require_(user, "definitions/write", ref(user, id))
-  const skill = yield* checkedSkill(user.tenant, body)
-  if (skill.id !== id) return yield* bad("the id cannot change: make a new skill instead")
-  const saved = (yield* store((s: DefinitionStore) => s.listSkillDefinitions(user.tenant))).find((d) => d.id === id)
-  if (!saved) return yield* Effect.fail(new NotFound())
-  const version = skillVersion(skill)
-  if (skillVersion(saved.skill).hash === version.hash) return { ok: true }
-  yield* requireNotOfPack(user.tenant, "skill", id)
-  yield* keepVersion(user.tenant, user.id, version)
-  const at = yield* nowIso
-  if (
-    !(yield* store((s: DefinitionStore) =>
-      s.updateSkillDefinition({ ...saved, skill, updatedBy: user.id, updatedAt: at })
-    ))
-  ) {
-    return yield* Effect.fail(new NotFound()) // deleted meanwhile
-  }
-  yield* audit(user, `skill ${id} changed (${version.hash})`, at)
-  yield* reconcileSchedules
-  return { ok: true }
-})
-
-export const deleteSkill = Effect.fn("api.deleteSkill")(function*(user: User, id: string) {
-  yield* require_(user, "definitions/write", ref(user, id))
-  const written = yield* store((s: DefinitionStore) => s.listSkillDefinitions(user.tenant))
-  if (!written.some((d) => d.id === id)) {
-    const inGit = yield* givenFromGit(user.tenant, id)
-    return yield* Effect.fail(inGit ? new Conflict({ reason: "this skill is defined in git" }) : new NotFound())
-  }
-  yield* requireNotOfPack(user.tenant, "skill", id)
-  // Unless a skill in git has taken the id over, an agent that names it would not be served without it.
-  if (!(yield* givenFromGit(user.tenant, id))) {
-    const made = yield* store((s: DefinitionStore) => s.listAgentDefinitions(user.tenant))
-    const registered = yield* store((s: DefinitionStore) => s.listAgents(user.tenant))
-    const reader = readersOf(id, made, registered)[0]
-    if (reader !== undefined) {
-      return yield* Effect.fail(new Conflict({ reason: `${reader} reads this skill: take it out of the agent first` }))
+export const updateSkill = Effect.fn("api.updateSkill")(
+  function*(user: User, id: string, body: unknown) {
+    yield* require_(user, "definitions/write", ref(user, id))
+    const skill = yield* checkedSkill(user.tenant, body)
+    if (skill.id !== id) return yield* bad("the id cannot change: make a new skill instead")
+    const saved = (yield* store((s: DefinitionStore) => s.listSkillDefinitions(user.tenant))).find((d) => d.id === id)
+    if (!saved) return yield* Effect.fail(new NotFound())
+    const version = skillVersion(skill)
+    if (skillVersion(saved.skill).hash === version.hash) return { ok: true }
+    yield* requireNotOfPack(user.tenant, "skill", id)
+    yield* keepVersion(user.tenant, user.id, version)
+    const at = yield* nowIso
+    if (
+      !(yield* store((s: DefinitionStore) =>
+        s.updateSkillDefinition({ ...saved, skill, updatedBy: user.id, updatedAt: at })
+      ))
+    ) {
+      return yield* Effect.fail(new NotFound()) // deleted meanwhile
     }
-  }
-  yield* store((s: DefinitionStore) => s.deleteSkillDefinition(user.tenant, id))
-  yield* audit(user, `skill ${id} deleted`, yield* nowIso)
-  yield* reconcileSchedules
-  return { ok: true }
-})
+    yield* audit(user, `skill ${id} changed (${version.hash})`, at)
+    return { ok: true }
+  },
+  oneAtATime,
+  Effect.tap(() => reconcileSchedules)
+)
+
+export const deleteSkill = Effect.fn("api.deleteSkill")(
+  function*(user: User, id: string) {
+    yield* require_(user, "definitions/write", ref(user, id))
+    const written = yield* store((s: DefinitionStore) => s.listSkillDefinitions(user.tenant))
+    if (!written.some((d) => d.id === id)) {
+      const inGit = yield* givenFromGit(user.tenant, id)
+      return yield* Effect.fail(inGit ? new Conflict({ reason: "this skill is defined in git" }) : new NotFound())
+    }
+    yield* requireNotOfPack(user.tenant, "skill", id)
+    // Unless a skill in git has taken the id over, an agent that names it would not be served without it.
+    if (!(yield* givenFromGit(user.tenant, id))) {
+      const made = yield* store((s: DefinitionStore) => s.listAgentDefinitions(user.tenant))
+      const registered = yield* store((s: DefinitionStore) => s.listAgents(user.tenant))
+      const reader = readersOf(id, made, registered)[0]
+      if (reader !== undefined) {
+        return yield* Effect.fail(
+          new Conflict({ reason: `${reader} reads this skill: take it out of the agent first` })
+        )
+      }
+    }
+    yield* store((s: DefinitionStore) => s.deleteSkillDefinition(user.tenant, id))
+    yield* audit(user, `skill ${id} deleted`, yield* nowIso)
+    return { ok: true }
+  },
+  oneAtATime,
+  Effect.tap(() => reconcileSchedules)
+)
 
 // ---- Reading versions back ----
 

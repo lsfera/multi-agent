@@ -1,7 +1,4 @@
-import { peerHost } from "@agent-platform/arc-a2a/peers"
-import { canonicalHash } from "@agent-platform/arc-runtime"
 import {
-  type PackBlocker,
   type PackInstall,
   type PackPlan,
   PackSchema,
@@ -13,24 +10,11 @@ import {
 } from "@agent-platform/contracts"
 import { Effect, Option, Schema } from "effect"
 import { packFromZip } from "../catalog/pack-file"
-import { packProblems } from "../catalog/packs"
 import { nowIso } from "../domain/clock"
-import { MAX_TENANT_SKILLS } from "../domain/definition-rules"
 import { BadRequest, Conflict, NotFound } from "../domain/errors"
-import { draftRequest } from "../domain/integration-request"
-import { type Job, JobSchema } from "../domain/jobs"
-import {
-  applySettings,
-  defaultOf,
-  inOrder,
-  installedJob,
-  type Pack,
-  type PackParts,
-  type PackSetting,
-  settingTarget
-} from "../domain/packs"
-import { dbSlot, resolve } from "../domain/scopes"
-import type { ApiIntegration, Binding, User } from "../domain/types"
+import type { Job } from "../domain/jobs"
+import { defaultOf, inOrder, type Pack, type PackSetting, settingTarget } from "../domain/packs"
+import type { User } from "../domain/types"
 import {
   agentVersion,
   integrationVersion,
@@ -39,40 +23,17 @@ import {
   skillVersion,
   typedVersion
 } from "../domain/versions"
-import type {
-  ConfigStore,
-  DefinitionStore,
-  LockStore,
-  PackStore,
-  PackUpload,
-  SkillDefinition,
-  VersionStore
-} from "../store/store"
-import {
-  type Holdings,
-  holdings,
-  jobProblems,
-  offeredElsewhere,
-  offeredTools,
-  offeredTwice,
-  packOf,
-  reviewedId,
-  specProblems,
-  teamProblems,
-  type World,
-  worldOf
-} from "./checks"
+import type { ConfigStore, DefinitionStore, PackDefinitions, PackStore, PackUpload, VersionStore } from "../store/store"
+import { holdings, worldOf } from "./checks"
 import { mayReadKeys } from "./config"
-import { allowed, filterAllowed, JobsTag, keepVersion, PacksTag, parse, require_, store, StoreTag } from "./core"
-import { keysOf, permitted } from "./integrations"
+import { allowed, filterAllowed, keepVersion, oneAtATime, PacksTag, parse, require_, store } from "./core"
 import { reconcileSchedules, tenantJobContexts } from "./jobs"
-import { sourcesRead, usablePeers, usableSkills } from "./sources"
+import { type Drafted, keysToBind, type Offered, planInstall, planRemoval, toAdmit } from "./pack-plan"
 
-// Agent packs (docs/agent-packs-plan.md). A preview puts a pack's parts beside what the tenant has, holds them to the
-// rules the console holds its forms to (checks.ts), and says everything that stands in the way at once. It writes
-// nothing and grants nothing: what is missing is for a person to give, and it says who. An install makes the preview
-// again, and writes every part or none only if it is still the one that was read. A pack comes from git, or from a file
-// the tenant uploaded, which only that tenant sees.
+// Agent packs (docs/agent-packs-plan.md): a tenant lists them, installs one, upgrades it or changes its settings, removes
+// or detaches it. Each change is previewed (pack-plan.ts), then made again under a lock and written whole, or not at all
+// if it is no longer the one that was read. A pack comes from git, or from a file the tenant uploaded, which only that
+// tenant sees.
 
 const definitions = (user: User) => ({ type: "Definition", id: "-", tenant: user.tenant }) as const
 const integrations = (user: User) => ({ type: "Integration", id: "-", tenant: user.tenant }) as const
@@ -91,13 +52,6 @@ const entry = (user: User, ts: string, what: string) => ({
   step: "pack",
   outcome: `${user.tenant} pack ${what} by ${user.id}`
 })
-
-/** A pack a tenant may install, and where it came from. */
-interface Offered {
-  readonly pack: Pack
-  readonly origin: PackInstall["origin"]
-  readonly upload?: Omit<PackUpload, "summary">
-}
 
 /** An uploaded pack, as it was kept. None when this release can no longer read it: then it has to be uploaded again. */
 const fromUpload = Effect.fnUntraced(function*(upload: PackUpload) {
@@ -223,487 +177,206 @@ export const listPacks = Effect.fn("api.listPacks")(function*(user: User) {
   } satisfies PacksView
 })
 
-type Part = PackBlocker["parts"][number]
-const part = (kind: Part["kind"]) => (x: { readonly id: string }): Part => ({ kind, id: x.id })
-
-/** A pack's parts as they would be saved for a tenant. An API that could not be is left out, and why is in `refused`. */
-interface Drafted {
-  readonly integrations: readonly ApiIntegration[]
-  readonly skills: readonly SkillDefinition[]
-  readonly agents: PackParts["agents"]
-  readonly jobs: readonly Job[]
-}
-
-const draft = Effect.fnUntraced(function*(user: User, parts: PackParts, at: string) {
-  const by = { tenant: user.tenant, createdBy: user.id, createdAt: at }
-  const [integrations, refused] = yield* Effect.partition(parts.integrations, (i) =>
-    draftRequest(i).pipe(
-      Effect.map(({ definition: _, ...drafted }): ApiIntegration => ({ ...drafted, ...by })),
-      Effect.mapError((e) => ({ id: i.id, reason: `${i.id}: ${e.reason}` }))
-    ))
-  const drafted = {
-    integrations,
-    skills: parts.skills.map((skill) => ({ id: skill.id, skill, ...by })),
-    agents: inOrder(parts.agents),
-    jobs: parts.jobs.map((j) => installedJob(user.tenant, j))
-  } satisfies Drafted
-  return { drafted, refused }
-})
-
-/** What the tenant has with the pack's parts in it. A part takes the place of one with its id, which is reported. */
-const adding = (h: Holdings, d: Drafted): Holdings => {
-  const without = <A extends { readonly id: string }>(
-    all: readonly A[],
-    ours: ReadonlyArray<{ readonly id: string }>
-  ) => all.filter((x) => !ours.some((o) => o.id === x.id))
-  return {
-    ...h,
-    inputs: {
-      ...h.inputs,
-      integrations: [...without(h.inputs.integrations, d.integrations), ...d.integrations],
-      madeSkills: [...without(h.inputs.madeSkills, d.skills), ...d.skills]
-    },
-    made: [...without(h.made, d.agents), ...d.agents]
-  }
-}
-
-/** One line of JSON to put under the tenant in scopes.json, beside what is there. */
-const line = (key: string, value: unknown) => `${JSON.stringify(key)}: ${JSON.stringify(value)}`
-
-const takenIds = Effect.fnUntraced(function*(
-  tenant: TenantId,
-  now: Holdings,
-  d: Drafted,
-  installs: readonly PackInstall[]
-) {
-  const { dataSources, integrations, madeSkills, plugins, scopes, skills } = now.inputs
-  const gitSkills = usableSkills(tenant, scopes, skills, []).map((s) => s.skill.id)
-  const gitJobs = yield* JobsTag
-  // A job's id is one across tenants, so another tenant's counts too. It is not said whose it is.
-  const jobs = yield* store((s: DefinitionStore) => s.listAllJobDefinitions())
-  const taken = (of: Part, reason: string, solvedBy: PackBlocker["solvedBy"]): PackBlocker => {
-    const owner = packOf(installs, of.kind, of.id)
-    return { kind: "id_taken", reason: owner ? `${reason}, from pack ${owner.packId}` : reason, parts: [of], solvedBy }
-  }
-  return [
-    ...d.integrations.flatMap((i) => {
-      const reviewed = reviewedId(i.id, plugins, dataSources)
-      if (reviewed) return [taken(part("integration")(i), reviewed, "platform")]
-      return integrations.some((x) => x.id === i.id)
-        ? [taken(part("integration")(i), "an integration with this id already exists", "tenant_admin")]
-        : []
-    }),
-    ...d.skills.flatMap((s) =>
-      gitSkills.includes(s.id)
-        ? [taken(part("skill")(s), "a skill in git has this id", "platform")]
-        : madeSkills.some((x) => x.id === s.id)
-        ? [taken(part("skill")(s), "a skill with this id already exists", "tenant_admin")]
-        : []
-    ),
-    ...d.agents.flatMap((a) =>
-      now.made.some((x) => x.id === a.id)
-        ? [taken(part("agent")(a), "an agent with this id already exists", "tenant_admin")]
-        // Registered by a worker and not made here: one of those in git.
-        : now.registered.some((x) => x.id === a.id)
-        ? [taken(part("agent")(a), "an agent in git has this id", "platform")]
-        : []
-    ),
-    ...d.jobs.flatMap((j) => {
-      const inGit = gitJobs.find((x) => x.id === j.id)
-      const saved = jobs.find((x) => x.id === j.id)
-      if (!inGit && !saved) return []
-      return [
-        inGit?.tenant === tenant
-          ? taken(part("job")(j), "a job in git has this id", "platform")
-          : saved?.tenant === tenant
-          ? taken(part("job")(j), "a job with this id already exists", "tenant_admin")
-          : taken(part("job")(j), "this job id is already taken", "platform")
-      ]
-    })
-  ]
-})
-
-/** What the pack requires, and the tenant does not have. */
-const missing = (pack: Pack, h: Holdings, w: World): readonly PackBlocker[] => {
-  const { dataSources, peers, plugins, scopes } = h.inputs
-  const users = (names: readonly string[]) =>
-    inOrder(pack.agents).filter((a) => names.some((n) => a.tools.includes(n) || a.peers?.includes(n))).map(
-      part("agent")
-    )
-  /** The tools of one source the tenant is not offered. */
-  const lacking = (kind: "catalog" | "database", id: string, tools: readonly string[]) => {
-    const source = w.sources.find((s) => s.kind === kind && s.id === id)
-    return tools.filter((t) => !source?.tools.some((o) => o.name === t))
-  }
-  const servers = Object.entries(pack.requires.servers).flatMap(([id, tools]): PackBlocker[] => {
-    const info = plugins.list().find((p) => p.id === id)
-    const unknown = tools.filter((t) => !info?.tools.some((o) => o.name === t))
-    if (!info || unknown.length > 0) {
-      const reason = info
-        ? `the catalog server ${id} has no tool ${unknown.join(", ")}`
-        : `there is no catalog server ${id}`
-      return [{ kind: "server", reason, parts: users(tools), solvedBy: "platform" }]
-    }
-    const lack = lacking("catalog", id, tools)
-    return lack.length === 0 ? [] : [{
-      kind: "server",
-      reason: `the catalog server ${id} is not granted with ${lack.join(", ")}`,
-      parts: users(lack),
-      solvedBy: "tenant_admin"
-    }]
-  })
-  const databases = Object.entries(pack.requires.databases).flatMap(([id, queries]): PackBlocker[] => {
-    const lack = lacking("database", id, queries)
-    if (lack.length === 0) return []
-    const source = dataSources.list().find((d) => d.id === id)
-    const unknown = queries.filter((q) => !source?.queries.some((x) => x.name === q))
-    const base = { kind: "database" as const, parts: users(queries), solvedBy: "platform" as const }
-    return source === undefined
-      ? [{ ...base, reason: `there is no data source ${id}` }]
-      : unknown.length > 0
-      ? [{ ...base, reason: `the data source ${id} has no query ${unknown.join(", ")}` }]
-      : [{ ...base, reason: `this tenant does not have the data source ${id}`, scopes: line("databases", [id]) }]
-  })
-  const given = scopes.tenants[w.tenant]?.peers ?? []
-  const usable = usablePeers(w.tenant, scopes, peers)
-  const strangers = pack.requires.peers.filter((id) => !usable.some((p) => p.id === id)).map((id): PackBlocker => {
-    const peer = peers.list().find((p) => p.id === id)
-    const base = { kind: "peer" as const, parts: users([id]), solvedBy: "platform" as const }
-    if (!peer) return { ...base, reason: `there is no peer ${id}` }
-    if (!given.includes(id)) {
-      return { ...base, reason: `${id} is not one of this tenant's peers`, scopes: line("peers", [id]) }
-    }
-    const host = peerHost(peer.card) ?? ""
-    return {
-      ...base,
-      reason: `the token of the peer ${id} may not be sent to ${host}`,
-      scopes: line("apiKeys", { [peer.secret]: [host] })
-    }
-  })
-  const { ambiguous, tools: offered } = offeredTools(w.sources)
-  const tools = pack.requires.tools.filter((t) => !ambiguous.has(t) && !offered.some((o) => o.name === t)).map((
-    t
-  ): PackBlocker => ({
-    kind: "tool",
-    reason: `no API of this tenant offers ${t}`,
-    parts: users([t]),
-    solvedBy: "tenant_admin"
-  }))
-  const own = new Set(
-    h.inputs.integrations.filter((i) => pack.integrations.some((p) => p.id === i.id)).flatMap((i) =>
-      i.tools.map((t) => t.name)
-    )
-  )
-  const twice = [...ambiguous].filter(([t]) => !own.has(t) && users([t]).length > 0).map(([t, by]): PackBlocker => ({
-    kind: "tool",
-    reason: offeredTwice(t, by),
-    parts: users([t]),
-    solvedBy: "tenant_admin"
-  }))
-  return [...servers, ...databases, ...strangers, ...tools, ...twice]
-}
-
-/** The agents without what is not on offer: that is reported already, and the other rules can still be checked. */
-const withoutMissing = (w: World, agents: PackParts["agents"]): PackParts["agents"] => {
-  const tools = new Set(offeredTools(w.sources).tools.map((t) => t.name))
-  const peers = new Set(w.sources.flatMap((s) => s.peer ?? []))
-  return agents.map(({ peers: asked, ...a }) => {
-    const reachable = (asked ?? []).filter((p) => peers.has(p))
-    return {
-      ...a,
-      tools: a.tools.filter((t) => tools.has(t)),
-      ...(reachable.length > 0 ? { peers: reachable } : {})
-    }
-  })
-}
-
-/** One entry for each obstacle, with every part it stands in the way of. */
-const merged = (found: readonly PackBlocker[]): PackBlocker[] => {
-  const by = new Map<string, PackBlocker>()
-  for (const b of found) {
-    const key = JSON.stringify([b.kind, b.setting, b.reason, b.solvedBy])
-    const seen = by.get(key)
-    const more = b.parts.filter((p) => !seen?.parts.some((q) => q.kind === p.kind && q.id === p.id))
-    by.set(key, seen ? { ...seen, parts: [...seen.parts, ...more] } : b)
-  }
-  return [...by.values()]
-}
-
-const KEYED = ["anthropic", "openai"]
-
-/** The keys these jobs need that no secret is bound to. */
-const keysToBind = (w: World, h: Holdings, jobs: readonly Job[], bindings: readonly Binding[]): PackPlan["todo"] => {
-  const keys = new Map<string, PackPlan["todo"][number]>()
-  const need = (job: Job, slot: string, reason: string) => {
-    const seen = keys.get(reason)
-    if (!seen?.jobs.includes(job.id)) {
-      keys.set(reason, { kind: "bind_key", slot, reason, jobs: [...(seen?.jobs ?? []), job.id] })
-    }
-  }
-  for (const job of jobs) {
-    const lead = w.made.get(job.agentId)
-    const team = [lead, ...(lead?.team ?? []).map((id) => w.made.get(id))].flatMap((a) => a ?? [])
-    const bound = (slot: string) =>
-      resolve(h.inputs.scopes, bindings, { tenant: w.tenant, jobId: job.id }, slot).effective
-    for (const source of sourcesRead(team.flatMap((a) => a.tools), w.sources)) {
-      if (source.kind === "database") {
-        const slot = dbSlot(source.id)
-        const login = bound(slot)
-        if (job.ownDatabaseLogin && login?.level !== "job") {
-          need(job, slot, `${job.id} needs a login of its own bound to ${slot}`)
-        } else if (!login) need(job, slot, `no secret is bound to ${slot}`)
-      }
-      for (const slot of source.keySlots) if (!bound(slot)) need(job, slot, `no secret is bound to ${slot}`)
-    }
-    for (const provider of team.flatMap((a) => a.model.provider ?? [])) {
-      const slot = `llm.${provider}.apiKey`
-      // The API is not told whether its workers take model keys by scope, so it says when this matters.
-      if (KEYED.includes(provider) && !bound(slot)) {
-        need(job, slot, `no secret is bound to ${slot}: needed where model keys go by scope (LLM_KEY_SCOPES)`)
-      }
-    }
-  }
-  return [...keys.values()]
-}
-
-const toAdmit = (jobs: readonly Job[]): PackPlan["todo"] =>
-  jobs.map((j) => ({ kind: "admit_job", reason: `a manager admits ${j.id} before it runs`, jobs: [j.id] }))
-
-type Settings = Readonly<Record<string, unknown>>
-
-/** What installing this pack with these settings would do, and the parts it would write. */
-const prepared = Effect.fnUntraced(function*(user: User, id: string, settings: Settings, at: string) {
-  const found = yield* offered(user.tenant, id)
-  if (!found) return yield* Effect.fail(new NotFound())
-  const { origin, pack } = found
-  const unknown = Object.keys(settings).find((name) => !pack.settings.some((s) => s.id === name))
-  if (unknown !== undefined) {
-    return yield* Effect.fail(new BadRequest({ reason: `${pack.id} has no setting ${unknown}` }))
-  }
-
-  const { parts, problems } = applySettings(pack, settings)
-  const { drafted, refused } = yield* draft(user, parts, at)
-  const installs = yield* store((s: PackStore) => s.listPackInstalls(user.tenant))
-  const now = yield* holdings(user.tenant)
-  const then = adding(now, drafted)
-  const complete = worldOf(user.tenant, then)
-  const agents = withoutMissing(complete, drafted.agents)
-  const world: World = { ...complete, made: new Map([...complete.made, ...agents.map((a) => [a.id, a] as const)]) }
-
-  const partOf = (s: PackSetting): Part[] => {
-    const of = settingTarget(s)
-    if (of === undefined) return drafted.agents.map(part("agent"))
-    return s.kind === "address" || s.kind === "key"
-      ? [{ kind: "integration", id: of }]
-      : drafted.jobs.filter((_, i) => parts.jobs[i]?.id === of).map(part("job"))
-  }
-  /** Is what this part says there still the pack's example, because the tenant's value is missing or wrong? */
-  const unsettled = (kind: PackSetting["kind"], of: Part) =>
-    problems.some((p) => p.setting.kind === kind && partOf(p.setting).some((x) => x.id === of.id))
-
-  const keys = yield* keysOf(user.tenant)
-  /** Who can change what the pack itself says. */
-  const author = origin === "file" ? "tenant_admin" : "platform"
-  const blockers = installs.some((i) => i.packId === pack.id)
-    // Every id is taken then, by the pack itself: that is one thing to say, not one for each part.
-    ? [{ kind: "installed" as const, reason: "this pack is installed", parts: [], solvedBy: "tenant_admin" as const }]
-    : merged([
-      // One in git was held to the rules of this release at the start; a file, when it was uploaded.
-      ...(origin === "file" ? yield* packProblems(pack) : []).map((reason): PackBlocker => ({
-        kind: "rule",
-        reason,
-        parts: [],
-        solvedBy: author
-      })),
-      ...refused.map((r): PackBlocker => ({
-        kind: "rule",
-        reason: r.reason,
-        parts: [part("integration")(r)],
-        solvedBy: author
-      })),
-      ...problems.map(({ reason, setting }): PackBlocker => ({
-        kind: "setting",
-        setting: setting.id,
-        reason,
-        parts: partOf(setting),
-        solvedBy: "tenant_admin"
-      })),
-      ...(yield* takenIds(user.tenant, now, drafted, installs)),
-      ...drafted.jobs.filter((j) => !Schema.is(JobSchema.fields.id)(j.id)).map((j): PackBlocker => ({
-        kind: "limit",
-        reason: `${j.id} cannot be a job's id: at most 63 lower case letters, digits and dashes`,
-        parts: [part("job")(j)],
-        solvedBy: author
-      })),
-      ...(then.inputs.madeSkills.length > MAX_TENANT_SKILLS && drafted.skills.length > 0
-        ? [{
-          kind: "limit" as const,
-          reason: `no more than ${MAX_TENANT_SKILLS} skills`,
-          parts: drafted.skills.map(part("skill")),
-          solvedBy: "tenant_admin" as const
-        }]
-        : []),
-      ...drafted.integrations.flatMap((i): PackBlocker[] => {
-        const of = part("integration")(i)
-        // Never a line for scopes.json that sends a key to the example's address.
-        if (!i.subscription || unsettled("address", of) || unsettled("key", of)) return []
-        const { secret } = i.subscription
-        const host = new URL(i.baseUrl).hostname
-        return permitted(keys, secret, host) ? [] : [{
-          kind: "key",
-          reason: `the secret ${secret} may not be sent to ${host}`,
-          parts: [of],
-          solvedBy: "platform",
-          scopes: line("apiKeys", { [secret]: [host] })
-        }]
-      }),
-      ...drafted.integrations.flatMap((i) =>
-        offeredElsewhere(world.sources, i).map((reason): PackBlocker => ({
-          kind: "tool",
-          reason,
-          parts: [part("integration")(i)],
-          solvedBy: "tenant_admin"
-        }))
-      ),
-      ...missing(pack, then, world),
-      ...agents.flatMap((a) =>
-        [...specProblems(world, a), ...(a.team ? teamProblems(world, [a]) : [])].map((reason): PackBlocker => ({
-          kind: "rule",
-          reason,
-          parts: [part("agent")(a)],
-          solvedBy: author
-        }))
-      ),
-      ...drafted.jobs.flatMap((j) =>
-        jobProblems(world, j).flatMap((p): PackBlocker[] => {
-          const found = { reason: p.reason, parts: [part("job")(j)], solvedBy: "platform" as const }
-          if (p.kind === "a2a_client") {
-            const secret = "<the secret that holds its token>"
-            return [{ ...found, kind: p.kind, scopes: line("a2aClients", { [p.name]: secret }) }]
-          }
-          if (p.kind === "hook_secret") {
-            return unsettled("hook_secret", part("job")(j))
-              ? []
-              : [{ ...found, kind: p.kind, scopes: line("hookSecrets", [p.name]) }]
-          }
-          return [{ ...found, kind: "rule", solvedBy: author }]
-        })
-      )
-    ])
-
-  const bindings = yield* store((s: ConfigStore) => s.listBindings(user.tenant))
-  const plan = {
-    pack: { id: pack.id, title: pack.title, version: pack.version, hash: pack.hash, origin },
-    parts: [
-      ...drafted.integrations.map((i) => ({
-        ...part("integration")(i),
-        name: i.title,
-        version: integrationVersion(i).hash
-      })),
-      ...drafted.skills.map((s) => ({ ...part("skill")(s), name: s.id, version: skillVersion(s.skill).hash })),
-      ...drafted.agents.map((a) => ({ ...part("agent")(a), name: a.name, version: agentVersion(a).hash })),
-      ...drafted.jobs.map((j) => ({ ...part("job")(j), name: j.name, version: jobVersion(j).hash }))
-    ],
-    texts: [
-      ...drafted.skills.map(({ id, skill }) => ({ kind: "skill" as const, id, text: skill.text })),
-      ...drafted.agents.map(({ id, instructions }) => ({ kind: "agent" as const, id, text: instructions }))
-    ],
-    blockers,
-    todo: [...keysToBind(world, then, drafted.jobs, bindings), ...toAdmit(drafted.jobs)]
-  } satisfies Omit<PackPlan, "hash">
-  return {
-    pack,
-    drafted,
-    plan: { ...plan, hash: canonicalHash({ tenant: user.tenant, ...plan }) } satisfies PackPlan
-  }
-})
-
 const SettingsBody = Schema.Record(Schema.String, Schema.Unknown)
-const PlanBody = Schema.Struct({ settings: SettingsBody })
+const PlanBody = Schema.Struct({
+  settings: SettingsBody,
+  /**
+   * When the pack was last installed or changed, as whoever chose these settings saw it: null when it was not there. The
+   * settings sent are all of them, so ones chosen over an older record would quietly undo what was changed since.
+   */
+  over: Schema.optional(Schema.NullOr(Schema.String))
+})
 
+const found = Effect.fnUntraced(function*(tenant: TenantId, id: string) {
+  return (yield* offered(tenant, id)) ?? (yield* Effect.fail(new NotFound()))
+})
+const installOf = Effect.fnUntraced(function*(tenant: TenantId, id: string) {
+  const installs = yield* store((s: PackStore) => s.listPackInstalls(tenant))
+  return installs.find((i) => i.packId === id) ?? (yield* Effect.fail(new NotFound()))
+})
+
+/** What installing it would do; for a tenant that has it, upgrading it or changing its settings. */
 export const planPack = Effect.fn("api.planPack")(function*(user: User, id: string, body: unknown) {
   yield* mayInstall(user)
-  const { settings } = yield* parse(PlanBody, body)
-  return (yield* prepared(user, id, settings, yield* nowIso)).plan
+  const { over, settings } = yield* parse(PlanBody, body)
+  const { before, plan } = yield* planInstall(user, yield* found(user.tenant, id), settings, yield* nowIso)
+  if (over !== undefined && over !== (before?.installedAt ?? null)) {
+    return yield* Effect.fail(
+      new Conflict({
+        reason: "someone installed, changed or removed this pack since you opened it: close this and open it again"
+      })
+    )
+  }
+  return plan
 })
 
-const InstallBody = Schema.Struct({
-  settings: SettingsBody,
-  /** The hash of the preview that was read. Required: without it, what is installed might not be what was read. */
-  plan: Schema.NonEmptyString
+export const planPackRemoval = Effect.fn("api.planPackRemoval")(function*(user: User, id: string) {
+  yield* mayInstall(user)
+  return yield* planRemoval(user, yield* installOf(user.tenant, id))
+})
+
+/** The hash of the preview that was read. Required: without it, what is done might not be what was read. */
+const Read = Schema.NonEmptyString
+const InstallBody = Schema.Struct({ settings: SettingsBody, plan: Read })
+const RemoveBody = Schema.Struct({ plan: Read })
+const CHANGED = "something changed since the preview: read it again"
+
+/** Only what was read is done, and only when nothing stands in its way. */
+const mustHold = (plan: PackPlan, read: string, what: "installed" | "removed") => {
+  const [blocker] = plan.blockers
+  return plan.hash !== read
+    ? Effect.fail(new Conflict({ reason: CHANGED }))
+    : blocker
+    ? Effect.fail(new Conflict({ reason: `this cannot be ${what} yet: ${blocker.reason}` }))
+    : Effect.void
+}
+
+/** Changes what the tenant has, then the schedules. */
+const changing = <A, E, R>(user: User, change: Effect.Effect<A, E, R>) =>
+  Effect.gen(function*() {
+    yield* oneAtATime(change, user)
+    // What was written stands whatever Temporal says now: what is owed is made good later (SchedulesTag).
+    yield* Effect.catch(
+      reconcileSchedules,
+      (e) => Effect.logWarning("the schedules could not be checked after a change of a pack", e)
+    )
+    return { ok: true }
+  })
+
+/** What a plan does to its parts, for the audit: ids, never what a part says. */
+const done = (plan: PackPlan) =>
+  plan.parts.filter((p) => p.change !== "same").map((p) => `${plan.installed ? `${p.change} ` : ""}${p.kind} ${p.id}`)
+    .join(", ") || "no part"
+
+/** The definitions to write of a pack's parts: those it adds, and those that take other content, which keep who made them. */
+const writes = Effect.fnUntraced(function*(user: User, drafted: Drafted, plan: PackPlan, at: string) {
+  const { tenant } = user
+  const by = { tenant, createdBy: user.id, createdAt: at }
+  const all: PackDefinitions = {
+    integrations: drafted.integrations,
+    skills: drafted.skills,
+    agents: drafted.agents.map((spec) => ({ id: spec.id, spec, ...by })),
+    jobs: drafted.jobs.map((job) => ({ id: job.id, job, ...by }))
+  }
+  const only = (change: "add" | "change", d: PackDefinitions): PackDefinitions => {
+    const of = (kind: "integration" | "skill" | "agent" | "job") => (x: { readonly id: string }) =>
+      plan.parts.some((p) => p.kind === kind && p.id === x.id && p.change === change)
+    return {
+      integrations: d.integrations.filter(of("integration")),
+      skills: d.skills.filter(of("skill")),
+      agents: d.agents.filter(of("agent")),
+      jobs: d.jobs.filter(of("job"))
+    }
+  }
+  if (!plan.installed) return { added: only("add", all), changed: only("change", all) }
+  const saved = yield* Effect.all({
+    integrations: store((s: DefinitionStore) => s.listIntegrations(tenant)),
+    skills: store((s: DefinitionStore) => s.listSkillDefinitions(tenant)),
+    agents: store((s: DefinitionStore) => s.listAgentDefinitions(tenant)),
+    jobs: store((s: DefinitionStore) => s.listJobDefinitions(tenant))
+  })
+  const again = <D extends { readonly id: string }>(now: readonly D[], d: D) => {
+    const was = now.find((x) => x.id === d.id)
+    return was ? { ...was, updatedBy: user.id, updatedAt: at } : d
+  }
+  return {
+    added: only("add", all),
+    changed: only("change", {
+      integrations: all.integrations.map((i) => {
+        const was = saved.integrations.find((x) => x.id === i.id)
+        return was ? { ...i, createdBy: was.createdBy, createdAt: was.createdAt } : i
+      }),
+      skills: all.skills.map((d) => ({ ...again(saved.skills, d), skill: d.skill })),
+      agents: all.agents.map((d) => ({ ...again(saved.agents, d), spec: d.spec })),
+      jobs: all.jobs.map((d) => ({ ...again(saved.jobs, d), job: d.job }))
+    })
+  }
 })
 
 /**
- * Installs what was previewed: every part, the record of the pack and the audit entry, or nothing. Nothing runs yet, as a
- * manager admits each job.
+ * Does what was previewed: every part, the record of the pack and the audit entry, or nothing. For a tenant that has the
+ * pack, a part that stays the same is not written, so a job that uses only such parts stays admitted; the others wait for
+ * a manager, as all do after a first install.
  */
 export const installPack = Effect.fn("api.installPack")(function*(user: User, id: string, body: unknown) {
   yield* mayInstall(user)
   const { plan: read, settings } = yield* parse(InstallBody, body)
-  const locks: LockStore = yield* StoreTag
-  // One at a time for a tenant, so that nothing of another pack comes between the check and the write.
-  yield* locks.withLock(
-    `pack:${user.tenant}`,
+  return yield* changing(
+    user,
     Effect.gen(function*() {
       const at = yield* nowIso
-      const { drafted, pack, plan } = yield* prepared(user, id, settings, at)
-      if (plan.hash !== read) {
-        return yield* Effect.fail(new Conflict({ reason: "something changed since the preview: read it again" }))
-      }
-      const [blocker] = plan.blockers
-      if (blocker) {
-        return yield* Effect.fail(new Conflict({ reason: `this cannot be installed yet: ${blocker.reason}` }))
-      }
+      const offer = yield* found(user.tenant, id)
+      const { before, drafted, plan, removed } = yield* planInstall(user, offer, settings, at)
+      yield* mustHold(plan, read, "installed")
+      const { added, changed } = yield* writes(user, drafted, plan, at)
       // Before anything points at them. One that is left behind by an install that fails does no harm.
       yield* Effect.forEach(
         [
-          packVersion(pack),
-          ...drafted.integrations.map(integrationVersion),
-          ...drafted.skills.map((s) => skillVersion(s.skill)),
-          ...drafted.agents.map(agentVersion),
-          ...drafted.jobs.map(jobVersion)
+          packVersion(offer.pack),
+          ...[added, changed].flatMap((d) => [
+            ...d.integrations.map(integrationVersion),
+            ...d.skills.map((s) => skillVersion(s.skill)),
+            ...d.agents.map((a) => agentVersion(a.spec)),
+            ...d.jobs.map((j) => jobVersion(j.job))
+          ])
         ],
         (v) => keepVersion(user.tenant, user.id, v),
         { discard: true }
       )
-      const by = { tenant: user.tenant, createdBy: user.id, createdAt: at }
       const { hash, origin, title, version } = plan.pack
+      const what = !before
+        ? `${id} installed from ${origin} (${hash}: ${done(plan)})`
+        : before.hash === hash
+        ? `${id} settings changed (${hash}: ${done(plan)})`
+        : `${id} upgraded from ${origin} (${before.hash} to ${hash}: ${done(plan)})`
       const written = yield* store((s: PackStore) =>
         s.installPack({
           install: {
             tenant: user.tenant,
-            packId: pack.id,
+            packId: id,
             title,
             version,
             hash,
             origin,
             settings,
-            parts: plan.parts.map((p) => ({ kind: p.kind, id: p.id, version: p.version })),
+            parts: plan.parts.filter((p) => p.change !== "remove")
+              .map((p) => ({ kind: p.kind, id: p.id, version: p.version })),
             installedBy: user.id,
             installedAt: at
           },
-          integrations: drafted.integrations,
-          skills: drafted.skills,
-          agents: drafted.agents.map((spec) => ({ id: spec.id, spec, ...by })),
-          jobs: drafted.jobs.map((job) => ({ id: job.id, job, ...by })),
-          audit: entry(
-            user,
-            at,
-            `${pack.id} installed from ${origin} (${hash}: ${plan.parts.map((p) => `${p.kind} ${p.id}`).join(", ")})`
-          )
+          ...added,
+          ...(before ? { upgrade: { from: before, changed, removed } } : {}),
+          audit: entry(user, at, what)
         })
       )
       if (!written) {
-        return yield* Effect.fail(new Conflict({ reason: "an id was taken since the preview: read it again" }))
+        return yield* Effect.fail(
+          new Conflict({ reason: before ? CHANGED : "an id was taken since the preview: read it again" })
+        )
       }
     })
   )
-  // The pack is installed whatever Temporal says now: what is owed is made good later (SchedulesTag).
-  yield* Effect.catch(
-    reconcileSchedules,
-    (e) => Effect.logWarning("the schedules could not be checked after installing a pack", e)
+})
+
+/**
+ * Takes the pack away with every part, as previewed. Refused while something else needs one of them. Versions, runs and
+ * the audit stay.
+ */
+export const removePack = Effect.fn("api.removePack")(function*(user: User, id: string, body: unknown) {
+  yield* mayInstall(user)
+  const { plan: read } = yield* parse(RemoveBody, body)
+  return yield* changing(
+    user,
+    Effect.gen(function*() {
+      const before = yield* installOf(user.tenant, id)
+      const plan = yield* planRemoval(user, before)
+      yield* mustHold(plan, read, "removed")
+      const audit = entry(user, yield* nowIso, `${id} removed (${before.hash}: ${done(plan)})`)
+      if (!(yield* store((s: PackStore) => s.removePack(before, audit)))) {
+        return yield* Effect.fail(new Conflict({ reason: CHANGED }))
+      }
+    })
   )
-  return { ok: true }
 })
 
 /** Its parts become ordinary definitions, to change or delete by hand, and there are no more upgrades. */
@@ -712,7 +385,7 @@ export const detachPack = Effect.fn("api.detachPack")(function*(user: User, id: 
   const audit = entry(user, yield* nowIso, `${id} detached`)
   if (!(yield* store((s: PackStore) => s.detachPack(user.tenant, id, audit)))) return yield* Effect.fail(new NotFound())
   return { ok: true }
-})
+}, oneAtATime)
 
 const MAX_UPLOADED_PACKS = 20
 

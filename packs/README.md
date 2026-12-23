@@ -2,7 +2,8 @@
 
 An agent and all it needs, reviewed as one folder and installed by a tenant admin as one thing. None ships yet. A pack is
 previewed (`POST /api/packs/<id>/plan`), then installed whole or not at all, exactly as previewed: on the console's Packs
-page, or through the API. Upgrades are the next step of [docs/agent-packs-plan.md](../docs/agent-packs-plan.md).
+page, or through the API. An upgrade, other settings and a removal are previewed and done the same way. The design is in
+[docs/agent-packs-plan.md](../docs/agent-packs-plan.md).
 
 ```
 packs/<id>/
@@ -28,4 +29,8 @@ packs/<id>/
   git, and only that tenant sees it. It is held to the same rules, and the same folder is the same pack either way.
 - **An installed pack's parts are locked:** they cannot be changed or deleted by hand. `POST /api/packs/<id>/detach` makes
   them ordinary console definitions, and there are then no more upgrades.
+- **Any change to the folder is an upgrade** for the tenants that have it, each when its admin chooses. Raise `version` with
+  it: that is what people read. A part that stays the same is left alone; a job that uses a changed one waits for a
+  manager again, and its runs under way stop.
+- **Removing it** (`POST /api/packs/<id>/remove`) takes every part away, unless something else uses one of them.
 - An installed job is named `<tenant>-<job>`, because job ids are unique across tenants.

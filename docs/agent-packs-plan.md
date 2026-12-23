@@ -9,8 +9,8 @@ accepted as recommended the same day. Items marked [Unverified] are not confirme
 | K1 Format and preview | built 2026-12-23 |
 | K2 Install and detach, packs from a file | built 2026-12-23 |
 | K3 Console | built 2026-12-23 |
-| K4 Upgrade, settings and removal | next |
-| K5 Revenue as the first real pack | |
+| K4 Upgrade, settings and removal | built 2026-12-23 |
+| K5 Revenue as the first real pack | next |
 
 ## Context
 An agent that does a job is several things: the revenue example is one API integration, six agents, two skills and three
@@ -77,7 +77,7 @@ because jobs in git skip that check. The preview would say so.
 ### Install
 1. Cedar: `definitions/write` and `integrations/write`, both. An install does nothing its admin could not do by hand, so
    the policy does not change. Reading packs is `definitions/read`.
-2. Under `withLock("pack:<tenant>")`, make the plan again, compare the hash, and refuse if anything blocks it.
+2. Under `withLock("definitions:<tenant>")`, make the plan again, compare the hash, and refuse if anything blocks it.
 3. Keep the version of each part, and of the pack (a new kind, `pack`). Versions are append-only, so one left behind by a
    failed install does no harm.
 4. **One database transaction** writes every part, the install record and the audit entry, or nothing. An id taken
@@ -112,7 +112,7 @@ K2, without a page in the console yet.
   the admission screen says that the pack came from a file.
 - **It belongs to the tenant that uploaded it.** Other tenants do not see it, and it cannot take the id of a pack in git.
 - **It is kept** as a version (kind `pack`), to install and later compare it. A newer file of the same id takes the
-  place of the earlier one in the list; what is installed stays as it is until it can be upgraded (K4).
+  place of the earlier one in the list; what is installed stays as it is until it is upgraded.
 - **It is input, not a repository file.** A bad one is a 400 with every problem, never a stopped API. At most 1 MiB, 4 MiB
   unpacked and 200 files, and 20 uploaded packs for a tenant. Nothing is written to disk.
 - **It is read with Node's own zip reader** (`node:zlib`, from 26.8), which is still marked experimental and says so once
@@ -195,6 +195,26 @@ As built:
 **K4. Upgrade, settings and removal.** Test first: (a) an unchanged part keeps its job admitted; (b) a changed one makes
 it stale and removes its schedule; (c) removal is refused while something outside uses a part; (d) a removed pack can
 be installed again; (e) a failed upgrade leaves the earlier version whole.
+
+As built: `service/pack-plan.ts` (what a change would do), `service/packs.ts` (doing it), `PackStore.installPack` with
+`upgrade`, and `PackStore.removePack`. No migration.
+- **Installing, upgrading and changing settings are one route**, `POST /api/packs/:id/install`, with one preview: what it
+  is follows from what the tenant has. Removal is `POST /api/packs/:id/remove/plan`, then `/remove` with its hash.
+- The settings sent are all of them, not only the new ones: one that is left out follows the pack again. The console starts
+  its form from those chosen before.
+- The same pack with the same settings is refused: there is nothing to do.
+- An upgrade is held to today's rules like an install, and may not break what else uses its parts: that is said as "in
+  use", as for a removal.
+- How many runs are under way is not in the preview's hash. It changes by itself, and a busy tenant could never upgrade.
+- A part that changes keeps who made it, and says who changed it. The record says who did the last change.
+- **Settings can be changed only while the pack is offered.** Once it is gone from git, or its file was removed, what is
+  installed runs on, and can be detached or removed.
+- Tests kept of an agent go when the agent does, and stay through an upgrade that changes it.
+- The review of K4 found, and this has: a change made by hand takes the same lock as one of a pack, so a removal cannot take
+  a part from under an agent that is being saved with it; a preview may say which record its settings were chosen over
+  (`over`), and is refused when someone changed the pack since, as the settings sent would undo that; the keys bound to a
+  job alone go with the job, also when it is deleted by hand, so a job made again under its id does not use them.
+- The end-to-end test does both under a run that waits for an approval: approved after it, that run does nothing.
 
 **K5. Revenue as the first real pack.** Its files move to `packs/revenue`, and `pnpm demo revenue` installs it through the
 same API. Docs: `docs/agent-spec.md`, `docs/jobs.md`, a guide to writing a pack.

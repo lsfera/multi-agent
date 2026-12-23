@@ -1,3 +1,4 @@
+import { canonicalHash } from "@agent-platform/arc-runtime"
 import {
   type ApprovalId,
   DEFAULT_AMOUNT_CAP,
@@ -254,10 +255,13 @@ export class MemoryStore implements Store {
       this.jobDefinitions.set(d.id, d)
       return true
     })
-  deleteJobDefinition = (tenant: TenantId, id: JobId) =>
-    Effect.sync(() => {
-      if (this.jobDefinitions.get(id)?.tenant === tenant) this.jobDefinitions.delete(id)
-    })
+  deleteJobDefinition = (tenant: TenantId, id: JobId) => Effect.sync(() => this.withoutJob(tenant, id))
+  private withoutJob = (tenant: TenantId, id: string) => {
+    if (this.jobDefinitions.get(id)?.tenant === tenant) this.jobDefinitions.delete(id)
+    for (const [k, b] of this.bindings) {
+      if (b.tenant === tenant && b.level === "job" && b.scopeId === id) this.bindings.delete(k)
+    }
+  }
   releaseTests: ReleaseTest[] = []
   insertReleaseTest = (t: ReleaseTest) =>
     Effect.sync(() => {
@@ -313,24 +317,57 @@ export class MemoryStore implements Store {
         a.packId.localeCompare(b.packId)
       )
     )
+  /** Is this still the record of the pack? */
+  private hasInstall = (i: PackInstall) =>
+    canonicalHash(this.packInstalls.get(JSON.stringify([i.tenant, i.packId])) ?? null) === canonicalHash(i)
+  /** Takes a pack's part away, with what belongs to it alone. */
+  private withoutPart = (tenant: TenantId, { id, kind }: PackInstall["parts"][number]) => {
+    const key = JSON.stringify([tenant, id])
+    if (kind === "integration") this.integrations.delete(key)
+    else if (kind === "skill") this.skillDefinitions.delete(key)
+    else if (kind === "agent") {
+      this.agentDefinitions.delete(key)
+      this.agents = this.agents.filter((a) => !(a.id === id && a.tenant === tenant))
+      for (const [k, t] of this.agentTests) if (t.tenant === tenant && t.agentId === id) this.agentTests.delete(k)
+    } else {
+      this.withoutJob(tenant, id)
+      this.admissions.delete(`${tenant}/${id}`)
+    }
+  }
   installPack = (w: PackWrite) =>
     Effect.sync(() => {
       const key = (x: { tenant: TenantId; id: string }) => JSON.stringify([x.tenant, x.id])
       const pack = JSON.stringify([w.install.tenant, w.install.packId])
+      const changed = w.upgrade?.changed
       if (
-        this.packInstalls.has(pack) || w.integrations.some((i) => this.integrations.has(key(i))) ||
+        (w.upgrade ? !this.hasInstall(w.upgrade.from) : this.packInstalls.has(pack)) ||
+        changed?.integrations.some((i) => !this.integrations.has(key(i))) ||
+        changed?.skills.some((d) => !this.skillDefinitions.has(key(d))) ||
+        changed?.agents.some((d) => !this.agentDefinitions.has(key(d))) ||
+        changed?.jobs.some((d) => this.jobDefinitions.get(d.id)?.tenant !== d.tenant) ||
+        w.integrations.some((i) => this.integrations.has(key(i))) ||
         w.skills.some((d) => this.skillDefinitions.has(key(d))) ||
         w.agents.some((d) => this.agentDefinitions.has(key(d))) || w.jobs.some((d) => this.jobDefinitions.has(d.id))
       ) return false
-      for (const i of w.integrations) this.integrations.set(key(i), i)
-      for (const d of w.skills) this.skillDefinitions.set(key(d), d)
-      for (const d of w.agents) this.agentDefinitions.set(key(d), d)
+      for (const p of w.upgrade?.removed ?? []) this.withoutPart(w.install.tenant, p)
+      for (const i of [...w.integrations, ...changed?.integrations ?? []]) this.integrations.set(key(i), i)
+      for (const d of [...w.skills, ...changed?.skills ?? []]) this.skillDefinitions.set(key(d), d)
+      for (const d of [...w.agents, ...changed?.agents ?? []]) this.agentDefinitions.set(key(d), d)
+      for (const d of changed?.jobs ?? []) this.jobDefinitions.set(d.id, d)
       for (const d of w.jobs) {
         this.jobDefinitions.set(d.id, d)
         this.admissions.delete(`${d.tenant}/${d.id}`)
       }
       this.packInstalls.set(pack, w.install)
       this.audit.push(w.audit)
+      return true
+    })
+  removePack = (install: PackInstall, audit: AuditEntry) =>
+    Effect.sync(() => {
+      if (!this.hasInstall(install)) return false
+      this.packInstalls.delete(JSON.stringify([install.tenant, install.packId]))
+      for (const p of install.parts) this.withoutPart(install.tenant, p)
+      this.audit.push(audit)
       return true
     })
   detachPack = (tenant: TenantId, packId: string, audit: AuditEntry) =>

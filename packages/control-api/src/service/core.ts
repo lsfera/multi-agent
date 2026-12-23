@@ -15,7 +15,7 @@ import type { Job } from "../domain/jobs"
 import { noScopes, type Scopes } from "../domain/scopes"
 import type { Approval, User } from "../domain/types"
 import type { Version } from "../domain/versions"
-import type { Store, VersionStore } from "../store/store"
+import type { LockStore, Store, VersionStore } from "../store/store"
 
 /** As long as anything a person types in a chat. */
 export const MAX_MESSAGE = 4000
@@ -116,6 +116,17 @@ export const require_ = (user: User, action: ConsoleAction, resource: ResourceRe
     }),
     Effect.filterOrFail((ok) => ok, () => new Forbidden())
   )
+
+/**
+ * One change of what a tenant has at a time, by hand or of a whole pack, so that what a change was checked against is
+ * still so when it is written. Nothing inside may take another lock (the schedules are reconciled after it): each lock
+ * holds a connection, and holders waiting for one another's would wait for ever.
+ */
+export const oneAtATime = <A, E, R>(change: Effect.Effect<A, E, R>, user: User) =>
+  Effect.gen(function*() {
+    const locks: LockStore = yield* StoreTag
+    return yield* locks.withLock(`definitions:${user.tenant}`, change)
+  })
 
 /** Keeps a version. Do this before anything points at it, so no reference is ever to content that was not kept. */
 export const keepVersion = (tenant: TenantId, by: string, v: Version) =>
