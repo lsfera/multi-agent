@@ -296,7 +296,7 @@ beforeAll(async () => {
     auth,
     devAuth: auth,
     controller: await createTemporalController(temporal.address, TASK_QUEUE),
-    ingestToken: "ingest",
+    ingestTokens: { acme: "ingest" }, // the tenant's own, as in production: each run's first report is checked
     scopes,
     packs: await Effect.runPromise(loadPackCatalog(packsRoot))
   })

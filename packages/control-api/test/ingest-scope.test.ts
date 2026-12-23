@@ -1,17 +1,18 @@
-import { describe, expect, it } from "vitest"
-import { createApp, demoUsers, DevAuthenticator } from "../src"
-import { approvalId, runId, tenantId } from "../src/domain/ids"
+import { beforeAll, describe, expect, it } from "vitest"
+import { createApp, demoUsers, DevAuthenticator, type RunController } from "../src"
+import { Unavailable } from "../src/domain/errors"
+import { approvalId, jobId, runId, tenantId } from "../src/domain/ids"
 import { freshStore } from "./support/store"
 
 // A worker's credential belongs to one tenant: what it reports or reads is that tenant's.
-const setup = async () => {
+const setup = async (controller: RunController = temporal.controller) => {
   const { store } = await freshStore()
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const app = createApp({
     store,
     auth: devAuth,
     devAuth,
-    controller: temporal.controller,
+    controller,
     ingestTokens: { acme: "acme-token", globex: "globex-token" }
   })
   const post = (path: string, token: string, body: unknown) =>
@@ -39,6 +40,67 @@ const run = (over: Record<string, unknown> = {}) => ({
   requester: "dave",
   summary: {},
   ...over
+})
+
+/** A run is known to Temporal, on its tenant's queue, before its worker can report it. */
+const begin = (id: string, tenant: string) =>
+  Effect_run(
+    temporal.controller.start(runId(id), { agentId: "a", tenant: tenantId(tenant), requester: "dave", input: {} })
+  )
+beforeAll(async () => {
+  await begin("run-1", "acme")
+  await begin("run-g", "globex")
+})
+
+describe("a run's first report", () => {
+  it("is taken only from the tenant whose run it is, however well another guesses its id", async () => {
+    const t = await setup()
+    // Temporal names a schedule's runs by its job and the time, so anyone who knows both knows the id beforehand.
+    const id = "job-acme-nightly-2026-12-24T08:00:00Z"
+    const theirs = run({ id, tenant: "globex", requester: "zoe" })
+    const known = () => Effect_run(t.store.getRun(runId(id)))
+    // Before the run starts, and while it is under way but has not been reported.
+    expect((await t.post("/runs", "globex-token", theirs)).status).toBe(403)
+    await begin(id, "acme")
+    expect((await t.post("/runs", "globex-token", theirs)).status).toBe(403)
+    expect(await known()).toBeUndefined()
+    expect((await t.post("/runs", "acme-token", run({ id }))).status).toBe(200)
+    expect((await known())?.tenant).toBe("acme")
+  })
+
+  it("is taken for a run its schedule started", async () => {
+    const t = await setup()
+    const job = {
+      id: jobId("acme-digest"),
+      name: "Digest",
+      tenant: tenantId("acme"),
+      agentId: "a",
+      input: {},
+      manual: false,
+      schedule: { every: "1d", overlap: "skip" as const }
+    }
+    await Effect_run(temporal.controller.syncSchedules([{ job, approvalWaivers: [], release: { id: "sha256:r" } }]))
+    await temporal.probe.client.schedule.getHandle("job-acme-digest").trigger()
+    let id: string | undefined
+    await expect.poll(async () => {
+      const { info } = await temporal.probe.client.schedule.getHandle("job-acme-digest").describe()
+      const [last] = info.recentActions
+      id = last?.action.type === "startWorkflow" ? last.action.workflow.workflowId : undefined
+      return id
+    }, { timeout: 20_000 }).toMatch(/^job-acme-digest-\d{4}-/)
+    expect((await t.post("/runs", "globex-token", run({ id, tenant: "globex" }))).status).toBe(403)
+    expect((await t.post("/runs", "acme-token", run({ id, requester: "schedule:acme-digest" }))).status).toBe(200)
+  })
+
+  it("waits while Temporal cannot say whose it is, and a run already known needs no asking", async () => {
+    const down = { ...temporal.controller, isRunOf: () => Effect.fail(new Unavailable({ cause: "temporal is down" })) }
+    const t = await setup(down)
+    expect((await t.post("/runs", "acme-token", run())).status).toBe(500)
+    expect(await Effect_run(t.store.getRun(runId("run-1")))).toBeUndefined()
+    await Effect_run(t.store.upsertRun({ ...run(), id: runId("run-1"), tenant: tenantId("acme") } as never))
+    expect((await t.post("/runs", "acme-token", run({ status: "succeeded", outcome: "succeeded" }))).status).toBe(200)
+    expect((await Effect_run(t.store.getRun(runId("run-1"))))?.status).toBe("succeeded")
+  })
 })
 
 describe("an ingest credential is tied to a tenant", () => {

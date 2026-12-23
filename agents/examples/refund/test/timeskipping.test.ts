@@ -69,6 +69,17 @@ async function withRun<T>(
   }
 }
 
+describe("a control API that is away as a run starts", () => {
+  it("costs the run some seconds, not its life: it is reported when the API is back", async () => {
+    await withRun({ reportsLost: 6 }, async (t) => {
+      const h = await t.start()
+      // It got as far as asking a person, whom nobody plays here.
+      expect(((await h.result()) as RunResult).status).toBe("approval_timeout")
+      expect(t.mocks.state.runs[0]).toMatchObject({ runId: h.workflowId, status: "running" })
+    })
+  }, 60_000)
+})
+
 describe("approval windows on virtual time", () => {
   it("nobody answers for the whole hour: the run times out and nothing is refunded", async () => {
     await withRun({}, async (t) => {

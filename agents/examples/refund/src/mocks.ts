@@ -24,6 +24,8 @@ export interface Faults {
   approval: "approve" | "reject" | "delay" | "never"
   approvalDelayMs: number
   orderAmount: number
+  /** The control API takes no report of a run this many times (it restarts, say). */
+  reportsLost: number
   /** Awaited while the model, or policy, decides on the refund: what happens to the run meanwhile. */
   whileDeciding?: { by: "model" | "policy"; run: () => Promise<void> }
 }
@@ -36,7 +38,8 @@ export const defaultFaults = (): Faults => ({
   loseResponseTimes: 0,
   approval: "approve",
   approvalDelayMs: 300,
-  orderAmount: 120
+  orderAmount: 120,
+  reportsLost: 0
 })
 
 export function createMocks(client: Client, faults: Faults) {
@@ -95,6 +98,10 @@ export function createMocks(client: Client, faults: Faults) {
 
   const reporter = {
     run: async (u: RunUpdate) => {
+      if (faults.reportsLost > 0) {
+        faults.reportsLost--
+        throw new Error("control API down")
+      }
       runs.push(u)
     },
     audit: async (e: AuditRecord) => {

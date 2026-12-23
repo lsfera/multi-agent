@@ -11,7 +11,7 @@ import {
 import { Effect, Schema } from "effect"
 import { BadRequest, Conflict, Forbidden } from "../domain/errors"
 import type { ApprovalStore, AuditStore, LedgerStore, RunStore } from "../store/store"
-import { parse, store } from "./core"
+import { ControllerTag, parse, store } from "./core"
 
 /** A registration as the control API takes it in: the tenant is checked and branded. */
 export const IngestRegistrationSchema = Schema.Struct({ ...AgentRegistrationSchema.fields, tenant: TenantIdSchema })
@@ -19,9 +19,17 @@ export const IngestRegistrationSchema = Schema.Struct({ ...AgentRegistrationSche
 // Internal ingest (platform services reporting in). Bodies are decoded with the shared contracts, not cast.
 // A report the store refuses (another tenant's run, or a run that has ended and this says otherwise) is dropped, not
 // failed: the worker would only repeat it.
-export const ingestRun = Effect.fn("api.ingestRun")((body: unknown) =>
-  Effect.flatMap(parse(RunSchema, body), (run) => Effect.asVoid(store((s: RunStore) => s.upsertRun(run))))
-)
+// The first report settles whose run it is, and a run's id can often be guessed (a schedule's says its job and the time),
+// so Temporal is asked whether the run is that tenant's: another could otherwise take the id first, and with it the
+// run's reports, record and kill. `scope` is the credential's tenant; the development credential has none to hold it to.
+export const ingestRun = Effect.fn("api.ingestRun")(function*(scope: string | undefined, body: unknown) {
+  const run = yield* parse(RunSchema, body)
+  if (scope !== undefined && (yield* store((s: RunStore) => s.getRun(run.id))) === undefined) {
+    const controller = yield* ControllerTag
+    if (!(yield* controller.isRunOf(run.id, run.tenant))) return yield* Effect.fail(new Forbidden())
+  }
+  yield* store((s: RunStore) => s.upsertRun(run))
+})
 export const ingestAudit = Effect.fn("api.ingestAudit")((body: unknown) =>
   Effect.flatMap(parse(AuditEntrySchema, body), (e) => store((s: AuditStore) => s.appendAudit(e)))
 )

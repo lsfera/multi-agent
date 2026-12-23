@@ -40,9 +40,10 @@ const act = proxyActivities<RuntimeActivities>({
   }
 })
 
-// How the run stands, and how it ended. Nothing else says it, so it outlasts an API that restarts: about three minutes.
+// That the run has started, how it stands, and how it ended. Nothing else says it, so it outlasts an API that restarts:
+// about three minutes. A start that cannot be reported ends the run before anyone could see that there was one.
 // Only the retries differ from `act`, which is no part of a history, so runs under way replay as before.
-const tell = proxyActivities<Pick<RuntimeActivities, "report" | "audit">>({
+const tell = proxyActivities<Pick<RuntimeActivities, "startRun" | "report" | "audit">>({
   startToCloseTimeout: "5 seconds",
   retry: {
     initialInterval: "500 milliseconds",
@@ -210,7 +211,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   /** Member runs a lead has started. */
   let members = 0
 
-  const agent = await act.startRun(input) // validates the input with Effect Schema, in an activity
+  const agent = await tell.startRun(input) // validates the input with Effect Schema, in an activity
   const tools = new Map(agent.tools.map((t) => [t.name, t]))
   // Runs begun before pinning replay as they did: no pin and no extra audit entry.
   const pinning = patched("pin-versions")

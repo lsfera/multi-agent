@@ -18,6 +18,7 @@ import {
   releaseOf,
   runRelease,
   ScopesTag,
+  stopRun,
   store,
   tenantSources
 } from "../service"
@@ -332,11 +333,7 @@ const opsFor = (d: A2aDeps, caller: Caller, buckets: TokenBuckets): A2aOps => {
         if (ENDED.has(stateOf(yield* current(found)))) {
           return yield* Effect.fail(new Conflict({ reason: "the task has ended" }))
         }
-        yield* (yield* ControllerTag).kill(found.id)
-        const ts = new Date(yield* Clock.currentTimeMillis).toISOString()
-        yield* store((s: AuditStore) =>
-          s.appendAudit({ runId: found.id, ts, step: "kill", outcome: `requested by a2a:${caller.client}` })
-        )
+        yield* stopRun(found, `requested by a2a:${caller.client}`)
         // Still working until the worker says it stopped.
         return yield* taskOf(found)
       }))

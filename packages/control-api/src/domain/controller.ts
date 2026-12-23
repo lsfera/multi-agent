@@ -50,6 +50,8 @@ export interface RunController {
   ): Effect.Effect<{ started: boolean }, Unavailable>
   /** Whether the run's workflow is still going. One Temporal does not know is not. */
   isOpen(runId: RunId): Effect.Effect<boolean, Unavailable>
+  /** Whether the run is this tenant's: its workflow is on that tenant's queue. One Temporal does not know is nobody's. */
+  isRunOf(runId: RunId, tenant: TenantId): Effect.Effect<boolean, Unavailable>
   /** Makes the schedules match the jobs (create or update; schedules of removed jobs are deleted). Never changes a paused/running state. */
   syncSchedules(jobs: readonly ScheduledJob[]): Effect.Effect<void, Unavailable>
   scheduleStates(jobIds: readonly JobId[]): Effect.Effect<Record<string, ScheduleState>, Unavailable>

@@ -83,23 +83,23 @@ const scheduleDefinition = (
 /** `queueBase`: each tenant's runs go on `<queueBase>.<tenant>`, which only that tenant's workers poll. */
 const CLOSED: ReadonlySet<string> = new Set(["COMPLETED", "FAILED", "CANCELLED", "TERMINATED", "TIMED_OUT"])
 
+/** The run's workflow as Temporal has it; none when it knows no such run. */
+const workflowOf = (client: Client, runId: RunId) =>
+  call(() =>
+    client.workflow.getHandle(runId).describe().catch((e: unknown) => {
+      if (e instanceof WorkflowNotFoundError) return undefined
+      throw e
+    })
+  )
+
 const fromClient = (client: Client, queueBase: string, prefix: string): RunController => ({
   ping: () => attempt(() => client.workflowService.getSystemInfo({})),
   deliverApproval: (runId, d) => attempt(() => client.workflow.getHandle(runId).signal("approval", d)),
   kill: (runId) => attempt(() => client.workflow.getHandle(runId).signal("kill")),
-  isOpen: (runId) =>
-    Effect.tryPromise({
-      try: () =>
-        client.workflow.getHandle(runId).describe().then(
-          // Only what is known to be over: a paused one, or a status this client does not know, is still going.
-          (d) => !CLOSED.has(d.status.name),
-          (e: unknown) => {
-            if (e instanceof WorkflowNotFoundError) return false
-            throw e
-          }
-        ),
-      catch: (cause) => new Unavailable({ cause })
-    }),
+  // Only what is known to be over is not open: a paused one, or a status this client does not know, is still going.
+  isOpen: (runId) => Effect.map(workflowOf(client, runId), (w) => w !== undefined && !CLOSED.has(w.status.name)),
+  isRunOf: (runId, tenant) =>
+    Effect.map(workflowOf(client, runId), (w) => w?.taskQueue === tenantQueue(queueBase, tenant)),
   deliverMessage: (runId, m) => attempt(() => client.workflow.getHandle(runId).signal("message", m)),
   // REJECT_DUPLICATE: a second start with the same id is not run again, even after the first finished (retention permitting).
   start: (runId, input) =>
@@ -226,6 +226,8 @@ export class RecordingController implements RunController {
   /** Runs whose workflow is over. */
   closed = new Set<RunId>()
   isOpen: RunController["isOpen"] = (runId) => Effect.sync(() => !this.closed.has(runId))
+  isRunOf: RunController["isRunOf"] = (runId, tenant) =>
+    Effect.sync(() => this.started.some((s) => s.runId === runId && s.tenant === tenant))
   messages: Array<{ runId: RunId; step: number; text: string; by: string }> = []
   started: Array<
     {

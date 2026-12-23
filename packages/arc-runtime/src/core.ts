@@ -69,7 +69,7 @@ const amountOf = (tool: string, args: Args, field?: string): Effect.Effect<numbe
 export const checkArgs = (descriptor: ToolDescriptor, args: Args): Effect.Effect<void, InvalidArgs> => {
   const fail = (reason: string) => Effect.fail(new InvalidArgs({ tool: descriptor.name, reason }))
   for (const [name, spec] of Object.entries(descriptor.parameters)) {
-    const v = args[name]
+    const v = Object.hasOwn(args, name) ? args[name] : undefined
     if (v === undefined) {
       if (spec.required !== false) return fail(`${name} is required`)
     } else if (typeof v !== spec.type || (typeof v === "number" && !Number.isFinite(v))) {
@@ -79,7 +79,8 @@ export const checkArgs = (descriptor: ToolDescriptor, args: Args): Effect.Effect
     }
   }
   for (const name of Object.keys(args)) {
-    if (!(name in descriptor.parameters)) return fail(`${name} is not a parameter of this tool`)
+    // Declared, not inherited: every object has a `constructor`.
+    if (!Object.hasOwn(descriptor.parameters, name)) return fail(`${name} is not a parameter of this tool`)
   }
   return Effect.void
 }

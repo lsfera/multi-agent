@@ -67,7 +67,7 @@ const run = (url: string, query: Query, args: Args) =>
         // The extended protocol takes one statement only.
         const config = {
           text: `SELECT * FROM (${query.sql}\n) AS q LIMIT ${MAX_ROWS + 1}`,
-          values: query.args.map((name) => args[name] ?? null),
+          values: query.args.map((name) => Object.hasOwn(args, name) ? args[name] ?? null : null),
           queryMode: "extended"
         }
         return { rows: (await client.query<Record<string, unknown>>(config)).rows }

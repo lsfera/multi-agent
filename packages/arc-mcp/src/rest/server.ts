@@ -38,7 +38,7 @@ const BAD = Symbol("bad")
 
 /** One argument as sent: of its kind, scaled when it is, absent when it may be. `BAD` when it cannot be sent. */
 const valueOf = (p: Parameter, args: Record<string, unknown>): Scalar | undefined | typeof BAD => {
-  const value = args[p.name]
+  const value = Object.hasOwn(args, p.name) ? args[p.name] : undefined
   if (value === undefined) return p.required ? BAD : undefined
   if (typeof value !== (p.type === "integer" ? "number" : p.type)) return BAD
   if (p.type === "integer" && !Number.isInteger(value)) return BAD

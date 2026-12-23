@@ -427,7 +427,11 @@ describe("core programs with test layers", () => {
           { id: 1, amount: 5 },
           { id: "1", amount: "5" },
           { id: "1", amount: Number.NaN },
-          { id: "1", amount: 5, extra: true }
+          { id: "1", amount: 5, extra: true },
+          // What every object inherits is not declared by that.
+          { id: "1", amount: 5, constructor: "x" },
+          { id: "1", amount: 5, toString: "x" },
+          JSON.parse(`{ "id": "1", "amount": 5, "__proto__": "x" }`)
         ]
       ) {
         expect((await flip(args))._tag).toBe("InvalidArgs")

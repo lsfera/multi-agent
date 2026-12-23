@@ -53,7 +53,7 @@ const problemIn = (source: Source): string | undefined => {
     if (!q.name.startsWith(`${source.id}.`)) return `${q.name} is not named ${source.id}.<something>`
     if (names.has(q.name)) return `${q.name} is defined twice`
     names.add(q.name)
-    if (q.args.some((a) => !(a in q.parameters))) return `${q.name}: args names an unknown parameter`
+    if (q.args.some((a) => !Object.hasOwn(q.parameters, a))) return `${q.name}: args names an unknown parameter`
     if (Object.keys(q.parameters).some((p) => !q.args.includes(p))) return `${q.name}: a parameter is not used`
     if (q.sql.trimEnd().endsWith(";")) return `${q.name}: no semicolon`
   }
