@@ -190,27 +190,34 @@ export const startRun = Effect.fn("arc.startRun")(
       requester: input.requester,
       input: recordedObject(input.input)
     })
+    // Read once, here, so every member run of this run is held to one version of each member.
+    const team = yield* Effect.forEach(
+      agent.team ?? [],
+      (id) => registry.agent(id).pipe(Effect.mapError(() => new InvalidRun({ reason: `unknown team member ${id}` })))
+    )
+    // What a member reads reaches the lead, and through its tasks the others.
+    const everyone = [agent, ...team]
+    const holder = everyone.find((a) => a.tools.some((t) => t.classification === "restricted"))
     if (agent.peers?.length) {
       const peers = yield* Peers
       const unknown = agent.peers.find((id) => !peers.describe(id))
       if (unknown !== undefined) return yield* Effect.fail(new InvalidRun({ reason: `unknown peer ${unknown}` }))
-      // What an agent that asks elsewhere reads it could send there, so it holds nothing restricted.
-      // Its team too: what a member reads reaches the lead, which writes the peer's task.
-      const team = yield* Effect.forEach(
-        agent.team ?? [],
-        (id) => registry.agent(id).pipe(Effect.mapError(() => new InvalidRun({ reason: `unknown team member ${id}` })))
-      )
-      if ([agent, ...team].some((a) => a.tools.some((t) => t.classification === "restricted"))) {
+      // What an agent that asks elsewhere reads, or its team does, it could send there.
+      if (holder) {
         return yield* Effect.fail(new InvalidRun({ reason: "an agent with peers may hold no restricted tool" }))
       }
     }
     if (!agent.team) return agent
-    // Read once, here, so every member run of this run is held to one version of each member.
-    const members = yield* Effect.forEach(agent.team, (id) =>
-      registry.agent(id).pipe(
-        Effect.mapError(() => new InvalidRun({ reason: `unknown team member ${id}` })),
-        Effect.map((m) => [id, { agent: m.specHash, integrations: m.integrations }] as const)
-      ))
+    // The control API holds a team made in the console to this when it is saved. One in git is held to it only here.
+    const low = everyone.find((a) => a.riskTier === "low_trust")
+    if (low && holder) {
+      return yield* Effect.fail(
+        new InvalidRun({
+          reason: `${holder.id} holds a restricted tool and ${low.id} is low_trust: they cannot work in one team`
+        })
+      )
+    }
+    const members = team.map((m) => [m.id, { agent: m.specHash, integrations: m.integrations }] as const)
     return { ...agent, members: Object.fromEntries(members) }
   }
 )

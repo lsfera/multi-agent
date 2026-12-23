@@ -151,6 +151,8 @@ its own. Design and limits: [orchestration-plan.md](orchestration-plan.md).
 - In the console, the agent form has a Team picker. A team made there takes agents made there, with no team or chat of
   their own, and none may hold a restricted tool when any of the team is `low_trust`; a member cannot be changed against
   this or deleted while a lead names it. A lead's run page shows its members' runs, and the runs list nests them.
+- A team in git is not checked when it is written, so the rule on restricted tools is also checked as a run starts, for
+  every team: such a run is refused before the model is asked anything.
 - A job's release holds each member's spec and source versions, so changing a member makes the admission stale, and the
   admission lists what each member may call. Approvals are not waived for members' writes, on a schedule either.
 - To test a member, try it on its own and keep that run.
