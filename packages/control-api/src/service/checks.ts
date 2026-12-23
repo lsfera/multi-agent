@@ -1,12 +1,13 @@
 import { type AgentSpec, specProblem } from "@agent-platform/arc-llm"
-import type { TenantId } from "@agent-platform/contracts"
+import type { PackInstall, TenantId } from "@agent-platform/contracts"
 import { Effect } from "effect"
 import type { DataSourceCatalog } from "../catalog/data-sources"
 import type { PluginCatalog } from "../catalog/plugins"
 import { agentLimits, startProblem, teamProblem } from "../domain/definition-rules"
+import { Conflict } from "../domain/errors"
 import type { Job } from "../domain/jobs"
 import type { Agent, ApiIntegration } from "../domain/types"
-import type { DefinitionStore } from "../store/store"
+import type { DefinitionStore, PackStore } from "../store/store"
 import { store } from "./core"
 import { ambiguousTools, type SourceInputs, sourceInputs, sourcesOf, type ToolSource } from "./sources"
 
@@ -133,6 +134,30 @@ export const jobProblems = (w: World, job: Job): readonly JobProblem[] => {
       : [])
   ]
 }
+
+/** The installed pack this definition is a part of. */
+export const packOf = (
+  installs: readonly PackInstall[],
+  kind: PackInstall["parts"][number]["kind"],
+  id: string
+): PackInstall | undefined => installs.find((i) => i.parts.some((p) => p.kind === kind && p.id === id))
+
+/**
+ * A pack's part is changed through the pack only: an upgrade would have to overwrite what was changed by hand, or merge
+ * it. Detaching the pack makes its parts ordinary definitions again.
+ */
+export const requireNotOfPack = Effect.fnUntraced(function*(
+  tenant: TenantId,
+  kind: PackInstall["parts"][number]["kind"],
+  id: string
+) {
+  const pack = packOf(yield* store((s: PackStore) => s.listPackInstalls(tenant)), kind, id)
+  if (pack) {
+    return yield* Effect.fail(
+      new Conflict({ reason: `this ${kind} belongs to pack ${pack.packId}: detach the pack to change it by hand` })
+    )
+  }
+})
 
 /**
  * Why an integration cannot have this id: a release holds each source of an agent's tools under its id, so it cannot

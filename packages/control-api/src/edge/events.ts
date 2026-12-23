@@ -7,7 +7,16 @@ import type { Store } from "../store/store"
 // Live updates. A change event says only "something of this kind changed in your tenant": no data travels on the
 // stream, so the console re-reads through the normal API and Cedar still authorizes every byte it sees.
 
-export type Topic = "runs" | "approvals" | "agents" | "settings" | "jobs" | "config" | "plugins" | "integrations"
+export type Topic =
+  | "runs"
+  | "approvals"
+  | "agents"
+  | "settings"
+  | "jobs"
+  | "config"
+  | "plugins"
+  | "integrations"
+  | "packs"
 
 export const ALL_TOPICS: ReadonlyArray<Topic> = [
   "runs",
@@ -17,8 +26,12 @@ export const ALL_TOPICS: ReadonlyArray<Topic> = [
   "jobs",
   "config",
   "plugins",
-  "integrations"
+  "integrations",
+  "packs"
 ]
+
+/** What an installed pack shows up under. */
+const PACK_TOPICS: ReadonlyArray<Topic> = ["packs", "integrations", "agents", "jobs"]
 
 /** Where changes are said and heard. In-process (`ChangeHub`), or across API instances (`PgChangeBus`, edge/pg-bus.ts). */
 export interface ChangeBus {
@@ -182,6 +195,22 @@ export function withChangeEvents(inner: Store, hub: ChangeBus): Store {
     updateJobDefinition: (d) =>
       after(inner.updateJobDefinition(d), (won) => {
         if (won) hub.publish(d.tenant, "jobs")
+      }),
+    listPackInstalls: (t) => inner.listPackInstalls(t),
+    // One write, and everything it may have added.
+    installPack: (w) =>
+      after(inner.installPack(w), (installed) => {
+        if (installed) { for (const topic of PACK_TOPICS) hub.publish(w.install.tenant, topic) }
+      }),
+    detachPack: (t, id, e) =>
+      after(inner.detachPack(t, id, e), (detached) => {
+        if (detached) hub.publish(t, "packs")
+      }),
+    listPackUploads: (t) => inner.listPackUploads(t),
+    putPackUpload: (u) => after(inner.putPackUpload(u), () => hub.publish(u.tenant, "packs")),
+    deletePackUpload: (t, id) =>
+      after(inner.deletePackUpload(t, id), (removed) => {
+        if (removed) hub.publish(t, "packs")
       }),
     insertTestRun: (t) => after(inner.insertTestRun(t), () => hub.publish(t.tenant, "jobs")),
     insertReleaseTest: (t) => after(inner.insertReleaseTest(t), () => hub.publish(t.tenant, "jobs")),

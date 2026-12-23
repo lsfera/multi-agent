@@ -255,5 +255,15 @@ export const migrations: readonly Migration[] = [
     version: 23,
     name: "when an outbox event last failed",
     statements: [`ALTER TABLE outbox ADD COLUMN IF NOT EXISTS last_attempt_at timestamptz`]
+  },
+  {
+    version: 24,
+    name: "agent packs: what a tenant installed and uploaded",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS pack_installs (tenant text NOT NULL, pack_id text NOT NULL, doc jsonb NOT NULL,
+         PRIMARY KEY (tenant, pack_id))`,
+      `CREATE TABLE IF NOT EXISTS pack_uploads (tenant text NOT NULL, id text NOT NULL, doc jsonb NOT NULL,
+         PRIMARY KEY (tenant, id))`
+    ]
   }
 ]

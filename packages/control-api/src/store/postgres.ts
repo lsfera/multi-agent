@@ -29,6 +29,8 @@ import type {
   JobDefinition,
   LedgerClaim,
   LedgerWrite,
+  PackUpload,
+  PackWrite,
   ReleaseTest,
   RunsPage,
   SkillDefinition,
@@ -51,6 +53,7 @@ import {
   JobGrantsSchema,
   type JobId,
   JobIdSchema,
+  PackInstallSchema,
   RunEventSchema,
   type RunId,
   RunIdSchema,
@@ -116,7 +119,8 @@ const VersionKind = Schema.Literals([
   "data_source",
   "catalog_entry",
   "skill",
-  "peer"
+  "peer",
+  "pack"
 ])
 const VersionMetaRow = Schema.Struct({
   tenant: TenantIdSchema,
@@ -182,6 +186,13 @@ const JobDefinitionDoc = Schema.Struct({
   createdAt: Schema.String,
   updatedBy: Schema.optional(Schema.String),
   updatedAt: Schema.optional(Schema.String)
+})
+const PackUploadDoc = Schema.Struct({
+  tenant: TenantIdSchema,
+  id: Schema.String,
+  hash: Schema.String,
+  uploadedBy: Schema.String,
+  uploadedAt: Schema.String
 })
 const ReleaseTestRow = Schema.Struct({
   run_id: RunIdSchema,
@@ -280,6 +291,41 @@ const agentDefinitionDocs = (rows: readonly unknown[]) =>
   Effect.map(decodeRows(Schema.Struct({ doc: AgentDefinitionDoc }))(rows), docs)
 const jobDefinitionDocs = (rows: readonly unknown[]) =>
   Effect.map(decodeRows(Schema.Struct({ doc: JobDefinitionDoc }))(rows), docs)
+const packInstallDocs = (rows: readonly unknown[]) =>
+  Effect.map(decodeRows(Schema.Struct({ doc: PackInstallSchema }))(rows), docs)
+const packUploadDocs = (rows: readonly unknown[]) =>
+  Effect.map(decodeRows(Schema.Struct({ doc: PackUploadDoc }))(rows), docs)
+
+// How each definition is first saved: on its own, or with the rest of a pack in one transaction. Each gives back a row
+// only when it wrote one, and replaces nothing.
+type Statement = [text: string, params: unknown[]]
+const newIntegration = (i: ApiIntegration): Statement => [
+  "INSERT INTO api_integrations (tenant, id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, id) DO NOTHING RETURNING id",
+  [i.tenant, i.id, json(i)]
+]
+const newSkill = (d: SkillDefinition): Statement => [
+  "INSERT INTO skill_definitions (tenant, id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, id) DO NOTHING RETURNING id",
+  [d.tenant, d.id, json(d)]
+]
+const newAgent = (d: AgentDefinition): Statement => [
+  "INSERT INTO agent_definitions (tenant, id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, id) DO NOTHING RETURNING id",
+  [d.tenant, d.id, json(d)]
+]
+const newJob = (d: JobDefinition): Statement => [
+  "INSERT INTO job_definitions (id, tenant, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (id) DO NOTHING RETURNING id",
+  [d.id, d.tenant, json(d)]
+]
+const newAuditEntry = (e: AuditEntry): Statement => [
+  "INSERT INTO audit (run_id, ts, step, outcome) VALUES ($1,$2,$3,$4)",
+  [e.runId, e.ts, e.step, e.outcome]
+]
+const noAdmission = (tenant: TenantId, jobId: JobId): Statement => [
+  "DELETE FROM job_admissions WHERE tenant = $1 AND job_id = $2",
+  [tenant, jobId]
+]
+/** Thrown in a transaction to undo it when one of its writes finds its id taken. */
+class Taken extends Error {}
+
 export class PostgresStore implements Store {
   /**
    * `maxLocks` is how many locks this process holds at once (each pins a connection of the pool, and the work inside
@@ -523,9 +569,7 @@ export class PostgresStore implements Store {
       return rows.length === 1
     })
 
-  appendAudit = (e: AuditEntry) =>
-    this.q("INSERT INTO audit (run_id, ts, step, outcome) VALUES ($1,$2,$3,$4)", [e.runId, e.ts, e.step, e.outcome])
-      .pipe(Effect.asVoid)
+  appendAudit = (e: AuditEntry) => this.q(...newAuditEntry(e)).pipe(Effect.asVoid)
 
   // The entry is kept as text: jsonb cannot hold a NUL character, which a tool's answer can. It is decoded on the way
   // out as on the way in, so a row this version cannot read is an error rather than a wrong shape.
@@ -700,8 +744,7 @@ export class PostgresStore implements Store {
         json(a.integrationVersions)
       ]
     ).pipe(Effect.asVoid)
-  deleteAdmission = (tenant: TenantId, jobId: JobId) =>
-    this.q("DELETE FROM job_admissions WHERE tenant = $1 AND job_id = $2", [tenant, jobId]).pipe(Effect.asVoid)
+  deleteAdmission = (tenant: TenantId, jobId: JobId) => this.q(...noAdmission(tenant, jobId)).pipe(Effect.asVoid)
 
   listBindings = (tenant: TenantId) =>
     this.q(
@@ -761,11 +804,7 @@ export class PostgresStore implements Store {
     this.q("SELECT doc FROM api_integrations WHERE tenant = $1 ORDER BY id", [tenant]).pipe(
       Effect.flatMap(integrationDocs)
     )
-  insertIntegration = (i: ApiIntegration) =>
-    this.q(
-      "INSERT INTO api_integrations (tenant, id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, id) DO NOTHING RETURNING id",
-      [i.tenant, i.id, json(i)]
-    ).pipe(Effect.map((rows) => rows.length === 1))
+  insertIntegration = (i: ApiIntegration) => this.q(...newIntegration(i)).pipe(Effect.map((rows) => rows.length === 1))
   deleteIntegration = (tenant: TenantId, id: string) =>
     this.q("DELETE FROM api_integrations WHERE tenant = $1 AND id = $2", [tenant, id]).pipe(Effect.asVoid)
 
@@ -801,11 +840,7 @@ export class PostgresStore implements Store {
     this.q("SELECT doc FROM skill_definitions WHERE tenant = $1 ORDER BY id", [tenant]).pipe(
       Effect.flatMap(skillDefinitionDocs)
     )
-  insertSkillDefinition = (d: SkillDefinition) =>
-    this.q(
-      "INSERT INTO skill_definitions (tenant, id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, id) DO NOTHING RETURNING id",
-      [d.tenant, d.id, json(d)]
-    ).pipe(Effect.map((rows) => rows.length === 1))
+  insertSkillDefinition = (d: SkillDefinition) => this.q(...newSkill(d)).pipe(Effect.map((rows) => rows.length === 1))
   updateSkillDefinition = (d: SkillDefinition) =>
     this.q("UPDATE skill_definitions SET doc = $3::jsonb WHERE tenant = $1 AND id = $2 RETURNING id", [
       d.tenant,
@@ -818,11 +853,7 @@ export class PostgresStore implements Store {
     this.q("SELECT doc FROM agent_definitions WHERE tenant = $1 ORDER BY id", [tenant]).pipe(
       Effect.flatMap(agentDefinitionDocs)
     )
-  insertAgentDefinition = (d: AgentDefinition) =>
-    this.q(
-      "INSERT INTO agent_definitions (tenant, id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, id) DO NOTHING RETURNING id",
-      [d.tenant, d.id, json(d)]
-    ).pipe(Effect.map((rows) => rows.length === 1))
+  insertAgentDefinition = (d: AgentDefinition) => this.q(...newAgent(d)).pipe(Effect.map((rows) => rows.length === 1))
   updateAgentDefinition = (d: AgentDefinition) =>
     this.q("UPDATE agent_definitions SET doc = $3::jsonb WHERE tenant = $1 AND id = $2 RETURNING id", [
       d.tenant,
@@ -842,11 +873,7 @@ export class PostgresStore implements Store {
     this.q("SELECT doc FROM job_definitions ORDER BY id", []).pipe(
       Effect.flatMap(jobDefinitionDocs)
     )
-  insertJobDefinition = (d: JobDefinition) =>
-    this.q(
-      "INSERT INTO job_definitions (id, tenant, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (id) DO NOTHING RETURNING id",
-      [d.id, d.tenant, json(d)]
-    ).pipe(Effect.map((rows) => rows.length === 1))
+  insertJobDefinition = (d: JobDefinition) => this.q(...newJob(d)).pipe(Effect.map((rows) => rows.length === 1))
   updateJobDefinition = (d: JobDefinition) =>
     this.q("UPDATE job_definitions SET doc = $3::jsonb WHERE id = $1 AND tenant = $2 RETURNING id", [
       d.id,
@@ -855,6 +882,53 @@ export class PostgresStore implements Store {
     ]).pipe(Effect.map((rows) => rows.length === 1))
   deleteJobDefinition = (tenant: TenantId, id: JobId) =>
     this.q("DELETE FROM job_definitions WHERE tenant = $1 AND id = $2", [tenant, id]).pipe(Effect.asVoid)
+
+  listPackInstalls = (tenant: TenantId) =>
+    this.q("SELECT doc FROM pack_installs WHERE tenant = $1 ORDER BY pack_id", [tenant]).pipe(
+      Effect.flatMap(packInstallDocs)
+    )
+  installPack = (w: PackWrite) =>
+    this.atomically(async (query) => {
+      const add = async ([text, params]: Statement) => {
+        if ((await query(text, params)).rows.length !== 1) throw new Taken()
+      }
+      const { packId, tenant } = w.install
+      // The record first: a second install of the pack waits here for the first, and then finds it.
+      await add([
+        "INSERT INTO pack_installs (tenant, pack_id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, pack_id) DO NOTHING RETURNING pack_id",
+        [tenant, packId, json(w.install)]
+      ])
+      for (const i of w.integrations) await add(newIntegration(i))
+      for (const d of w.skills) await add(newSkill(d))
+      for (const d of w.agents) await add(newAgent(d))
+      for (const d of w.jobs) {
+        await add(newJob(d))
+        await query(...noAdmission(d.tenant, d.id))
+      }
+      await query(...newAuditEntry(w.audit))
+      return true
+    }).pipe(Effect.catch((e) => e.cause instanceof Taken ? Effect.succeed(false) : Effect.fail(e)))
+  detachPack = (tenant: TenantId, packId: string, audit: AuditEntry) =>
+    this.atomically(async (query) => {
+      const gone = await query("DELETE FROM pack_installs WHERE tenant = $1 AND pack_id = $2 RETURNING pack_id", [
+        tenant,
+        packId
+      ])
+      if (gone.rows.length === 1) await query(...newAuditEntry(audit))
+      return gone.rows.length === 1
+    })
+  listPackUploads = (tenant: TenantId) =>
+    this.q("SELECT doc FROM pack_uploads WHERE tenant = $1 ORDER BY id", [tenant]).pipe(Effect.flatMap(packUploadDocs))
+  putPackUpload = (u: PackUpload) =>
+    this.q(
+      `INSERT INTO pack_uploads (tenant, id, doc) VALUES ($1,$2,$3::jsonb)
+       ON CONFLICT (tenant, id) DO UPDATE SET doc = EXCLUDED.doc`,
+      [u.tenant, u.id, json(u)]
+    ).pipe(Effect.asVoid)
+  deletePackUpload = (tenant: TenantId, id: string) =>
+    this.q("DELETE FROM pack_uploads WHERE tenant = $1 AND id = $2 RETURNING id", [tenant, id]).pipe(
+      Effect.map((rows) => rows.length === 1)
+    )
 
   insertReleaseTest = (t: ReleaseTest) =>
     this.q(

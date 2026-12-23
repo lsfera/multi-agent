@@ -28,7 +28,7 @@ import {
   type Version
 } from "../src/domain/versions"
 import { withAuditLog } from "../src/store/audit-log"
-import type { AgentTestRef, DefinitionVersion, ReleaseTest, TestRun } from "../src/store/store"
+import type { AgentTestRef, DefinitionVersion, PackWrite, ReleaseTest, TestRun } from "../src/store/store"
 import { reportCases } from "./run-report-cases"
 
 // The same contract runs against every adapter: memory, and Postgres on a real server started for these tests.
@@ -931,6 +931,181 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       expect((await run(store.getSettings(t))).amountCap).toBe(Number.MAX_SAFE_INTEGER)
       await run(store.putSettings({ ...off, amountCapped: true, amountCap: 0 }))
       expect(await run(store.getSettings(t))).toMatchObject({ amountCapped: true, amountCap: 0 })
+    })
+  })
+
+  describe("PackStore", () => {
+    const at = "2026-12-23T10:00:00.000Z"
+    /** A pack of one of each part, with ids of its own unless told otherwise. */
+    const packOf = (tenant: TenantId, over: { packId?: string; agent?: string; job?: string } = {}): PackWrite => {
+      const { agent = "reader", job = id(), packId = "desk" } = over
+      const by = { tenant, createdBy: "carol", createdAt: at }
+      const name = jobId(job)
+      return {
+        install: {
+          tenant,
+          packId,
+          title: "Desk",
+          version: "1.0.0",
+          hash: "sha256:p",
+          origin: "git",
+          settings: { days: 5, model: { provider: "ollama", id: "m" } },
+          parts: [
+            { kind: "integration", id: "parcels", version: "sha256:i" },
+            { kind: "skill", id: "tone", version: "sha256:s" },
+            { kind: "agent", id: agent, version: "sha256:a" },
+            { kind: "job", id: job, version: "sha256:j" }
+          ],
+          installedBy: "carol",
+          installedAt: at
+        },
+        integrations: [{ ...by, id: "parcels", title: "Parcels", baseUrl: "https://api.parcels.example", tools: [] }],
+        skills: [{ ...by, id: "tone", skill: { id: "tone", description: "How to write", text: "Plainly." } }],
+        agents: [{
+          ...by,
+          id: agent,
+          spec: {
+            id: agent,
+            name: "Reader",
+            description: "",
+            riskTier: "standard",
+            instructions: "Read.",
+            tools: ["parcels.get"],
+            output: {},
+            limits: { maxSteps: 1, approvalTimeoutMs: 1 },
+            model: { id: "m" }
+          }
+        }],
+        jobs: [{
+          ...by,
+          id: name,
+          job: { id: name, tenant, name: "J", agentId: agent, input: { days: 5 }, manual: true }
+        }],
+        audit: { runId: "-", ts: at, step: "pack", outcome: `${tenant} pack ${packId} installed by carol` }
+      }
+    }
+    /** All a tenant has that an install writes. */
+    const held = async (store: Store, tenant: TenantId) => ({
+      installs: await run(store.listPackInstalls(tenant)),
+      integrations: await run(store.listIntegrations(tenant)),
+      skills: await run(store.listSkillDefinitions(tenant)),
+      agents: await run(store.listAgentDefinitions(tenant)),
+      jobs: await run(store.listJobDefinitions(tenant)),
+      audit: (await run(store.listAudit("-" as Run["id"]))).filter((e) => e.outcome.startsWith(tenant))
+    })
+    const nothing = { installs: [], integrations: [], skills: [], agents: [], jobs: [], audit: [] }
+
+    it("writes a pack's record, its parts and the audit entry as one, per tenant", async () => {
+      const { store } = await make()
+      const tenant = tenantOf()
+      const pack = packOf(tenant)
+      expect(await run(store.installPack(pack))).toBe(true)
+      expect(await held(store, tenant)).toEqual({
+        installs: [pack.install],
+        integrations: pack.integrations,
+        skills: pack.skills,
+        agents: pack.agents,
+        jobs: pack.jobs,
+        audit: [pack.audit]
+      })
+      expect(await held(store, tenantOf())).toEqual(nothing)
+      expect(await run(store.installPack(packOf(tenantOf())))).toBe(true) // the same ids, another tenant
+    })
+
+    it("writes nothing at all when the last part's id is taken, by whichever tenant", async () => {
+      const { store } = await make()
+      const tenant = tenantOf(), other = tenantOf()
+      const theirs = packOf(other)
+      expect(await run(store.installPack(theirs))).toBe(true)
+      expect(await run(store.installPack(packOf(tenant, { job: theirs.jobs[0]!.id })))).toBe(false)
+      expect(await held(store, tenant)).toEqual(nothing)
+      expect((await held(store, other)).jobs).toEqual(theirs.jobs)
+    })
+
+    it.each<[string, (store: Store, p: PackWrite) => Effect.Effect<unknown, unknown>]>([
+      ["integration", (s, p) => s.insertIntegration({ ...p.integrations[0]!, title: "Mine" })],
+      ["skill", (s, p) => s.insertSkillDefinition({ ...p.skills[0]!, createdBy: "zed" })],
+      ["agent", (s, p) => s.insertAgentDefinition({ ...p.agents[0]!, createdBy: "zed" })],
+      ["job", (s, p) => s.insertJobDefinition({ ...p.jobs[0]!, createdBy: "zed" })]
+    ])("leaves the %s that was there first as it is", async (_kind, before) => {
+      const { store } = await make()
+      const pack = packOf(tenantOf())
+      await run(before(store, pack))
+      const was = await held(store, pack.install.tenant)
+      expect(await run(store.installPack(pack))).toBe(false)
+      expect(await held(store, pack.install.tenant)).toEqual(was)
+    })
+
+    it("has a pack once: of two at the same moment one is written", async () => {
+      const { another, store } = await make()
+      const tenant = tenantOf()
+      const stores = [store, await another()]
+      // Different ids in each, so that only the pack is the same.
+      const done = await Promise.all(
+        stores.map((s, i) =>
+          run(s.installPack({ ...packOf(tenant, { agent: `a${i}` }), integrations: [], skills: [] }))
+        )
+      )
+      expect(done.sort()).toEqual([false, true])
+      expect(await held(store, tenant)).toMatchObject({ installs: [{ packId: "desk" }] })
+      expect((await held(store, tenant)).agents).toHaveLength(1)
+    })
+
+    it("does not leave a new job under an admission given to an earlier one of its id", async () => {
+      const { store } = await make()
+      const tenant = tenantOf()
+      const pack = packOf(tenant)
+      const admission = {
+        tenant,
+        definitionHash: "sha256:a",
+        agentSpecHash: "sha256:s",
+        release: "sha256:r",
+        grants: { view: [], edit: [], run: ["operator" as const] },
+        waivedTools: [],
+        approvedBy: "mia",
+        approvedAt: at
+      }
+      await run(store.putAdmission({ ...admission, jobId: pack.jobs[0]!.id }))
+      await run(store.putAdmission({ ...admission, jobId: jobId("another") }))
+      expect(await run(store.installPack(pack))).toBe(true)
+      expect((await run(store.listAdmissions(tenant))).map((a) => a.jobId)).toEqual(["another"])
+    })
+
+    it("detaches a pack: the record goes, its parts stay, and it is said once", async () => {
+      const { store } = await make()
+      const tenant = tenantOf(), other = tenantOf()
+      const pack = packOf(tenant)
+      await run(store.installPack(pack))
+      await run(store.installPack(packOf(other)))
+      const detached = { ...pack.audit, outcome: `${tenant} pack desk detached by carol` }
+      expect(await run(store.detachPack(tenant, "absent", detached))).toBe(false)
+      expect(await run(store.detachPack(tenant, "desk", detached))).toBe(true)
+      expect(await run(store.detachPack(tenant, "desk", detached))).toBe(false)
+      expect(await held(store, tenant)).toEqual({
+        installs: [],
+        integrations: pack.integrations,
+        skills: pack.skills,
+        agents: pack.agents,
+        jobs: pack.jobs,
+        audit: [pack.audit, detached]
+      })
+      expect(await run(store.listPackInstalls(other))).toHaveLength(1)
+    })
+
+    it("points an uploaded pack's id at a version, per tenant, and at a newer one after", async () => {
+      const { store } = await make()
+      const tenant = tenantOf(), other = tenantOf()
+      const one = { tenant, id: "desk", hash: "sha256:1", uploadedBy: "carol", uploadedAt: at }
+      const two = { ...one, hash: "sha256:2", uploadedAt: "2026-12-23T11:00:00.000Z" }
+      await run(store.putPackUpload(one))
+      await run(store.putPackUpload({ ...one, id: "audit" }))
+      await run(store.putPackUpload({ ...one, tenant: other }))
+      await run(store.putPackUpload(two))
+      expect(await run(store.listPackUploads(tenant))).toEqual([{ ...one, id: "audit" }, two])
+      expect(await run(store.deletePackUpload(tenant, "desk"))).toBe(true)
+      expect(await run(store.deletePackUpload(tenant, "desk"))).toBe(false)
+      expect(await run(store.listPackUploads(tenant))).toHaveLength(1)
+      expect(await run(store.listPackUploads(other))).toHaveLength(1)
     })
   })
 

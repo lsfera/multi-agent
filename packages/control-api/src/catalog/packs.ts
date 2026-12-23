@@ -1,7 +1,7 @@
 import { type AgentSpec, AgentSpecSchema, specProblem } from "@agent-platform/arc-llm"
 import { parseSkill } from "@agent-platform/arc-llm/skills"
 import { canonicalHash } from "@agent-platform/arc-runtime"
-import { Data, Effect, Schema } from "effect"
+import { Data, Effect, Option, Schema } from "effect"
 import { readdir, readFile } from "node:fs/promises"
 import { join, relative } from "node:path"
 import { agentLimits, jobLimits, skillProblem, startProblem, teamProblem } from "../domain/definition-rules"
@@ -11,6 +11,7 @@ import { JobSchema } from "../domain/jobs"
 import {
   defaultOf,
   type Pack,
+  type PackContent,
   type PackJob,
   PackManifestSchema,
   type PackRequires,
@@ -19,7 +20,8 @@ import {
 } from "../domain/packs"
 
 // The agent packs in git (packs/<id>/), read once at startup. Strictly: whatever a pack gets wrong for every tenant is
-// found here, when it is reviewed and deployed, and not in a tenant's preview.
+// found here, when it is reviewed and deployed, and not in a tenant's preview. One a tenant uploads as a file is held to
+// the same (pack-file.ts).
 
 /** What the API knows of the packs. Tests supply their own. */
 export interface PackCatalog {
@@ -31,7 +33,7 @@ export const noPacks: PackCatalog = { list: () => [] }
 /** The repository's own packs. */
 export const packsRoot = new URL("../../../../packs", import.meta.url).pathname
 
-class InvalidPack extends Data.TaggedError("InvalidPack")<{ readonly pack: string; readonly reason: string }> {
+export class InvalidPack extends Data.TaggedError("InvalidPack")<{ readonly pack: string; readonly reason: string }> {
   override get message() {
     return `${this.pack}: ${this.reason}`
   }
@@ -115,7 +117,7 @@ const jobProblems = ({ agents, jobs }: Pick<Pack, "agents" | "jobs">) =>
     ].filter((p) => p !== undefined).map((p) => `job ${j.id}: ${p}`)
   })
 
-const settingProblems = (pack: Omit<Pack, "hash">) => {
+const settingProblems = (pack: PackContent) => {
   const place = (s: PackSetting) => [s.kind, settingTarget(s), s.kind === "input" ? s.field : ""].join(" ")
   return pack.settings.flatMap((s, i) => {
     const same = pack.settings.slice(0, i).find((x) => place(x) === place(s))
@@ -132,33 +134,106 @@ const settingProblems = (pack: Omit<Pack, "hash">) => {
   }).concat(repeated(pack.settings.map((s) => s.id)).map((id) => `two settings are named ${id}`))
 }
 
+/** Everything wrong with how the parts of a pack fit together. */
+const fitProblems = (pack: PackContent, own: readonly KnownTool[]): readonly string[] => [
+  ...new Set([
+    ...agentProblems(pack, own),
+    ...requirementProblems(pack, own),
+    ...jobProblems(pack),
+    ...settingProblems(pack)
+  ])
+]
+
+const knownTools = (drafts: ReadonlyArray<{ readonly tools: Drafted["tools"] }>) =>
+  drafts.flatMap((i) => i.tools).map((t): KnownTool => ({
+    name: t.name,
+    parameters: t.parameters.map((p) => p.name),
+    restricted: t.classification === "restricted"
+  }))
+type Drafted = Effect.Success<ReturnType<typeof draftRequest>>
+
+/**
+ * What is wrong with a pack that was kept, by the rules of today: one in git is read at every start, and one that was
+ * uploaded only once, maybe by an earlier release with other rules.
+ */
+export const packProblems = (pack: PackContent): Effect.Effect<readonly string[]> =>
+  Effect.forEach(pack.integrations, draftRequest).pipe(
+    Effect.map((drafts) => [
+      ...pack.skills.flatMap((s) => {
+        const problem = skillProblem(s)
+        return problem ? [`${s.id}: ${problem}`] : []
+      }),
+      ...fitProblems(pack, knownTools(drafts))
+    ]),
+    Effect.catch((e) => Effect.succeed([e.reason]))
+  )
+
+/** Deeper than any real document: what follows walks it by calling itself. */
+const MAX_DEPTH = 100
+const UNSTORABLE = /\0|\p{Surrogate}/u
+/** Why this value, read from JSON, could not be kept: the database holds no NUL and no half of a character. */
+const unkeepable = (value: unknown, depth = 0): string | undefined => {
+  if (depth > MAX_DEPTH) return `is nested more than ${MAX_DEPTH} deep`
+  if (typeof value === "string") {
+    return UNSTORABLE.test(value) ? "holds a character that cannot be stored" : undefined
+  }
+  if (value === null || typeof value !== "object") return undefined
+  for (const [key, inner] of Object.entries(value)) {
+    const problem = unkeepable(key) ?? unkeepable(inner, depth + 1)
+    if (problem) return problem
+  }
+  return undefined
+}
+
 /**
  * A pack from the text of its files, by path, wherever they were read: every check is here, so none depends on where a
- * pack comes from.
+ * pack comes from. What is wrong is said for every file at once, and then for how the parts fit together.
  */
-const parsePack = (id: string, texts: ReadonlyMap<string, string>) =>
+export const parsePack = (id: string, texts: ReadonlyMap<string, string>) =>
   Effect.gen(function*() {
     const bad = (reason: string) => new InvalidPack({ pack: id, reason })
+    const wrong: string[] = []
+    /** Notes what is wrong with one file, so that the others are read too. */
+    const noted = <A>(e: Effect.Effect<A, InvalidPack>): Effect.Effect<Option.Option<A>> =>
+      Effect.catch(Effect.map(e, Option.some), ({ reason }) =>
+        Effect.sync(() => {
+          wrong.push(reason)
+          return Option.none<A>()
+        }))
+    const eachNoted = <A>(
+      all: ReadonlyArray<readonly [name: string, path: string]>,
+      f: (file: readonly [name: string, path: string]) => Effect.Effect<A, InvalidPack>
+    ) => Effect.map(Effect.forEach(all, (x) => noted(f(x))), (read) => read.flatMap(Option.toArray))
+
     const files = new Map<FileKind, Map<string, string>>()
     // Everything is a part or is refused: a file nobody reads would look as if it counted.
     for (const path of texts.keys()) {
       const kind = (Object.keys(FILES) as FileKind[]).find((k) => FILES[k].test(path))
       const name = kind && FILES[kind].exec(path)?.[1]
-      if (!kind || name === undefined) return yield* Effect.fail(bad(`${path} is not part of a pack`))
-      files.set(kind, (files.get(kind) ?? new Map<string, string>()).set(name, path))
+      if (!kind || name === undefined) wrong.push(`${path} is not part of a pack`)
+      else files.set(kind, (files.get(kind) ?? new Map<string, string>()).set(name, path))
     }
     const names = (kind: FileKind) => [...(files.get(kind) ?? [])].sort(([a], [b]) => (a < b ? -1 : 1))
 
-    const textOf = (path: string) => {
+    const textOf = (path: string): Effect.Effect<string, InvalidPack> => {
       const text = texts.get(path)
-      return text === undefined ? Effect.fail(bad(`${path} is missing`)) : Effect.succeed(text)
+      if (text === undefined) return Effect.fail(bad(`${path} is missing`))
+      const problem = unkeepable(text)
+      return problem ? Effect.fail(bad(`${path} ${problem}`)) : Effect.succeed(text)
     }
     const read = (path: string) =>
-      Effect.flatMap(textOf(path), (text) =>
-        Effect.try({
-          try: () => JSON.parse(text) as unknown,
-          catch: (e) => bad(`${path}: ${e instanceof Error ? e.message : String(e)}`)
-        }))
+      textOf(path).pipe(
+        Effect.flatMap((text) =>
+          Effect.try({
+            try: () => JSON.parse(text) as unknown,
+            catch: (e) => bad(`${path}: ${e instanceof Error ? e.message : String(e)}`)
+          })
+        ),
+        Effect.flatMap((value) => {
+          const problem = unkeepable(value)
+          return problem ? Effect.fail(bad(`${path} ${problem}`)) : Effect.succeed(value)
+        })
+      )
     const decode = <S extends Schema.Decoder<unknown>>(schema: S, path: string, raw: unknown) =>
       Schema.decodeUnknownEffect(schema)(raw, strict).pipe(Effect.mapError((e) => bad(`${path}: ${e.message}`)))
     const named = <A extends { readonly id: string }>(part: A, name: string, path: string, of = "file") =>
@@ -166,12 +241,16 @@ const parsePack = (id: string, texts: ReadonlyMap<string, string>) =>
 
     const manifest = yield* read("pack.json").pipe(
       Effect.flatMap((raw) => decode(PackManifestSchema, "pack.json", raw)),
-      Effect.flatMap((m) => named(m, id, "pack.json", "folder"))
+      Effect.flatMap((m) => named(m, id, "pack.json", "folder")),
+      noted
     )
 
-    const orphan = names("document").find(([name]) => !files.get("integration")?.has(name))
-    if (orphan) return yield* Effect.fail(bad(`${orphan[1]} is not part of a pack: no integration is named so`))
-    const integrations = yield* Effect.forEach(names("integration"), ([name, path]) =>
+    for (const [name, path] of names("document")) {
+      if (!files.get("integration")?.has(name)) {
+        wrong.push(`${path} is not part of a pack: no integration is named so`)
+      }
+    }
+    const integrations = yield* eachNoted(names("integration"), ([name, path]) =>
       Effect.gen(function*() {
         // The document has a file of its own: it is the API's, and not what is said about it.
         const document = yield* read(`integrations/${name}.openapi.json`)
@@ -184,20 +263,15 @@ const parsePack = (id: string, texts: ReadonlyMap<string, string>) =>
         const draft = yield* Effect.mapError(draftRequest(request), (e) => bad(`${path}: ${e.reason}`))
         return { request, tools: draft.tools }
       }))
-    const own = integrations.flatMap((i) => i.tools).map((t): KnownTool => ({
-      name: t.name,
-      parameters: t.parameters.map((p) => p.name),
-      restricted: t.classification === "restricted"
-    }))
 
-    const agents = yield* Effect.forEach(names("agent"), ([name, path]) =>
+    const agents = yield* eachNoted(names("agent"), ([name, path]) =>
       read(path).pipe(
         Effect.flatMap((raw) => decode(AgentSpecSchema, path, raw)),
         Effect.flatMap((a) => named(a, name, path))
       ))
-    if (agents.length === 0) return yield* Effect.fail(bad("a pack has at least one agent"))
+    if (names("agent").length === 0) wrong.push("a pack has at least one agent")
 
-    const skills = yield* Effect.forEach(names("skill"), ([name, path]) =>
+    const skills = yield* eachNoted(names("skill"), ([name, path]) =>
       Effect.gen(function*() {
         const skill = yield* Effect.mapError(
           parseSkill(name, yield* textOf(path)),
@@ -207,7 +281,7 @@ const parsePack = (id: string, texts: ReadonlyMap<string, string>) =>
         return problem ? yield* Effect.fail(bad(`${path}: ${problem}`)) : skill
       }))
 
-    const jobs = yield* Effect.forEach(names("job"), ([name, path]) =>
+    const jobs = yield* eachNoted(names("job"), ([name, path]) =>
       Effect.gen(function*() {
         const raw = yield* read(path)
         if (raw !== null && typeof raw === "object" && ("tenant" in raw || "team" in raw)) {
@@ -218,8 +292,9 @@ const parsePack = (id: string, texts: ReadonlyMap<string, string>) =>
         return yield* named(job satisfies PackJob, name, path)
       }))
 
-    const { requires, settings, ...about } = manifest
-    const content = {
+    if (wrong.length > 0 || Option.isNone(manifest)) return yield* Effect.fail(bad(wrong.join("; ")))
+    const { requires, settings, ...about } = manifest.value
+    const content: PackContent = {
       ...about,
       settings: settings ?? [],
       requires: {
@@ -234,13 +309,8 @@ const parsePack = (id: string, texts: ReadonlyMap<string, string>) =>
       jobs
     }
     // All of them, so that one reading is enough to put a pack right.
-    const problems = [
-      ...agentProblems(content, own),
-      ...requirementProblems(content, own),
-      ...jobProblems(content),
-      ...settingProblems(content)
-    ]
-    if (problems.length > 0) return yield* Effect.fail(bad([...new Set(problems)].join("; ")))
+    const problems = fitProblems(content, knownTools(integrations))
+    if (problems.length > 0) return yield* Effect.fail(bad(problems.join("; ")))
     return { ...content, hash: canonicalHash(content) } satisfies Pack
   })
 

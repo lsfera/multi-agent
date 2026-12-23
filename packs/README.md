@@ -1,8 +1,8 @@
 # Agent packs
 
-An agent and all it needs, reviewed as one folder and installed by a tenant admin as one thing. None ships yet. Today a
-pack can be listed and previewed (`GET /api/packs`, `POST /api/packs/<id>/plan`); installing is the next step of
-[docs/agent-packs-plan.md](../docs/agent-packs-plan.md).
+An agent and all it needs, reviewed as one folder and installed by a tenant admin as one thing. None ships yet. A pack is
+previewed (`POST /api/packs/<id>/plan`), then installed whole or not at all, exactly as previewed. The console page and
+upgrades are the next steps of [docs/agent-packs-plan.md](../docs/agent-packs-plan.md).
 
 ```
 packs/<id>/
@@ -24,4 +24,8 @@ packs/<id>/
 - **`settings`** is what a tenant may choose. Each has an `id`, a `label` and a `kind`: `address` or `key` (with
   `integration`), `model` (of every agent), `schedule` or `hook_secret` (with `job`), `input` (with `job` and `field`).
   What the part's file says is the default, unless the setting is `"required": true`.
+- **A folder can also travel as a zip** (`POST /api/packs`, at most 1 MiB): a tenant admin uploads a pack that is not in
+  git, and only that tenant sees it. It is held to the same rules, and the same folder is the same pack either way.
+- **An installed pack's parts are locked:** they cannot be changed or deleted by hand. `POST /api/packs/<id>/detach` makes
+  them ordinary console definitions, and there are then no more upgrades.
 - An installed job is named `<tenant>-<job>`, because job ids are unique across tenants.

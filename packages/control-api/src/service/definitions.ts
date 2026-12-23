@@ -19,7 +19,7 @@ import type {
   SkillDefinition,
   VersionStore
 } from "../store/store"
-import { jobProblems, offeredTools, savedWorld, specProblems, teamProblems } from "./checks"
+import { jobProblems, offeredTools, requireNotOfPack, savedWorld, specProblems, teamProblems } from "./checks"
 import {
   allowed,
   ControllerTag,
@@ -171,6 +171,7 @@ export const updateAgent = Effect.fn("api.updateAgent")(function*(user: User, id
     return yield* Effect.fail(inGit ? new Conflict({ reason: "this agent is defined in git" }) : new NotFound())
   }
   if (specHash(saved.spec) === specHash(spec)) return { ok: true }
+  yield* requireNotOfPack(user.tenant, "agent", id)
   yield* keepVersion(user.tenant, user.id, agentVersion(spec))
   const at = yield* nowIso
   if (
@@ -237,6 +238,7 @@ export const deleteAgent = Effect.fn("api.deleteAgent")(function*(user: User, id
   yield* require_(user, "definitions/write", ref(user, id))
   const made = yield* store((s: DefinitionStore) => s.listAgentDefinitions(user.tenant))
   if (!made.some((d) => d.id === id)) return yield* Effect.fail(new NotFound())
+  yield* requireNotOfPack(user.tenant, "agent", id)
   const lead = made.find((d) => d.spec.team?.includes(id))
   if (lead) {
     return yield* Effect.fail(new Conflict({ reason: `${lead.id} has this agent in its team: take it out first` }))
@@ -336,6 +338,7 @@ export const updateJob = Effect.fn("api.updateJob")(function*(user: User, id: Jo
     return yield* Effect.fail(inGit ? new Conflict({ reason: "this job is defined in git" }) : new NotFound())
   }
   if (jobHash(saved.job) === jobHash(job)) return { ok: true }
+  yield* requireNotOfPack(user.tenant, "job", id)
   yield* keepVersion(user.tenant, user.id, jobVersion(job))
   const at = yield* nowIso
   if (
@@ -355,6 +358,7 @@ export const deleteJob = Effect.fn("api.deleteJob")(function*(user: User, id: Jo
     const inGit = (yield* JobsTag).some((j) => j.tenant === user.tenant && j.id === id)
     return yield* Effect.fail(inGit ? new Conflict({ reason: "this job is defined in git" }) : new NotFound())
   }
+  yield* requireNotOfPack(user.tenant, "job", id)
   yield* store((s: DefinitionStore) => s.deleteJobDefinition(user.tenant, id))
   yield* store((s: DefinitionStore) => s.deleteAdmission(user.tenant, id))
   yield* audit(user, `job ${id} deleted`, yield* nowIso)
@@ -419,6 +423,7 @@ export const updateSkill = Effect.fn("api.updateSkill")(function*(user: User, id
   if (!saved) return yield* Effect.fail(new NotFound())
   const version = skillVersion(skill)
   if (skillVersion(saved.skill).hash === version.hash) return { ok: true }
+  yield* requireNotOfPack(user.tenant, "skill", id)
   yield* keepVersion(user.tenant, user.id, version)
   const at = yield* nowIso
   if (
@@ -440,6 +445,7 @@ export const deleteSkill = Effect.fn("api.deleteSkill")(function*(user: User, id
     const inGit = yield* givenFromGit(user.tenant, id)
     return yield* Effect.fail(inGit ? new Conflict({ reason: "this skill is defined in git" }) : new NotFound())
   }
+  yield* requireNotOfPack(user.tenant, "skill", id)
   // Unless a skill in git has taken the id over, an agent that names it would not be served without it.
   if (!(yield* givenFromGit(user.tenant, id))) {
     const made = yield* store((s: DefinitionStore) => s.listAgentDefinitions(user.tenant))
@@ -466,7 +472,8 @@ const KindSchema = Schema.Literals([
   "data_source",
   "catalog_entry",
   "skill",
-  "peer"
+  "peer",
+  "pack"
 ])
 
 /** Whoever may read the thing may read its versions. */

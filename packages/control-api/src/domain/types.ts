@@ -69,6 +69,8 @@ export type DefinitionKind =
   /** A peer of peer-catalog/, as it was when a release first read it. */
   | "peer"
   | "skill"
+  /** An agent pack as it was when a tenant uploaded or installed it. */
+  | "pack"
 
 /**
  * A manager's approval that puts a job in the catalog, with the role assignments. It is bound to the exact definition

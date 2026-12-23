@@ -1,13 +1,13 @@
 import { isSecretName } from "@agent-platform/arc-config"
-import type { AgentSpec, Skill } from "@agent-platform/arc-llm"
+import { type AgentSpec, AgentSpecSchema, type Skill, SkillSchema } from "@agent-platform/arc-llm"
 import { Slug } from "@agent-platform/arc-mcp"
 import { canonicalHash } from "@agent-platform/arc-runtime"
 import type { TenantId } from "@agent-platform/contracts"
 import { Option, Schema } from "effect"
 import { agentLimits, jobLimits } from "./definition-rules"
 import { jobId } from "./ids"
-import { addressOf, type IntegrationRequest, NOT_AN_ADDRESS } from "./integration-request"
-import { type Job, ScheduleSchema } from "./jobs"
+import { addressOf, type IntegrationRequest, IntegrationRequestSchema, NOT_AN_ADDRESS } from "./integration-request"
+import { type Job, JobSchema, ScheduleSchema } from "./jobs"
 
 // An agent pack: agents and all they need (APIs, skills, jobs), reviewed in git as one folder and installed as one thing
 // (docs/agent-packs-plan.md). It names no tenant, no secret's value and no approval. What may differ per tenant is a
@@ -66,16 +66,39 @@ export interface PackRequires {
   readonly peers: readonly string[]
   readonly tools: readonly string[]
 }
-export interface Pack extends PackParts {
+/** Everything in a pack: what its hash is over, and what is kept of it as a version. */
+export interface PackContent extends PackParts {
   readonly id: string
   readonly title: string
   readonly version: string
   readonly description: string
   readonly settings: readonly PackSetting[]
   readonly requires: PackRequires
-  /** Over everything above. */
+}
+export interface Pack extends PackContent {
   readonly hash: string
 }
+
+const { team: _team, tenant: _tenant, ...jobFields } = JobSchema.fields
+const NameLists = Schema.Record(Schema.String, Schema.Array(Schema.String))
+/** To read a kept pack back. What a pack must be is checked where its files are read (catalog/packs.ts). */
+export const PackContentSchema = Schema.Struct({
+  id: PackManifestSchema.fields.id,
+  title: PackManifestSchema.fields.title,
+  version: PackManifestSchema.fields.version,
+  description: PackManifestSchema.fields.description,
+  settings: Schema.Array(PackSettingSchema),
+  requires: Schema.Struct({
+    servers: NameLists,
+    databases: NameLists,
+    peers: Schema.Array(Schema.String),
+    tools: Schema.Array(Schema.String)
+  }),
+  integrations: Schema.Array(IntegrationRequestSchema),
+  skills: Schema.Array(SkillSchema),
+  agents: Schema.Array(AgentSpecSchema),
+  jobs: Schema.Array(Schema.Struct(jobFields))
+})
 
 /**
  * A pack's job as this tenant would have it. Job ids are unique across tenants (they name schedules and webhooks), so

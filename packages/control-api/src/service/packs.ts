@@ -1,10 +1,21 @@
 import { peerHost } from "@agent-platform/arc-a2a/peers"
 import { canonicalHash } from "@agent-platform/arc-runtime"
-import type { PackBlocker, PackPlan, PackSettingView, PacksView, PackView, TenantId } from "@agent-platform/contracts"
-import { Effect, Schema } from "effect"
+import type {
+  PackBlocker,
+  PackInstall,
+  PackPlan,
+  PackSettingView,
+  PacksView,
+  PackUploaded,
+  PackView,
+  TenantId
+} from "@agent-platform/contracts"
+import { Effect, Option, Schema } from "effect"
+import { packFromZip } from "../catalog/pack-file"
+import { packProblems } from "../catalog/packs"
 import { nowIso } from "../domain/clock"
 import { MAX_TENANT_SKILLS } from "../domain/definition-rules"
-import { BadRequest, NotFound } from "../domain/errors"
+import { BadRequest, Conflict, NotFound } from "../domain/errors"
 import { draftRequest } from "../domain/integration-request"
 import { type Job, JobSchema } from "../domain/jobs"
 import {
@@ -19,8 +30,24 @@ import {
 } from "../domain/packs"
 import { dbSlot, resolve } from "../domain/scopes"
 import type { ApiIntegration, Binding, User } from "../domain/types"
-import { agentVersion, integrationVersion, jobVersion, skillVersion } from "../domain/versions"
-import type { ConfigStore, DefinitionStore, SkillDefinition } from "../store/store"
+import {
+  agentVersion,
+  integrationVersion,
+  jobVersion,
+  packVersion,
+  skillVersion,
+  typedVersion
+} from "../domain/versions"
+import type {
+  AuditStore,
+  ConfigStore,
+  DefinitionStore,
+  LockStore,
+  PackStore,
+  PackUpload,
+  SkillDefinition,
+  VersionStore
+} from "../store/store"
 import {
   type Holdings,
   holdings,
@@ -28,22 +55,73 @@ import {
   offeredElsewhere,
   offeredTools,
   offeredTwice,
+  packOf,
   reviewedId,
   specProblems,
   teamProblems,
   type World,
   worldOf
 } from "./checks"
-import { allowed, JobsTag, PacksTag, parse, require_, store } from "./core"
+import { allowed, JobsTag, keepVersion, PacksTag, parse, require_, store, StoreTag } from "./core"
 import { keysOf, permitted } from "./integrations"
+import { reconcileSchedules } from "./jobs"
 import { sourcesRead, usablePeers, usableSkills } from "./sources"
 
 // Agent packs (docs/agent-packs-plan.md). A preview puts a pack's parts beside what the tenant has, holds them to the
 // rules the console holds its forms to (checks.ts), and says everything that stands in the way at once. It writes
-// nothing and grants nothing: what is missing is for a person to give, and it says who.
+// nothing and grants nothing: what is missing is for a person to give, and it says who. An install makes the preview
+// again, and writes every part or none only if it is still the one that was read. A pack comes from git, or from a file
+// the tenant uploaded, which only that tenant sees.
 
 const definitions = (user: User) => ({ type: "Definition", id: "-", tenant: user.tenant }) as const
 const integrations = (user: User) => ({ type: "Integration", id: "-", tenant: user.tenant }) as const
+
+/** Installing does nothing its admin could not do by hand, so it asks for the same two permissions. */
+const mayInstall = (user: User) =>
+  Effect.andThen(
+    require_(user, "definitions/write", definitions(user)),
+    require_(user, "integrations/write", integrations(user))
+  )
+
+/** An audit entry about a pack: ids and versions, never what a part says. */
+const entry = (user: User, ts: string, what: string) => ({
+  runId: "-",
+  ts,
+  step: "pack",
+  outcome: `${user.tenant} pack ${what} by ${user.id}`
+})
+
+/** A pack a tenant may install, and where it came from. */
+interface Offered {
+  readonly pack: Pack
+  readonly origin: PackInstall["origin"]
+  readonly upload?: PackUpload
+}
+
+/** An uploaded pack, as it was kept. None when this release can no longer read it: then it has to be uploaded again. */
+const fromUpload = Effect.fnUntraced(function*(upload: PackUpload) {
+  const kept = yield* store((s: VersionStore) => s.getVersion(upload.tenant, "pack", upload.hash))
+  const version = kept ? yield* Effect.option(typedVersion(kept)) : Option.none()
+  if (Option.isSome(version) && version.value.kind === "pack") {
+    const { content, hash } = version.value
+    return [{ pack: { ...content, hash }, origin: "file", upload } satisfies Offered]
+  }
+  yield* Effect.logWarning(`the uploaded pack ${upload.id} (${upload.hash}) of ${upload.tenant} cannot be read`)
+  return []
+})
+
+/** The packs in git and those the tenant uploaded, or the one with this id. One in git wins its id. */
+const offered = Effect.fnUntraced(function*(tenant: TenantId, id?: string) {
+  const git = (yield* PacksTag).list()
+  const uploads = yield* store((s: PackStore) => s.listPackUploads(tenant))
+  const wanted = (x: { readonly id: string }) => id === undefined || x.id === id
+  const own = yield* Effect.forEach(
+    uploads.filter((u) => wanted(u) && !git.some((p) => p.id === u.id)),
+    fromUpload
+  )
+  return [...git.filter(wanted).map((pack): Offered => ({ pack, origin: "git" })), ...own.flat()]
+    .sort((a, b) => a.pack.id.localeCompare(b.pack.id))
+})
 
 const settingView = (pack: Pack) => (s: PackSetting): PackSettingView => {
   const of = settingTarget(s)
@@ -62,12 +140,14 @@ const settingView = (pack: Pack) => (s: PackSetting): PackSettingView => {
 const lists = (r: Readonly<Record<string, readonly string[]>>) =>
   Object.fromEntries(Object.entries(r).map(([id, names]) => [id, [...names]]))
 
-const packView = (p: Pack): PackView => ({
+const packView = ({ origin, pack: p, upload }: Offered): PackView => ({
   id: p.id,
   title: p.title,
   version: p.version,
   description: p.description,
   hash: p.hash,
+  origin,
+  ...(upload ? { uploadedBy: upload.uploadedBy, uploadedAt: upload.uploadedAt } : {}),
   parts: [
     ...p.integrations.map(({ id }) => ({ kind: "integration" as const, id, name: id })),
     ...p.skills.map(({ id }) => ({ kind: "skill" as const, id, name: id })),
@@ -86,7 +166,8 @@ const packView = (p: Pack): PackView => ({
 export const listPacks = Effect.fn("api.listPacks")(function*(user: User) {
   yield* require_(user, "definitions/read", definitions(user))
   return {
-    packs: (yield* PacksTag).list().map(packView),
+    packs: (yield* offered(user.tenant)).map(packView),
+    installed: [...(yield* store((s: PackStore) => s.listPackInstalls(user.tenant)))],
     canInstall: (yield* allowed(user, "definitions/write", definitions(user))) &&
       (yield* allowed(user, "integrations/write", integrations(user)))
   } satisfies PacksView
@@ -103,8 +184,8 @@ interface Drafted {
   readonly jobs: readonly Job[]
 }
 
-const draft = Effect.fnUntraced(function*(user: User, parts: PackParts) {
-  const by = { tenant: user.tenant, createdBy: user.id, createdAt: yield* nowIso }
+const draft = Effect.fnUntraced(function*(user: User, parts: PackParts, at: string) {
+  const by = { tenant: user.tenant, createdBy: user.id, createdAt: at }
   return {
     integrations: yield* Effect.forEach(
       parts.integrations,
@@ -136,18 +217,21 @@ const adding = (h: Holdings, d: Drafted): Holdings => {
 /** One line of JSON to put under the tenant in scopes.json, beside what is there. */
 const line = (key: string, value: unknown) => `${JSON.stringify(key)}: ${JSON.stringify(value)}`
 
-const takenIds = Effect.fnUntraced(function*(tenant: TenantId, now: Holdings, d: Drafted) {
+const takenIds = Effect.fnUntraced(function*(
+  tenant: TenantId,
+  now: Holdings,
+  d: Drafted,
+  installs: readonly PackInstall[]
+) {
   const { dataSources, integrations, madeSkills, plugins, scopes, skills } = now.inputs
   const gitSkills = usableSkills(tenant, scopes, skills, []).map((s) => s.skill.id)
   const gitJobs = yield* JobsTag
   // A job's id is one across tenants, so another tenant's counts too. It is not said whose it is.
   const jobs = yield* store((s: DefinitionStore) => s.listAllJobDefinitions())
-  const taken = (of: Part, reason: string, solvedBy: PackBlocker["solvedBy"]): PackBlocker => ({
-    kind: "id_taken",
-    reason,
-    parts: [of],
-    solvedBy
-  })
+  const taken = (of: Part, reason: string, solvedBy: PackBlocker["solvedBy"]): PackBlocker => {
+    const owner = packOf(installs, of.kind, of.id)
+    return { kind: "id_taken", reason: owner ? `${reason}, from pack ${owner.packId}` : reason, parts: [of], solvedBy }
+  }
   return [
     ...d.integrations.flatMap((i) => {
       const reviewed = reviewedId(i.id, plugins, dataSources)
@@ -336,22 +420,21 @@ const todoOf = (w: World, h: Holdings, d: Drafted, bindings: readonly Binding[])
   ]
 }
 
-const PlanBody = Schema.Struct({ settings: Schema.Record(Schema.String, Schema.Unknown) })
+type Settings = Readonly<Record<string, unknown>>
 
-export const planPack = Effect.fn("api.planPack")(function*(user: User, id: string, body: unknown) {
-  // Installing does nothing its admin could not do by hand, so it asks for the same two permissions.
-  yield* require_(user, "definitions/write", definitions(user))
-  yield* require_(user, "integrations/write", integrations(user))
-  const pack = (yield* PacksTag).list().find((p) => p.id === id)
-  if (!pack) return yield* Effect.fail(new NotFound())
-  const { settings } = yield* parse(PlanBody, body)
+/** What installing this pack with these settings would do, and the parts it would write. */
+const prepared = Effect.fnUntraced(function*(user: User, id: string, settings: Settings, at: string) {
+  const [found] = yield* offered(user.tenant, id)
+  if (!found) return yield* Effect.fail(new NotFound())
+  const { origin, pack } = found
   const unknown = Object.keys(settings).find((name) => !pack.settings.some((s) => s.id === name))
   if (unknown !== undefined) {
     return yield* Effect.fail(new BadRequest({ reason: `${pack.id} has no setting ${unknown}` }))
   }
 
   const { parts, problems } = applySettings(pack, settings)
-  const drafted = yield* draft(user, parts)
+  const drafted = yield* draft(user, parts, at)
+  const installs = yield* store((s: PackStore) => s.listPackInstalls(user.tenant))
   const now = yield* holdings(user.tenant)
   const then = adding(now, drafted)
   const complete = worldOf(user.tenant, then)
@@ -370,80 +453,92 @@ export const planPack = Effect.fn("api.planPack")(function*(user: User, id: stri
     problems.some((p) => p.setting.kind === kind && partOf(p.setting).some((x) => x.id === of.id))
 
   const keys = yield* keysOf(user.tenant)
-  const blockers = merged([
-    ...problems.map(({ reason, setting }): PackBlocker => ({
-      kind: "setting",
-      setting: setting.id,
-      reason,
-      parts: partOf(setting),
-      solvedBy: "tenant_admin"
-    })),
-    ...(yield* takenIds(user.tenant, now, drafted)),
-    ...drafted.jobs.filter((j) => !Schema.is(JobSchema.fields.id)(j.id)).map((j): PackBlocker => ({
-      kind: "limit",
-      reason: `${j.id} cannot be a job's id: at most 63 lower case letters, digits and dashes`,
-      parts: [part("job")(j)],
-      solvedBy: "platform"
-    })),
-    ...(then.inputs.madeSkills.length > MAX_TENANT_SKILLS && drafted.skills.length > 0
-      ? [{
-        kind: "limit" as const,
-        reason: `no more than ${MAX_TENANT_SKILLS} skills`,
-        parts: drafted.skills.map(part("skill")),
-        solvedBy: "tenant_admin" as const
-      }]
-      : []),
-    ...drafted.integrations.flatMap((i): PackBlocker[] => {
-      const of = part("integration")(i)
-      // Never a line for scopes.json that sends a key to the example's address.
-      if (!i.subscription || unsettled("address", of) || unsettled("key", of)) return []
-      const { secret } = i.subscription
-      const host = new URL(i.baseUrl).hostname
-      return permitted(keys, secret, host) ? [] : [{
-        kind: "key",
-        reason: `the secret ${secret} may not be sent to ${host}`,
-        parts: [of],
-        solvedBy: "platform",
-        scopes: line("apiKeys", { [secret]: [host] })
-      }]
-    }),
-    ...drafted.integrations.flatMap((i) =>
-      offeredElsewhere(world.sources, i).map((reason): PackBlocker => ({
-        kind: "tool",
-        reason,
-        parts: [part("integration")(i)],
-        solvedBy: "tenant_admin"
-      }))
-    ),
-    ...missing(pack, then, world),
-    ...agents.flatMap((a) =>
-      [...specProblems(world, a), ...(a.team ? teamProblems(world, [a]) : [])].map((reason): PackBlocker => ({
+  /** Who can change what the pack itself says. */
+  const author = origin === "file" ? "tenant_admin" : "platform"
+  const blockers = installs.some((i) => i.packId === pack.id)
+    // Every id is taken then, by the pack itself: that is one thing to say, not one for each part.
+    ? [{ kind: "installed" as const, reason: "this pack is installed", parts: [], solvedBy: "tenant_admin" as const }]
+    : merged([
+      // One in git was held to the rules of this release at the start; a file, when it was uploaded.
+      ...(origin === "file" ? yield* packProblems(pack) : []).map((reason): PackBlocker => ({
         kind: "rule",
         reason,
-        parts: [part("agent")(a)],
-        solvedBy: "platform"
-      }))
-    ),
-    ...drafted.jobs.flatMap((j) =>
-      jobProblems(world, j).flatMap((p): PackBlocker[] => {
-        const found = { reason: p.reason, parts: [part("job")(j)], solvedBy: "platform" as const }
-        if (p.kind === "a2a_client") {
-          const secret = "<the secret that holds its token>"
-          return [{ ...found, kind: p.kind, scopes: line("a2aClients", { [p.name]: secret }) }]
-        }
-        if (p.kind === "hook_secret") {
-          return unsettled("hook_secret", part("job")(j))
-            ? []
-            : [{ ...found, kind: p.kind, scopes: line("hookSecrets", [p.name]) }]
-        }
-        return [{ ...found, kind: "rule" }]
-      })
-    )
-  ])
+        parts: [],
+        solvedBy: author
+      })),
+      ...problems.map(({ reason, setting }): PackBlocker => ({
+        kind: "setting",
+        setting: setting.id,
+        reason,
+        parts: partOf(setting),
+        solvedBy: "tenant_admin"
+      })),
+      ...(yield* takenIds(user.tenant, now, drafted, installs)),
+      ...drafted.jobs.filter((j) => !Schema.is(JobSchema.fields.id)(j.id)).map((j): PackBlocker => ({
+        kind: "limit",
+        reason: `${j.id} cannot be a job's id: at most 63 lower case letters, digits and dashes`,
+        parts: [part("job")(j)],
+        solvedBy: author
+      })),
+      ...(then.inputs.madeSkills.length > MAX_TENANT_SKILLS && drafted.skills.length > 0
+        ? [{
+          kind: "limit" as const,
+          reason: `no more than ${MAX_TENANT_SKILLS} skills`,
+          parts: drafted.skills.map(part("skill")),
+          solvedBy: "tenant_admin" as const
+        }]
+        : []),
+      ...drafted.integrations.flatMap((i): PackBlocker[] => {
+        const of = part("integration")(i)
+        // Never a line for scopes.json that sends a key to the example's address.
+        if (!i.subscription || unsettled("address", of) || unsettled("key", of)) return []
+        const { secret } = i.subscription
+        const host = new URL(i.baseUrl).hostname
+        return permitted(keys, secret, host) ? [] : [{
+          kind: "key",
+          reason: `the secret ${secret} may not be sent to ${host}`,
+          parts: [of],
+          solvedBy: "platform",
+          scopes: line("apiKeys", { [secret]: [host] })
+        }]
+      }),
+      ...drafted.integrations.flatMap((i) =>
+        offeredElsewhere(world.sources, i).map((reason): PackBlocker => ({
+          kind: "tool",
+          reason,
+          parts: [part("integration")(i)],
+          solvedBy: "tenant_admin"
+        }))
+      ),
+      ...missing(pack, then, world),
+      ...agents.flatMap((a) =>
+        [...specProblems(world, a), ...(a.team ? teamProblems(world, [a]) : [])].map((reason): PackBlocker => ({
+          kind: "rule",
+          reason,
+          parts: [part("agent")(a)],
+          solvedBy: author
+        }))
+      ),
+      ...drafted.jobs.flatMap((j) =>
+        jobProblems(world, j).flatMap((p): PackBlocker[] => {
+          const found = { reason: p.reason, parts: [part("job")(j)], solvedBy: "platform" as const }
+          if (p.kind === "a2a_client") {
+            const secret = "<the secret that holds its token>"
+            return [{ ...found, kind: p.kind, scopes: line("a2aClients", { [p.name]: secret }) }]
+          }
+          if (p.kind === "hook_secret") {
+            return unsettled("hook_secret", part("job")(j))
+              ? []
+              : [{ ...found, kind: p.kind, scopes: line("hookSecrets", [p.name]) }]
+          }
+          return [{ ...found, kind: "rule", solvedBy: author }]
+        })
+      )
+    ])
 
   const bindings = yield* store((s: ConfigStore) => s.listBindings(user.tenant))
   const plan = {
-    pack: { id: pack.id, title: pack.title, version: pack.version, hash: pack.hash },
+    pack: { id: pack.id, title: pack.title, version: pack.version, hash: pack.hash, origin },
     parts: [
       ...drafted.integrations.map((i) => ({
         ...part("integration")(i),
@@ -454,8 +549,146 @@ export const planPack = Effect.fn("api.planPack")(function*(user: User, id: stri
       ...drafted.agents.map((a) => ({ ...part("agent")(a), name: a.name, version: agentVersion(a).hash })),
       ...drafted.jobs.map((j) => ({ ...part("job")(j), name: j.name, version: jobVersion(j).hash }))
     ],
+    texts: [
+      ...drafted.skills.map(({ id, skill }) => ({ kind: "skill" as const, id, text: skill.text })),
+      ...drafted.agents.map(({ id, instructions }) => ({ kind: "agent" as const, id, text: instructions }))
+    ],
     blockers,
     todo: todoOf(world, then, drafted, bindings)
+  } satisfies Omit<PackPlan, "hash">
+  return {
+    pack,
+    drafted,
+    plan: { ...plan, hash: canonicalHash({ tenant: user.tenant, ...plan }) } satisfies PackPlan
   }
-  return { ...plan, hash: canonicalHash({ tenant: user.tenant, ...plan }) } satisfies PackPlan
+})
+
+const SettingsBody = Schema.Record(Schema.String, Schema.Unknown)
+const PlanBody = Schema.Struct({ settings: SettingsBody })
+
+export const planPack = Effect.fn("api.planPack")(function*(user: User, id: string, body: unknown) {
+  yield* mayInstall(user)
+  const { settings } = yield* parse(PlanBody, body)
+  return (yield* prepared(user, id, settings, yield* nowIso)).plan
+})
+
+const InstallBody = Schema.Struct({
+  settings: SettingsBody,
+  /** The hash of the preview that was read. Required: without it, what is installed might not be what was read. */
+  plan: Schema.NonEmptyString
+})
+
+/**
+ * Installs what was previewed: every part, the record of the pack and the audit entry, or nothing. Nothing runs yet, as a
+ * manager admits each job.
+ */
+export const installPack = Effect.fn("api.installPack")(function*(user: User, id: string, body: unknown) {
+  yield* mayInstall(user)
+  const { plan: read, settings } = yield* parse(InstallBody, body)
+  const locks: LockStore = yield* StoreTag
+  // One at a time for a tenant, so that nothing of another pack comes between the check and the write.
+  yield* locks.withLock(
+    `pack:${user.tenant}`,
+    Effect.gen(function*() {
+      const at = yield* nowIso
+      const { drafted, pack, plan } = yield* prepared(user, id, settings, at)
+      if (plan.hash !== read) {
+        return yield* Effect.fail(new Conflict({ reason: "something changed since the preview: read it again" }))
+      }
+      const [blocker] = plan.blockers
+      if (blocker) {
+        return yield* Effect.fail(new Conflict({ reason: `this cannot be installed yet: ${blocker.reason}` }))
+      }
+      // Before anything points at them. One that is left behind by an install that fails does no harm.
+      yield* Effect.forEach(
+        [
+          packVersion(pack),
+          ...drafted.integrations.map(integrationVersion),
+          ...drafted.skills.map((s) => skillVersion(s.skill)),
+          ...drafted.agents.map(agentVersion),
+          ...drafted.jobs.map(jobVersion)
+        ],
+        (v) => keepVersion(user.tenant, user.id, v),
+        { discard: true }
+      )
+      const by = { tenant: user.tenant, createdBy: user.id, createdAt: at }
+      const { hash, origin, title, version } = plan.pack
+      const written = yield* store((s: PackStore) =>
+        s.installPack({
+          install: {
+            tenant: user.tenant,
+            packId: pack.id,
+            title,
+            version,
+            hash,
+            origin,
+            settings,
+            parts: plan.parts.map((p) => ({ kind: p.kind, id: p.id, version: p.version })),
+            installedBy: user.id,
+            installedAt: at
+          },
+          integrations: drafted.integrations,
+          skills: drafted.skills,
+          agents: drafted.agents.map((spec) => ({ id: spec.id, spec, ...by })),
+          jobs: drafted.jobs.map((job) => ({ id: job.id, job, ...by })),
+          audit: entry(
+            user,
+            at,
+            `${pack.id} installed from ${origin} (${hash}: ${plan.parts.map((p) => `${p.kind} ${p.id}`).join(", ")})`
+          )
+        })
+      )
+      if (!written) {
+        return yield* Effect.fail(new Conflict({ reason: "an id was taken since the preview: read it again" }))
+      }
+    })
+  )
+  // The pack is installed whatever Temporal says now: what is owed is made good later (SchedulesTag).
+  yield* Effect.catch(
+    reconcileSchedules,
+    (e) => Effect.logWarning("the schedules could not be checked after installing a pack", e)
+  )
+  return { ok: true }
+})
+
+/** Its parts become ordinary definitions, to change or delete by hand, and there are no more upgrades. */
+export const detachPack = Effect.fn("api.detachPack")(function*(user: User, id: string) {
+  yield* mayInstall(user)
+  const audit = entry(user, yield* nowIso, `${id} detached`)
+  if (!(yield* store((s: PackStore) => s.detachPack(user.tenant, id, audit)))) return yield* Effect.fail(new NotFound())
+  return { ok: true }
+})
+
+const MAX_UPLOADED_PACKS = 20
+
+/** Keeps a pack from a file, for this tenant only. It installs nothing: that is previewed and done as for one in git. */
+export const uploadPack = Effect.fn("api.uploadPack")(function*(user: User, file: Uint8Array) {
+  yield* mayInstall(user)
+  const pack = yield* Effect.mapError(packFromZip(file), (e) => new BadRequest({ reason: e.message }))
+  if ((yield* PacksTag).list().some((p) => p.id === pack.id)) {
+    return yield* Effect.fail(new Conflict({ reason: `${pack.id} is a pack in git` }))
+  }
+  const { hash, id } = pack
+  const uploads = yield* store((s: PackStore) => s.listPackUploads(user.tenant))
+  const before = uploads.find((u) => u.id === id)
+  if (before?.hash === hash) return { id, hash } satisfies PackUploaded
+  if (!before && uploads.length >= MAX_UPLOADED_PACKS) {
+    return yield* Effect.fail(new BadRequest({ reason: `no more than ${MAX_UPLOADED_PACKS} uploaded packs` }))
+  }
+  yield* keepVersion(user.tenant, user.id, packVersion(pack))
+  const at = yield* nowIso
+  yield* store((s: PackStore) =>
+    s.putPackUpload({ tenant: user.tenant, id, hash, uploadedBy: user.id, uploadedAt: at })
+  )
+  yield* store((s: AuditStore) => s.appendAudit(entry(user, at, `${id} uploaded (${hash})`)))
+  return { id, hash } satisfies PackUploaded
+})
+
+/** Takes an uploaded pack off the list. One that is installed stays installed, and its versions are kept. */
+export const deletePackFile = Effect.fn("api.deletePackFile")(function*(user: User, id: string) {
+  yield* mayInstall(user)
+  if (!(yield* store((s: PackStore) => s.deletePackUpload(user.tenant, id)))) return yield* Effect.fail(new NotFound())
+  const at = yield* nowIso
+  yield* store((s: AuditStore) => s.appendAudit(entry(user, at, `${id} file removed`)))
+  return { ok: true }
 })
