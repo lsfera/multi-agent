@@ -1,5 +1,12 @@
 import type { AgentSpec, Skill } from "@agent-platform/arc-llm"
-import { type ApprovalId, type JobId, type RunEvent, type RunId, type TenantId } from "@agent-platform/contracts"
+import {
+  type ApprovalId,
+  type JobId,
+  type PackInstall,
+  type RunEvent,
+  type RunId,
+  type TenantId
+} from "@agent-platform/contracts"
 import { Effect, type Option } from "effect"
 import { Unavailable } from "../domain/errors"
 import type { StoredEvent } from "../domain/events"
@@ -61,6 +68,28 @@ export interface SkillDefinition {
   readonly createdAt: string
   readonly updatedBy?: string
   readonly updatedAt?: string
+}
+
+/** All that installing a pack writes: the record, every part, and the audit entry. */
+export interface PackWrite {
+  readonly install: PackInstall
+  readonly integrations: ReadonlyArray<ApiIntegration>
+  readonly skills: ReadonlyArray<SkillDefinition>
+  readonly agents: ReadonlyArray<AgentDefinition>
+  readonly jobs: ReadonlyArray<JobDefinition>
+  readonly audit: AuditEntry
+}
+
+/** A pack a tenant uploaded as a file: its id points at a version of kind `pack`, which holds it. */
+export interface PackUpload {
+  readonly tenant: TenantId
+  readonly id: string
+  /** The pack's hash. */
+  readonly hash: string
+  readonly uploadedBy: string
+  readonly uploadedAt: string
+  /** What a list shows of it, so that listing does not read whole packs. The version is what counts. */
+  readonly summary: unknown
 }
 
 /** A test an agent has: its id points at a version of kind `test`, which holds it. */
@@ -268,6 +297,26 @@ export interface DefinitionStore {
   deleteJobDefinition(tenant: TenantId, id: JobId): Effect.Effect<void, Unavailable>
 }
 
+/** The packs a tenant has, and the files it uploaded. */
+export interface PackStore {
+  listPackInstalls(tenant: TenantId): Effect.Effect<ReadonlyArray<PackInstall>, Unavailable>
+  /**
+   * Writes all of it, or nothing and false: when the tenant has the pack already, or an id of a part is taken. An
+   * admission left by an earlier job of one of its ids goes in the same write.
+   */
+  installPack(w: PackWrite): Effect.Effect<boolean, Unavailable>
+  /** Takes the record away, with its audit entry, and leaves the parts. False, and nothing is written, without one. */
+  detachPack(tenant: TenantId, packId: string, audit: AuditEntry): Effect.Effect<boolean, Unavailable>
+  listPackUploads(tenant: TenantId): Effect.Effect<ReadonlyArray<PackUpload>, Unavailable>
+  /**
+   * Points the id at an uploaded pack, a newer file replacing an earlier one, with its audit entry. Its version is kept
+   * first.
+   */
+  putPackUpload(u: PackUpload, audit: AuditEntry): Effect.Effect<void, Unavailable>
+  /** With its audit entry. False, and nothing is written, when there was none. Its version stays. */
+  deletePackUpload(tenant: TenantId, id: string, audit: AuditEntry): Effect.Effect<boolean, Unavailable>
+}
+
 /**
  * The facts the store kept with the writes that made them (domain/events.ts), until each handler has met them. A write
  * that took effect and its events are kept together or not at all.
@@ -322,6 +371,7 @@ export interface Store
     ConfigStore,
     VersionStore,
     DefinitionStore,
+    PackStore,
     OutboxStore,
     LockStore,
     HealthStore

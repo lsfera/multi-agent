@@ -38,9 +38,13 @@ import { type Wake, withWake } from "./wake"
 
 const limit = (maxSize: number, error: string) => bodyLimit({ maxSize, onError: (c) => c.json({ error }, 413) })
 const formLimit = limit(64 * 1024, "too large")
-/** An OpenAPI document is the only large thing the console sends. */
+/** The large things the console sends: an OpenAPI document, and a pack as a file. */
 const documentLimit = limit(1024 * 1024, "the document is larger than 1 MiB")
-const DOCUMENT_ROUTES: ReadonlySet<string> = new Set(["/api/integrations", "/api/integrations/preview"])
+const LARGE_ROUTES: ReadonlyMap<string, ReturnType<typeof limit>> = new Map([
+  ["/api/integrations", documentLimit],
+  ["/api/integrations/preview", documentLimit],
+  ["/api/packs", limit(1024 * 1024, "the file is larger than 1 MiB")]
+])
 /** What the platform's own services report: a step's record holds its prompts and results. */
 const reportLimit = limit(16 * 1024 * 1024, "too large")
 
@@ -248,7 +252,7 @@ export function createApp(rawDeps: Deps) {
   // Everything below needs a user; every program asks Cedar. Deny by default.
   const api = new Hono()
   // A body is read before the person is known, so every route has a limit, a new one included.
-  api.use("*", (c, next) => (DOCUMENT_ROUTES.has(c.req.path) ? documentLimit : formLimit)(c, next))
+  api.use("*", (c, next) => (LARGE_ROUTES.get(c.req.path) ?? formLimit)(c, next))
   const withUser = <A>(c: Context, f: (u: User) => Effect.Effect<A, ApiError, svc.ApiServices>) =>
     respond(c, Effect.flatMap(svc.authenticate(c.req.header("authorization")), f))
   // An id in the path is decoded before it reaches a program; one that is not an id names nothing, so it is a 404.
@@ -412,6 +416,17 @@ export function createApp(rawDeps: Deps) {
     const body = await json(c)
     return withUser(c, (u) => packs.planPack(u, c.req.param("id"), body))
   })
+  api.post("/packs/:id/install", async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => packs.installPack(u, c.req.param("id"), body))
+  })
+  api.post("/packs/:id/detach", (c) => withUser(c, (u) => packs.detachPack(u, c.req.param("id"))))
+  // The body is the zip itself.
+  api.post("/packs", async (c) => {
+    const file = new Uint8Array(await c.req.arrayBuffer())
+    return withUser(c, (u) => packs.uploadPack(u, file))
+  })
+  api.delete("/packs/:id/file", (c) => withUser(c, (u) => packs.deletePackFile(u, c.req.param("id"))))
   api.post("/definitions/skills", async (c) => {
     const body = await c.req.json().catch(() => null)
     return withUser(c, (u) => definitions.createSkill(u, body))

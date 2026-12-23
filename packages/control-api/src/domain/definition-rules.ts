@@ -72,6 +72,9 @@ const knownTimezone = (tz: string) => {
   }
 }
 const FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,59}$/
+/** An event is read whole before its signature can be checked, so how much is read is not the job's to say freely. */
+const MAX_EVENT_BYTES = 1024 * 1024
+const MAX_FIELD_LENGTH = 2_000
 
 export const jobLimits = (j: JobFields): string | undefined => {
   if (j.name.length > 100 || (j.description ?? "").length > 500) return "the name or description is too long"
@@ -95,6 +98,9 @@ export const jobLimits = (j: JobFields): string | undefined => {
     }
     if (!Number.isInteger(j.a2a.maxConcurrent) || j.a2a.maxConcurrent < 1 || j.a2a.maxConcurrent > 50) {
       return "a job has from 1 to 50 called runs going at once"
+    }
+    if ((j.a2a.maxStringLength ?? 0) > MAX_FIELD_LENGTH) {
+      return `a field of a call is at most ${MAX_FIELD_LENGTH} characters`
     }
   }
   const s = j.schedule
@@ -124,6 +130,10 @@ export const jobLimits = (j: JobFields): string | undefined => {
     if (!Number.isInteger(j.push.maxConcurrent) || j.push.maxConcurrent < 1 || j.push.maxConcurrent > 50) {
       return "a webhook has from 1 to 50 runs going at once"
     }
+    if ((j.push.maxStringLength ?? 0) > MAX_FIELD_LENGTH) {
+      return `an event field is at most ${MAX_FIELD_LENGTH} characters`
+    }
+    if ((j.push.maxBodyBytes ?? 0) > MAX_EVENT_BYTES) return "an event is at most 1 MiB"
   }
   return undefined
 }

@@ -1,45 +1,18 @@
 // Agent packs (docs/agent-packs-plan.md): how a pack is read from git, and what a preview says before anything is done.
-import type { Peer } from "@agent-platform/arc-a2a/peers"
-import { staticSecrets } from "@agent-platform/arc-config"
-import { dbCatalogRoot, type Source } from "@agent-platform/arc-db"
-import { type PackPlan, PackPlanSchema, type PacksView, PacksViewSchema } from "@agent-platform/contracts"
-import { testCatalogRoot, testPacksRoot } from "@agent-platform/testing"
-import { Effect, Schema } from "effect"
+import type { Source } from "@agent-platform/arc-db"
+import { testPacksRoot } from "@agent-platform/testing"
+import { Effect } from "effect"
 import { spawn } from "node:child_process"
 import { cp, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
-import {
-  createApp,
-  decodeJob,
-  demoUsers,
-  DevAuthenticator,
-  type Job,
-  loadDataSources,
-  loadPackCatalog,
-  loadPluginCatalog,
-  packsRoot,
-  type Scopes
-} from "../src"
-import { freshStore } from "./support/store"
+import { decodeJob, type Job, loadPackCatalog, packsRoot } from "../src"
+import { address, everything, kinds, none, packs, plugins, setupWith, shop } from "./support/packs"
 import { freshTemporal } from "./support/temporal"
 
 const temporal = await freshTemporal()
-
-const packs = await Effect.runPromise(loadPackCatalog(testPacksRoot))
-const plugins = await Effect.runPromise(loadPluginCatalog(testCatalogRoot, staticSecrets({})))
-const shop = (await Effect.runPromise(loadDataSources(dbCatalogRoot))).list().find((s) => s.id === "shop")!
-const stock: Peer = {
-  id: "stock",
-  card: "https://stock.example.com/a2a/stock/.well-known/agent-card.json",
-  skill: "stock",
-  secret: "a2a-stock",
-  description: "Says what is in stock",
-  classification: "internal",
-  capability: "stock.ask",
-  timeoutSeconds: 60
-}
+const setup = setupWith(temporal.controller)
 
 const temporary: string[] = []
 afterAll(() => Promise.all(temporary.map((d) => rm(d, { recursive: true, force: true }))))
@@ -96,6 +69,7 @@ describe("a pack in git", () => {
   const agent = "agents/parcel-reader.spec.json"
   const lead = "agents/parcel-lead.spec.json"
   const late = "jobs/late-parcels.job.json"
+  const hook = "jobs/parcel-lost.job.json"
   const setting = (over: object) => (p: any) => ({ ...p, settings: [...p.settings, { label: "x", ...over }] })
   it.each<[string, string, (old: any) => unknown, string]>([
     ["a field it does not know", "pack.json", (p) => ({ ...p, secrets: [] }), "pack.json"],
@@ -128,6 +102,19 @@ describe("a pack in git", () => {
     ["a job of a team", late, (j) => ({ ...j, team: "support" }), "a job of a pack names no tenant or team"],
     ["a job for an agent it does not bring", late, (j) => ({ ...j, agentId: "x" }), "x is not an agent of the pack"],
     ["a schedule that is too tight", late, (j) => ({ ...j, schedule: { every: "5s", overlap: "skip" } }), "every 1m"],
+    // Read before the signature is checked, so anyone could send it.
+    [
+      "a webhook that reads events of any size",
+      hook,
+      (j) => ({ ...j, push: { ...j.push, maxBodyBytes: 2e9 } }),
+      "1 MiB"
+    ],
+    [
+      "a webhook that takes a field of any length",
+      hook,
+      (j) => ({ ...j, push: { ...j.push, maxStringLength: 1e6 } }),
+      "at most 2000 characters"
+    ],
     ["a requirement nothing uses", "pack.json", (p) => ({ ...p, requires: { peers: ["stock"] } }), "stock"],
     [
       "a requirement it brings itself",
@@ -193,81 +180,6 @@ describe("a pack in git", () => {
     expect(said).toContain("refunds is not a skill of the pack")
   })
 })
-
-const none = { teams: [], secrets: [] }
-const everything = {
-  ...none,
-  secrets: ["kb-reader-acme"],
-  apiKeys: { "api-parcels": ["api.parcels.example"], "a2a-stock": ["stock.example.com"] },
-  hookSecrets: ["hook-parcels"],
-  databases: ["shop"],
-  peers: ["stock"],
-  a2aClients: { auditors: "a2a-acme-auditors" }
-}
-const setup = async (
-  given: { acme?: Scopes["tenants"][string]; shop?: Source; jobs?: Job[] } = {}
-) => {
-  const { store, pool } = await freshStore()
-  const devAuth = new DevAuthenticator("test-secret", demoUsers)
-  const app = createApp({
-    store,
-    auth: devAuth,
-    devAuth,
-    controller: temporal.controller,
-    ingestToken: "ingest",
-    jobs: given.jobs ?? [],
-    scopes: {
-      levels: ["organization", "tenant", "team", "job"],
-      organization: {},
-      tenants: { acme: given.acme ?? everything, globex: none }
-    },
-    plugins,
-    dataSources: { list: () => [given.shop ?? shop] },
-    peers: { list: () => [stock] },
-    packs
-  })
-  const call = (method: string, path: string, user: string, body?: unknown) =>
-    app.request(path, {
-      method,
-      headers: { authorization: `Bearer ${devAuth.issue(user, Date.now())}`, "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body)
-    })
-  const reason = async (r: Response) => [r.status, ((await r.json()) as { error: string }).error]
-  const ok = async (method: string, path: string, user: string, body?: unknown) => {
-    const r = await call(method, path, user, body)
-    expect(r.status, `${method} ${path}`).toBe(200)
-    return r.json() as Promise<unknown>
-  }
-  const list = async (user = "carol"): Promise<PacksView> =>
-    Schema.decodeUnknownSync(PacksViewSchema)(await ok("GET", "/api/packs", user))
-  /** Decoded strictly: the answer has nothing the contract does not say. */
-  const plan = async (pack: string, settings: Record<string, unknown> = {}, user = "carol"): Promise<PackPlan> =>
-    Schema.decodeUnknownSync(PackPlanSchema)(await ok("POST", `/api/packs/${pack}/plan`, user, { settings }), {
-      onExcessProperty: "error"
-    })
-  /** How many rows each table has. */
-  const rows = async () => {
-    const tables = await pool.query<{ name: string }>(
-      "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1"
-    )
-    const counts: Record<string, number> = {}
-    for (const { name } of tables.rows) {
-      counts[name] = Number((await pool.query(`SELECT count(*) AS n FROM "${name}"`)).rows[0].n)
-    }
-    return counts
-  }
-  const addApi = (id: string, operation: string, over: object = {}) =>
-    ok("POST", "/api/integrations", "carol", {
-      id,
-      baseUrl: "https://ledger.example",
-      document: { openapi: "3.0.0", info: { title: id }, paths: { "/x": { get: { operationId: operation } } } },
-      operations: [{ id: operation, description: "d", classification: "internal" }],
-      ...over
-    })
-  return { app, store, call, reason, ok, list, plan, rows, addApi }
-}
-const address = "https://api.parcels.example/v2"
-const kinds = (p: PackPlan) => p.blockers.map((b) => b.kind)
 
 describe("the API's start", () => {
   it("stops at a bad pack and says which", async () => {

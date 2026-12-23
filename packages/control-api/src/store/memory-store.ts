@@ -2,6 +2,7 @@ import {
   type ApprovalId,
   DEFAULT_AMOUNT_CAP,
   type JobId,
+  type PackInstall,
   type RunEvent,
   type RunId,
   type TenantId
@@ -40,6 +41,8 @@ import type {
   JobDefinition,
   LedgerClaim,
   LedgerWrite,
+  PackUpload,
+  PackWrite,
   ReleaseTest,
   RunsPage,
   SkillDefinition,
@@ -301,6 +304,56 @@ export class MemoryStore implements Store {
   deleteIntegration = (tenant: TenantId, id: string) =>
     Effect.sync(() => {
       this.integrations.delete(JSON.stringify([tenant, id]))
+    })
+
+  packInstalls = new Map<string, PackInstall>()
+  listPackInstalls = (tenant: TenantId) =>
+    Effect.sync(() =>
+      [...this.packInstalls.values()].filter((p) => p.tenant === tenant).sort((a, b) =>
+        a.packId.localeCompare(b.packId)
+      )
+    )
+  installPack = (w: PackWrite) =>
+    Effect.sync(() => {
+      const key = (x: { tenant: TenantId; id: string }) => JSON.stringify([x.tenant, x.id])
+      const pack = JSON.stringify([w.install.tenant, w.install.packId])
+      if (
+        this.packInstalls.has(pack) || w.integrations.some((i) => this.integrations.has(key(i))) ||
+        w.skills.some((d) => this.skillDefinitions.has(key(d))) ||
+        w.agents.some((d) => this.agentDefinitions.has(key(d))) || w.jobs.some((d) => this.jobDefinitions.has(d.id))
+      ) return false
+      for (const i of w.integrations) this.integrations.set(key(i), i)
+      for (const d of w.skills) this.skillDefinitions.set(key(d), d)
+      for (const d of w.agents) this.agentDefinitions.set(key(d), d)
+      for (const d of w.jobs) {
+        this.jobDefinitions.set(d.id, d)
+        this.admissions.delete(`${d.tenant}/${d.id}`)
+      }
+      this.packInstalls.set(pack, w.install)
+      this.audit.push(w.audit)
+      return true
+    })
+  detachPack = (tenant: TenantId, packId: string, audit: AuditEntry) =>
+    Effect.sync(() => {
+      if (!this.packInstalls.delete(JSON.stringify([tenant, packId]))) return false
+      this.audit.push(audit)
+      return true
+    })
+  packUploads = new Map<string, PackUpload>()
+  listPackUploads = (tenant: TenantId) =>
+    Effect.sync(() =>
+      [...this.packUploads.values()].filter((u) => u.tenant === tenant).sort((a, b) => a.id.localeCompare(b.id))
+    )
+  putPackUpload = (u: PackUpload, audit: AuditEntry) =>
+    Effect.sync(() => {
+      this.packUploads.set(JSON.stringify([u.tenant, u.id]), u)
+      this.audit.push(audit)
+    })
+  deletePackUpload = (tenant: TenantId, id: string, audit: AuditEntry) =>
+    Effect.sync(() => {
+      if (!this.packUploads.delete(JSON.stringify([tenant, id]))) return false
+      this.audit.push(audit)
+      return true
     })
 
   listGrants = () => Effect.sync(() => [...this.grants.values()])

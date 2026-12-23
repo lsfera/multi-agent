@@ -14,6 +14,7 @@ import { Effect, Schema } from "effect"
 import type { DefinitionVersion, StoredVersion } from "../store/store"
 import { Unavailable } from "./errors"
 import { type Job, jobHash, JobSchema } from "./jobs"
+import { type Pack, type PackContent, PackContentSchema } from "./packs"
 import type { ApiIntegration, DefinitionKind } from "./types"
 
 // Every agent, job and integration the platform is given is kept under the hash of its content: written once, never
@@ -48,6 +49,7 @@ export type Version =
   | { kind: "catalog_entry"; hash: string; name: string; content: CatalogContent }
   | { kind: "skill"; hash: string; name: string; content: Skill }
   | { kind: "peer"; hash: string; name: string; content: Peer }
+  | { kind: "pack"; hash: string; name: string; content: PackContent }
 export type ReleaseVersion = Extract<Version, { kind: "release" }>
 
 // The saved integration's own schemas, so a stored version reads back with every field it was saved with.
@@ -87,7 +89,8 @@ export const StoredVersionSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("data_source"), content: SourceSchema, ...stored }),
   Schema.Struct({ kind: Schema.Literal("catalog_entry"), content: CatalogContentSchema, ...stored }),
   Schema.Struct({ kind: Schema.Literal("skill"), content: SkillSchema, ...stored }),
-  Schema.Struct({ kind: Schema.Literal("peer"), content: PeerSchema, ...stored })
+  Schema.Struct({ kind: Schema.Literal("peer"), content: PeerSchema, ...stored }),
+  Schema.Struct({ kind: Schema.Literal("pack"), content: PackContentSchema, ...stored })
 ])
 
 export const agentVersion = (spec: AgentSpec): Version => ({
@@ -126,6 +129,14 @@ export const peerVersion = (peer: Peer): Version => ({
   hash: canonicalHash(peer),
   name: `peer:${peer.id}`,
   content: peer
+})
+
+/** An agent pack, as read from git or from an uploaded file: its hash is the pack's. */
+export const packVersion = ({ hash, ...content }: Pack): Version => ({
+  kind: "pack",
+  hash,
+  name: content.id,
+  content
 })
 
 /** A data source as reviewed in db-catalog/: its queries are what its tools run. */

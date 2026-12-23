@@ -7,8 +7,8 @@ accepted as recommended the same day. Items marked [Unverified] are not confirme
 | Iteration | Status |
 |---|---|
 | K1 Format and preview | built 2026-12-23 |
-| K2 Install and detach | next |
-| K3 Console | |
+| K2 Install and detach, packs from a file | built 2026-12-23 |
+| K3 Console | next |
 | K4 Upgrade, settings and removal | |
 | K5 Revenue as the first real pack | |
 
@@ -103,19 +103,21 @@ A part belongs to one pack only.
 
 ### Packs from a file
 Luca's idea, accepted 2026-12-23 (decision 7): a tenant admin may also upload a pack as one file, a **zip of the same
-folder**, besides the packs in git. The folder stays what is written and reviewed; the zip is how it travels. Not built.
-- **Ready for it:** `parsePack` checks the texts of the files, wherever they were read, and the hash is over the content.
-  So an uploaded pack is held to the same rules, and has the same identity as the same pack in git.
+folder**, besides the packs in git. The folder stays what is written and reviewed; the zip is how it travels. Built with
+K2, without a page in the console yet.
+- **The same rules:** `parsePack` checks the texts of the files, wherever they were read, and the hash is over the
+  content. So an uploaded pack is held to the same rules, and has the same identity as the same pack in git.
 - **It skips the review in git.** An admin can already type the same things in the console, and a manager still admits
   each job. But a file brings many instructions at once, so the preview shows the text of every agent and skill, and
   the admission screen says that the pack came from a file.
 - **It belongs to the tenant that uploaded it.** Other tenants do not see it, and it cannot take the id of a pack in git.
-- **It has to be kept**, to install and later compare it: as a version (kind `pack`), so it comes with K2. Uploading
-  a newer file of the same id is an upgrade (K4).
-- **It is input, not a repository file.** A bad one is a 400 with every problem, never a stopped API. Limits on the file's
-  size, on its size unpacked and on the number of files. Nothing is written to disk.
-- Node 26 opens a zip without a library (tried with `parcel-desk`), but that API is experimental. The alternative is a
-  small dependency.
+- **It is kept** as a version (kind `pack`), to install and later compare it. A newer file of the same id takes the
+  place of the earlier one in the list; what is installed stays as it is until it can be upgraded (K4).
+- **It is input, not a repository file.** A bad one is a 400 with every problem, never a stopped API. At most 1 MiB, 4 MiB
+  unpacked and 200 files, and 20 uploaded packs for a tenant. Nothing is written to disk.
+- **It is read with Node's own zip reader** (`node:zlib`, from 26.8), which is still marked experimental and says so once
+  in the log. No dependency was added; `pack-file.test.ts` covers what is relied on, and `fflate` is the way out if the
+  API changes.
 
 ## What has to change first
 - **The checks look at what is saved.** `checkedSpec` and `checkedJob` read tools, skills, team members and agents from
@@ -153,6 +155,24 @@ during an install.
 Also here, as it needs the store: **a pack from a zip**, uploaded, kept and previewed like one in git. Test first: (g) the
 same folder in git and in a zip has one hash; (h) a zip that is broken, too large unpacked, or holds a file that is not a
 part is a 400 and nothing is kept; (i) another tenant does not see it; (j) it cannot take the id of a pack in git.
+
+As built: `PackStore` (migration 24: `pack_installs` and `pack_uploads`), `installPack`, `detachPack`, `uploadPack` and
+`deletePackFile` in `service/packs.ts`, the lock in `service/checks.ts` (`requireNotOfPack`), the zip in
+`catalog/pack-file.ts`. The end-to-end test is `apps/worker/test/packs.integration.test.ts`: from an empty tenant to a
+refund that a person approved.
+- Routes: `POST /api/packs/:id/install` (the settings and the preview's hash), `POST /api/packs/:id/detach`,
+  `POST /api/packs` (the body is the zip) and `DELETE /api/packs/:id/file`. The list also gives `installed`, each with its
+  parts, so K3 needs nothing more to say which pack a part belongs to.
+- The preview gives the text of every agent and skill for any pack, not only an uploaded one.
+- **After detaching, the pack cannot be installed again** until its parts are deleted by hand: their ids are taken.
+- A zip may hold the folder itself, and what macOS adds to a zip (`__MACOSX`, `.DS_Store`) is passed over.
+- An uploaded pack is checked again by today's rules at each preview, as one in git is at each start.
+- The review of K2 added limits, as a file may be made to be expensive: a pack requires at most 100 names of a kind, has
+  at most 50 settings, and at most 50 problems are said of it. A job may read events of at most 1 MiB, since they are
+  read before their signature is checked. An API's document is read up to a count, as references let a small one say
+  something endless (this also held for the console's form).
+- The console's form does not know all that a job of a pack can say (`ownDatabaseLogin`, `startPaused`, limits on an
+  event). Saving such a job by hand, once the pack is detached, keeps them.
 
 **K3. Console.** A Packs page (build group): list, a file picker for a zip, settings form, preview, install, what is
 still to do. Agents, Jobs, Skills and APIs say which pack a part belongs to, and so does the admission screen. Console

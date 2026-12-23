@@ -80,11 +80,12 @@ export const draftRequest = Effect.fnUntraced(function*(q: IntegrationRequest) {
   const api = yield* invalid(readOpenApi(q.document))
   const chosen = yield* invalid(chooseOperations(api, { only: q.operations.map((o) => o.id) }))
   const said = new Map(q.operations.map((o) => [o.id, o]))
+  const operations = new Map(api.operations.map((o) => [o.id, o]))
   // Paths, methods and parameters come from the document; the description, the sensitivity, which value is money, what
   // the agent is offered and what is fixed are the administrator's.
   const tools = yield* Effect.forEach(draftTools(q.id, api, chosen), (t) => {
     const choice = said.get(t.operationId)
-    const operation = api.operations.find((o) => o.id === t.operationId)
+    const operation = operations.get(t.operationId)
     if (!choice || !operation) return Effect.fail(new BadRequest({ reason: `${t.operationId} was not chosen` }))
     const { amountParam, classification, description } = choice
     const shaped = shapeTool(t, operation, {
