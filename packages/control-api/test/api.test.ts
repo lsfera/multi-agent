@@ -383,6 +383,52 @@ describe("internal ingest", () => {
   })
 })
 
+describe("a request's body", () => {
+  /** A body that never ends, sent a piece at a time, and how much of it was taken. */
+  const endless = () => {
+    const piece = new Uint8Array(64 * 1024)
+    let sent = 0
+    const body = new ReadableStream<Uint8Array>({
+      pull: (c) => {
+        sent += piece.length
+        if (sent > 64 * 1024 * 1024) c.close() // so that a route without a limit fails the test instead of hanging it
+        else c.enqueue(piece)
+      }
+    })
+    return { body, sent: () => sent }
+  }
+  const send = (method: string, path: string, body: BodyInit, headers: Record<string, string> = {}) =>
+    t.app.request(path, { method, body, headers, duplex: "half" } as RequestInit)
+
+  it("is read only so far on every route a person calls, before who they are is known", async () => {
+    const routes = t.app.routes.filter((r) => r.path.startsWith("/api/") && /^(POST|PUT|DELETE)$/.test(r.method))
+    expect(routes.length).toBeGreaterThan(20)
+    for (const { method, path } of [...routes, { method: "POST", path: "/auth/dev-login" }]) {
+      const large = path === "/api/integrations" || path === "/api/integrations/preview"
+      const { body, sent } = endless()
+      const res = await send(method, path.replaceAll(/:\w+/g, "x"), body)
+      expect(res.status, `${method} ${path}`).toBe(413)
+      expect(sent(), `${method} ${path}`).toBeLessThan(large ? 2 * 1024 * 1024 : 512 * 1024)
+    }
+  })
+
+  it("is not read at all from a service without its credential, and has a limit with it", async () => {
+    for (const [path, header] of [["/internal/events", "x-ingest-token"], ["/installer/status", "x-installer-token"]]) {
+      const stranger = endless()
+      expect((await send("POST", path!, stranger.body, { [header!]: "guess" })).status, path).toBe(403)
+      expect(stranger.sent(), path).toBeLessThan(512 * 1024)
+    }
+    const { body, sent } = endless()
+    expect((await send("POST", "/internal/events", body, { "x-ingest-token": "ingest" })).status).toBe(413)
+    expect(sent()).toBeLessThan(20 * 1024 * 1024)
+  })
+
+  it("may be as large as a step's record is", async () => {
+    const body = JSON.stringify({ filler: "x".repeat(4 * 1024 * 1024) })
+    expect((await send("POST", "/internal/events", body, { "x-ingest-token": "ingest" })).status).toBe(400)
+  })
+})
+
 describe("dev tokens and the Effect clock", () => {
   it("a token is valid until its expiry on the Effect clock, then rejected", async () => {
     const { TestClock } = await import("effect/testing")
