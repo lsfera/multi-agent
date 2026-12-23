@@ -207,9 +207,9 @@ export function withChangeEvents(inner: Store, hub: ChangeBus): Store {
         if (detached) hub.publish(t, "packs")
       }),
     listPackUploads: (t) => inner.listPackUploads(t),
-    putPackUpload: (u) => after(inner.putPackUpload(u), () => hub.publish(u.tenant, "packs")),
-    deletePackUpload: (t, id) =>
-      after(inner.deletePackUpload(t, id), (removed) => {
+    putPackUpload: (u, e) => after(inner.putPackUpload(u, e), () => hub.publish(u.tenant, "packs")),
+    deletePackUpload: (t, id, e) =>
+      after(inner.deletePackUpload(t, id, e), (removed) => {
         if (removed) hub.publish(t, "packs")
       }),
     insertTestRun: (t) => after(inner.insertTestRun(t), () => hub.publish(t.tenant, "jobs")),

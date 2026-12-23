@@ -8,6 +8,7 @@ import { agentLimits, jobLimits } from "./definition-rules"
 import { jobId } from "./ids"
 import { addressOf, type IntegrationRequest, IntegrationRequestSchema, NOT_AN_ADDRESS } from "./integration-request"
 import { type Job, JobSchema, ScheduleSchema } from "./jobs"
+import { unkeepable } from "./keepable"
 
 // An agent pack: agents and all they need (APIs, skills, jobs), reviewed in git as one folder and installed as one thing
 // (docs/agent-packs-plan.md). It names no tenant, no secret's value and no approval. What may differ per tenant is a
@@ -30,7 +31,11 @@ const PackSettingSchema = Schema.Union([
 ])
 export type PackSetting = typeof PackSettingSchema.Type
 
-const Names = Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1))
+/** More than any real pack asks for. What a pack says of itself is shown whole, so none of it is without a limit. */
+const MAX_NAMES = 100
+const Name = Schema.NonEmptyString.check(Schema.isMaxLength(200))
+const Names = Schema.Array(Name).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_NAMES))
+const NamesById = Schema.Record(Name, Names).check(Schema.isMaxProperties(20))
 /** `pack.json`. The parts are the files beside it. */
 export const PackManifestSchema = Schema.Struct({
   id: Slug,
@@ -38,13 +43,13 @@ export const PackManifestSchema = Schema.Struct({
   /** For people. A pack is identified by the hash of everything in it. */
   version: Schema.NonEmptyString.check(Schema.isMaxLength(40)),
   description: Schema.NonEmptyString.check(Schema.isMaxLength(500)),
-  settings: Schema.optional(Schema.Array(PackSettingSchema)),
+  settings: Schema.optional(Schema.Array(PackSettingSchema).check(Schema.isMaxLength(50))),
   /** What its agents use and it does not bring. */
   requires: Schema.optional(Schema.Struct({
     /** Catalog servers (mcp-catalog), each with the tools used. */
-    servers: Schema.optional(Schema.Record(Schema.String, Names)),
+    servers: Schema.optional(NamesById),
     /** Data sources (db-catalog), each with the queries used. */
-    databases: Schema.optional(Schema.Record(Schema.String, Names)),
+    databases: Schema.optional(NamesById),
     peers: Schema.optional(Names),
     /** Tools of an API integration the tenant already has. */
     tools: Schema.optional(Names)
@@ -205,7 +210,8 @@ export const applySettings = (
       if (s.required) problems.push({ setting: s, reason: `give a value for: ${s.label}` })
       continue
     }
-    const next = withSetting(parts, s, values[s.id])
+    const lost = unkeepable(values[s.id])
+    const next = lost ? `the value ${lost}` : withSetting(parts, s, values[s.id])
     if (typeof next === "string") problems.push({ setting: s, reason: next })
     else parts = next
   }

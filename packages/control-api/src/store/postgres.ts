@@ -192,7 +192,8 @@ const PackUploadDoc = Schema.Struct({
   id: Schema.String,
   hash: Schema.String,
   uploadedBy: Schema.String,
-  uploadedAt: Schema.String
+  uploadedAt: Schema.String,
+  summary: Schema.Unknown
 })
 const ReleaseTestRow = Schema.Struct({
   run_id: RunIdSchema,
@@ -919,16 +920,21 @@ export class PostgresStore implements Store {
     })
   listPackUploads = (tenant: TenantId) =>
     this.q("SELECT doc FROM pack_uploads WHERE tenant = $1 ORDER BY id", [tenant]).pipe(Effect.flatMap(packUploadDocs))
-  putPackUpload = (u: PackUpload) =>
-    this.q(
-      `INSERT INTO pack_uploads (tenant, id, doc) VALUES ($1,$2,$3::jsonb)
-       ON CONFLICT (tenant, id) DO UPDATE SET doc = EXCLUDED.doc`,
-      [u.tenant, u.id, json(u)]
-    ).pipe(Effect.asVoid)
-  deletePackUpload = (tenant: TenantId, id: string) =>
-    this.q("DELETE FROM pack_uploads WHERE tenant = $1 AND id = $2 RETURNING id", [tenant, id]).pipe(
-      Effect.map((rows) => rows.length === 1)
-    )
+  putPackUpload = (u: PackUpload, audit: AuditEntry) =>
+    this.atomically(async (query) => {
+      await query(
+        `INSERT INTO pack_uploads (tenant, id, doc) VALUES ($1,$2,$3::jsonb)
+         ON CONFLICT (tenant, id) DO UPDATE SET doc = EXCLUDED.doc`,
+        [u.tenant, u.id, json(u)]
+      )
+      await query(...newAuditEntry(audit))
+    })
+  deletePackUpload = (tenant: TenantId, id: string, audit: AuditEntry) =>
+    this.atomically(async (query) => {
+      const gone = await query("DELETE FROM pack_uploads WHERE tenant = $1 AND id = $2 RETURNING id", [tenant, id])
+      if (gone.rows.length === 1) await query(...newAuditEntry(audit))
+      return gone.rows.length === 1
+    })
 
   insertReleaseTest = (t: ReleaseTest) =>
     this.q(

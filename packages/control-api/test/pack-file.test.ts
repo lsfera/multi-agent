@@ -127,6 +127,43 @@ describe("a pack in a zip", () => {
   })
 })
 
+describe("a file made to be expensive", () => {
+  const manifest = JSON.parse(parcelDesk["pack.json"] as string)
+  const agent = JSON.parse(parcelDesk["agents/parcel-reader.spec.json"] as string)
+  const api = JSON.parse(parcelDesk["integrations/parcels.json"] as string)
+  const names = Array.from({ length: 300_000 }, (_, i) => i.toString(36))
+  it.each<[string, Files]>([
+    ["names in what it requires", {
+      "pack.json": JSON.stringify({ ...manifest, requires: { ...manifest.requires, tools: names } })
+    }],
+    ["settings", {
+      "pack.json": JSON.stringify({
+        ...manifest,
+        settings: names.slice(0, 40_000).map((id) => ({ id: `s-${id}`, label: "x", kind: "model" }))
+      })
+    }],
+    ["tools of an agent", { "agents/parcel-reader.spec.json": JSON.stringify({ ...agent, tools: names }) }],
+    ["operations", {
+      "integrations/parcels.json": JSON.stringify({
+        ...api,
+        operations: names.slice(0, 25_000).map((id) => ({ id, description: "d", classification: "public" }))
+      }),
+      "integrations/parcels.openapi.json": JSON.stringify({
+        openapi: "3.0.0",
+        info: { title: "x" },
+        paths: Object.fromEntries(names.slice(0, 25_000).map((id) => [`/${id}`, { get: { operationId: id } }]))
+      })
+    }]
+  ])("is answered soon and briefly: %s", async (_, over) => {
+    const file = await zip({ ...parcelDesk, ...over })
+    const before = performance.now()
+    const said = await refusal(file)
+    // Far more than it takes, and far less than looking through all the names for each of them does.
+    expect(performance.now() - before).toBeLessThan(5_000)
+    expect(said.length).toBeLessThan(30_000)
+  })
+})
+
 describe("uploading a pack", () => {
   it("keeps it for its tenant alone, to preview and install like one in git", async () => {
     const t = await setup()
@@ -233,19 +270,28 @@ describe("uploading a pack", () => {
         "INSERT INTO definition_versions (tenant, kind, hash, name, content, created_by, created_at) VALUES ('acme','pack',$1,'old-desk',$2,'carol',$3)",
         [hash, JSON.stringify(kept), at]
       )
-      const doc = { tenant: "acme", id: "old-desk", hash, uploadedBy: "carol", uploadedAt: at }
+      // What that release showed in a list is not what this one shows, so it is made again from the pack.
+      const doc = { tenant: "acme", id: "old-desk", hash, uploadedBy: "carol", uploadedAt: at, summary: { id: "x" } }
       await t.pool.query(
         "INSERT INTO pack_uploads VALUES ('acme','old-desk',$1) ON CONFLICT (tenant, id) DO UPDATE SET doc = EXCLUDED.doc",
         [JSON.stringify(doc)]
       )
     }
     await keep(old)
+    expect((await t.list()).packs.find((p) => p.id === "old-desk")).toMatchObject({ title: desk.title, origin: "file" })
     const { blockers } = await t.plan("old-desk", { address })
     expect(blockers.map((b) => b.reason)).toEqual([
       "no more than 25 steps",
       expect.stringMatching(/^job late-parcels: .*every 1m/)
     ])
     expect(blockers.every((b) => b.kind === "rule" && b.solvedBy === "tenant_admin")).toBe(true) // who has the file
+    // An API that is refused today is one thing to say among the others, and does not hide them.
+    const [api] = content.integrations
+    await keep({ ...old, integrations: [{ ...api, operations: [{ ...api!.operations[0], id: "gone" }] }] })
+    const refused = (await t.plan("old-desk", {})).blockers
+    expect(refused.filter((b) => b.kind === "rule").map((b) => b.reason)).toContain("parcels: no operation gone")
+    expect(refused.map((b) => b.kind)).toContain("setting") // the address, which was not given
+    expect((await t.install("old-desk", { address })).status).toBe(409)
     // One this release cannot read at all is left out, and the others still show.
     await keep({ ...old, agents: "none" })
     expect((await t.list()).packs.map((p) => p.id)).toEqual(["parcel-audit", "parcel-desk"])

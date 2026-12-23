@@ -88,6 +88,8 @@ export interface PackUpload {
   readonly hash: string
   readonly uploadedBy: string
   readonly uploadedAt: string
+  /** What a list shows of it, so that listing does not read whole packs. The version is what counts. */
+  readonly summary: unknown
 }
 
 /** A test an agent has: its id points at a version of kind `test`, which holds it. */
@@ -306,10 +308,13 @@ export interface PackStore {
   /** Takes the record away, with its audit entry, and leaves the parts. False, and nothing is written, without one. */
   detachPack(tenant: TenantId, packId: string, audit: AuditEntry): Effect.Effect<boolean, Unavailable>
   listPackUploads(tenant: TenantId): Effect.Effect<ReadonlyArray<PackUpload>, Unavailable>
-  /** Points the id at an uploaded pack, a newer file replacing an earlier one. Its version is kept first. */
-  putPackUpload(u: PackUpload): Effect.Effect<void, Unavailable>
-  /** False when there was none. Its version stays. */
-  deletePackUpload(tenant: TenantId, id: string): Effect.Effect<boolean, Unavailable>
+  /**
+   * Points the id at an uploaded pack, a newer file replacing an earlier one, with its audit entry. Its version is kept
+   * first.
+   */
+  putPackUpload(u: PackUpload, audit: AuditEntry): Effect.Effect<void, Unavailable>
+  /** With its audit entry. False, and nothing is written, when there was none. Its version stays. */
+  deletePackUpload(tenant: TenantId, id: string, audit: AuditEntry): Effect.Effect<boolean, Unavailable>
 }
 
 /**

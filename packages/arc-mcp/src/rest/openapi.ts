@@ -70,6 +70,19 @@ const WITH_BODY = new Set(["post", "put", "patch"])
 const SCALARS = new Set(["string", "integer", "number", "boolean"])
 /** Enough for an API's real bodies; past it, optional values are not listed. */
 const MAX_FIELDS = 400
+/**
+ * How much of a document is looked at. References let a few lines say something endless (a group that holds itself many
+ * times over), so what is read is counted as it is read, not by the size of the document.
+ */
+const MAX_READ = 1_000_000
+class TooMuch extends Error {}
+interface Reading {
+  readonly root: unknown
+  read: number
+}
+const count = (doc: Reading, n: number) => {
+  if ((doc.read += n) > MAX_READ) throw new TooMuch()
+}
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v)
 
 /** `#/components/...` only. Anything else (another file, a URL) is not followed. */
@@ -88,8 +101,17 @@ const resolve = (root: unknown, value: unknown, depth = 0): Record<string, unkno
 
 const text = (v: unknown) => typeof v === "string" ? v.slice(0, 500) : ""
 
+/** The values a text may have, when the schema lists them. */
+const enumOf = (doc: Reading, { enum: values, type }: Record<string, unknown>): { enum?: string[] } => {
+  if (type !== "string" || !Array.isArray(values)) return {}
+  count(doc, values.length)
+  return values.every((v) => typeof v === "string") ? { enum: values as string[] } : {}
+}
+
 /** A parameter we can pass, or why not. */
-const parameterOf = (root: unknown, raw: unknown): Parameter | { skip: string; required: boolean } => {
+const parameterOf = (doc: Reading, raw: unknown): Parameter | { skip: string; required: boolean } => {
+  const { root } = doc
+  count(doc, 1)
   const p = resolve(root, raw)
   if (!p || typeof p.name !== "string") return { skip: "a parameter that cannot be read", required: true }
   const name = p.name
@@ -103,15 +125,12 @@ const parameterOf = (root: unknown, raw: unknown): Parameter | { skip: string; r
   if (type !== "string" && type !== "integer" && type !== "number" && type !== "boolean") {
     return skip("a parameter that is not a single value")
   }
-  const values = schema.enum
   return {
     name,
     in: p.in,
     type,
     required,
-    ...(type === "string" && Array.isArray(values) && values.every((v) => typeof v === "string")
-      ? { enum: values as string[] }
-      : {}),
+    ...enumOf(doc, schema),
     ...(text(p.description) ? { description: text(p.description) } : {})
   }
 }
@@ -125,10 +144,11 @@ const operationId = (method: string, path: string, raw: Record<string, unknown>)
  * One branch of an `anyOf` or `oneOf`: a group or a list before a single value, and never Stripe's way of saying
  * "unset" (an empty string as the only value).
  */
-const branchOf = (root: unknown, schema: Record<string, unknown>): Record<string, unknown> | undefined => {
+const branchOf = (doc: Reading, schema: Record<string, unknown>): Record<string, unknown> | undefined => {
   const choices = [schema.anyOf, schema.oneOf].flatMap((x) => Array.isArray(x) ? x : [])
   if (choices.length === 0) return schema
-  const branches = choices.map((c) => resolve(root, c)).filter((b): b is Record<string, unknown> =>
+  count(doc, choices.length)
+  const branches = choices.map((c) => resolve(doc.root, c)).filter((b): b is Record<string, unknown> =>
     b !== undefined && !(Array.isArray(b.enum) && b.enum.length === 1 && b.enum[0] === "")
   )
   return branches.find((b) => b.type === "object" || b.type === "array") ?? branches[0]
@@ -139,7 +159,7 @@ const branchOf = (root: unknown, schema: Record<string, unknown>): Record<string
  * the group whose presence makes this one needed: "" for the body itself, nothing when it may always be left out.
  */
 const leavesOf = (
-  root: unknown,
+  doc: Reading,
   raw: unknown,
   path: string,
   need: string | undefined,
@@ -147,20 +167,18 @@ const leavesOf = (
   out: BodyField[]
 ) => {
   if (out.length >= MAX_FIELDS && need !== "") return
-  const found = resolve(root, raw)
-  const schema = found && branchOf(root, found)
+  count(doc, 1)
+  const found = resolve(doc.root, raw)
+  const schema = found && branchOf(doc, found)
   if (!schema || depth > 6) return
   const type = schema.type
   if (typeof type === "string" && SCALARS.has(type)) {
-    const values = schema.enum
     out.push({
       field: path,
       type: type as BodyField["type"],
       required: need === "",
       ...(need ? { neededWith: need } : {}),
-      ...(type === "string" && Array.isArray(values) && values.every((v) => typeof v === "string")
-        ? { enum: values as string[] }
-        : {}),
+      ...enumOf(doc, schema),
       ...(text(schema.description) || text(found.description)
         ? { description: text(schema.description) || text(found.description) }
         : {})
@@ -168,14 +186,16 @@ const leavesOf = (
     return
   }
   // A list is sent from its first position, so that one is needed whenever the list is.
-  if (type === "array") return leavesOf(root, schema.items, `${path}[0]`, need ?? path, depth + 1, out)
+  if (type === "array") return leavesOf(doc, schema.items, `${path}[0]`, need ?? path, depth + 1, out)
   if (type !== "object" || !isRecord(schema.properties)) return
+  const properties = Object.entries(schema.properties)
   const needed = new Set(Array.isArray(schema.required) ? schema.required : [])
-  for (const [name, property] of Object.entries(schema.properties)) {
+  count(doc, properties.length + needed.size)
+  for (const [name, property] of properties) {
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,59}$/.test(name)) continue
     // Required inside this group: needed whenever the group is, or whenever anything in it is sent.
     const child = needed.has(name) ? (need ?? path) : undefined
-    leavesOf(root, property, path ? `${path}[${name}]` : name, child, depth + 1, out)
+    leavesOf(doc, property, path ? `${path}[${name}]` : name, child, depth + 1, out)
   }
 }
 
@@ -184,12 +204,13 @@ const leavesOf = (
  * ones included, is listed for an administrator to offer under a name or fix. A required value that is not a single
  * one, and has none inside it, cannot be sent.
  */
-const bodyOf = (root: unknown, raw: unknown): {
+const bodyOf = (doc: Reading, raw: unknown): {
   parameters: Array<Parameter | { skip: string; required: boolean }>
   encoding?: "form"
   fields: BodyField[]
 } => {
   if (raw === undefined) return { parameters: [], fields: [] }
+  const { root } = doc
   const body = resolve(root, raw)
   const content = isRecord(body?.content) ? body.content : {}
   const json = isRecord(content["application/json"]) ? content["application/json"] : undefined
@@ -206,12 +227,14 @@ const bodyOf = (root: unknown, raw: unknown): {
   }
   const needed = new Set(Array.isArray(schema.required) ? schema.required : [])
   const fields: BodyField[] = []
-  const parameters = Object.entries(schema.properties).map(([name, property]) => {
+  const properties = Object.entries(schema.properties)
+  count(doc, properties.length + needed.size)
+  const parameters = properties.map(([name, property]) => {
     const required = needed.has(name)
     const skip = (why: string) => ({ skip: `${why}: ${name}`, required })
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,59}$/.test(name)) return skip("an unusable field name")
     const before = fields.length
-    leavesOf(root, property, name, required ? "" : undefined, 0, fields)
+    leavesOf(doc, property, name, required ? "" : undefined, 0, fields)
     const top = fields.slice(before).find((f) => f.field === name)
     // Nested values can be offered one by one, so only a required value with none to offer blocks the operation.
     if (!top) {
@@ -225,11 +248,11 @@ const bodyOf = (root: unknown, raw: unknown): {
   return { parameters, ...encoding, fields }
 }
 
-const operationOf = (root: unknown, path: string, method: string, item: Record<string, unknown>): Operation => {
+const operationOf = (doc: Reading, path: string, method: string, item: Record<string, unknown>): Operation => {
   const raw = isRecord(item[method]) ? item[method] : {}
   const listed = [item.parameters, raw.parameters].flatMap((x) => Array.isArray(x) ? x : [])
-  const body = WITH_BODY.has(method) ? bodyOf(root, raw.requestBody) : { parameters: [], fields: [] }
-  const found = [...listed.map((p) => parameterOf(root, p)), ...body.parameters]
+  const body = WITH_BODY.has(method) ? bodyOf(doc, raw.requestBody) : { parameters: [], fields: [] }
+  const found = [...listed.map((p) => parameterOf(doc, p)), ...body.parameters]
   // An operation's own parameter replaces the path's one of the same name and place.
   const byName = new Map<string, Parameter>()
   for (const p of found) if ("name" in p) byName.set(`${p.in} ${p.name}`, p)
@@ -264,9 +287,18 @@ export const readOpenApi = (document: unknown): Effect.Effect<ApiDocument, Inval
     const doc = yield* Schema.decodeUnknownEffect(Document)(document).pipe(
       Effect.mapError((e) => new InvalidOpenApi({ reason: `not an OpenAPI 3 document: ${e.message}` }))
     )
-    const operations = Object.entries(doc.paths).flatMap(([path, item]) =>
-      METHODS.filter((m) => m in item).map((m) => operationOf(document, path, m, item))
-    )
+    const reading: Reading = { root: document, read: 0 }
+    const operations = yield* Effect.try({
+      try: () =>
+        Object.entries(doc.paths).flatMap(([path, item]) =>
+          METHODS.filter((m) => m in item).map((m) => operationOf(reading, path, m, item))
+        ),
+      // Anything else is a mistake of this file, and is not the document's fault.
+      catch: (e) => {
+        if (!(e instanceof TooMuch)) throw e
+        return new InvalidOpenApi({ reason: "the document says too much to be read: leave out what is not needed" })
+      }
+    })
     const seen = new Map<string, number>()
     for (const o of operations) seen.set(o.id, (seen.get(o.id) ?? 0) + 1)
     const suggested = doc.servers?.[0]?.url

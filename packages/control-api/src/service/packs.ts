@@ -1,14 +1,15 @@
 import { peerHost } from "@agent-platform/arc-a2a/peers"
 import { canonicalHash } from "@agent-platform/arc-runtime"
-import type {
-  PackBlocker,
-  PackInstall,
-  PackPlan,
-  PackSettingView,
-  PacksView,
-  PackUploaded,
-  PackView,
-  TenantId
+import {
+  type PackBlocker,
+  type PackInstall,
+  type PackPlan,
+  PackSchema,
+  type PackSettingView,
+  type PacksView,
+  type PackUploaded,
+  type PackView,
+  type TenantId
 } from "@agent-platform/contracts"
 import { Effect, Option, Schema } from "effect"
 import { packFromZip } from "../catalog/pack-file"
@@ -39,7 +40,6 @@ import {
   typedVersion
 } from "../domain/versions"
 import type {
-  AuditStore,
   ConfigStore,
   DefinitionStore,
   LockStore,
@@ -95,7 +95,7 @@ const entry = (user: User, ts: string, what: string) => ({
 interface Offered {
   readonly pack: Pack
   readonly origin: PackInstall["origin"]
-  readonly upload?: PackUpload
+  readonly upload?: Omit<PackUpload, "summary">
 }
 
 /** An uploaded pack, as it was kept. None when this release can no longer read it: then it has to be uploaded again. */
@@ -110,17 +110,22 @@ const fromUpload = Effect.fnUntraced(function*(upload: PackUpload) {
   return []
 })
 
-/** The packs in git and those the tenant uploaded, or the one with this id. One in git wins its id. */
-const offered = Effect.fnUntraced(function*(tenant: TenantId, id?: string) {
+/** The packs in git, and what the tenant uploaded. One in git wins its id. */
+const available = Effect.fnUntraced(function*(tenant: TenantId) {
   const git = (yield* PacksTag).list()
   const uploads = yield* store((s: PackStore) => s.listPackUploads(tenant))
-  const wanted = (x: { readonly id: string }) => id === undefined || x.id === id
-  const own = yield* Effect.forEach(
-    uploads.filter((u) => wanted(u) && !git.some((p) => p.id === u.id)),
-    fromUpload
-  )
-  return [...git.filter(wanted).map((pack): Offered => ({ pack, origin: "git" })), ...own.flat()]
-    .sort((a, b) => a.pack.id.localeCompare(b.pack.id))
+  return {
+    git: git.map((pack): Offered => ({ pack, origin: "git" })),
+    uploads: uploads.filter((u) => !git.some((p) => p.id === u.id))
+  }
+})
+
+/** The pack with this id, whole. */
+const offered = Effect.fnUntraced(function*(tenant: TenantId, id: string) {
+  const { git, uploads } = yield* available(tenant)
+  const upload = uploads.find((u) => u.id === id)
+  const [found] = upload ? yield* fromUpload(upload) : git.filter((o) => o.pack.id === id)
+  return found
 })
 
 const settingView = (pack: Pack) => (s: PackSetting): PackSettingView => {
@@ -163,10 +168,18 @@ const packView = ({ origin, pack: p, upload }: Offered): PackView => ({
   }
 })
 
+/** An uploaded pack as a list shows it: from the summary kept with it, and from the pack itself only if that is of another release. */
+const uploadView = Effect.fnUntraced(function*(upload: PackUpload) {
+  const kept = Schema.decodeUnknownOption(PackSchema)(upload.summary, { onExcessProperty: "error" })
+  return Option.isSome(kept) ? [kept.value] : (yield* fromUpload(upload)).map(packView)
+})
+
 export const listPacks = Effect.fn("api.listPacks")(function*(user: User) {
   yield* require_(user, "definitions/read", definitions(user))
+  const { git, uploads } = yield* available(user.tenant)
+  const own = (yield* Effect.forEach(uploads, uploadView)).flat()
   return {
-    packs: (yield* offered(user.tenant)).map(packView),
+    packs: [...git.map(packView), ...own].sort((a, b) => a.id.localeCompare(b.id)),
     installed: [...(yield* store((s: PackStore) => s.listPackInstalls(user.tenant)))],
     canInstall: (yield* allowed(user, "definitions/write", definitions(user))) &&
       (yield* allowed(user, "integrations/write", integrations(user)))
@@ -176,7 +189,7 @@ export const listPacks = Effect.fn("api.listPacks")(function*(user: User) {
 type Part = PackBlocker["parts"][number]
 const part = (kind: Part["kind"]) => (x: { readonly id: string }): Part => ({ kind, id: x.id })
 
-/** A pack's parts as they would be saved for a tenant. */
+/** A pack's parts as they would be saved for a tenant. An API that could not be is left out, and why is in `refused`. */
 interface Drafted {
   readonly integrations: readonly ApiIntegration[]
   readonly skills: readonly SkillDefinition[]
@@ -186,15 +199,18 @@ interface Drafted {
 
 const draft = Effect.fnUntraced(function*(user: User, parts: PackParts, at: string) {
   const by = { tenant: user.tenant, createdBy: user.id, createdAt: at }
-  return {
-    integrations: yield* Effect.forEach(
-      parts.integrations,
-      (i) => Effect.map(draftRequest(i), ({ definition: _, ...drafted }): ApiIntegration => ({ ...drafted, ...by }))
-    ),
+  const [integrations, refused] = yield* Effect.partition(parts.integrations, (i) =>
+    draftRequest(i).pipe(
+      Effect.map(({ definition: _, ...drafted }): ApiIntegration => ({ ...drafted, ...by })),
+      Effect.mapError((e) => ({ id: i.id, reason: `${i.id}: ${e.reason}` }))
+    ))
+  const drafted = {
+    integrations,
     skills: parts.skills.map((skill) => ({ id: skill.id, skill, ...by })),
     agents: inOrder(parts.agents),
     jobs: parts.jobs.map((j) => installedJob(user.tenant, j))
   } satisfies Drafted
+  return { drafted, refused }
 })
 
 /** What the tenant has with the pack's parts in it. A part takes the place of one with its id, which is reported. */
@@ -424,7 +440,7 @@ type Settings = Readonly<Record<string, unknown>>
 
 /** What installing this pack with these settings would do, and the parts it would write. */
 const prepared = Effect.fnUntraced(function*(user: User, id: string, settings: Settings, at: string) {
-  const [found] = yield* offered(user.tenant, id)
+  const found = yield* offered(user.tenant, id)
   if (!found) return yield* Effect.fail(new NotFound())
   const { origin, pack } = found
   const unknown = Object.keys(settings).find((name) => !pack.settings.some((s) => s.id === name))
@@ -433,7 +449,7 @@ const prepared = Effect.fnUntraced(function*(user: User, id: string, settings: S
   }
 
   const { parts, problems } = applySettings(pack, settings)
-  const drafted = yield* draft(user, parts, at)
+  const { drafted, refused } = yield* draft(user, parts, at)
   const installs = yield* store((s: PackStore) => s.listPackInstalls(user.tenant))
   const now = yield* holdings(user.tenant)
   const then = adding(now, drafted)
@@ -464,6 +480,12 @@ const prepared = Effect.fnUntraced(function*(user: User, id: string, settings: S
         kind: "rule",
         reason,
         parts: [],
+        solvedBy: author
+      })),
+      ...refused.map((r): PackBlocker => ({
+        kind: "rule",
+        reason: r.reason,
+        parts: [part("integration")(r)],
         solvedBy: author
       })),
       ...problems.map(({ reason, setting }): PackBlocker => ({
@@ -677,18 +699,18 @@ export const uploadPack = Effect.fn("api.uploadPack")(function*(user: User, file
   }
   yield* keepVersion(user.tenant, user.id, packVersion(pack))
   const at = yield* nowIso
-  yield* store((s: PackStore) =>
-    s.putPackUpload({ tenant: user.tenant, id, hash, uploadedBy: user.id, uploadedAt: at })
-  )
-  yield* store((s: AuditStore) => s.appendAudit(entry(user, at, `${id} uploaded (${hash})`)))
+  const upload = { tenant: user.tenant, id, hash, uploadedBy: user.id, uploadedAt: at }
+  const summary = packView({ pack, origin: "file", upload })
+  yield* store((s: PackStore) => s.putPackUpload({ ...upload, summary }, entry(user, at, `${id} uploaded (${hash})`)))
   return { id, hash } satisfies PackUploaded
 })
 
 /** Takes an uploaded pack off the list. One that is installed stays installed, and its versions are kept. */
 export const deletePackFile = Effect.fn("api.deletePackFile")(function*(user: User, id: string) {
   yield* mayInstall(user)
-  if (!(yield* store((s: PackStore) => s.deletePackUpload(user.tenant, id)))) return yield* Effect.fail(new NotFound())
-  const at = yield* nowIso
-  yield* store((s: AuditStore) => s.appendAudit(entry(user, at, `${id} file removed`)))
+  const audit = entry(user, yield* nowIso, `${id} file removed`)
+  if (!(yield* store((s: PackStore) => s.deletePackUpload(user.tenant, id, audit)))) {
+    return yield* Effect.fail(new NotFound())
+  }
   return { ok: true }
 })

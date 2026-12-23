@@ -344,12 +344,17 @@ export class MemoryStore implements Store {
     Effect.sync(() =>
       [...this.packUploads.values()].filter((u) => u.tenant === tenant).sort((a, b) => a.id.localeCompare(b.id))
     )
-  putPackUpload = (u: PackUpload) =>
+  putPackUpload = (u: PackUpload, audit: AuditEntry) =>
     Effect.sync(() => {
       this.packUploads.set(JSON.stringify([u.tenant, u.id]), u)
+      this.audit.push(audit)
     })
-  deletePackUpload = (tenant: TenantId, id: string) =>
-    Effect.sync(() => this.packUploads.delete(JSON.stringify([tenant, id])))
+  deletePackUpload = (tenant: TenantId, id: string, audit: AuditEntry) =>
+    Effect.sync(() => {
+      if (!this.packUploads.delete(JSON.stringify([tenant, id]))) return false
+      this.audit.push(audit)
+      return true
+    })
 
   listGrants = () => Effect.sync(() => [...this.grants.values()])
   putGrant = (g: Grant) =>

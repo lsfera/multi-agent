@@ -1,10 +1,12 @@
 // Installing an agent pack (docs/agent-packs-plan.md): all of it or nothing, exactly what was previewed, and its parts
 // locked until it is detached. On a real Postgres and Temporal.
+import { canonicalHash } from "@agent-platform/arc-runtime"
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 import type { PackCatalog } from "../src"
 import { Unavailable } from "../src/domain/errors"
 import { runId, tenantId } from "../src/domain/ids"
+import type { PackContent } from "../src/domain/packs"
 import { ChangeHub } from "../src/edge/events"
 import { address, packs, setupWith } from "./support/packs"
 import { freshTemporal } from "./support/temporal"
@@ -14,6 +16,13 @@ const setup = setupWith(temporal.controller)
 type Api = Awaited<ReturnType<typeof setup>>
 const acme = tenantId("acme")
 const desk = packs.list().find((p) => p.id === "parcel-desk")!
+
+/** The test pack, as if its author had written something else in it. */
+const altered = (change: (content: PackContent) => Partial<PackContent>) => {
+  const { hash: _, ...content } = desk
+  const next = { ...content, ...change(content) }
+  return { ...next, hash: canonicalHash(next) }
+}
 
 /** What the console shows of the parts a tenant has. */
 const parts = async (t: Api, user = "carol") => {
@@ -153,6 +162,21 @@ describe("installing a pack", () => {
     expect((await t.list()).installed).toEqual([])
   })
 
+  it("says before the install that a setting's value could not be kept", async () => {
+    const noted = altered((c) => ({
+      jobs: c.jobs.map((j) => j.id === "late-parcels" ? { ...j, input: { ...j.input, note: "x" } } : j),
+      settings: [...c.settings, { id: "note", label: "Note", kind: "input", job: "late-parcels", field: "note" }]
+    }))
+    const t = await setup({ packs: { list: () => [noted] } })
+    for (const note of ["a\u0000b", "\ud800"]) {
+      expect((await t.plan("parcel-desk", { address, note })).blockers).toMatchObject([
+        { kind: "setting", setting: "note", reason: "the value holds a character that cannot be stored" }
+      ])
+      expect((await t.install("parcel-desk", { address, note })).status).toBe(409)
+    }
+    expect((await t.install("parcel-desk", { address, note: "Grüße 🎉" })).status).toBe(200)
+  })
+
   it("installs once when asked twice at the same moment", async () => {
     const t = await setup()
     const { hash: plan } = await t.plan("parcel-desk", { address })
@@ -281,6 +305,38 @@ describe("the parts of an installed pack", () => {
     expect(await parts(t)).toEqual(nothing)
     // With its parts gone it can be installed again.
     expect((await t.install("parcel-desk", { address })).status).toBe(200)
+  })
+
+  it("keep what only a pack can say when the form saves a job again", async () => {
+    const strict = altered((c) => ({
+      jobs: c.jobs.map((j) =>
+        j.id === "late-parcels"
+          ? { ...j, ownDatabaseLogin: true, schedule: { ...j.schedule!, startPaused: true } }
+          : { ...j, push: { ...j.push!, maxBodyBytes: 2048 } }
+      )
+    }))
+    const t = await setup({ packs: { list: () => [strict] } })
+    await t.install("parcel-desk", { address })
+    await t.ok("POST", "/api/packs/parcel-desk/detach", "carol")
+    const jobs = async () => (await Effect.runPromise(t.store.listJobDefinitions(acme))).map((d) => d.job)
+    const [late, lost] = await jobs()
+    expect([late!.ownDatabaseLogin, late!.schedule!.startPaused, lost!.push!.maxBodyBytes, lost!.push!.maxStringLength])
+      .toEqual([true, true, 2048, 20])
+    // What the console sends: it knows none of the four.
+    const { ownDatabaseLogin: _o, tenant: _t, schedule, ...rest } = late!
+    const { startPaused: _s, ...when } = schedule!
+    await t.ok("PUT", `/api/definitions/jobs/${late!.id}`, "carol", { ...rest, name: "Mine", schedule: when })
+    const { push, tenant: _u, ...other } = lost!
+    const { maxBodyBytes: _b, maxStringLength: _m, ...sent } = push!
+    const hook = { ...other, name: "Mine too", push: { format: "cloudevents", ...sent } }
+    await t.ok("PUT", `/api/definitions/jobs/${lost!.id}`, "carol", hook)
+    expect(await jobs()).toEqual([
+      { ...late, name: "Mine" },
+      { ...lost, name: "Mine too", push: { ...push, format: "cloudevents" } }
+    ])
+    // A start that is taken out takes what was said about it along.
+    await t.ok("PUT", `/api/definitions/jobs/${late!.id}`, "carol", { ...rest, name: "Mine" })
+    expect((await jobs())[0]).toEqual({ ...rest, tenant: "acme", name: "Mine", ownDatabaseLogin: true })
   })
 
   it("leaves what is not a part alone", async () => {

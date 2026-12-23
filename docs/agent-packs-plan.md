@@ -167,6 +167,12 @@ refund that a person approved.
 - **After detaching, the pack cannot be installed again** until its parts are deleted by hand: their ids are taken.
 - A zip may hold the folder itself, and what macOS adds to a zip (`__MACOSX`, `.DS_Store`) is passed over.
 - An uploaded pack is checked again by today's rules at each preview, as one in git is at each start.
+- The review of K2 added limits, as a file may be made to be expensive: a pack requires at most 100 names of a kind, has
+  at most 50 settings, and at most 50 problems are said of it. A job may read events of at most 1 MiB, since they are
+  read before their signature is checked. An API's document is read up to a count, as references let a small one say
+  something endless (this also held for the console's form).
+- The console's form does not know all that a job of a pack can say (`ownDatabaseLogin`, `startPaused`, limits on an
+  event). Saving such a job by hand, once the pack is detached, keeps them.
 
 **K3. Console.** A Packs page (build group): list, a file picker for a zip, settings form, preview, install, what is
 still to do. Agents, Jobs, Skills and APIs say which pack a part belongs to, and so does the admission screen. Console

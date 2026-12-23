@@ -69,6 +69,7 @@ describe("a pack in git", () => {
   const agent = "agents/parcel-reader.spec.json"
   const lead = "agents/parcel-lead.spec.json"
   const late = "jobs/late-parcels.job.json"
+  const hook = "jobs/parcel-lost.job.json"
   const setting = (over: object) => (p: any) => ({ ...p, settings: [...p.settings, { label: "x", ...over }] })
   it.each<[string, string, (old: any) => unknown, string]>([
     ["a field it does not know", "pack.json", (p) => ({ ...p, secrets: [] }), "pack.json"],
@@ -101,6 +102,19 @@ describe("a pack in git", () => {
     ["a job of a team", late, (j) => ({ ...j, team: "support" }), "a job of a pack names no tenant or team"],
     ["a job for an agent it does not bring", late, (j) => ({ ...j, agentId: "x" }), "x is not an agent of the pack"],
     ["a schedule that is too tight", late, (j) => ({ ...j, schedule: { every: "5s", overlap: "skip" } }), "every 1m"],
+    // Read before the signature is checked, so anyone could send it.
+    [
+      "a webhook that reads events of any size",
+      hook,
+      (j) => ({ ...j, push: { ...j.push, maxBodyBytes: 2e9 } }),
+      "1 MiB"
+    ],
+    [
+      "a webhook that takes a field of any length",
+      hook,
+      (j) => ({ ...j, push: { ...j.push, maxStringLength: 1e6 } }),
+      "at most 2000 characters"
+    ],
     ["a requirement nothing uses", "pack.json", (p) => ({ ...p, requires: { peers: ["stock"] } }), "stock"],
     [
       "a requirement it brings itself",

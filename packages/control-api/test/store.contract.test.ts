@@ -1095,17 +1095,34 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     it("points an uploaded pack's id at a version, per tenant, and at a newer one after", async () => {
       const { store } = await make()
       const tenant = tenantOf(), other = tenantOf()
-      const one = { tenant, id: "desk", hash: "sha256:1", uploadedBy: "carol", uploadedAt: at }
+      const one = {
+        tenant,
+        id: "desk",
+        hash: "sha256:1",
+        uploadedBy: "carol",
+        uploadedAt: at,
+        summary: { title: "Desk" }
+      }
       const two = { ...one, hash: "sha256:2", uploadedAt: "2026-12-23T11:00:00.000Z" }
-      await run(store.putPackUpload(one))
-      await run(store.putPackUpload({ ...one, id: "audit" }))
-      await run(store.putPackUpload({ ...one, tenant: other }))
-      await run(store.putPackUpload(two))
+      const wrote = runOf()
+      const entry = (outcome: string) => ({ runId: wrote, ts: at, step: "pack", outcome })
+      await run(store.putPackUpload(one, entry("one")))
+      await run(store.putPackUpload({ ...one, id: "audit" }, entry("audit")))
+      await run(store.putPackUpload({ ...one, tenant: other }, entry("other")))
+      await run(store.putPackUpload(two, entry("two")))
       expect(await run(store.listPackUploads(tenant))).toEqual([{ ...one, id: "audit" }, two])
-      expect(await run(store.deletePackUpload(tenant, "desk"))).toBe(true)
-      expect(await run(store.deletePackUpload(tenant, "desk"))).toBe(false)
+      expect(await run(store.deletePackUpload(tenant, "desk", entry("gone")))).toBe(true)
+      expect(await run(store.deletePackUpload(tenant, "desk", entry("gone again")))).toBe(false)
       expect(await run(store.listPackUploads(tenant))).toHaveLength(1)
       expect(await run(store.listPackUploads(other))).toHaveLength(1)
+      // Each write with its entry, and none for a file that was not there.
+      expect((await run(store.listAudit(wrote))).map((e) => e.outcome)).toEqual([
+        "one",
+        "audit",
+        "other",
+        "two",
+        "gone"
+      ])
     })
   })
 

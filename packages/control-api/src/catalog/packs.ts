@@ -8,6 +8,7 @@ import { agentLimits, jobLimits, skillProblem, startProblem, teamProblem } from 
 import { Unavailable } from "../domain/errors"
 import { draftRequest, IntegrationRequestSchema } from "../domain/integration-request"
 import { JobSchema } from "../domain/jobs"
+import { unkeepable } from "../domain/keepable"
 import {
   defaultOf,
   type Pack,
@@ -53,7 +54,19 @@ const FILES = {
 type FileKind = keyof typeof FILES
 
 /** Names given more than once. */
-const repeated = (names: readonly string[]) => [...new Set(names.filter((n, i) => names.indexOf(n) !== i))]
+const repeated = (names: readonly string[]) => {
+  const seen = new Set<string>(), again = new Set<string>()
+  for (const n of names) (seen.has(n) ? again : seen).add(n)
+  return [...again]
+}
+
+/** The most that is said of one pack: a file made to be wrong in every line must not make an answer of every line. */
+const MAX_SAID = 50, MAX_LENGTH = 500
+const short = (s: string) => s.length > MAX_LENGTH ? `${s.slice(0, MAX_LENGTH)}...` : s
+const said = (problems: readonly string[]) => [
+  ...problems.slice(0, MAX_SAID).map(short),
+  ...(problems.length > MAX_SAID ? [`and ${problems.length - MAX_SAID} more`] : [])
+]
 
 /** A tool as the rules look at it: what the pack brings is known, what it requires is only a name. */
 interface KnownTool {
@@ -67,19 +80,19 @@ const agentProblems = (
   own: readonly KnownTool[]
 ): readonly string[] => {
   const byId = new Map(agents.map((a) => [a.id, a]))
+  const ownTools = new Map(own.map((t) => [t.name, t]))
+  const ownSkills = new Set(skills.map((s) => s.id))
   const required = new Set(requiredTools(requires))
   const restricted = new Set(own.filter((t) => t.restricted).map((t) => t.name))
-  const parametersOf = (name: string) => own.find((t) => t.name === name)?.parameters ?? []
+  const parametersOf = (name: string) => ownTools.get(name)?.parameters ?? []
   const about = (a: AgentSpec): readonly (string | undefined)[] => {
     const strangers = (a.team ?? []).filter((id) => !byId.has(id))
     return [
       agentLimits(a),
-      ...a.tools.filter((t) => !required.has(t) && !own.some((o) => o.name === t)).map((t) =>
+      ...a.tools.filter((t) => !required.has(t) && !ownTools.has(t)).map((t) =>
         `${a.id} uses ${t}, which the pack neither brings nor requires`
       ),
-      ...(a.skills ?? []).filter((id) => !skills.some((s) => s.id === id)).map((id) =>
-        `${a.id}: ${id} is not a skill of the pack`
-      ),
+      ...(a.skills ?? []).filter((id) => !ownSkills.has(id)).map((id) => `${a.id}: ${id} is not a skill of the pack`),
       ...(a.peers ?? []).filter((id) => !requires.peers.includes(id)).map((id) =>
         `${a.id} asks ${id}: ${id} is not among the peers the pack requires`
       ),
@@ -100,10 +113,11 @@ const requiredTools = (r: PackRequires) => [
 /** What a pack requires is what its agents use and it does not bring: no more, and said once. */
 const requirementProblems = ({ agents, requires }: Pick<Pack, "agents" | "requires">, own: readonly KnownTool[]) => {
   const tools = requiredTools(requires)
+  const ownTools = new Set(own.map((t) => t.name))
   const used = new Set(agents.flatMap((a) => [...a.tools, ...(a.peers ?? [])]))
   return [
     ...repeated(tools).map((t) => `${t} is required twice`),
-    ...tools.filter((t) => own.some((o) => o.name === t)).map((t) => `${t} is required and brought by the pack`),
+    ...tools.filter((t) => ownTools.has(t)).map((t) => `${t} is required and brought by the pack`),
     ...[...tools, ...requires.peers].filter((t) => !used.has(t)).map((t) => `${t} is required and no agent uses it`)
   ]
 }
@@ -156,34 +170,21 @@ type Drafted = Effect.Success<ReturnType<typeof draftRequest>>
  * What is wrong with a pack that was kept, by the rules of today: one in git is read at every start, and one that was
  * uploaded only once, maybe by an earlier release with other rules.
  */
-export const packProblems = (pack: PackContent): Effect.Effect<readonly string[]> =>
-  Effect.forEach(pack.integrations, draftRequest).pipe(
-    Effect.map((drafts) => [
-      ...pack.skills.flatMap((s) => {
-        const problem = skillProblem(s)
-        return problem ? [`${s.id}: ${problem}`] : []
-      }),
-      ...fitProblems(pack, knownTools(drafts))
-    ]),
-    Effect.catch((e) => Effect.succeed([e.reason]))
+export const packProblems = Effect.fnUntraced(function*(pack: PackContent) {
+  const [drafts, refused] = yield* Effect.partition(
+    pack.integrations,
+    (i) => Effect.mapError(draftRequest(i), (e) => `${i.id}: ${e.reason}`)
   )
-
-/** Deeper than any real document: what follows walks it by calling itself. */
-const MAX_DEPTH = 100
-const UNSTORABLE = /\0|\p{Surrogate}/u
-/** Why this value, read from JSON, could not be kept: the database holds no NUL and no half of a character. */
-const unkeepable = (value: unknown, depth = 0): string | undefined => {
-  if (depth > MAX_DEPTH) return `is nested more than ${MAX_DEPTH} deep`
-  if (typeof value === "string") {
-    return UNSTORABLE.test(value) ? "holds a character that cannot be stored" : undefined
-  }
-  if (value === null || typeof value !== "object") return undefined
-  for (const [key, inner] of Object.entries(value)) {
-    const problem = unkeepable(key) ?? unkeepable(inner, depth + 1)
-    if (problem) return problem
-  }
-  return undefined
-}
+  return said([
+    ...refused,
+    ...pack.skills.flatMap((s) => {
+      const problem = skillProblem(s)
+      return problem ? [`${s.id}: ${problem}`] : []
+    }),
+    // Without the tools of an API that is refused, all that uses them would look wrong too.
+    ...(refused.length > 0 ? [] : fitProblems(pack, knownTools(drafts)))
+  ])
+})
 
 /**
  * A pack from the text of its files, by path, wherever they were read: every check is here, so none depends on where a
@@ -292,7 +293,7 @@ export const parsePack = (id: string, texts: ReadonlyMap<string, string>) =>
         return yield* named(job satisfies PackJob, name, path)
       }))
 
-    if (wrong.length > 0 || Option.isNone(manifest)) return yield* Effect.fail(bad(wrong.join("; ")))
+    if (wrong.length > 0 || Option.isNone(manifest)) return yield* Effect.fail(bad(said(wrong).join("; ")))
     const { requires, settings, ...about } = manifest.value
     const content: PackContent = {
       ...about,
@@ -310,7 +311,7 @@ export const parsePack = (id: string, texts: ReadonlyMap<string, string>) =>
     }
     // All of them, so that one reading is enough to put a pack right.
     const problems = fitProblems(content, knownTools(integrations))
-    if (problems.length > 0) return yield* Effect.fail(bad(problems.join("; ")))
+    if (problems.length > 0) return yield* Effect.fail(bad(said(problems).join("; ")))
     return { ...content, hash: canonicalHash(content) } satisfies Pack
   })
 
