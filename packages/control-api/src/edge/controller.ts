@@ -160,7 +160,13 @@ const fromClient = (client: Client, queueBase: string, prefix: string): RunContr
       })
       yield* Effect.forEach(
         found.filter((id) => id.startsWith(prefix) && !wanted.has(id)),
-        (id) => attempt(() => client.schedule.getHandle(id).delete()),
+        (id) =>
+          attempt(() =>
+            client.schedule.getHandle(id).delete().catch((e: unknown) => {
+              // Temporal's list lags, so it may name one that is already gone: that is what was wanted.
+              if (!(e instanceof ScheduleNotFoundError)) throw e
+            })
+          ),
         { concurrency: SCHEDULE_CONCURRENCY, discard: true }
       )
       if (failed.length > 0) {

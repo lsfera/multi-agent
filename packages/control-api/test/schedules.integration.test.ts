@@ -115,6 +115,22 @@ describe("Temporal schedules and manual starts", () => {
     expect(Object.keys(await run(controller.scheduleStates([keep.id])))).toEqual([keep.id])
   })
 
+  it("has nothing to do for a stray schedule that is already gone, though Temporal still lists it", async () => {
+    const controller = await createTemporalController(address, queue, "gone")
+    const jobs = await Promise.all(Array.from({ length: 5 }, () => mk()))
+    await run(controller.syncSchedules(jobs.map((job) => ({ job, approvalWaivers: [], release: { id: "sha256:r" } }))))
+    const client = new Client({ connection: await Connection.connect({ address }) })
+    const listed = async () => {
+      const ids: string[] = []
+      for await (const s of client.schedule.list()) ids.push(s.scheduleId)
+      return ids.filter((id) => id.startsWith("@gone."))
+    }
+    await vi.waitFor(async () => expect(await listed()).toHaveLength(jobs.length), { timeout: 30_000, interval: 200 })
+    // Two instances find the same strays: whoever comes second is told there is no such schedule.
+    await Promise.all([run(controller.syncSchedules([])), run(controller.syncSchedules([]))])
+    expect(await run(controller.scheduleStates(jobs.map((j) => j.id)))).toEqual({})
+  })
+
   it("sets every other job's schedule when Temporal refuses one, then says which", async () => {
     const controller = await createTemporalController(address, queue)
     const good = await mk()
