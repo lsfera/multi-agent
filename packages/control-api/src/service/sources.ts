@@ -187,9 +187,9 @@ export const sourcesOf = (tenant: TenantId, i: SourceInputs): readonly ToolSourc
   return [...apis, ...databases, ...catalog, ...skills, ...peers]
 }
 
-/** The tenant's sources, read through the API's services. */
-export const tenantSources = Effect.fn("api.tenantSources")(function*(tenant: TenantId) {
-  return sourcesOf(tenant, {
+/** What a tenant's sources are made from now, read through the API's services. */
+export const sourceInputs = Effect.fn("api.sourceInputs")(function*(tenant: TenantId) {
+  return {
     integrations: yield* store((s: DefinitionStore) => s.listIntegrations(tenant)),
     scopes: yield* ScopesTag,
     dataSources: yield* DataSourcesTag,
@@ -198,8 +198,12 @@ export const tenantSources = Effect.fn("api.tenantSources")(function*(tenant: Te
     skills: yield* SkillsTag,
     peers: yield* PeersTag,
     madeSkills: yield* store((s: DefinitionStore) => s.listSkillDefinitions(tenant))
-  })
+  } satisfies SourceInputs
 })
+
+/** The tenant's sources as they are. */
+export const tenantSources = (tenant: TenantId) =>
+  Effect.map(sourceInputs(tenant), (inputs) => sourcesOf(tenant, inputs))
 
 /**
  * Refuses a trial or a test while the worker still serves a skill as it was before an edit. The spec's hash, which pins
