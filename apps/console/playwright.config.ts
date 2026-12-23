@@ -2,6 +2,7 @@ import { defineConfig } from "@playwright/test"
 import { fileURLToPath } from "node:url"
 
 const jobsDir = fileURLToPath(new URL("./e2e/jobs", import.meta.url))
+const packsDir = fileURLToPath(new URL("./e2e/packs", import.meta.url))
 // The repository's own catalog ships only a hosted server, with nothing to install; the catalog test grants the test entry (packages/testing/catalog).
 const directoryFile = fileURLToPath(new URL("../../deploy/compose/dev-directory.json", import.meta.url))
 const catalogDir = fileURLToPath(new URL("../../packages/testing/catalog", import.meta.url))
@@ -46,6 +47,7 @@ export default defineConfig({
           TEMPORAL_ADDRESS: "",
           DATABASE_URL: "",
           JOBS_DIR: jobsDir,
+          PACKS_DIR: packsDir,
           CATALOG_DIR: catalogDir,
           OIDC_ISSUER: "http://localhost:5556/dex",
           OIDC_CLIENT_ID: "console",
@@ -62,6 +64,7 @@ export default defineConfig({
           TEMPORAL_ADDRESS: "",
           DATABASE_URL: "",
           JOBS_DIR: jobsDir,
+          PACKS_DIR: packsDir,
           CATALOG_DIR: catalogDir,
           SAMPLE_DATA: "on"
         }

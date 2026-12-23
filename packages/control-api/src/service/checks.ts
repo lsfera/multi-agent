@@ -1,5 +1,5 @@
 import { type AgentSpec, specProblem } from "@agent-platform/arc-llm"
-import type { PackInstall, TenantId } from "@agent-platform/contracts"
+import type { PackInstall, PartOfPack, TenantId } from "@agent-platform/contracts"
 import { Effect } from "effect"
 import type { DataSourceCatalog } from "../catalog/data-sources"
 import type { PluginCatalog } from "../catalog/plugins"
@@ -141,6 +141,15 @@ export const packOf = (
   kind: PackInstall["parts"][number]["kind"],
   id: string
 ): PackInstall | undefined => installs.find((i) => i.parts.some((p) => p.kind === kind && p.id === id))
+
+/** For the views: which pack each of this tenant's definitions is a part of, if any. */
+export const partOfPack = Effect.fnUntraced(function*(tenant: TenantId) {
+  const installs = yield* store((s: PackStore) => s.listPackInstalls(tenant))
+  return (kind: PackInstall["parts"][number]["kind"], id: string): { pack?: PartOfPack } => {
+    const of = packOf(installs, kind, id)
+    return of ? { pack: { id: of.packId, title: of.title, origin: of.origin } } : {}
+  }
+})
 
 /**
  * A pack's part is changed through the pack only: an upgrade would have to overwrite what was changed by hand, or merge

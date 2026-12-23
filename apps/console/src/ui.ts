@@ -3,7 +3,7 @@ import { AsyncResult } from "effect/reactivity"
 import { Component, Subscription, UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { type Paged } from "./list"
-import { runHref } from "./routes"
+import { AppRoute, runHref } from "./routes"
 import { ago, exact } from "./time"
 
 // Pieces every page uses: plain view functions for what holds no state, components for what does.
@@ -127,6 +127,15 @@ export const Icon = <M>(h: Html.H<M>, name: "view" | "edit" | "run") => {
 /** A status as a small coloured word. */
 export const Badge = <M>(h: Html.H<M>, text: string) =>
   h.span.class("badge", `badge-${text}`).children(text.replaceAll("_", " "))
+
+/** That a definition came with a pack, which is why it has no way to change it here. */
+export const PartOfPack = <M>(h: Html.H<M>, pack: { readonly title: string; readonly origin: "git" | "file" }) =>
+  h.p.class("muted").children(
+    "Part of the pack ",
+    h.a.attr("href", AppRoute.Packs.href()).children(pack.title),
+    pack.origin === "file" ? ", which came from a file and was not reviewed in git" : "",
+    ". It is changed through the pack; detach the pack to change it by hand."
+  )
 
 /** A value as indented JSON. */
 export const Json = <M>(h: Html.H<M>, value: unknown) =>

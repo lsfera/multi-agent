@@ -22,6 +22,7 @@ import {
   type Version
 } from "../domain/versions"
 import type { AuditStore, ConfigStore, DefinitionStore, LockStore, RunStore, VersionStore } from "../store/store"
+import { partOfPack } from "./checks"
 import {
   allowed,
   ControllerTag,
@@ -275,7 +276,8 @@ export const tenantJobs = Effect.fn("api.tenantJobs")(function*(tenant: TenantId
   return [...git.filter((j) => j.tenant === tenant), ...made.filter((j) => !git.some((g) => g.id === j.id))]
 })
 
-const tenantJobContexts = (user: User) => Effect.gen(function*() {
+/** Every job of the tenant, with whether its admission still holds. */
+export const tenantJobContexts = (user: User) => Effect.gen(function*() {
   const mine = yield* tenantJobs(user.tenant)
   const admissions = yield* store((s: DefinitionStore) => s.listAdmissions(user.tenant))
   const agents = yield* store((s: DefinitionStore) => s.listAgents(user.tenant))
@@ -311,10 +313,17 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
   const usable = new Map((yield* tenantSkills(user.tenant)).map((s) => [s.skill.id, s.skill]))
   const reachable = usablePeers(user.tenant, yield* ScopesTag, yield* PeersTag)
   // What the agent is, as far as the API knows: the console's words when it wrote them, else what a worker registered.
+  const specOf = (id: string) => made.find((d) => d.id === id)?.spec
   const agentOf = (id: string): JobView["agent"] => {
-    const spec = made.find((d) => d.id === id)?.spec
+    const spec = specOf(id)
     const known = agents.find((a) => a.id === id)
-    const team = teamOf(known, agents).map((t) => ({ id: t.id, tools: (t.member?.tools ?? []).map((x) => x.name) }))
+    // A member too: what it is told is admitted with the lead, so whoever admits reads it.
+    const team = (spec?.team ?? known?.team ?? []).map((id) => {
+      const member = specOf(id)
+      return member
+        ? { id, tools: [...member.tools], instructions: member.instructions }
+        : { id, tools: (agents.find((a) => a.id === id)?.tools ?? []).map((t) => t.name) }
+    })
     const asks = (spec?.peers ?? known?.peers ?? []).map((id) => {
       const peer = reachable.find((p) => p.id === id)
       // One the tenant no longer has is still named: the manager is told of everything the agent says it asks.
@@ -327,9 +336,11 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
     return known && { name: known.name, tools: known.tools.map((t) => t.name), ...lead }
   }
   const definitionRef = (id: string): ResourceRef => ({ type: "Definition", id, tenant: user.tenant })
+  const ofPack = yield* partOfPack(user.tenant)
   return yield* Effect.forEach(visible, ({ job: j, status, admission, release, ref }) =>
     Effect.gen(function*() {
       const origin = git.some((g) => g.id === j.id) ? "git" as const : "console" as const
+      const part = origin === "console" ? ofPack("job", j.id) : {}
       const releaseTest = yield* latestTest(j, release.hash)
       const keptTests = yield* keptTestsFor(user, j.agentId, release.content.agent)
       const skills = yield* skillsToReview(user.tenant, release, admission, usable)
@@ -340,12 +351,14 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
         agentId: j.agentId,
         manual: j.manual,
         origin,
+        ...part,
+        ...(j.ownDatabaseLogin ? { ownDatabaseLogin: true } : {}),
         input: { ...j.input },
         agent: agentOf(j.agentId),
         ...(j.test ? { test: { expect: { ...j.test.expect } } } : {}),
         ...(releaseTest ? { releaseTest } : {}),
         canTest: j.test !== undefined && (yield* allowed(user, "jobs/test", ref)),
-        canEdit: origin === "console" && (yield* allowed(user, "definitions/write", definitionRef(j.id))),
+        canEdit: origin === "console" && !part.pack && (yield* allowed(user, "definitions/write", definitionRef(j.id))),
         ...(keptTests ? { keptTests } : {}),
         ...(skills.length > 0 ? { skills } : {}),
         release: release.hash,
@@ -379,7 +392,8 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
           clients: [...j.a2a.clients],
           input: j.a2a.input,
           ratePerMinute: j.a2a.ratePerMinute,
-          maxConcurrent: j.a2a.maxConcurrent
+          maxConcurrent: j.a2a.maxConcurrent,
+          maxStringLength: j.a2a.maxStringLength
         },
         push: j.push && {
           format: j.push.format ?? "cloudevents",
@@ -387,7 +401,9 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
           secret: j.push.secret,
           input: j.push.input,
           ratePerMinute: j.push.ratePerMinute,
-          maxConcurrent: j.push.maxConcurrent
+          maxConcurrent: j.push.maxConcurrent,
+          maxStringLength: j.push.maxStringLength,
+          maxBodyBytes: j.push.maxBodyBytes
         },
         schedule: j.schedule &&
           {
@@ -395,6 +411,7 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
             every: j.schedule.every,
             timezone: j.schedule.timezone,
             overlap: j.schedule.overlap,
+            startPaused: j.schedule.startPaused,
             ...states[j.id]
           }
       } satisfies JobView

@@ -19,7 +19,15 @@ import type {
   SkillDefinition,
   VersionStore
 } from "../store/store"
-import { jobProblems, offeredTools, requireNotOfPack, savedWorld, specProblems, teamProblems } from "./checks"
+import {
+  jobProblems,
+  offeredTools,
+  partOfPack,
+  requireNotOfPack,
+  savedWorld,
+  specProblems,
+  teamProblems
+} from "./checks"
 import {
   allowed,
   ControllerTag,
@@ -72,6 +80,7 @@ export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: 
   const { tools } = offeredTools(yield* tenantSources(user.tenant))
   const written = yield* store((s: DefinitionStore) => s.listSkillDefinitions(user.tenant))
   const usable = yield* tenantSkills(user.tenant)
+  const ofPack = yield* partOfPack(user.tenant)
   return {
     skills: usable.map(({ skill, origin }) => {
       const d = origin === "console" ? written.find((x) => x.id === skill.id) : undefined
@@ -80,7 +89,9 @@ export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: 
         origin,
         version: skillVersion(skill).hash,
         usedBy: readersOf(skill.id, made, registered),
-        ...(d ? { createdBy: d.createdBy, ...(d.updatedBy ? { updatedBy: d.updatedBy } : {}) } : {})
+        ...(d
+          ? { createdBy: d.createdBy, ...(d.updatedBy ? { updatedBy: d.updatedBy } : {}), ...ofPack("skill", d.id) }
+          : {})
       }
     }).sort((a, b) => a.id.localeCompare(b.id)),
     agents: made.map((d) => ({
@@ -91,7 +102,8 @@ export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: 
       createdAt: d.createdAt,
       ...(d.updatedBy ? { updatedBy: d.updatedBy, updatedAt: d.updatedAt } : {}),
       // Has a worker picked up exactly this version?
-      ready: registered.some((a) => a.id === d.id && a.specHash === specHash(d.spec))
+      ready: registered.some((a) => a.id === d.id && a.specHash === specHash(d.spec)),
+      ...ofPack("agent", d.id)
     })),
     agentIds: [...new Set([...made.map((d) => d.id), ...registered.map((a) => a.id)])].sort(),
     chatAgentIds: [

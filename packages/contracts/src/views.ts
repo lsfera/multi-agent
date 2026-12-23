@@ -134,6 +134,11 @@ export const AgentSpecDataSchema = Schema.Struct({
   })
 })
 
+/** Where a pack came from: reviewed in git, or a file this tenant uploaded, which nobody reviewed there. */
+export const PackOriginSchema = Schema.Literals(["git", "file"])
+/** The installed pack a definition is a part of: it is changed through the pack, not by hand. */
+export const PartOfPackSchema = Schema.Struct({ id: Schema.String, title: Schema.String, origin: PackOriginSchema })
+
 /** An agent made in the console. `ready`: a worker has picked up this version. */
 export const SavedAgentSchema = Schema.Struct({
   id: Schema.String,
@@ -144,7 +149,8 @@ export const SavedAgentSchema = Schema.Struct({
   /** The last time it was saved again. */
   updatedBy: Schema.optional(Schema.String),
   updatedAt: Schema.optional(Schema.String),
-  ready: Schema.Boolean
+  ready: Schema.Boolean,
+  pack: Schema.optional(PartOfPackSchema)
 })
 
 /**
@@ -172,7 +178,8 @@ export const SkillViewSchema = Schema.Struct({
   version: Schema.String,
   usedBy: list(Schema.String),
   createdBy: Schema.optional(Schema.String),
-  updatedBy: Schema.optional(Schema.String)
+  updatedBy: Schema.optional(Schema.String),
+  pack: Schema.optional(PartOfPackSchema)
 })
 
 /**
@@ -290,6 +297,9 @@ export const JobViewSchema = Schema.Struct({
   manual: Schema.Boolean,
   /** Where the definition lives: a file in git, or made in the console. */
   origin: Schema.Literals(["git", "console"]),
+  pack: Schema.optional(PartOfPackSchema),
+  /** Its runs use only a database login bound to this job, never a shared one. */
+  ownDatabaseLogin: Schema.optional(Schema.Boolean),
   /** What every run is given, and what the agent may do: what a manager admits. */
   input: Schema.Record(Schema.String, Scalar),
   agent: Schema.optional(
@@ -308,8 +318,12 @@ export const JobViewSchema = Schema.Struct({
           })
         )
       ),
-      /** For a lead: its members and what each may do, admitted with it. */
-      team: Schema.optional(list(Schema.Struct({ id: Schema.String, tools: list(Schema.String) })))
+      /** For a lead: its members, what each may do and, when made in the console, what each is told: admitted with it. */
+      team: Schema.optional(list(Schema.Struct({
+        id: Schema.String,
+        tools: list(Schema.String),
+        instructions: Schema.optional(Schema.String)
+      })))
     })
   ),
   /** What to check an answer against, when the job says. */
@@ -346,7 +360,8 @@ export const JobViewSchema = Schema.Struct({
       clients: list(Schema.String),
       input: Schema.Record(Schema.String, Schema.Literals(["string", "number", "boolean"])),
       ratePerMinute: Schema.Number,
-      maxConcurrent: Schema.Number
+      maxConcurrent: Schema.Number,
+      maxStringLength: Schema.optional(Schema.Number)
     })
   ),
   /** Write tools of the agent: the ones a manager may waive approval for. */
@@ -361,7 +376,9 @@ export const JobViewSchema = Schema.Struct({
       secret: Schema.String,
       input: Schema.Record(Schema.String, Schema.Literals(["string", "number", "boolean"])),
       ratePerMinute: Schema.Number,
-      maxConcurrent: Schema.Number
+      maxConcurrent: Schema.Number,
+      maxStringLength: Schema.optional(Schema.Number),
+      maxBodyBytes: Schema.optional(Schema.Number)
     })
   ),
   schedule: Schema.optional(Schema.Struct({
@@ -369,6 +386,8 @@ export const JobViewSchema = Schema.Struct({
     every: Schema.optional(Schema.String),
     timezone: Schema.optional(Schema.String),
     overlap: Schema.String,
+    /** Admitting it does not start it: someone who may edit the job resumes it. */
+    startPaused: Schema.optional(Schema.Boolean),
     paused: Schema.optional(Schema.Boolean),
     nextRuns: Schema.optional(list(Schema.String)),
     lastRunAt: Schema.optional(Schema.String)
@@ -567,7 +586,8 @@ export const ApiIntegrationSchema = Schema.Struct({
 export const ApiIntegrationViewSchema = Schema.Struct({
   ...ApiIntegrationSchema.fields,
   keyPermitted: Schema.Boolean,
-  version: Schema.String
+  version: Schema.String,
+  pack: Schema.optional(PartOfPackSchema)
 })
 export const IntegrationsViewSchema = Schema.Struct({
   integrations: list(ApiIntegrationViewSchema),
@@ -591,8 +611,9 @@ export const PackSettingSchema = Schema.Struct({
   kind: Schema.Literals(["address", "key", "model", "schedule", "hook_secret", "input"]),
   /** The integration or job it belongs to. Absent for the model, which is that of every agent of the pack. */
   of: Schema.optional(Schema.String),
-  /** For an input: the field of the job's input. */
+  /** For an input: the field of the job's input, and what kind of value it takes. */
   field: Schema.optional(Schema.String),
+  type: Schema.optional(Schema.Literals(["string", "number", "boolean"])),
   /** There is no default: each tenant gives its own. */
   required: Schema.Boolean,
   default: Schema.optional(Schema.Union([
@@ -606,8 +627,6 @@ export const PackSettingSchema = Schema.Struct({
     })
   ]))
 })
-/** Where a pack came from: reviewed in git, or a file this tenant uploaded, which nobody reviewed there. */
-export const PackOriginSchema = Schema.Literals(["git", "file"])
 export const PackSchema = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
@@ -647,11 +666,28 @@ export const PackInstallSchema = Schema.Struct({
   installedBy: Schema.String,
   installedAt: Schema.String
 })
+/** What is left for people once a pack is there. */
+export const PackTodoSchema = Schema.Struct({
+  kind: Schema.Literals(["bind_key", "admit_job"]),
+  reason: Schema.String,
+  /** For a key: the slot to bind a secret to. */
+  slot: Schema.optional(Schema.String),
+  /** The jobs it is for. */
+  jobs: list(Schema.String)
+})
+/**
+ * An installed pack as the console shows it, with what is still to do as things are now. `todo` is absent for whoever
+ * may not read the tenant's keys and every job of the pack.
+ */
+export const InstalledPackSchema = Schema.Struct({
+  ...PackInstallSchema.fields,
+  todo: Schema.optional(list(PackTodoSchema))
+})
 export const PacksViewSchema = Schema.Struct({
   /** Those it may install: the ones in git, and the files it uploaded. */
   packs: list(PackSchema),
   /** Those it has, also one that is no longer in git. */
-  installed: list(PackInstallSchema),
+  installed: list(InstalledPackSchema),
   /** May preview, install, detach and upload one. */
   canInstall: Schema.Boolean
 })
@@ -695,15 +731,7 @@ export const PackPlanSchema = Schema.Struct({
   /** What its agents would be told: the instructions of each, and the text of each skill. */
   texts: list(Schema.Struct({ kind: Schema.Literals(["agent", "skill"]), id: Schema.String, text: Schema.String })),
   blockers: list(PackBlockerSchema),
-  /** What is left for people once it is installed. */
-  todo: list(Schema.Struct({
-    kind: Schema.Literals(["bind_key", "admit_job"]),
-    reason: Schema.String,
-    /** For a key: the slot to bind a secret to. */
-    slot: Schema.optional(Schema.String),
-    /** The jobs it is for. */
-    jobs: list(Schema.String)
-  })),
+  todo: list(PackTodoSchema),
   /** Identity of all of the above for this tenant: installing names it, so what is installed is what was read. */
   hash: Schema.String
 })

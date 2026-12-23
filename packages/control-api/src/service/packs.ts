@@ -62,9 +62,10 @@ import {
   type World,
   worldOf
 } from "./checks"
-import { allowed, JobsTag, keepVersion, PacksTag, parse, require_, store, StoreTag } from "./core"
+import { mayReadKeys } from "./config"
+import { allowed, filterAllowed, JobsTag, keepVersion, PacksTag, parse, require_, store, StoreTag } from "./core"
 import { keysOf, permitted } from "./integrations"
-import { reconcileSchedules } from "./jobs"
+import { reconcileSchedules, tenantJobContexts } from "./jobs"
 import { sourcesRead, usablePeers, usableSkills } from "./sources"
 
 // Agent packs (docs/agent-packs-plan.md). A preview puts a pack's parts beside what the tenant has, holds them to the
@@ -128,6 +129,12 @@ const offered = Effect.fnUntraced(function*(tenant: TenantId, id: string) {
   return found
 })
 
+/** Said for a required one too, whose example is not given as a default. */
+const inputType = (example: unknown) => {
+  const type = typeof example
+  return type === "string" || type === "number" || type === "boolean" ? { type } : {}
+}
+
 const settingView = (pack: Pack) => (s: PackSetting): PackSettingView => {
   const of = settingTarget(s)
   const value = s.required ? undefined : defaultOf(pack, s)
@@ -136,7 +143,7 @@ const settingView = (pack: Pack) => (s: PackSetting): PackSettingView => {
     label: s.label,
     kind: s.kind,
     ...(of === undefined ? {} : { of }),
-    ...(s.kind === "input" ? { field: s.field } : {}),
+    ...(s.kind === "input" ? { field: s.field, ...inputType(defaultOf(pack, s)) } : {}),
     required: s.required === true,
     ...(value === undefined ? {} : { default: value })
   }
@@ -168,10 +175,40 @@ const packView = ({ origin, pack: p, upload }: Offered): PackView => ({
   }
 })
 
+/** Does a summary say all that this release says? One kept before an input said its type does not. */
+const says = (p: PackView) => p.settings.every((s) => s.kind !== "input" || s.type !== undefined)
+
 /** An uploaded pack as a list shows it: from the summary kept with it, and from the pack itself only if that is of another release. */
 const uploadView = Effect.fnUntraced(function*(upload: PackUpload) {
   const kept = Schema.decodeUnknownOption(PackSchema)(upload.summary, { onExcessProperty: "error" })
-  return Option.isSome(kept) ? [kept.value] : (yield* fromUpload(upload)).map(packView)
+  return Option.isSome(kept) && says(kept.value) ? [kept.value] : (yield* fromUpload(upload)).map(packView)
+})
+
+/**
+ * What the tenant has installed, with what people still have to do for it, as things are now. That says which keys are
+ * not bound and which jobs are not admitted, so it is only for those who may read both.
+ */
+const installed = Effect.fnUntraced(function*(user: User) {
+  const installs = yield* store((s: PackStore) => s.listPackInstalls(user.tenant))
+  if (installs.length === 0) return []
+  const h = yield* holdings(user.tenant)
+  const w = worldOf(user.tenant, h)
+  const bindings = yield* store((s: ConfigStore) => s.listBindings(user.tenant))
+  const jobs = yield* tenantJobContexts(user)
+  const readable = yield* filterAllowed(jobs, (c) => allowed(user, "jobs/read", c.ref))
+  const seesKeys = yield* mayReadKeys(user)
+  return installs.map((i) => {
+    const ours = ({ job }: { readonly job: Job }) => i.parts.some((p) => p.kind === "job" && p.id === job.id)
+    const mine = jobs.filter(ours)
+    if (!seesKeys || readable.filter(ours).length < mine.length) return i
+    return {
+      ...i,
+      todo: [
+        ...keysToBind(w, h, mine.map((c) => c.job), bindings),
+        ...toAdmit(mine.filter((c) => c.status !== "admitted").map((c) => c.job))
+      ]
+    }
+  })
 })
 
 export const listPacks = Effect.fn("api.listPacks")(function*(user: User) {
@@ -180,7 +217,7 @@ export const listPacks = Effect.fn("api.listPacks")(function*(user: User) {
   const own = (yield* Effect.forEach(uploads, uploadView)).flat()
   return {
     packs: [...git.map(packView), ...own].sort((a, b) => a.id.localeCompare(b.id)),
-    installed: [...(yield* store((s: PackStore) => s.listPackInstalls(user.tenant)))],
+    installed: yield* installed(user),
     canInstall: (yield* allowed(user, "definitions/write", definitions(user))) &&
       (yield* allowed(user, "integrations/write", integrations(user)))
   } satisfies PacksView
@@ -394,8 +431,8 @@ const merged = (found: readonly PackBlocker[]): PackBlocker[] => {
 
 const KEYED = ["anthropic", "openai"]
 
-/** What people do once the pack is there: keys no secret is bound to, and a manager's admission of each job. */
-const todoOf = (w: World, h: Holdings, d: Drafted, bindings: readonly Binding[]): PackPlan["todo"] => {
+/** The keys these jobs need that no secret is bound to. */
+const keysToBind = (w: World, h: Holdings, jobs: readonly Job[], bindings: readonly Binding[]): PackPlan["todo"] => {
   const keys = new Map<string, PackPlan["todo"][number]>()
   const need = (job: Job, slot: string, reason: string) => {
     const seen = keys.get(reason)
@@ -403,7 +440,7 @@ const todoOf = (w: World, h: Holdings, d: Drafted, bindings: readonly Binding[])
       keys.set(reason, { kind: "bind_key", slot, reason, jobs: [...(seen?.jobs ?? []), job.id] })
     }
   }
-  for (const job of d.jobs) {
+  for (const job of jobs) {
     const lead = w.made.get(job.agentId)
     const team = [lead, ...(lead?.team ?? []).map((id) => w.made.get(id))].flatMap((a) => a ?? [])
     const bound = (slot: string) =>
@@ -426,15 +463,11 @@ const todoOf = (w: World, h: Holdings, d: Drafted, bindings: readonly Binding[])
       }
     }
   }
-  return [
-    ...keys.values(),
-    ...d.jobs.map((j) => ({
-      kind: "admit_job" as const,
-      reason: `a manager admits ${j.id} before it runs`,
-      jobs: [j.id]
-    }))
-  ]
+  return [...keys.values()]
 }
+
+const toAdmit = (jobs: readonly Job[]): PackPlan["todo"] =>
+  jobs.map((j) => ({ kind: "admit_job", reason: `a manager admits ${j.id} before it runs`, jobs: [j.id] }))
 
 type Settings = Readonly<Record<string, unknown>>
 
@@ -576,7 +609,7 @@ const prepared = Effect.fnUntraced(function*(user: User, id: string, settings: S
       ...drafted.agents.map(({ id, instructions }) => ({ kind: "agent" as const, id, text: instructions }))
     ],
     blockers,
-    todo: todoOf(world, then, drafted, bindings)
+    todo: [...keysToBind(world, then, drafted.jobs, bindings), ...toAdmit(drafted.jobs)]
   } satisfies Omit<PackPlan, "hash">
   return {
     pack,

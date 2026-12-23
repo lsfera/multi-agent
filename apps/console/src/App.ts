@@ -15,6 +15,7 @@ import { HomePage } from "./pages/HomePage"
 import { IntegrationsPage } from "./pages/IntegrationsPage"
 import { JobsPage } from "./pages/JobsPage"
 import { KeysPage } from "./pages/KeysPage"
+import { PacksPage } from "./pages/PacksPage"
 import { RunsPage } from "./pages/RunsPage"
 import { SettingsPage } from "./pages/SettingsPage"
 import { SkillsPage } from "./pages/SkillsPage"
@@ -190,6 +191,7 @@ const Shell = Html.component({
           ChatRun: (r) => ChatPage(h, { key: `chat:${r.params.id}`, props: { user, job: null, run: r.params.id } }),
           Apis: (r) =>
             IntegrationsPage(h, { key: `apis?${r.search.find ?? ""}`, props: { user, find: r.search.find ?? "" } }),
+          Packs: () => PacksPage(h, { key: "packs", props: { user } }),
           Catalog: () => CatalogPage(h, { key: "catalog" }),
           Agents: () => AgentsPage(h, { key: "agents", props: { user } }),
           Skills: () => SkillsPage(h, { key: "skills" }),

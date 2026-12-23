@@ -73,7 +73,9 @@ export class Api extends Context.Service<Api, {
             HttpClientRequest.setHeader("content-type", "application/json")
           )
           if (Option.isSome(bearer)) request = HttpClientRequest.bearerToken(request, bearer.value)
-          if (body !== undefined) request = HttpClientRequest.bodyJsonUnsafe(request, body)
+          // A file goes as it is; everything else is JSON.
+          if (body instanceof Uint8Array) request = HttpClientRequest.bodyUint8Array(request, body, "application/zip")
+          else if (body !== undefined) request = HttpClientRequest.bodyJsonUnsafe(request, body)
           const response = yield* client.execute(request).pipe(
             Effect.mapError((e) =>
               new ApiFailure({ status: 0, message: `The control API cannot be reached: ${e.message}` })

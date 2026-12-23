@@ -35,10 +35,14 @@ export function buildSteps(f: BuildFacts): BuildStep[] {
       id: "tools",
       title: "Give agents tools",
       how: "Describe an API with its OpenAPI document, or install a server from the catalog. A database the tenant may "
-        + "use offers its queries as tools too.",
+        + "use offers its queries as tools too. Or install a pack, which brings an agent with all it needs.",
       done: f.tools > 0,
       status: count(f.tools, "tool", "tools"),
-      links: [{ page: "Apis", label: "Add an API" }, { page: "Catalog", label: "Open the catalog" }]
+      links: [
+        { page: "Apis", label: "Add an API" },
+        { page: "Catalog", label: "Open the catalog" },
+        { page: "Packs", label: "Install a pack" }
+      ]
     },
     {
       id: "agent",

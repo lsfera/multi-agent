@@ -1,0 +1,13 @@
+{
+  "id": "shelf-desk",
+  "title": "Shelf desk",
+  "version": "1.0.0",
+  "description": "Says which shelves are empty. All of it is made up, for the browser tests.",
+  "settings": [
+    { "id": "address", "label": "Address of the shelves API", "kind": "address", "integration": "shelves", "required": true },
+    { "id": "key", "label": "Key of the shelves API", "kind": "key", "integration": "shelves" },
+    { "id": "model", "label": "Model", "kind": "model" },
+    { "id": "when", "label": "When to look", "kind": "schedule", "job": "empty-shelves" },
+    { "id": "days", "label": "Empty for this many days", "kind": "input", "job": "empty-shelves", "field": "days" }
+  ]
+}

@@ -15,7 +15,7 @@ import { DEFAULT_MODEL } from "../forms"
 import { canOpen } from "../nav"
 import { AppRoute } from "../routes"
 import { short } from "../short"
-import { aria, ConfirmButton, failureText, Loading, PageHeader, Problem } from "../ui"
+import { aria, ConfirmButton, failureText, Loading, PageHeader, PartOfPack, Problem } from "../ui"
 import { AgentForm, membersOf, PeersSchema, suggestedModel } from "./agents/AgentForm"
 import { AgentTests } from "./agents/AgentTests"
 import { failedWith } from "./agents/helpers"
@@ -86,6 +86,7 @@ const AgentCard = Html.component({
         onEmit: { Closed: () => AgentCardMessage.ClosedEditor() }
       }))
     }
+    const changeable = canChange && a.pack === undefined
     return h.div.class("card").attr("aria-label", `agent ${a.id}`).children(
       h.div(
         h.strong(a.id),
@@ -111,13 +112,14 @@ const AgentCard = Html.component({
         h.a.attr("href", AppRoute.Jobs.href({ search: { find: a.id } })).children("Jobs of this agent")
       ),
       h.details(h.summary("JSON"), h.pre(JSON.stringify(a.spec, null, 2))),
+      a.pack !== undefined && PartOfPack(h, a.pack),
       h.div.class("row").children(
         canTry && h.button.class("primary").attr("type", "button").attr("aria-expanded", aria(m.trying && a.ready))
           .disabled(!a.ready).on("click", AgentCardMessage.ClickedTry()).children("Try"),
         h.button.attr("type", "button").attr("aria-pressed", aria(m.testing))
           .on("click", AgentCardMessage.ClickedTests()).children("Tests"),
-        canChange && h.button.attr("type", "button").on("click", AgentCardMessage.ClickedEdit()).children("Edit"),
-        canChange && ConfirmButton(h, {
+        changeable && h.button.attr("type", "button").on("click", AgentCardMessage.ClickedEdit()).children("Edit"),
+        changeable && ConfirmButton(h, {
           key: "delete",
           props: { label: "Delete", confirm: "Click again to delete this agent", busy: h.isRunning(DeleteAgent) },
           onEmit: { Confirmed: () => AgentCardMessage.ConfirmedDelete() }
