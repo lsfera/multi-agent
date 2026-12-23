@@ -67,6 +67,37 @@ describe("a pack's settings as typed", () => {
     })
   })
 
+  it("starts from what a tenant chose before, and sends it again with what is changed now", () => {
+    const has = { address: "https://api.parcels.example", days: 9, when: { every: "1d", overlap: "skip" }, gone: "x" }
+    const typed = typedFrom(settings, has)
+    expect(typed).toMatchObject({
+      days: "9",
+      "when/repeat": "every",
+      "when/every": "1d",
+      "when/cron": "",
+      loud: "true"
+    })
+    const { gone: _, ...still } = has // a setting the pack no longer has is not sent
+    expect(chosen(settings, typed)).toEqual(still)
+    // Put back to what the pack says: it follows the pack again.
+    expect(chosen(settings, { ...typed, days: "5" })).toEqual({ address: has.address, when: has.when })
+  })
+
+  it("keeps a schedule that starts paused, though it has no box for it", () => {
+    const when = { every: "1d", overlap: "skip", startPaused: true }
+    const typed = typedFrom(settings, { when })
+    expect(chosen(settings, typed)).toEqual({ when })
+    expect(chosen(settings, { ...typed, "when/every": "2d" })).toEqual({ when: { ...when, every: "2d" } })
+    const paused: PackSettingView = {
+      ...settings[3]!,
+      default: { cron: "0 7 * * 1", timezone: "UTC", ...when, every: undefined }
+    }
+    expect(chosen([paused], typedFrom([paused]))).toEqual({})
+    // Chosen to start at once, where the pack's own is paused.
+    const atOnce = { when: { every: "1d", overlap: "skip", startPaused: false } }
+    expect(chosen([paused], typedFrom([paused], atOnce))).toEqual(atOnce)
+  })
+
   it("sends what is not a number as it was typed, never as another number", () => {
     for (const days of ["", "five", "1e999", "NaN"]) expect(chosen(settings, { ...start, days })).toEqual({ days })
   })
@@ -77,7 +108,15 @@ describe("a pack's settings as typed", () => {
       said(7),
       said({ provider: "openai", id: "m" }),
       said({ every: "1d", overlap: "skip" }),
+      said({ every: "1d", overlap: "skip", startPaused: true }),
       said({ cron: "0 7 * * 1", timezone: "Europe/Rome", overlap: "skip" })
-    ]).toEqual(["https://x.example", "7", "openai m", "every 1d", "cron 0 7 * * 1 (Europe/Rome)"])
+    ]).toEqual([
+      "https://x.example",
+      "7",
+      "openai m",
+      "every 1d",
+      "every 1d, paused at first",
+      "cron 0 7 * * 1 (Europe/Rome)"
+    ])
   })
 })

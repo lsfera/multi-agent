@@ -24,6 +24,7 @@ export function withAuditLog(inner: Store): Store {
       inner.appendAuditOnce(e).pipe(Effect.tap((wrote) => wrote ? log(e) : Effect.void)),
     // Written with the pack, in its transaction.
     installPack: (w: PackWrite) => inner.installPack(w).pipe(Effect.tap((wrote) => wrote ? log(w.audit) : Effect.void)),
+    removePack: (install, e) => inner.removePack(install, e).pipe(Effect.tap((wrote) => wrote ? log(e) : Effect.void)),
     detachPack: (tenant, id, e) =>
       inner.detachPack(tenant, id, e).pipe(Effect.tap((wrote) => wrote ? log(e) : Effect.void)),
     putPackUpload: (u: PackUpload, e) => inner.putPackUpload(u, e).pipe(Effect.tap(() => log(e))),

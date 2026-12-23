@@ -13,6 +13,7 @@ import {
   allowed,
   DataSourcesTag,
   keepVersion,
+  oneAtATime,
   parse,
   PluginsTag,
   reconcileSchedules,
@@ -112,15 +113,18 @@ export const createIntegration = Effect.fn("api.createIntegration")(function*(us
   yield* audit(user, `${saved.id} created (${saved.tools.length} operations of ${address.host}, ${key})`, at)
   yield* reconcileSchedules // a job whose API changed is out of the catalog until admitted again
   return { ok: true }
-})
+}, oneAtATime)
 
-export const deleteIntegration = Effect.fn("api.deleteIntegration")(function*(user: User, id: string) {
-  yield* require_(user, "integrations/write", ref(user, id))
-  const saved = yield* store((s: DefinitionStore) => s.listIntegrations(user.tenant))
-  if (!saved.some((i) => i.id === id)) return yield* Effect.fail(new NotFound())
-  yield* requireNotOfPack(user.tenant, "integration", id)
-  yield* store((s: DefinitionStore) => s.deleteIntegration(user.tenant, id))
-  yield* audit(user, `${id} deleted`, yield* nowIso)
-  yield* reconcileSchedules
-  return { ok: true }
-})
+export const deleteIntegration = Effect.fn("api.deleteIntegration")(
+  function*(user: User, id: string) {
+    yield* require_(user, "integrations/write", ref(user, id))
+    const saved = yield* store((s: DefinitionStore) => s.listIntegrations(user.tenant))
+    if (!saved.some((i) => i.id === id)) return yield* Effect.fail(new NotFound())
+    yield* requireNotOfPack(user.tenant, "integration", id)
+    yield* store((s: DefinitionStore) => s.deleteIntegration(user.tenant, id))
+    yield* audit(user, `${id} deleted`, yield* nowIso)
+    return { ok: true }
+  },
+  oneAtATime,
+  Effect.tap(() => reconcileSchedules)
+)

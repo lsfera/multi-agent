@@ -70,13 +70,25 @@ export interface SkillDefinition {
   readonly updatedAt?: string
 }
 
-/** All that installing a pack writes: the record, every part, and the audit entry. */
-export interface PackWrite {
-  readonly install: PackInstall
+/** Definitions of every kind a pack brings. */
+export interface PackDefinitions {
   readonly integrations: ReadonlyArray<ApiIntegration>
   readonly skills: ReadonlyArray<SkillDefinition>
   readonly agents: ReadonlyArray<AgentDefinition>
   readonly jobs: ReadonlyArray<JobDefinition>
+}
+
+/** All that installing a pack writes: the record, every part it adds, and the audit entry. */
+export interface PackWrite extends PackDefinitions {
+  readonly install: PackInstall
+  /** For a tenant that has the pack. A part that stays the same is in none of these. */
+  readonly upgrade?: {
+    /** The record this was planned from: nothing is written if it is no longer that. */
+    readonly from: PackInstall
+    /** Parts it has that take other content under the same id. */
+    readonly changed: PackDefinitions
+    readonly removed: PackInstall["parts"]
+  }
   readonly audit: AuditEntry
 }
 
@@ -294,6 +306,7 @@ export interface DefinitionStore {
   insertTestRun(t: TestRun): Effect.Effect<void, Unavailable>
   /** The runs of an agent's tests, newest first. */
   listTestRuns(tenant: TenantId, agentId: string): Effect.Effect<ReadonlyArray<TestRun>, Unavailable>
+  /** With the keys bound to this job alone. */
   deleteJobDefinition(tenant: TenantId, id: JobId): Effect.Effect<void, Unavailable>
 }
 
@@ -301,10 +314,17 @@ export interface DefinitionStore {
 export interface PackStore {
   listPackInstalls(tenant: TenantId): Effect.Effect<ReadonlyArray<PackInstall>, Unavailable>
   /**
-   * Writes all of it, or nothing and false: when the tenant has the pack already, or an id of a part is taken. An
-   * admission left by an earlier job of one of its ids goes in the same write.
+   * Writes all of it, or nothing and false: when the tenant has the pack already (for an upgrade: when its record is no
+   * longer the one planned from), or an id of a part is taken. An admission left by an earlier job of one of its ids goes
+   * in the same write. A removed part takes with it what `removePack` says.
    */
   installPack(w: PackWrite): Effect.Effect<boolean, Unavailable>
+  /**
+   * Takes the record and every part away, with the audit entry: of a job its admission, of an agent its tests and what a
+   * worker registered. Versions, runs and what was audited stay. False, and nothing is written, unless the record is
+   * still this one.
+   */
+  removePack(install: PackInstall, audit: AuditEntry): Effect.Effect<boolean, Unavailable>
   /** Takes the record away, with its audit entry, and leaves the parts. False, and nothing is written, without one. */
   detachPack(tenant: TenantId, packId: string, audit: AuditEntry): Effect.Effect<boolean, Unavailable>
   listPackUploads(tenant: TenantId): Effect.Effect<ReadonlyArray<PackUpload>, Unavailable>

@@ -697,10 +697,28 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       expect(await run(store.insertJobDefinition({ ...job, tenant: other }))).toBe(false)
       expect(await run(store.listJobDefinitions(tenant))).toEqual([job])
       expect((await run(store.listAllJobDefinitions())).map((d) => d.id)).toContain(name)
+      // The keys bound to it alone go with it, and no others.
+      const bound = (over: object) => ({
+        tenant,
+        level: "job" as const,
+        scopeId: name as string,
+        slot: "db.shop",
+        secret: "shop-reader",
+        allowOverride: false,
+        setBy: "mia",
+        setAt: "2026-12-13T10:00:00.000Z",
+        ...over
+      })
+      const others = [bound({ scopeId: "another" }), bound({ level: "team" })]
+      for (const b of [bound({}), ...others, bound({ tenant: other })]) await run(store.putBinding(b))
       await run(store.deleteJobDefinition(other, name)) // another tenant's: nothing happens
       expect(await run(store.listJobDefinitions(tenant))).toHaveLength(1)
+      expect(await run(store.listBindings(tenant))).toHaveLength(3)
       await run(store.deleteJobDefinition(tenant, name))
       expect(await run(store.listJobDefinitions(tenant))).toEqual([])
+      const left = await run(store.listBindings(tenant))
+      expect(left).toHaveLength(2)
+      expect(left).toEqual(expect.arrayContaining(others))
     })
 
     it("keeps console skills by tenant, and saves one again only where it exists", async () => {
@@ -1090,6 +1108,154 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
         audit: [pack.audit, detached]
       })
       expect(await run(store.listPackInstalls(other))).toHaveLength(1)
+    })
+
+    /** `pack` with its agent and its API as other content, its skill gone and another job. */
+    const upgradeOf = (pack: PackWrite): PackWrite => {
+      const { tenant } = pack.install
+      const [agent] = pack.agents, [api] = pack.integrations, [job] = pack.jobs
+      const added = jobId(id())
+      const [i, s, a, j] = pack.install.parts
+      return {
+        install: {
+          ...pack.install,
+          version: "2.0.0",
+          hash: "sha256:p2",
+          parts: [{ ...i!, version: "sha256:i2" }, { ...a!, version: "sha256:a2" }, j!, { ...j!, id: added }]
+        },
+        integrations: [],
+        skills: [],
+        agents: [],
+        jobs: [{ ...job!, id: added, job: { ...job!.job, id: added } }],
+        upgrade: {
+          from: pack.install,
+          changed: {
+            integrations: [{ ...api!, baseUrl: "https://new.parcels.example" }],
+            skills: [],
+            agents: [{ ...agent!, spec: { ...agent!.spec, name: "Reader 2" }, updatedBy: "zoe", updatedAt: at }],
+            jobs: []
+          },
+          removed: [s!]
+        },
+        audit: { ...pack.audit, outcome: `${tenant} pack desk upgraded by zoe` }
+      }
+    }
+    const registered = (tenant: TenantId, agentId: string) => ({
+      id: agentId,
+      tenant,
+      name: "R",
+      description: "",
+      riskTier: "standard",
+      capabilities: [],
+      tools: [],
+      limits: { maxSteps: 1, approvalTimeoutMs: 1 }
+    })
+    /** What belongs to the pack's agent and job alone: a test, what a worker registered, an admission. */
+    const usedBy = async (store: Store, pack: PackWrite) => {
+      const { tenant } = pack.install
+      const agentId = pack.agents[0]!.id
+      await run(store.upsertAgent(registered(tenant, agentId)))
+      await run(
+        store.saveAgentTest({ tenant, agentId, id: "t1", version: "sha256:t", createdBy: "carol", createdAt: at })
+      )
+      await run(store.putAdmission({
+        tenant,
+        jobId: pack.jobs[0]!.id,
+        definitionHash: "sha256:a",
+        release: "sha256:r",
+        grants: { view: [], edit: [], run: ["operator"] },
+        waivedTools: [],
+        approvedBy: "mia",
+        approvedAt: at
+      }))
+      await run(store.putBinding({
+        tenant,
+        level: "job",
+        scopeId: pack.jobs[0]!.id,
+        slot: "db.shop",
+        secret: "shop-reader",
+        allowOverride: false,
+        setBy: "mia",
+        setAt: at
+      }))
+    }
+    const kept = async (store: Store, pack: PackWrite) => ({
+      agents: (await run(store.listAgents(pack.install.tenant))).map((a) => a.id),
+      tests: (await run(store.listAgentTests(pack.install.tenant, pack.agents[0]!.id))).map((t) => t.id),
+      admissions: (await run(store.listAdmissions(pack.install.tenant))).map((a) => a.jobId),
+      bound: (await run(store.listBindings(pack.install.tenant))).map((b) => b.scopeId)
+    })
+
+    it("upgrades a pack as one write: what changed, what is new and what goes, and nothing else", async () => {
+      const { store } = await make()
+      const pack = packOf(tenantOf()), other = packOf(tenantOf())
+      const { tenant } = pack.install
+      const second = upgradeOf(pack)
+      expect(await run(store.installPack(second))).toBe(false) // it has none to upgrade
+      expect(await held(store, tenant)).toEqual(nothing)
+      await run(store.installPack(pack))
+      await run(store.installPack(other))
+      await usedBy(store, pack)
+      expect(await run(store.installPack(second))).toBe(true)
+      expect(await held(store, tenant)).toEqual({
+        installs: [second.install],
+        integrations: second.upgrade!.changed.integrations,
+        skills: [],
+        agents: second.upgrade!.changed.agents,
+        jobs: [...pack.jobs, ...second.jobs].sort((a, b) => a.id < b.id ? -1 : 1),
+        audit: [pack.audit, second.audit]
+      })
+      // Whether the job's admission still holds is for its release to say.
+      expect(await kept(store, pack)).toEqual({
+        agents: [pack.agents[0]!.id],
+        tests: ["t1"],
+        admissions: [pack.jobs[0]!.id],
+        bound: [pack.jobs[0]!.id]
+      })
+      expect(await held(store, other.install.tenant)).toMatchObject({ skills: other.skills, agents: other.agents })
+      // From a record that is no longer there.
+      const now = await held(store, tenant)
+      expect(await run(store.installPack(upgradeOf(pack)))).toBe(false)
+      expect(await held(store, tenant)).toEqual(now)
+    })
+
+    it.each<[string, (p: PackWrite, s: Store) => Effect.Effect<unknown, unknown>]>([
+      ["an id it adds is taken", (p, s) => s.insertJobDefinition(p.jobs[0]!)],
+      ["a part it changes is gone", (p, s) => s.deleteAgentDefinition(p.install.tenant, p.install.parts[1]!.id)]
+    ])("writes nothing of an upgrade when %s", async (_why, meanwhile) => {
+      const { store } = await make()
+      const pack = packOf(tenantOf())
+      await run(store.installPack(pack))
+      const second = upgradeOf(pack)
+      await run(meanwhile(second, store))
+      const was = await held(store, pack.install.tenant)
+      expect(await run(store.installPack(second))).toBe(false)
+      expect(await held(store, pack.install.tenant)).toEqual(was)
+    })
+
+    it("removes a pack with every part and what belonged to it, only as it was read", async () => {
+      const { store } = await make()
+      const pack = packOf(tenantOf()), other = packOf(tenantOf())
+      const { tenant } = pack.install
+      await run(store.installPack(pack))
+      await run(store.installPack(other))
+      for (const p of [pack, other]) await usedBy(store, p)
+      await run(store.upsertAgent(registered(tenant, "mine")))
+      const removed = { ...pack.audit, outcome: `${tenant} pack desk removed by carol` }
+      const was = await held(store, tenant)
+      expect(await run(store.removePack({ ...pack.install, settings: { days: 6 } }, removed))).toBe(false)
+      expect(await held(store, tenant)).toEqual(was)
+      expect(await run(store.removePack(pack.install, removed))).toBe(true)
+      expect(await run(store.removePack(pack.install, removed))).toBe(false)
+      expect(await held(store, tenant)).toEqual({ ...nothing, audit: [pack.audit, removed] })
+      expect(await kept(store, pack)).toEqual({ agents: ["mine"], tests: [], admissions: [], bound: [] })
+      expect(await held(store, other.install.tenant)).toMatchObject({ skills: other.skills, jobs: other.jobs })
+      expect(await kept(store, other)).toMatchObject({
+        tests: ["t1"],
+        admissions: [other.jobs[0]!.id],
+        bound: [other.jobs[0]!.id]
+      })
+      expect(await run(store.installPack(pack))).toBe(true) // and it can be installed again
     })
 
     it("points an uploaded pack's id at a version, per tenant, and at a newer one after", async () => {

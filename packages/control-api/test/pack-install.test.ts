@@ -192,7 +192,9 @@ describe("installing a pack", () => {
     expect(await audited(t)).toHaveLength(1)
     expect(await parts(t)).toEqual(whole)
     // The preview then says one thing, not that each of its own ids is taken.
-    expect((await t.plan("parcel-desk", { address })).blockers.map((b) => b.reason)).toEqual(["this pack is installed"])
+    expect((await t.plan("parcel-desk", { address })).blockers.map((b) => b.reason)).toEqual([
+      "this pack is installed, with these settings"
+    ])
   })
 
   it("stands when Temporal is down, and the schedules are checked later", async () => {

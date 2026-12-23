@@ -822,10 +822,14 @@ test("jobs and APIs: a search narrows the list and a part of a card opens on a c
 })
 
 const packFolder = fileURLToPath(new URL("./packs/shelf-desk", import.meta.url))
-/** The test pack as a file, about crates instead of shelves, so that it is another pack with parts of its own. */
-const cratesZip = async (): Promise<Buffer> => {
+/**
+ * The test pack as a file, about something else than shelves, so that it is another pack with parts of its own.
+ * `changed`: what a later version of it says instead.
+ */
+const packZip = async (one: string, many: string, changed: Readonly<Record<string, string>> = {}): Promise<Buffer> => {
   const other = (text: string) =>
-    text.replaceAll("shelves", "crates").replaceAll("shelf", "crate").replaceAll("Shelf", "Crate")
+    Object.entries({ ...changed, shelves: many, shelf: one, Shelf: one[0]!.toUpperCase() + one.slice(1) })
+      .reduce((t, [from, to]) => t.replaceAll(from, to), text)
   const files = readdirSync(packFolder, { recursive: true, encoding: "utf8" })
     .filter((f) => statSync(join(packFolder, f)).isFile())
   const chunks: Buffer[] = []
@@ -948,7 +952,11 @@ test("packs: one from a file is only this tenant's, and says that nobody reviewe
   const file = page.getByLabel("Pack file")
   await file.setInputFiles({ name: "notes.zip", mimeType: "application/zip", buffer: Buffer.from("not a zip") })
   await expect(page.getByRole("alert")).toBeVisible()
-  await file.setInputFiles({ name: "crate-desk.zip", mimeType: "application/zip", buffer: await cratesZip() })
+  await file.setInputFiles({
+    name: "crate-desk.zip",
+    mimeType: "application/zip",
+    buffer: await packZip("crate", "crates")
+  })
   await expect(page.getByRole("status").filter({ hasText: "Uploaded crate-desk." })).toBeVisible()
   await expect(page.getByRole("alert")).toHaveCount(0)
   const available = page.getByLabel("pack crate-desk", { exact: true })
@@ -979,4 +987,151 @@ test("packs: one from a file is only this tenant's, and says that nobody reviewe
   await nav.getByRole("link", { name: "Packs" }).click()
   await expect(page.getByLabel("pack shelf-desk", { exact: true })).toBeVisible()
   await expect(page.getByText("crate-desk")).toHaveCount(0)
+})
+
+test("packs: a newer file upgrades one, its settings can change, and it is taken away whole", async ({ page, request }) => {
+  const api = "http://localhost:8787"
+  const { token } = await (await request.post(`${api}/auth/dev-login`, { data: { userId: "carol" } })).json()
+  const headers = { authorization: `Bearer ${token}` }
+  const upload = async (buffer: Buffer) => {
+    await page.getByLabel("Pack file").setInputFiles({ name: "bin-desk.zip", mimeType: "application/zip", buffer })
+    await expect(page.getByRole("status").filter({ hasText: "Uploaded bin-desk." })).toBeVisible()
+  }
+  await signIn(page, "Carol (tenant admin)")
+  const nav = page.getByRole("navigation")
+  await nav.getByRole("link", { name: "Packs" }).click()
+  await upload(await packZip("bin", "bins"))
+  const available = page.getByLabel("pack bin-desk", { exact: true })
+  await available.getByRole("button", { name: "Preview and install" }).click()
+  const first = page.getByLabel("install bin-desk")
+  await first.getByLabel("Address of the bins API").fill("https://api.parcels.example/v1")
+  await first.getByRole("button", { name: "Preview" }).click()
+  await first.getByRole("button", { name: "Install" }).click()
+  await expect(page.getByRole("status").filter({ hasText: "Installed Bin desk." })).toBeVisible()
+  await page.getByRole("button", { name: "Sign out" }).click()
+
+  // What the generic worker does once it has the agent, so that the manager can admit the job.
+  const { installed: installs } = await (await request.get(`${api}/api/packs`, { headers })).json() as {
+    installed: Array<{ packId: string; parts: Array<{ kind: string; id: string; version: string }> }>
+  }
+  const { parts } = installs.find((i) => i.packId === "bin-desk")!
+  const version = (kind: string) => parts.find((p) => p.kind === kind)!.version
+  const registered = await request.post(`${api}/internal/agents`, {
+    headers: { "x-ingest-token": "dev-ingest" },
+    data: {
+      tenant: "acme",
+      id: "bin-reader",
+      name: "Bin reader",
+      description: "",
+      riskTier: "standard",
+      tools: [{
+        name: "bins.listEmpty",
+        description: "List the empty bins",
+        sideEffect: "read",
+        classification: "internal",
+        capability: "bins.read"
+      }],
+      skills: ["bin-rules"],
+      specHash: version("agent"),
+      source: "console",
+      integrations: { bins: version("integration"), "skill:bin-rules": version("skill") },
+      limits: { maxSteps: 6, approvalTimeoutMs: 3_600_000 }
+    }
+  })
+  expect(registered.ok()).toBe(true)
+  await signIn(page, "Mia (manager)")
+  await nav.getByRole("link", { name: "Jobs" }).click()
+  const job = page.getByLabel("job acme-empty-bins")
+  await job.getByRole("button", { name: "Admit to catalog" }).click()
+  await job.getByRole("button", { name: /Save/ }).click()
+  await expect(job).toContainText("admitted by mia")
+  await page.getByRole("button", { name: "Sign out" }).click()
+
+  // The newer file: the pack that is installed says so, and an upgrade starts from the settings chosen before.
+  await signIn(page, "Carol (tenant admin)")
+  await nav.getByRole("link", { name: "Packs" }).click()
+  const installed = page.getByLabel("installed pack bin-desk")
+  await expect(installed).toContainText("Nothing is left to do")
+  await expect(installed.getByRole("button", { name: "Upgrade" })).toHaveCount(0)
+  await upload(await packZip("bin", "bins", { "1.0.0": "1.1.0", "one item left": "two items left" }))
+  await expect(installed).toContainText("Version 1.1.0 is from a file: not reviewed in git.")
+  await installed.getByRole("button", { name: "Upgrade" }).click()
+  const form = page.getByLabel("change bin-desk")
+  await expect(form).toContainText("Upgrade Bin desk from version 1.0.0 to 1.1.0")
+  await expect(form.getByLabel("Address of the bins API")).toHaveValue("https://api.parcels.example/v1")
+  const preview = form.getByRole("button", { name: "Preview" })
+  await preview.click()
+  await expect(form.getByLabel("preview")).toContainText("1 changed, 3 as it is")
+  await expect(form.getByLabel("preview")).toContainText("Skill bin-rules changes")
+  await expect(form.getByLabel("what it interrupts")).toContainText(
+    "acme-empty-bins leaves the catalog until a manager admits it again"
+  )
+  await form.getByText("What its agents are told").click()
+  await expect(form).toContainText("A bin with two items left is not empty.")
+  await form.getByText("What it is told now").click()
+  await expect(form).toContainText("A bin with one item left is not empty.")
+  await expect(form).not.toContainText("Say which bins have been empty") // the agent is told what it was told before
+  // The live update that the pack is another comes before the answer: it is still said to be an upgrade.
+  await page.route("**/api/packs/bin-desk/install", async (route) => {
+    const response = await route.fetch()
+    await expect(installed).toContainText("bin-desk · version 1.1.0")
+    await route.fulfill({ response })
+  })
+  await form.getByRole("button", { name: "Upgrade" }).click()
+  await expect(page.getByRole("status").filter({ hasText: "Upgraded Bin desk to version 1.1.0." })).toBeVisible()
+  await expect(form).toHaveCount(0)
+  await expect(installed.getByLabel("still to do")).toContainText("a manager admits acme-empty-bins before it runs")
+
+  // Other settings for the same pack.
+  await installed.getByRole("button", { name: "Change settings" }).click()
+  await preview.click()
+  await expect(form.getByLabel("in the way")).toContainText("this pack is installed, with these settings")
+  await expect(form.getByRole("button", { name: "Save settings" })).toBeDisabled()
+  await form.getByLabel("Empty for this many days").fill("6")
+  await preview.click()
+  await expect(form.getByLabel("preview")).toContainText("Job acme-empty-bins changes")
+  await form.getByRole("button", { name: "Save settings" }).click()
+  await expect(page.getByRole("status").filter({ hasText: "Saved the settings of Bin desk." })).toBeVisible()
+  await installed.getByText("Settings", { exact: true }).click()
+  await expect(installed).toContainText("Empty for this many days: 6")
+
+  // It is not taken away under something that uses it.
+  const spec = {
+    id: "bin-counter",
+    name: "Bin counter",
+    description: "",
+    riskTier: "standard",
+    instructions: "Count the empty bins.",
+    tools: ["bins.listEmpty"],
+    output: { answer: { type: "string", description: "How many" } },
+    limits: { maxSteps: 4, approvalTimeoutMs: 3_600_000 },
+    model: { provider: "ollama", id: "stand-in" }
+  }
+  const made = await request.post(`${api}/api/definitions/agents`, { headers, data: spec })
+  expect(made.ok(), await made.text()).toBe(true)
+  // Its file goes while its form is open: there is no form then, and the pack can still be detached or removed.
+  await installed.getByRole("button", { name: "Change settings" }).click()
+  await expect(form).toBeVisible()
+  await expect(installed.getByRole("button", { name: "Detach" })).toHaveCount(0)
+  await available.getByRole("button", { name: "Remove file" }).click()
+  await available.getByRole("button", { name: "Click again to remove this file" }).click()
+  await expect(available).toHaveCount(0)
+  await expect(form).toHaveCount(0)
+  await expect(installed.getByRole("button", { name: "Detach" })).toBeVisible()
+  await expect(installed.getByRole("button", { name: "Change settings" })).toHaveCount(0)
+  const removal = page.getByLabel("remove bin-desk")
+  await installed.getByRole("button", { name: "Remove" }).click()
+  await expect(removal.getByLabel("in the way")).toContainText("bin-counter would no longer work")
+  await expect(removal.getByRole("button", { name: "Remove pack" })).toHaveCount(0)
+  await removal.getByRole("button", { name: "Keep it" }).click()
+  await expect(removal).toHaveCount(0)
+  expect((await request.delete(`${api}/api/definitions/agents/bin-counter`, { headers })).ok()).toBe(true)
+  await installed.getByRole("button", { name: "Remove" }).click()
+  await expect(removal).toContainText("Agent bin-reader is taken away, with the tests kept of it")
+  await removal.getByRole("button", { name: "Remove pack" }).click()
+  await removal.getByRole("button", { name: "Click again to remove this pack" }).click()
+  await expect(installed).toHaveCount(0)
+  await nav.getByRole("link", { name: "Agents" }).click()
+  await expect(page.getByRole("heading", { name: "Agents" })).toBeVisible()
+  await expect(page.getByLabel("agent bin-reader")).toHaveCount(0)
 })
