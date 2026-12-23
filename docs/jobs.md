@@ -279,5 +279,6 @@ unassigned ticket); **push** = a producer hands the run its input (an event, a q
 - The console shows the release in force and the admitted versions, not a name's history or what changed between them.
 - Workers and the API reach one Temporal namespace, with no credential of their own. The API takes a run's reports only from
   its tenant, but a worker that spoke to Temporal directly could signal, start or read another tenant's run. Where tenants'
-  workers do not trust each other, Temporal needs access control of its own (a namespace per tenant, or an authorizer).
+  workers do not trust each other, Temporal needs access control of its own: a namespace per tenant, each with a credential
+  ([temporal-access-plan.md](temporal-access-plan.md), not built yet).
 - "This job id is already taken" tells a tenant administrator that another tenant uses the id.
