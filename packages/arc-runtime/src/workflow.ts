@@ -17,6 +17,7 @@ import { recordedAnswer, recordedDecision } from "./replay"
 import {
   acceptDecision,
   type ApprovalDecisionSignal,
+  approvalIdOf,
   ASK_TOOL,
   DELEGATE_TOOL,
   MAX_MEMBER_RUNS,
@@ -188,7 +189,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   // Read through a function: the signal handler sets it between awaits, which narrowing cannot see.
   const answer = (): MessageSignal | undefined => turn.reply
   setHandler(approvalSignal, (d) => {
-    decision = acceptDecision(pendingApprovalId, decision, d)
+    decision = acceptDecision(pendingApprovalId, decision, d, input.tenant)
   })
   const decidedNow = (): ApprovalDecisionSignal | undefined => decision
   setHandler(killSignal, () => {
@@ -372,6 +373,12 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       return true
     }
 
+    /**
+     * Whether the run was stopped while an activity was under way: what the model or policy then answers starts nothing.
+     * A run that went on under the earlier version replays as it did.
+     */
+    const stopped = () => killed && patched("stop-before-acting")
+
     for (let step = 0; step < maxSteps; step++) {
       if (killed) return await finish("cancelled")
       if (maxTokens !== undefined && tokensUsed >= maxTokens) {
@@ -400,6 +407,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         return await finish("parked", undefined, recordFailed(e) ? "record" : "brain")
       }
       if (proposal.usage) tokensUsed += proposal.usage.inputTokens + proposal.usage.outputTokens
+      if (stopped()) return await finish("cancelled")
       if (proposal.type === "finish") return await finish("succeeded", proposal.output)
       const note = proposal.note ? { note: proposal.note } : {}
       if (proposal.type === "ask") {
@@ -472,6 +480,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         }
         await audit(`policy:${DELEGATE_TOOL}`, allowed ? "allow" : "deny")
         if (!allowed) return await finish("denied", undefined, `policy:${DELEGATE_TOOL}`)
+        if (stopped()) return await finish("cancelled")
 
         // Asking a peer may change something there, and nothing over here can tell: a trial stops before it.
         if (trial && tasks.some((t) => agent.peers?.includes(t.agent))) {
@@ -653,7 +662,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       } else if (verdict === "require_approval") {
         const described = await act.describeTool({ agentId: agent.id, tool: tool.name, args: proposal.args, pinned })
         Object.assign(summary, described.summary)
-        const approvalId = `appr-${runId}-${step}`
+        const approvalId = approvalIdOf(runId, step)
         decision = undefined
         pendingApprovalId = approvalId
         await act.requestApproval({
@@ -683,6 +692,8 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         decision = undefined // a decision covers one call only
         await update("running")
       }
+      // Nothing is awaited between this and the call: past it, the call is made and its result is recorded.
+      if (stopped()) return await finish("cancelled")
 
       try {
         // The key is stable across retries and worker crashes, so a repeated write is the same write.

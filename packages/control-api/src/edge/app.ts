@@ -34,6 +34,14 @@ import { type ChangeBus, ChangeHub, withChangeEvents } from "./events"
 import { createHealth } from "./health"
 import { type Wake, withWake } from "./wake"
 
+const limit = (maxSize: number, error: string) => bodyLimit({ maxSize, onError: (c) => c.json({ error }, 413) })
+const formLimit = limit(64 * 1024, "too large")
+/** An OpenAPI document is the only large thing the console sends. */
+const documentLimit = limit(1024 * 1024, "the document is larger than 1 MiB")
+const DOCUMENT_ROUTES: ReadonlySet<string> = new Set(["/api/integrations", "/api/integrations/preview"])
+/** What the platform's own services report: a step's record holds its prompts and results. */
+const reportLimit = limit(16 * 1024 * 1024, "too large")
+
 export interface Deps {
   store: Store
   /** Where live updates are said and heard. Absent: in this process only; several API instances need `PgChangeBus`. */
@@ -127,6 +135,7 @@ export function createApp(rawDeps: Deps) {
   // Tells the console how to sign in. No secrets here: the OIDC client is public (PKCE).
   app.get("/auth/config", (c) => c.json(deps.oidc ? { mode: "oidc", ...deps.oidc } : { mode: "dev" }))
 
+  app.use("/auth/*", formLimit)
   if (deps.devAuth) {
     const dev = deps.devAuth
     app.get("/auth/dev-users", (c) => c.json(dev.listUsers()))
@@ -150,6 +159,7 @@ export function createApp(rawDeps: Deps) {
     c.set("scope", tenant)
     await next()
   })
+  ingest.use("*", reportLimit) // after the credential: nobody else has a body read
   // What a worker reports names a tenant or a run; the credential's tenant must be that one.
   const reportsTenant = <A>(
     c: Context<{ Variables: { scope: string | undefined } }>,
@@ -219,6 +229,7 @@ export function createApp(rawDeps: Deps) {
     }
     await next()
   })
+  installer.use("*", reportLimit)
   installer.get("/grants", (c) => respond(c, svc.installerGrants))
   installer.post("/bindings/resolve", async (c) => {
     const body = await json(c)
@@ -232,6 +243,8 @@ export function createApp(rawDeps: Deps) {
 
   // Everything below needs a user; every program asks Cedar. Deny by default.
   const api = new Hono()
+  // A body is read before the person is known, so every route has a limit, a new one included.
+  api.use("*", (c, next) => (DOCUMENT_ROUTES.has(c.req.path) ? documentLimit : formLimit)(c, next))
   const withUser = <A>(c: Context, f: (u: User) => Effect.Effect<A, ApiError, svc.ApiServices>) =>
     respond(c, Effect.flatMap(svc.authenticate(c.req.header("authorization")), f))
   // An id in the path is decoded before it reaches a program; one that is not an id names nothing, so it is a 404.
@@ -278,7 +291,6 @@ export function createApp(rawDeps: Deps) {
       off()
     })
   })
-  const formLimit = bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: "too large" }, 413) })
   api.get("/me", (c) => withUser(c, svc.me))
   api.get(
     "/runs",
@@ -298,7 +310,7 @@ export function createApp(rawDeps: Deps) {
   api.post("/runs/:id/end", (c) => withId(c, RunIdSchema, svc.endConversation))
   api.post("/runs/:id/kill", (c) => withId(c, RunIdSchema, svc.killRun))
   // A test holds a whole run's content, so its body is the keeper's words only: the content comes from the record.
-  api.post("/runs/:id/tests", formLimit, async (c) => {
+  api.post("/runs/:id/tests", async (c) => {
     const body = await json(c)
     return withId(c, RunIdSchema, (u, id) => svc.keepTest(u, id, body))
   })
@@ -359,17 +371,12 @@ export function createApp(rawDeps: Deps) {
     const body = await json(c)
     return withUser(c, (u) => svc.tryPlugin(u, c.req.param("id"), body))
   })
-  // An OpenAPI document is the only large thing the console sends.
-  const documentLimit = bodyLimit({
-    maxSize: 1024 * 1024,
-    onError: (c) => c.json({ error: "the document is larger than 1 MiB" }, 413)
-  })
   api.get("/integrations", (c) => withUser(c, integrations.listIntegrations))
-  api.post("/integrations/preview", documentLimit, async (c) => {
+  api.post("/integrations/preview", async (c) => {
     const body = await json(c)
     return withUser(c, (u) => integrations.previewIntegration(u, body))
   })
-  api.post("/integrations", documentLimit, async (c) => {
+  api.post("/integrations", async (c) => {
     const body = await json(c)
     return withUser(c, (u) => integrations.createIntegration(u, body))
   })
@@ -383,33 +390,33 @@ export function createApp(rawDeps: Deps) {
     "/definitions/versions/:kind/:hash",
     (c) => withUser(c, (u) => definitions.getVersion(u, c.req.param("kind"), c.req.param("hash")))
   )
-  api.post("/definitions/agents", formLimit, async (c) => {
+  api.post("/definitions/agents", async (c) => {
     const body = await json(c)
     return withUser(c, (u) => definitions.createAgent(u, body))
   })
-  api.put("/definitions/agents/:id", formLimit, async (c) => {
+  api.put("/definitions/agents/:id", async (c) => {
     const body = await json(c)
     return withUser(c, (u) => definitions.updateAgent(u, c.req.param("id"), body))
   })
   api.delete("/definitions/agents/:id", (c) => withUser(c, (u) => definitions.deleteAgent(u, c.req.param("id"))))
-  api.post("/agents/:id/try", formLimit, async (c) => {
+  api.post("/agents/:id/try", async (c) => {
     const body = await json(c)
     return withUser(c, (u) => definitions.tryAgent(u, c.req.param("id"), body))
   })
-  api.post("/definitions/skills", formLimit, async (c) => {
+  api.post("/definitions/skills", async (c) => {
     const body = await c.req.json().catch(() => null)
     return withUser(c, (u) => definitions.createSkill(u, body))
   })
-  api.put("/definitions/skills/:id", formLimit, async (c) => {
+  api.put("/definitions/skills/:id", async (c) => {
     const body = await c.req.json().catch(() => null)
     return withUser(c, (u) => definitions.updateSkill(u, c.req.param("id"), body))
   })
   api.delete("/definitions/skills/:id", (c) => withUser(c, (u) => definitions.deleteSkill(u, c.req.param("id"))))
-  api.post("/definitions/jobs", formLimit, async (c) => {
+  api.post("/definitions/jobs", async (c) => {
     const body = await json(c)
     return withUser(c, (u) => definitions.createJob(u, body))
   })
-  api.put("/definitions/jobs/:id", formLimit, async (c) => {
+  api.put("/definitions/jobs/:id", async (c) => {
     const body = await json(c)
     return withId(c, JobIdSchema, (u, id) => definitions.updateJob(u, id, body))
   })

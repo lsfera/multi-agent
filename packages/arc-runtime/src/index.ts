@@ -12,6 +12,7 @@ export * from "./schemas"
 export * from "./services"
 export {
   type ApprovalDecisionSignal,
+  approvalIdOf,
   ASK_TOOL,
   DELEGATE_TOOL,
   MAX_MEMBER_RUNS,
