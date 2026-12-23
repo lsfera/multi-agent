@@ -271,10 +271,13 @@ unassigned ticket); **push** = a producer hands the run its input (an event, a q
 ## Known gaps
 
 - Roles are the platform's four (`approver`, `operator`, `tenant_admin`, `manager`), not custom per-catalog roles or per-user ACLs.
-- A manual start needs the agent to be registered. Workers register theirs at startup (`POST /internal/agents`, ingest token) and repeat it every 15 s, for the tenant in `TENANT` (default `acme`). A worker's ingest credential is tied to its tenant (`INGEST_TOKENS`), so it cannot register an agent for another; agents are never unregistered when a worker stops.
+- A manual start needs the agent to be registered. Workers register theirs at startup (`POST /internal/agents`, ingest token) and repeat it every 15 s, for the tenant in `TENANT` (default `acme`). A worker's ingest credential is tied to its tenant (`INGEST_TOKENS`), so it cannot register an agent for another; agents are not unregistered when a worker stops, only when a tenant admin forgets them.
 - Scheduled input is fixed. Work that changes per run must come from a connector the agent calls.
 - Admission is per definition, not a staged review: there is no draft/diff view for the manager yet.
 - A person with both `tenant_admin` and `manager` can write a job in the console and admit it: no separation of duties
   is enforced between the two.
 - The console shows the release in force and the admitted versions, not a name's history or what changed between them.
+- Workers and the API reach one Temporal namespace, with no credential of their own. The API takes a run's reports only from
+  its tenant, but a worker that spoke to Temporal directly could signal, start or read another tenant's run. Where tenants'
+  workers do not trust each other, Temporal needs access control of its own (a namespace per tenant, or an authorizer).
 - "This job id is already taken" tells a tenant administrator that another tenant uses the id.

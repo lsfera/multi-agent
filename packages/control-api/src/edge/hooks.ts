@@ -281,6 +281,10 @@ const handle = (
             jobVersion: jobHash(job),
             release: runRelease(releaseOf(job, agent, sources, agents))
           })
+          // The id was used, and by a run nobody recorded: it may be of another tenant's job that once had this name.
+          if (!started && !(yield* d.controller.isRunOf(runId, job.tenant))) {
+            return reject(409, "this event id has been used")
+          }
           // Kept at once, so it counts before a worker has reported it. A report that came first stays.
           yield* d.store.insertRunIfAbsent({
             id: runId,
