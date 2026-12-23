@@ -1,0 +1,14 @@
+{
+  "id": "late-parcels",
+  "name": "Refund late parcels",
+  "agentId": "parcel-lead",
+  "input": {
+    "days": 5
+  },
+  "manual": true,
+  "schedule": {
+    "cron": "0 7 * * 1",
+    "timezone": "Europe/Rome",
+    "overlap": "skip"
+  }
+}

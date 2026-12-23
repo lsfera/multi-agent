@@ -1,0 +1,26 @@
+{
+  "id": "parcels",
+  "baseUrl": "https://api.parcels.example/v1",
+  "operations": [
+    {
+      "id": "listLate",
+      "description": "Parcels that are late.",
+      "classification": "internal"
+    },
+    {
+      "id": "getParcel",
+      "description": "One parcel.",
+      "classification": "internal"
+    },
+    {
+      "id": "refundPostage",
+      "description": "Refund the postage of one parcel. A person approves it.",
+      "classification": "internal",
+      "amountParam": "amount"
+    }
+  ],
+  "subscription": {
+    "header": "x-api-key",
+    "secret": "api-parcels"
+  }
+}

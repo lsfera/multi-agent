@@ -16,6 +16,7 @@ import { routePath } from "hono/route"
 import { streamSSE } from "hono/streaming"
 import { createHash, timingSafeEqual } from "node:crypto"
 import type { DataSourceCatalog } from "../catalog/data-sources"
+import type { PackCatalog } from "../catalog/packs"
 import type { PeerCatalog } from "../catalog/peers"
 import type { PluginCatalog } from "../catalog/plugins"
 import type { SkillCatalog } from "../catalog/skills"
@@ -27,6 +28,7 @@ import type { User } from "../domain/types"
 import * as svc from "../service"
 import * as definitions from "../service/definitions"
 import * as integrations from "../service/integrations"
+import * as packs from "../service/packs"
 import { withAuditLog } from "../store/audit-log"
 import type { Store } from "../store/store"
 import type { RunController } from "./controller"
@@ -59,6 +61,8 @@ export interface Deps {
   skills?: SkillCatalog
   /** The peers in git (peer-catalog). Without it no tenant has one. */
   peers?: PeerCatalog
+  /** The agent packs in git (packs). Without it there is none to install. */
+  packs?: PackCatalog
   /** Shared secret of the installer, the only process that reads and reports installs. */
   installerToken?: string
   /** One credential for every tenant's workers: development only. A deployment gives each tenant its own (below). */
@@ -395,6 +399,11 @@ export function createApp(rawDeps: Deps) {
   api.post("/agents/:id/try", formLimit, async (c) => {
     const body = await json(c)
     return withUser(c, (u) => definitions.tryAgent(u, c.req.param("id"), body))
+  })
+  api.get("/packs", (c) => withUser(c, packs.listPacks))
+  api.post("/packs/:id/plan", formLimit, async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => packs.planPack(u, c.req.param("id"), body))
   })
   api.post("/definitions/skills", formLimit, async (c) => {
     const body = await c.req.json().catch(() => null)

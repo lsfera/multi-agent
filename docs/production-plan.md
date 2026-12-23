@@ -95,7 +95,7 @@ Four images and a content layer:
 | `api` | control API and hook port | one process, two ports |
 | `worker` | the generic worker | one Deployment per tenant (its own token and queue) |
 | `console` | the built static site | same image everywhere: the OIDC settings come from the API's `/auth/config` |
-| `content` | what the platform reads from disk: `config/`, `jobs/`, `agents/specs`, `skills/`, `db-catalog/`, `peer-catalog/`, `mcp-catalog/` | built from the operator's repository; not code |
+| `content` | what the platform reads from disk: `config/`, `jobs/`, `agents/specs`, `skills/`, `db-catalog/`, `peer-catalog/`, `mcp-catalog/`, `packs/` | built from the operator's repository; not code |
 | `box` | exists | |
 
 - **Content is not baked into `api` and `worker`.** The API and every worker must hold the same copy (a worker whose
@@ -125,7 +125,7 @@ Four images and a content layer:
       the image for it is files behind a web server, and `effect/ui` needs nothing from this recipe.
     - *What the bundle breaks*: every path built from `import.meta.url` (policy, scopes, the catalogs, `AGENTS_DIR`)
       points into the bundle's folder. Each already has an environment setting, so the image sets all of them:
-      `POLICY_DIR`, `SCOPES_FILE`, `CATALOG_DIR`, `DB_CATALOG_DIR`, `SKILLS_DIR`, `PEER_CATALOG_DIR`, `AGENTS_DIR`
+      `POLICY_DIR`, `SCOPES_FILE`, `CATALOG_DIR`, `DB_CATALOG_DIR`, `SKILLS_DIR`, `PEER_CATALOG_DIR`, `PACKS_DIR`, `AGENTS_DIR`
       (and `JOBS_DIR` where jobs are files). The API failed with "no scopes.json" until `SCOPES_FILE` was set.
     - *Build step*: the workflow's source imports TypeScript without extensions, so the build runs with `tsx`. The image
       itself has no `tsx`, no source and no compiler.

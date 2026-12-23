@@ -2,6 +2,7 @@ import { Cedar } from "@agent-platform/cedar"
 import type { TenantId } from "@agent-platform/contracts"
 import { Context, Effect, Layer, Ref, Schema } from "effect"
 import { type DataSourceCatalog, noDataSources } from "../catalog/data-sources"
+import { noPacks, type PackCatalog } from "../catalog/packs"
 import { noPeers, type PeerCatalog } from "../catalog/peers"
 import { noPlugins, type PluginCatalog } from "../catalog/plugins"
 import { noSkills, type SkillCatalog } from "../catalog/skills"
@@ -28,6 +29,7 @@ export class ScopesTag extends Context.Service<ScopesTag, Scopes>()("api/Scopes"
 export class PluginsTag extends Context.Service<PluginsTag, PluginCatalog>()("api/Plugins") {}
 export class SkillsTag extends Context.Service<SkillsTag, SkillCatalog>()("api/Skills") {}
 export class PeersTag extends Context.Service<PeersTag, PeerCatalog>()("api/Peers") {}
+export class PacksTag extends Context.Service<PacksTag, PackCatalog>()("api/Packs") {}
 export class DataSourcesTag extends Context.Service<DataSourcesTag, DataSourceCatalog>()("api/DataSources") {}
 /**
  * One schedule reconcile at a time, so the last to run has read the latest state. `owed` stays set while schedules may
@@ -46,6 +48,7 @@ export type ApiServices =
   | DataSourcesTag
   | SkillsTag
   | PeersTag
+  | PacksTag
   | SchedulesTag
   | Cedar
 
@@ -60,6 +63,7 @@ export const apiLayer = <E>(
     dataSources?: DataSourceCatalog
     skills?: SkillCatalog
     peers?: PeerCatalog
+    packs?: PackCatalog
     cedar: Layer.Layer<Cedar, E>
   }
 ) =>
@@ -73,6 +77,7 @@ export const apiLayer = <E>(
     Layer.succeed(DataSourcesTag, d.dataSources ?? noDataSources),
     Layer.succeed(SkillsTag, d.skills ?? noSkills),
     Layer.succeed(PeersTag, d.peers ?? noPeers),
+    Layer.succeed(PacksTag, d.packs ?? noPacks),
     Layer.effect(SchedulesTag, Effect.all({ owed: Ref.make(false) })),
     d.cedar
   )
