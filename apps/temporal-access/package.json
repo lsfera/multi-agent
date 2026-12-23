@@ -1,0 +1,25 @@
+{
+  "name": "@agent-platform/temporal-access",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "An operator's command for a Temporal server of their own that checks its callers: signing keys, a namespace per tenant, credentials.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "temporal-access": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@agent-platform/arc-config": "workspace:*",
+    "@agent-platform/arc-runtime": "workspace:*",
+    "@temporalio/client": "^1.28.0",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@agent-platform/testing": "workspace:*",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

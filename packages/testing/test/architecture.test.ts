@@ -40,6 +40,7 @@ export const ALLOWED: Record<string, readonly string[]> = {
   console: ["contracts"],
   box: ["arc-llm", "arc-runtime"],
   installer: ["arc-config", "arc-mcp"],
+  "temporal-access": ["arc-config", "arc-runtime"],
   worker: [
     "arc-a2a",
     "arc-config",

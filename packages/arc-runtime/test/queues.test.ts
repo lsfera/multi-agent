@@ -27,3 +27,8 @@ describe("the Temporal namespace of a tenant", () => {
     }
   )
 })
+
+it("never gives a tenant Temporal's own namespace, whose credential opens every other", () => {
+  expect(() => tenantNamespace("{tenant}", "temporal-system")).toThrow("Temporal's own namespace")
+  expect(() => tenantNamespace("{tenant}-system", "temporal")).toThrow("Temporal's own namespace")
+})

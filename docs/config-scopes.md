@@ -89,6 +89,9 @@ pc secret list; pc config list                       # names, when and by which 
 
 - Values are encrypted before they leave the process (AES-256-GCM, bound to the secret's name), so the database and its
   backups hold ciphertext. A wrong key or an altered row is an error.
+- **A process that can read one secret here can read all of them.** Workers of tenants that must not see each other's keys
+  each need a database of their own (`SECRETS_DATABASE_URL`), or the `file` provider. The credential for Temporal has one
+  name for every process, so on a shared database it cannot differ ([temporal-access.md](temporal-access.md)).
 - Every process that reads secrets needs the database and `SECRETS_KEY`. Give it a role that can only read: create the
   role in PostgreSQL, then `pc grant-reader <role>`. The command itself needs a role that can write.
 - Rotating a secret: `set --next` with the new value, then `set` it, then `rm --next`. Secrets are read on each use.

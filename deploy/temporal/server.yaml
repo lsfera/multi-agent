@@ -1,10 +1,11 @@
-# A Temporal server (temporalio/server 1.32) that checks who calls: the settings of the tests' guarded server
-# (startGuardedTemporal in ../src/index.ts). What a real server needs of this is marked "Access"; the rest is one
-# process with its data in memory.
+# A Temporal server (temporalio/server 1.32) that checks who calls. The tests run on this very file
+# (startGuardedTemporal in packages/testing), as one process with its data in memory. A real server has storage and
+# addresses of its own: take over what is marked "Access" (docs/temporal-access.md).
 
 global:
   # Access: every call needs a token signed by a key of the set, which carries `permissions`, a list of
   # "<namespace>:<read|write|admin>". A call without one is answered only for the server's own version and health.
+  # `temporal-access key new` writes the set, and `temporal-access token` such tokens.
   authorization:
     jwtKeyProvider:
       keySourceURIs: ["file:///etc/temporal/access/jwks.json"]

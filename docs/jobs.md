@@ -247,8 +247,8 @@ firing and are no longer shown or removed here, so delete them in Temporal.
 Each tenant's runs can be in a Temporal namespace of their own: `TEMPORAL_NAMESPACE=agents-{tenant}`, the same on the
 control API and on every worker, makes it `agents-acme` for acme. The namespaces are made beforehand, one for each tenant
 of `scopes.json`. When the two sides are given different settings, runs start where no worker looks and stay `running`.
-Without the setting all tenants share `default`. Runs and schedules do not move when it changes: see "Moving an
-installation" in [temporal-access-plan.md](temporal-access-plan.md).
+Without the setting all tenants share `default`. Runs and schedules do not move when it changes. Setting this up, adding
+a tenant and moving an installation are in [temporal-access.md](temporal-access.md).
 
 What keeps one tenant's worker out of another's namespace is Temporal itself, when it checks who calls. The control API
 and each worker then have a credential, the secret named `temporal` (a signed token): a worker's for its own tenant's
@@ -290,7 +290,7 @@ unassigned ticket); **push** = a producer hands the run its input (an event, a q
 - A person with both `tenant_admin` and `manager` can write a job in the console and admit it: no separation of duties
   is enforced between the two.
 - The console shows the release in force and the admitted versions, not a name's history or what changed between them.
-- Setting up a Temporal that checks its callers is still by hand: a namespace and a signed token per tenant, and the
-  server's own settings ([temporal-access-plan.md](temporal-access-plan.md), T3). On one that does not, whoever reaches it
-  can signal, start or read any tenant's run. Whoever holds a tenant's own worker credential can approve that tenant's runs.
+- On a Temporal that does not check its callers ([temporal-access.md](temporal-access.md) sets one up that does), whoever
+  reaches it can signal, start or read any tenant's run. On any, whoever holds a tenant's own worker credential can
+  approve that tenant's runs.
 - "This job id is already taken" tells a tenant administrator that another tenant uses the id.
