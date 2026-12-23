@@ -92,11 +92,19 @@ const bookPaid = (user: string): [string, Record<string, unknown>] => {
   return ["travel__confirmBooking", { flightId: paid.client_reference_id, paymentId: paid.id }]
 }
 
+/** While set, the model's next answer waits for it. */
+let held: Promise<void> | undefined
+let reached = () => {}
+
 // Answers as an OpenAI-compatible model would. For stock it asks which shelf, looks once told, then reports.
 const model = createServer((request, response) => {
   let body = ""
   request.on("data", (d) => (body += d))
-  request.on("end", () => {
+  request.on("end", async () => {
+    if (held) {
+      reached()
+      await held
+    }
     const [system, user] = (JSON.parse(body) as { messages: Array<{ content: string }> }).messages.map((m) =>
       m.content
     ) as [string, string]
@@ -330,6 +338,30 @@ describe("a conversation", () => {
     await ok("dave", "POST", `/api/runs/${runId}/end`)
     await until(runId, "cancelled")
     expect((await detail(runId)).audit.map((a) => `${a.step} ${a.outcome}`)).toContain("kill ended by dave")
+  }, 60_000)
+
+  it("calls nothing the model asks for once it is stopped, also while the model is thinking", async () => {
+    const { runId } = await ok("dave", "POST", "/api/jobs/stock-chat/run", { message: "What is out?" })
+    await until(runId, "waiting_input")
+    const calls = received.length
+    let release = () => {}
+    const thinking = new Promise<void>((resolve) => (reached = resolve))
+    held = new Promise((resolve) => (release = resolve))
+    try {
+      await ok("dave", "POST", `/api/runs/${runId}/messages`, {
+        text: "Shelf B",
+        question: (await detail(runId)).reply!.question!
+      })
+      await thinking
+      await ok("bob", "POST", `/api/runs/${runId}/kill`)
+    } finally {
+      held = undefined
+      release() // the model answers with a call to stock.listItems
+    }
+    await until(runId, "cancelled")
+    await keepHistory(client, runId, "stopped-while-thinking")
+    expect(kinds(await detail(runId))).not.toContain("tool_call")
+    expect(received).toHaveLength(calls)
   }, 60_000)
 
   it("parks a trial of a version the worker does not serve, before asking the model", async () => {

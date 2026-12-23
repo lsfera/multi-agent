@@ -229,15 +229,21 @@ describe("approval signals", () => {
   const sig = (approvalId: string, approved = true) => ({ approvalId, approved, approver: "alice" })
   it("accepts the decision for the request being waited on", async () => {
     const { acceptDecision } = await import("../src/signals")
-    expect(acceptDecision("appr-1", undefined, sig("appr-1"))).toEqual(sig("appr-1"))
+    expect(acceptDecision("appr-1", undefined, sig("appr-1"), "acme")).toEqual(sig("appr-1"))
   })
   it("ignores a decision for another request, or when nothing is pending", async () => {
     const { acceptDecision } = await import("../src/signals")
-    expect(acceptDecision("appr-2", undefined, sig("appr-1"))).toBeUndefined()
-    expect(acceptDecision(undefined, undefined, sig("appr-1"))).toBeUndefined()
+    expect(acceptDecision("appr-2", undefined, sig("appr-1"), "acme")).toBeUndefined()
+    expect(acceptDecision(undefined, undefined, sig("appr-1"), "acme")).toBeUndefined()
+  })
+  it("ignores a decision made in another tenant, and takes one from an API that did not say", async () => {
+    const { acceptDecision } = await import("../src/signals")
+    const from = (tenant: string) => ({ ...sig("appr-1"), tenant })
+    expect(acceptDecision("appr-1", undefined, from("globex"), "acme")).toBeUndefined()
+    expect(acceptDecision("appr-1", undefined, from("acme"), "acme")).toEqual(from("acme"))
   })
   it("keeps the first decision (a duplicate or a flip does not replace it)", async () => {
     const { acceptDecision } = await import("../src/signals")
-    expect(acceptDecision("appr-1", sig("appr-1"), sig("appr-1", false))).toEqual(sig("appr-1"))
+    expect(acceptDecision("appr-1", sig("appr-1"), sig("appr-1", false), "acme")).toEqual(sig("appr-1"))
   })
 })

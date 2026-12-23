@@ -56,7 +56,7 @@ export interface RunController {
   setSchedulePaused(jobId: JobId, paused: boolean, note: string): Effect.Effect<void, Unavailable>
   deliverApproval(
     runId: RunId,
-    decision: { approvalId: ApprovalId; approved: boolean; approver: string }
+    decision: { approvalId: ApprovalId; approved: boolean; approver: string; tenant: TenantId }
   ): Effect.Effect<void, Unavailable>
   /** A person's answer to the question a conversation is waiting on, named by its step. */
   deliverMessage(runId: RunId, message: { step: number; text: string; by: string }): Effect.Effect<void, Unavailable>
