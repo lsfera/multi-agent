@@ -43,6 +43,9 @@ const EXPECTED = [
   "peer-approved-by-b",
   "peer-stopped-with-its-caller",
   "peer-gives-up-after-its-time",
+  "stopped-while-thinking",
+  // The same scenario under the workflow of before "stop-before-acting", which still made the call. Not recordable again.
+  "earlier-stopped-while-thinking",
   "team-approved",
   "team-one-rejected",
   "team-stopped",
