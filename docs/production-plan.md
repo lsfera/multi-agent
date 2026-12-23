@@ -182,7 +182,8 @@ Four images and a content layer:
 
 - `api` Deployment (2 replicas, PodDisruptionBudget, optional HPA on CPU) with a Service for the API and one for the
   hooks; an Ingress or gateway route: `/api`, `/auth` to the API, `/` to the console, `/hooks` to the hook Service.
-- `worker`: one Deployment per entry of `tenants: [{ id, tokenSecret, replicas, taskQueue }]`.
+- `worker`: one Deployment per entry of `tenants: [{ id, tokenSecret, replicas, taskQueue }]`. A Temporal credential per
+  tenant joins it ([temporal-access-plan.md](temporal-access-plan.md), T3).
 - `console`, an optional `box`, the `content` init container, ServiceAccounts with no rights.
 - NetworkPolicy: the worker reaches the API, Temporal, the box and the hosts its tools name, nothing else; the API
   reaches Postgres, Temporal and the identity provider. This is what the k3d tier proves.
