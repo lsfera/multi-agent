@@ -1,0 +1,24 @@
+{
+  "id": "audit-mail",
+  "name": "Audit mail",
+  "description": "Audit mail, for tests",
+  "riskTier": "low_trust",
+  "instructions": "Do what the task says, from your tools only.",
+  "tools": [
+    "kb.search"
+  ],
+  "output": {
+    "answer": {
+      "type": "string",
+      "description": "The answer"
+    }
+  },
+  "limits": {
+    "maxSteps": 6,
+    "approvalTimeoutMs": 3600000
+  },
+  "model": {
+    "provider": "ollama",
+    "id": "stand-in"
+  }
+}

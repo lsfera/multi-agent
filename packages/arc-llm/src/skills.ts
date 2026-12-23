@@ -26,14 +26,11 @@ export class InvalidSkill extends Data.TaggedError("InvalidSkill")<{
 const FrontMatter = Schema.Struct({ name: Schema.String, description: Schema.NonEmptyString })
 const DOCUMENT = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/
 
-export const loadSkill = (root: string, id: string) =>
+/** A skill from the text of its SKILL.md, wherever that was read. `id` is the name of its folder. */
+export const parseSkill = (id: string, raw: string) =>
   Effect.gen(function*() {
     const bad = (reason: string) => new InvalidSkill({ skill: id, reason })
     if (!ID.test(id)) return yield* Effect.fail(bad("not a skill id (lower case letters, digits and dashes)"))
-    const raw = yield* Effect.tryPromise({
-      try: () => readFile(join(root, id, "SKILL.md"), "utf8"),
-      catch: () => bad("cannot read SKILL.md")
-    })
     if (Buffer.byteLength(raw) > MAX_SKILL_BYTES) return yield* Effect.fail(bad("SKILL.md is larger than 16 KB"))
     const [, head, body] = DOCUMENT.exec(raw) ?? []
     if (head === undefined || body === undefined) {
@@ -47,6 +44,17 @@ export const loadSkill = (root: string, id: string) =>
       description: front.description,
       text: body.trim()
     }).pipe(Effect.mapError((e) => bad(e.message)))
+  })
+
+export const loadSkill = (root: string, id: string) =>
+  Effect.gen(function*() {
+    // Before the id becomes part of a path.
+    if (!ID.test(id)) return yield* parseSkill(id, "")
+    const raw = yield* Effect.tryPromise({
+      try: () => readFile(join(root, id, "SKILL.md"), "utf8"),
+      catch: () => new InvalidSkill({ skill: id, reason: "cannot read SKILL.md" })
+    })
+    return yield* parseSkill(id, raw)
   })
 
 /** Every skill under a root: its folders. A file beside them, such as a README, is not one. */

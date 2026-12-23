@@ -1,15 +1,14 @@
 import { peerHost } from "@agent-platform/arc-a2a/peers"
-import { type AgentSpec, decodeSpec, specHash, specProblem } from "@agent-platform/arc-llm"
-import { Slug } from "@agent-platform/arc-mcp"
+import { type AgentSpec, decodeSpec, specHash } from "@agent-platform/arc-llm"
 import type { JobId, TenantId } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
 import { randomUUID } from "node:crypto"
 import type { ResourceRef } from "../domain/authz"
 import { nowIso } from "../domain/clock"
-import { cronProblem } from "../domain/cron"
+import { jobLimits, MAX_TENANT_SKILLS, skillProblem } from "../domain/definition-rules"
 import { BadRequest, Conflict, NotFound } from "../domain/errors"
 import { runId as makeRunId } from "../domain/ids"
-import { everyMs, jobHash, JobSchema, JobTestSchema } from "../domain/jobs"
+import { jobHash, JobSchema, JobTestSchema } from "../domain/jobs"
 import type { Agent, DefinitionKind, DefinitionsView, User, VersionInfo } from "../domain/types"
 import { agentVersion, jobVersion, skillVersion } from "../domain/versions"
 import type {
@@ -20,9 +19,9 @@ import type {
   SkillDefinition,
   VersionStore
 } from "../store/store"
+import { jobProblems, offeredTools, savedWorld, specProblems, teamProblems } from "./checks"
 import {
   allowed,
-  ambiguousTools,
   ControllerTag,
   JobsTag,
   keepVersion,
@@ -47,27 +46,12 @@ import {
 
 const ref = (user: User, id: string): ResourceRef => ({ type: "Definition", id, tenant: user.tenant })
 
-const DAY = 86_400_000
-
 const audit = (user: User, what: string, ts: string) =>
   store((s: AuditStore) =>
     s.appendAudit({ runId: "-", ts, step: "definition", outcome: `${user.tenant} ${what} by ${user.id}` })
   )
 
 const bad = (reason: string) => Effect.fail(new BadRequest({ reason }))
-
-/**
- * Every tool the tenant may give an agent: from its API integrations, data sources and granted catalog servers. A name
- * two sources offer is left out, and named in `ambiguous`: no worker would serve an agent that used it.
- */
-const offeredTools = (tenant: TenantId) =>
-  Effect.map(tenantSources(tenant), (all) => {
-    const ambiguous = ambiguousTools(all)
-    return {
-      tools: all.flatMap((s) => s.tools.filter((t) => !ambiguous.has(t.name)).map((t) => ({ ...t, source: s }))),
-      ambiguous
-    }
-  })
 
 /**
  * The agents that name a skill. One saved in the console is what its saved spec says, not what a worker last reported,
@@ -85,7 +69,7 @@ export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: 
   yield* require_(user, "definitions/read", ref(user, "-"))
   const made = yield* store((s: DefinitionStore) => s.listAgentDefinitions(user.tenant))
   const registered = yield* store((s: DefinitionStore) => s.listAgents(user.tenant))
-  const { tools } = yield* offeredTools(user.tenant)
+  const { tools } = offeredTools(yield* tenantSources(user.tenant))
   const written = yield* store((s: DefinitionStore) => s.listSkillDefinitions(user.tenant))
   const usable = yield* tenantSkills(user.tenant)
   return {
@@ -140,84 +124,15 @@ export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: 
   } satisfies DefinitionsView
 })
 
-/** Limits on what may be typed into a console, so one form cannot set up an unbounded or very costly agent. */
-const agentLimits = (s: AgentDefinition["spec"]): string | undefined => {
-  if (!Schema.is(Slug)(s.id)) return "the id must be lower case letters, digits and dashes"
-  if (s.name.length > 100 || s.description.length > 500) return "the name or description is too long"
-  if (s.instructions.length > 8_000) return "the instructions are longer than 8000 characters"
-  if (s.riskTier !== "standard" && s.riskTier !== "low_trust") return "the risk tier is standard or low_trust"
-  if (s.tools.length > 20) return "no more than 20 tools"
-  if (Object.keys(s.output).length > 20) return "no more than 20 answer fields"
-  if (s.limits.maxSteps > 25) return "no more than 25 steps"
-  if ((s.limits.maxRepairs ?? 0) > 5) return "no more than 5 repairs"
-  if (s.limits.approvalTimeoutMs > 7 * DAY) return "an approval cannot wait more than 7 days"
-  if (!["ollama", "anthropic", "openai"].includes(s.model.provider ?? "")) {
-    return "choose the model provider: ollama, anthropic or openai"
-  }
-  if (s.model.id.length > 100 || (s.model.maxTokens ?? 0) > 32_000) return "the model settings are out of range"
-  return undefined
-}
-
-/**
- * What a team must be, checked whenever its lead or a member is saved: members made here, none with a team or a chat of
- * its own, and no restricted tool anywhere in a team that reads untrusted content, since what one member reads reaches
- * the others through the lead.
- */
-const teamProblem = (
-  lead: AgentSpec,
-  specs: ReadonlyMap<string, AgentSpec>,
-  restricted: ReadonlySet<string>
-): string | undefined => {
-  const members: AgentSpec[] = []
-  for (const id of lead.team ?? []) {
-    const member = specs.get(id)
-    if (!member) return `${id} is not an agent made in the console, so it cannot be in a team made here`
-    if (member.team) return `${id} leads a team, so it cannot be in one`
-    if (member.conversation) return `${id} talks with a person, so it cannot be in a team`
-    if (member.peers) return `${id} asks peers, so it cannot be in a team`
-    members.push(member)
-  }
-  const all = [lead, ...members]
-  // What a member reads reaches the lead, which writes the peer's task.
-  if (lead.peers && all.some((a) => a.tools.some((t) => restricted.has(t)))) {
-    return `${lead.id} asks peers: neither it nor its team may hold a restricted tool`
-  }
-  const low = all.find((a) => a.riskTier === "low_trust")
-  // The lead too: what it reads, it can write into a member's task.
-  const holder = all.find((a) => a.tools.some((t) => restricted.has(t)))
-  return low && holder
-    ? `${holder.id} holds a restricted tool and ${low.id} is low_trust: they cannot work in one team`
-    : undefined
-}
-
 /** A spec as the form sent it: decoded, within limits, and using only tools one of the tenant's sources offers. */
 const checkedSpec = (tenant: TenantId, body: unknown) =>
   Effect.gen(function*() {
     const spec = yield* Effect.mapError(decodeSpec(body), (e) => new BadRequest({ reason: e.reason }))
-    const { tools, ambiguous } = yield* offeredTools(tenant)
-    const twice = spec.tools.flatMap((t) => {
-      const by = ambiguous.get(t)
-      return by ? [`${t} is offered by both ${by.map((s) => `${s.kind} ${s.id}`).join(" and ")}`] : []
-    })[0]
-    const specs = new Map(
-      (yield* store((s: DefinitionStore) => s.listAgentDefinitions(tenant))).map((d) => [d.id, d.spec])
-    )
-    specs.set(spec.id, spec)
-    const restricted = new Set(tools.filter((t) => t.classification === "restricted").map((t) => t.name))
+    const saved = yield* savedWorld(tenant)
+    const world = { ...saved, made: new Map([...saved.made, [spec.id, spec]]) }
     // Its own team, and every team it is in: a change to a member must not break what a lead was saved with.
-    const teams = [...specs.values()].filter((s) => s.team && (s.id === spec.id || s.team.includes(spec.id)))
-    const known = new Set((yield* tenantSkills(tenant)).map((s) => s.skill.id))
-    const unknown = spec.skills?.find((id) => !known.has(id))
-    const reachable = new Set(usablePeers(tenant, yield* ScopesTag, yield* PeersTag).map((p) => p.id))
-    const stranger = spec.peers?.find((id) => !reachable.has(id))
-    // One without a team is not looked at by teamProblem.
-    const restrictedHere = spec.peers && !spec.team && spec.tools.some((t) => restricted.has(t))
-    const problem = agentLimits(spec) ?? twice ??
-      (stranger === undefined ? undefined : `${stranger} is not one of this tenant's peers`) ??
-      (restrictedHere ? "an agent that asks peers may hold no restricted tool" : undefined) ??
-      (unknown === undefined ? undefined : `${unknown} is not one of this tenant's skills`) ??
-      specProblem(spec, (name) => tools.find((t) => t.name === name)?.parameters) ??
-      teams.map((t) => teamProblem(t, specs, restricted)).find((p) => p !== undefined)
+    const teams = [...world.made.values()].filter((s) => s.team && (s.id === spec.id || s.team.includes(spec.id)))
+    const problem = specProblems(world, spec)[0] ?? teamProblems(world, teams)[0]
     return problem ? yield* bad(problem) : spec
   })
 
@@ -372,71 +287,6 @@ const CreateJob = Schema.Struct({
   test: Schema.optional(JobTestSchema)
 })
 
-const knownTimezone = (tz: string) => {
-  try {
-    new Intl.DateTimeFormat("en", { timeZone: tz })
-    return true
-  } catch {
-    return false
-  }
-}
-const FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,59}$/
-
-const jobLimits = (j: typeof CreateJob.Type): string | undefined => {
-  if (j.name.length > 100 || (j.description ?? "").length > 500) return "the name or description is too long"
-  const fields = Object.entries(j.input)
-  if (fields.length > 20) return "no more than 20 input fields"
-  if (fields.some(([k, v]) => k.length > 60 || String(v).length > 2_000)) return "an input field is too long"
-  const expected = Object.entries(j.test?.expect ?? {})
-  if (expected.length > 20) return "no more than 20 expected fields"
-  if (expected.some(([k, v]) => k.length > 60 || String(v).length > 2_000)) return "an expected field is too long"
-  if (!j.manual && !j.schedule && !j.push && !j.a2a) {
-    return "choose how the job starts: by hand, on a schedule, by a webhook, by another agent"
-  }
-  if (j.a2a) {
-    const fields = Object.keys(j.a2a.input)
-    if (j.a2a.clients.length === 0 || j.a2a.clients.length > 10) return "name from 1 to 10 clients"
-    if (fields.length > 20) return "no more than 20 fields from a call"
-    if (fields.some((f) => !FIELD_NAME.test(f))) return "a field of a call is a name of letters, digits and _"
-    if (fields.some((f) => f in j.input)) return "a field of a call has the name of an input"
-    if (!Number.isInteger(j.a2a.ratePerMinute) || j.a2a.ratePerMinute < 1 || j.a2a.ratePerMinute > 600) {
-      return "a job takes from 1 to 600 calls a minute"
-    }
-    if (!Number.isInteger(j.a2a.maxConcurrent) || j.a2a.maxConcurrent < 1 || j.a2a.maxConcurrent > 50) {
-      return "a job has from 1 to 50 called runs going at once"
-    }
-  }
-  const s = j.schedule
-  if (s && (s.every === undefined) === (s.cron === undefined)) {
-    return "repeat by an interval or by a cron line, not both"
-  }
-  if (s?.every !== undefined) {
-    if (s.timezone !== undefined) return "an interval has no timezone"
-    const ms = everyMs(s.every)
-    if (!(ms >= 60_000 && ms <= 365 * DAY)) return "repeat between every 1m and every 365d"
-  }
-  if (s?.cron !== undefined) {
-    const problem = cronProblem(s.cron)
-    if (problem) return problem
-    if (s.timezone === undefined) return "a cron line needs a timezone"
-    if (!knownTimezone(s.timezone)) return `there is no timezone ${s.timezone}`
-  }
-  if (j.push) {
-    const fields = Object.keys(j.push.input)
-    if (j.push.eventType.length === 0 || j.push.eventType.length > 200) return "give the event type the hook takes"
-    if (fields.length > 20) return "no more than 20 fields from an event"
-    if (fields.some((f) => !FIELD_NAME.test(f))) return "an event field is a name of letters, digits and _"
-    if (fields.some((f) => f in j.input)) return "an event field has the name of an input"
-    if (!Number.isInteger(j.push.ratePerMinute) || j.push.ratePerMinute < 1 || j.push.ratePerMinute > 600) {
-      return "a webhook takes from 1 to 600 events a minute"
-    }
-    if (!Number.isInteger(j.push.maxConcurrent) || j.push.maxConcurrent < 1 || j.push.maxConcurrent > 50) {
-      return "a webhook has from 1 to 50 runs going at once"
-    }
-  }
-  return undefined
-}
-
 /** A job as the form sent it: decoded, within limits, for an agent the tenant has. */
 const checkedJob = (user: User, body: unknown) =>
   Effect.gen(function*() {
@@ -450,24 +300,8 @@ const checkedJob = (user: User, body: unknown) =>
       Schema.decodeUnknownEffect(JobSchema)({ ...q, tenant: user.tenant }),
       () => new BadRequest({ reason: "check the id, the name and the interval (for example 1h)" })
     )
-    const made = yield* store((s: DefinitionStore) => s.listAgentDefinitions(user.tenant))
-    const registered = yield* store((s: DefinitionStore) => s.listAgents(user.tenant))
-    if (![...made.map((d) => d.id), ...registered.map((a) => a.id)].includes(job.agentId)) {
-      return yield* bad(`there is no agent ${job.agentId}`)
-    }
-    const talks = made.find((d) => d.id === job.agentId)?.spec.conversation === true ||
-      registered.find((a) => a.id === job.agentId)?.conversation === true
-    const callers = (yield* ScopesTag).tenants[user.tenant]?.a2aClients ?? {}
-    const stranger = job.a2a?.clients.find((c) => !(c in callers))
-    if (stranger !== undefined) return yield* bad(`${stranger} is not one of this tenant's A2A clients`)
-    if (talks && (job.schedule || job.push || job.a2a)) {
-      return yield* bad("an agent that talks with a person is started by hand only")
-    }
-    // A hook's secret is one the tenant may use for hooks (scopes.json): a tenant admin must not pick just any.
-    const hookSecrets = (yield* ScopesTag).tenants[user.tenant]?.hookSecrets ?? []
-    if (job.push && !hookSecrets.includes(job.push.secret)) {
-      return yield* bad(`${job.push.secret} is not a secret this tenant's webhooks may use`)
-    }
+    const against = jobProblems(yield* savedWorld(user.tenant), job)[0]
+    if (against) return yield* bad(against.reason)
     return job
   })
 
@@ -538,9 +372,6 @@ export const workerAgentDefinitions = Effect.fn("api.workerAgentDefinitions")((t
 // A skill's text is followed as instructions by every agent that names it. It grants no tool and changes no policy, and
 // as for agents, the manager's admission is the review: saving one again is another release of those jobs.
 
-const MAX_SKILLS = 50
-const MAX_SKILL_BYTES = 16 * 1024
-
 const SkillBody = Schema.Struct({ id: Schema.String, description: Schema.String, text: Schema.String })
 
 /** Is this id one of the git skills the tenant has? */
@@ -556,15 +387,7 @@ const checkedSkill = (tenant: TenantId, body: unknown) =>
     const q = yield* parse(SkillBody, body)
     const skill = { id: q.id, description: q.description.trim(), text: q.text.trim() }
     const inGit = yield* givenFromGit(tenant, skill.id)
-    const problem = !Schema.is(Slug)(skill.id)
-      ? "the id must be lower case letters, digits and dashes"
-      : skill.description === "" || skill.text === ""
-      ? "a skill has a description and a text"
-      : skill.description.length > 500 || /[\r\n]/.test(skill.description)
-      ? "the description is one line of at most 500 characters"
-      : Buffer.byteLength(skill.text) > MAX_SKILL_BYTES
-      ? "the text is larger than 16 KB"
-      : undefined
+    const problem = skillProblem(skill)
     if (problem) return yield* bad(problem)
     if (inGit) return yield* Effect.fail(new Conflict({ reason: "a skill in git has this id" }))
     return skill
@@ -576,7 +399,7 @@ export const createSkill = Effect.fn("api.createSkill")(function*(user: User, bo
   const written = yield* store((s: DefinitionStore) => s.listSkillDefinitions(user.tenant))
   const taken = new Conflict({ reason: "a skill with this id already exists" })
   if (written.some((d) => d.id === skill.id)) return yield* Effect.fail(taken)
-  if (written.length >= MAX_SKILLS) return yield* bad(`no more than ${MAX_SKILLS} skills`)
+  if (written.length >= MAX_TENANT_SKILLS) return yield* bad(`no more than ${MAX_TENANT_SKILLS} skills`)
   const version = skillVersion(skill)
   yield* keepVersion(user.tenant, user.id, version)
   const at = yield* nowIso
