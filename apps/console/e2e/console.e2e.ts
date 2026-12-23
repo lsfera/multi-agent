@@ -182,18 +182,27 @@ test("live updates: a new approval appears without waiting for the poll", async 
   await signIn(page, "Alice (approver)")
   await expect(page.getByText("Nothing is waiting.")).toBeVisible()
   // The safety-net poll is 30 s, so seeing this inside 5 s means the server-sent event did it.
-  const res = await request.post("http://localhost:8787/internal/approvals", {
-    headers: { "x-ingest-token": "dev-ingest" },
-    data: {
-      id: "appr-live",
-      runId: "run-live",
-      tenant: "acme",
-      requester: "erin",
-      amount: 20,
-      status: "pending",
-      tool: "payments.refund",
-      summary: { orderId: "order-live", amount: 20 }
-    }
+  const report = (path: string, data: unknown) =>
+    request.post(`http://localhost:8787/internal${path}`, { headers: { "x-ingest-token": "dev-ingest" }, data })
+  const run = await report("/runs", {
+    id: "run-live",
+    tenant: "acme",
+    agentId: "refund-agent",
+    status: "waiting_approval",
+    startedAt: new Date().toISOString(),
+    requester: "erin",
+    summary: {}
+  })
+  expect(run.status()).toBe(200)
+  const res = await report("/approvals", {
+    id: "appr-run-live-1",
+    runId: "run-live",
+    tenant: "acme",
+    requester: "erin",
+    amount: 20,
+    status: "pending",
+    tool: "payments.refund",
+    summary: { orderId: "order-live", amount: 20 }
   })
   expect(res.status()).toBe(200)
   await expect(page.getByText("order-live")).toBeVisible({ timeout: 5000 })

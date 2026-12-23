@@ -1,3 +1,4 @@
+import { approvalIdOf } from "@agent-platform/arc-runtime"
 import {
   AgentRegistrationSchema,
   ApprovalSchema,
@@ -8,7 +9,7 @@ import {
   TenantIdSchema
 } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
-import { Forbidden } from "../domain/errors"
+import { BadRequest, Conflict, Forbidden } from "../domain/errors"
 import type { ApprovalStore, AuditStore, LedgerStore, RunStore } from "../store/store"
 import { parse, store } from "./core"
 
@@ -44,12 +45,25 @@ export const claimWrite = Effect.fn("api.claimWrite")((body: unknown) =>
 export const completeWrite = Effect.fn("api.completeWrite")((body: unknown) =>
   Effect.flatMap(parse(DoneBody, body), (w) => store((s: LedgerStore) => s.completeWrite(w.tenant, w.key, w.result)))
 )
-export const ingestApproval = Effect.fn("api.ingestApproval")((body: unknown) =>
-  Effect.flatMap(
-    parse(ApprovalSchema, body),
-    (a) => Effect.asVoid(store((s: ApprovalStore) => s.insertApprovalIfAbsent(a)))
-  ) // retries must not reopen a decided approval
-)
+/**
+ * An approval belongs to its run: a run its tenant reported, under the id that run asks with, so no worker can take the
+ * place of another run's approval. A retry changes nothing (it must not reopen a decided approval); an id another run or
+ * tenant holds is refused, so the run that asked stops instead of waiting on a question nobody was shown.
+ */
+export const ingestApproval = Effect.fn("api.ingestApproval")(function*(body: unknown) {
+  const a = yield* parse(ApprovalSchema, body)
+  const run = yield* store((s: RunStore) => s.getRun(a.runId))
+  if (run?.tenant !== a.tenant) return yield* Effect.fail(new Forbidden())
+  const step = /-(\d+)$/.exec(a.id)?.[1]
+  if (step === undefined || a.id !== approvalIdOf(a.runId, step)) {
+    return yield* Effect.fail(new BadRequest({ reason: "not an approval id of this run" }))
+  }
+  if (yield* store((s: ApprovalStore) => s.insertApprovalIfAbsent(a))) return
+  const kept = yield* store((s: ApprovalStore) => s.getApproval(a.id))
+  if (kept?.runId !== a.runId || kept.tenant !== a.tenant) {
+    return yield* Effect.fail(new Conflict({ reason: "this approval id is taken" }))
+  }
+})
 
 /**
  * A worker's credential belongs to one tenant: what it reports or reads is that tenant's. `scope` is that tenant, or

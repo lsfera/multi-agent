@@ -76,7 +76,8 @@ describe("approver", () => {
     expect(await t.probe.signals(runId("run-1"), "approval")).toEqual([{
       approvalId: "appr-1",
       approved: true,
-      approver: "alice"
+      approver: "alice",
+      tenant: "acme"
     }])
     const again = await t.app.request("/api/approvals/appr-1/decision", {
       method: "POST",
@@ -102,7 +103,7 @@ describe("approver", () => {
     await t.app.sweep()
     await t.app.sweep()
     expect(await t.probe.signals(runId("run-1"), "approval")).toEqual([
-      { approvalId: "appr-1", approved: true, approver: "alice" }
+      { approvalId: "appr-1", approved: true, approver: "alice", tenant: "acme" }
     ])
   })
 
@@ -430,6 +431,17 @@ describe("reporters (how runs reach the console)", () => {
   it("store reporter writes runs, audit and approvals, and ignores a repeated approval after a decision", async () => {
     const r = (f: (r: typeof Reporter.Service) => Effect.Effect<void, unknown>) =>
       Effect.runPromise(Effect.flatMap(Reporter, f).pipe(Effect.provide(storeReporterLayer(t.store))))
+    await r((x) =>
+      x.run({
+        runId: record.runId,
+        tenant: record.tenant,
+        agentId: record.agentId,
+        requester: record.requester,
+        status: "waiting_approval",
+        startedAt: new Date().toISOString(),
+        summary: {}
+      })
+    )
     await r((x) => x.approval(record))
     await t.app.request("/api/approvals/appr-x/decision", {
       method: "POST",
@@ -460,9 +472,11 @@ describe("reporters (how runs reach the console)", () => {
       summary: {}
     })
     await r.audit({ runId: "run-h", step: "x", outcome: "y" })
-    await r.approval({ ...record, id: "appr-h", runId: "run-h" })
+    await r.approval({ ...record, id: "appr-run-h-1", runId: "run-h" })
     expect((await Effect.runPromise(t.store.getRun(runId("run-h"))))?.status).toBe("running")
-    expect((await Effect.runPromise(t.store.listApprovals(tenantId("acme"), "pending"))).some((a) => a.id === "appr-h"))
+    expect(
+      (await Effect.runPromise(t.store.listApprovals(tenantId("acme"), "pending"))).some((a) => a.id === "appr-run-h-1")
+    )
       .toBe(
         true
       )

@@ -32,6 +32,9 @@ export const decideApproval = Effect.fn("api.decideApproval")(function*(user: Us
   yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id })
   const approval = yield* store((s: ApprovalStore) => s.getApproval(id))
   if (!approval || approval.tenant !== user.tenant) return yield* Effect.fail(new NotFound())
+  // An approval that names another tenant's run, or a run no one reported, is nobody's to decide.
+  const run = yield* store((s: RunStore) => s.getRun(approval.runId))
+  if (run?.tenant !== approval.tenant) return yield* Effect.fail(new NotFound())
   if (approval.status !== "pending") return yield* Effect.fail(new Conflict({ reason: "already decided" }))
   const settings = yield* store((s: ConfigStore) => s.getSettings(user.tenant))
   yield* require_(user, "approvals/decide", approvalRef(approval), {
@@ -84,7 +87,8 @@ const deliver = Effect.fn("api.deliverDecision")(function*(a: Approval) {
   const told = yield* controller.deliverApproval(a.runId, {
     approvalId: a.id,
     approved: a.status === "approved",
-    approver: a.decidedBy ?? ""
+    approver: a.decidedBy ?? "",
+    tenant: a.tenant // a run takes only its own tenant's decisions
   }).pipe(
     Effect.as("told" as const),
     Effect.catch((e) =>

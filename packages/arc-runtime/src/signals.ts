@@ -23,15 +23,25 @@ export interface ApprovalDecisionSignal {
   approvalId: string
   approved: boolean
   approver: string
+  /** The tenant the decision was made in. Absent only from a control API of before this was said. */
+  tenant?: string
 }
+
+/** The id of the approval a run asks for at a step. The control API takes no other id for that run. */
+export const approvalIdOf = (runId: string, step: number | string) => `appr-${runId}-${step}`
 
 /**
  * Accepts a decision only while its approval is the one being waited on, and only the first one.
- * A late or duplicate signal for an earlier request (delivery is retried) must never answer a later request.
+ * A late or duplicate signal for an earlier request (delivery is retried) must never answer a later request, and a
+ * decision made in another tenant answers none.
  */
 export const acceptDecision = (
   pendingApprovalId: string | undefined,
   current: ApprovalDecisionSignal | undefined,
-  incoming: ApprovalDecisionSignal
+  incoming: ApprovalDecisionSignal,
+  tenant: string
 ): ApprovalDecisionSignal | undefined =>
-  current ?? (pendingApprovalId !== undefined && incoming.approvalId === pendingApprovalId ? incoming : undefined)
+  current ?? (pendingApprovalId !== undefined && incoming.approvalId === pendingApprovalId &&
+      (incoming.tenant === undefined || incoming.tenant === tenant)
+    ? incoming
+    : undefined)

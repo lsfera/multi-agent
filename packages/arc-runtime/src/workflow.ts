@@ -17,6 +17,7 @@ import { recordedAnswer, recordedDecision } from "./replay"
 import {
   acceptDecision,
   type ApprovalDecisionSignal,
+  approvalIdOf,
   ASK_TOOL,
   DELEGATE_TOOL,
   MAX_MEMBER_RUNS,
@@ -188,7 +189,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   // Read through a function: the signal handler sets it between awaits, which narrowing cannot see.
   const answer = (): MessageSignal | undefined => turn.reply
   setHandler(approvalSignal, (d) => {
-    decision = acceptDecision(pendingApprovalId, decision, d)
+    decision = acceptDecision(pendingApprovalId, decision, d, input.tenant)
   })
   const decidedNow = (): ApprovalDecisionSignal | undefined => decision
   setHandler(killSignal, () => {
@@ -653,7 +654,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       } else if (verdict === "require_approval") {
         const described = await act.describeTool({ agentId: agent.id, tool: tool.name, args: proposal.args, pinned })
         Object.assign(summary, described.summary)
-        const approvalId = `appr-${runId}-${step}`
+        const approvalId = approvalIdOf(runId, step)
         decision = undefined
         pendingApprovalId = approvalId
         await act.requestApproval({
