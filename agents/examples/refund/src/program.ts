@@ -14,6 +14,7 @@ import { demoServices } from "./demo-services"
 import { buildRegistry } from "./domain"
 
 // Example worker entrypoint: the refund use case on the generic runtime, reporting to the control API.
+// Not for a Temporal that checks who calls: it reads no secrets, so it has no credential to give.
 // Configuration: TEMPORAL_ADDRESS, TASK_QUEUE, TEMPORAL_NAMESPACE, CONTROL_API_URL, INGEST_TOKEN, TENANT (and POLICY_DIR for Cedar).
 export const program = Effect.scoped(Effect.gen(function*() {
   const apiUrl = yield* Config.String("CONTROL_API_URL").pipe(Config.withDefault("http://localhost:8787"))

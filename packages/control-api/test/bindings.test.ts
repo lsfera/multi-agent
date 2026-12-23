@@ -234,3 +234,30 @@ describe("database logins", () => {
     expect((await t.call("POST", "/api/jobs/nightly/run", "bob")).status).toBe(403)
   })
 })
+
+describe("the platform's own secrets", () => {
+  const acme = { teams: [], secrets: [] }
+  const accepts = (over: Record<string, unknown>, organization: Record<string, unknown> = {}) =>
+    Effect.runPromise(
+      Schema.decodeUnknownEffect(ScopesSchema)({
+        levels: ["organization", "tenant"],
+        organization,
+        tenants: { acme: { ...acme, ...over } }
+      }).pipe(Effect.as(true), Effect.catch(() => Effect.succeed(false)))
+    )
+
+  it("cannot be listed for a tenant's use, in any of the places that name one", async () => {
+    const everywhere = (secret: string) =>
+      Promise.all([
+        accepts({ secrets: [secret] }),
+        accepts({ hookSecrets: [secret] }),
+        accepts({ apiKeys: { [secret]: ["api.example.com"] } }),
+        accepts({ a2aClients: { partner: secret } }),
+        accepts({}, { "llm.anthropic.apiKey": { secret, allowOverride: true } })
+      ])
+    expect(await everywhere("tickets")).toEqual(Array(5).fill(true))
+    for (const name of ["temporal", "Temporal", "temporal.next"]) {
+      expect(await everywhere(name), name).toEqual(Array(5).fill(false))
+    }
+  })
+})

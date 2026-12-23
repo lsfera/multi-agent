@@ -2,14 +2,15 @@ import { createServer, type Server } from "node:http"
 
 // What a probe asks of the worker (docs/production-plan.md, Part 3).
 //   /livez   the process answers.
-//   /readyz  it is polling its queue and the control API has its agents registered: a worker that serves nothing (no
-//            agent can be served, or the serving loop is starting again) is alive and not ready.
+//   /readyz  it is polling its queue, Temporal still answers it and the control API has its agents registered: a worker
+//            that serves nothing (no agent can be served, or the serving loop is starting again) is alive and not ready.
 
-/** The control API's tries to refuse a registration before the worker says it is not registered. */
+/** Tries in a row that fail before the worker says so: a registration refused, or Temporal not answering. */
 const FAILURES_UNTIL_NOT_READY = 3
 
 export class WorkerHealth {
   private polling = false
+  private unanswered = 0
   private readonly registered = new Map<string, boolean>()
   /** Failed tries in a row, per agent: one blip of the control API does not make a worker leave its Service. */
   private readonly failures = new Map<string, number>()
@@ -21,6 +22,9 @@ export class WorkerHealth {
     for (const a of agents) this.registered.set(a, false)
   }
   isPolling = (on: boolean) => void (this.polling = on)
+  /** Whether Temporal answered when asked: a worker whose credential has run out goes on polling, and gets nothing. */
+  isAnswered = (ok: boolean) => void (this.unanswered = ok ? 0 : this.unanswered + 1)
+  private answered = () => this.unanswered < FAILURES_UNTIL_NOT_READY
   isRegistered = (agent: string, ok: boolean) => {
     if (!this.registered.has(agent)) return
     const failed = ok ? 0 : (this.failures.get(agent) ?? 0) + 1
@@ -32,17 +36,19 @@ export class WorkerHealth {
   /** Between two rounds of serving: nothing is served. */
   reset() {
     this.polling = false
+    this.unanswered = 0
     this.registered.clear()
     this.failures.clear()
   }
   ready() {
     const agents = [...this.registered.values()]
-    return this.polling && agents.length > 0 && agents.every(Boolean)
+    return this.polling && this.answered() && agents.length > 0 && agents.every(Boolean)
   }
   status() {
     return {
       ready: this.ready(),
       polling: this.polling,
+      temporal: this.answered(),
       registered: [...this.registered.values()].filter(Boolean).length,
       agents: this.registered.size
     }

@@ -1,4 +1,4 @@
-import { secretsProvider } from "@agent-platform/arc-config"
+import { secretsProvider, temporalCredential } from "@agent-platform/arc-config"
 import {
   compileSpec,
   gatewayLayer,
@@ -25,7 +25,7 @@ import { scopedModelKey } from "./model-keys"
 import { triageSpec } from "./spec"
 
 // Example worker for use case 02. The only use-case code is the catalog (connectors) and the spec file.
-// Configuration: TEMPORAL_ADDRESS, TASK_QUEUE, TEMPORAL_NAMESPACE, CONTROL_API_URL, INGEST_TOKEN, TENANT, plus
+// Configuration: TEMPORAL_ADDRESS, TEMPORAL_TLS, TEMPORAL_TLS_CA, TASK_QUEUE, TEMPORAL_NAMESPACE, CONTROL_API_URL, INGEST_TOKEN, TENANT, plus
 //   MODEL_PROVIDER (anthropic | openai, default anthropic), OPENAI_BASE_URL and OPENAI_API_KEY (optional) for the openai provider, MODEL_MODE  live | record | replay (default live), MODEL_FIXTURES (default ./fixtures), ANTHROPIC_API_KEY (live, record).
 export const program = Effect.scoped(Effect.gen(function*() {
   const apiUrl = yield* Config.String("CONTROL_API_URL").pipe(Config.withDefault("http://localhost:8787"))
@@ -112,6 +112,6 @@ export const program = Effect.scoped(Effect.gen(function*() {
   )
   return yield* runWorker({
     layer: Layer.merge(services, TelemetryLive("agent-worker")),
-    ...(yield* workOf(tenant))
+    ...(yield* workOf(tenant, temporalCredential(secrets)))
   })
 }))

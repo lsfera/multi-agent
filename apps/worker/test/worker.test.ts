@@ -360,7 +360,8 @@ describe("the worker", () => {
       await expect.poll(async () => (await agents()).map((a) => a.id), { timeout: 20_000 }).toEqual(["stock-assistant"])
       // Polling its queue and registered: ready.
       await expect.poll(async () => (await probe("/readyz")).status, { timeout: 20_000 }).toBe(200)
-      expect(await (await probe("/readyz")).json()).toEqual({ ready: true, polling: true, registered: 1, agents: 1 })
+      expect(await (await probe("/readyz")).json())
+        .toEqual({ ready: true, polling: true, temporal: true, registered: 1, agents: 1 })
       const { specHash, integrations } = (await agents())[0]!
 
       const result = await temporal.client.workflow.execute("agentRun", {

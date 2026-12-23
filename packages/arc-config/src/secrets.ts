@@ -1,4 +1,4 @@
-import { Data, Effect, Redacted, Schema } from "effect"
+import { Data, Effect, Option, Redacted, Schema } from "effect"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
@@ -55,6 +55,20 @@ const envKey = (name: string) => `SECRET_${name.toUpperCase().replace(/[^A-Z0-9]
 /** `tickets-hook` is read from `SECRET_TICKETS_HOOK`, and `SECRET_TICKETS_HOOK_NEXT` while rotating. */
 export const envSecrets = (env: Record<string, string | undefined> = process.env): SecretStore =>
   store((name) => Effect.sync(() => [env[envKey(name)], env[`${envKey(name)}_NEXT`]]))
+
+/**
+ * The platform's own credential for Temporal: a worker's opens its tenant's namespace, the control API's every tenant's.
+ * No tenant may use the secret for anything else (`isPlatformSecret`).
+ */
+const TEMPORAL = "temporal"
+export const temporalCredential = (secrets: SecretStore) =>
+  Effect.map(secrets.get(TEMPORAL), ([value]) => Option.fromUndefinedOr(value))
+
+/**
+ * Whether a name reads one of the platform's own secrets, under any adapter: `Temporal` is the same variable, and
+ * `temporal.next` is its next value.
+ */
+export const isPlatformSecret = (name: string) => [envKey(TEMPORAL), `${envKey(TEMPORAL)}_NEXT`].includes(envKey(name))
 
 /**
  * One file per secret: `<dir>/tickets-hook`, and `<dir>/tickets-hook.next` while rotating. Read on every call, so a

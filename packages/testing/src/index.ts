@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises"
-import { type AddressInfo, connect, createServer, type Socket } from "node:net"
 import { fileURLToPath } from "node:url"
 import { GenericContainer, Network, type StartedTestContainer, Wait } from "testcontainers"
+import { onLoopback } from "./loopback"
+
+export { type GuardedTemporal, startGuardedTemporal } from "./guarded-temporal"
 
 // Real services for tests, one container each, on ports Docker picks. A test starts what it needs and stops it; if the
 // test process dies, Testcontainers' reaper removes what is left. Needs Docker. Images are the ones the Compose
@@ -99,38 +101,6 @@ export const tripCatalogRoot = new URL("../catalog-trip", import.meta.url).pathn
 /** As in the `fake-kb` entry: Google MCP Toolbox for Databases, pinned by digest. */
 const TOOLBOX_IMAGE =
   "us-central1-docker.pkg.dev/database-toolbox/toolbox/toolbox:1.20.0@sha256:f7d821a46ebe5ea5b06c03c1fbb73ea4ad74ec7e8d77d9b9fdd91a84cd752a9f"
-
-/**
- * A container's port as this machine's own loopback address: what a hosted catalog entry may give without TLS, also
- * where the tests reach containers by another name (a devcontainer). `cut` makes it stop answering.
- */
-const onLoopback = async (container: StartedTestContainer, port: number) => {
-  let down = false
-  const open = new Set<Socket>()
-  const server = createServer((from) => {
-    if (down) return void from.destroy()
-    const to = connect(container.getMappedPort(port), container.getHost())
-    for (const socket of [from, to]) {
-      open.add(socket)
-      socket.on("error", () => socket.destroy())
-      socket.on("close", () => open.delete(socket))
-    }
-    from.pipe(to).pipe(from)
-  })
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
-  const drop = () => open.forEach((socket) => socket.destroy())
-  return {
-    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    cut: (now: boolean) => {
-      down = now
-      if (now) drop()
-    },
-    close: async () => {
-      drop()
-      await new Promise((resolve) => server.close(resolve))
-    }
-  }
-}
 
 /** The MCP reference time server, built from `time-server/`: it speaks stdio, so a proxy serves it over HTTP. */
 export const startTimeServer = async () => {

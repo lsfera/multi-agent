@@ -11,7 +11,13 @@ export { hookRunId } from "./domain/run-ids"
 export { loadScopes, noScopes, resolve as resolveScope, type Scopes, ScopesSchema } from "./domain/scopes"
 export * from "./domain/types"
 export { createApp, type Deps } from "./edge/app"
-export { createTemporalController, RecordingController, type RunController } from "./edge/controller"
+export {
+  createTemporalController,
+  RecordingController,
+  requireGuarded,
+  type RunController,
+  temporalControllerScoped
+} from "./edge/controller"
 export type { ScheduledJob } from "./edge/controller"
 export { createHookApp, type HookDeps, verifySignature } from "./edge/hooks"
 export {

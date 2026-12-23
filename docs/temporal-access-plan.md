@@ -7,7 +7,7 @@ merged when CI is green.
 | Iteration | Status |
 |---|---|
 | T1 A namespace per tenant | built 2026-12-23 |
-| T2 Credentials, checked by the server | not started |
+| T2 Credentials, checked by the server | built 2026-12-23 |
 | T3 Setting it up, and moving an installation | not started |
 
 ## Context
@@ -99,20 +99,24 @@ job is another tenant's. A team member's id starts with its lead's, so it is hel
   named `temporal`). It is sent as a bearer token, which is what both a self-hosted server (a signed token) and Temporal
   Cloud (an API key) take. The name is reserved: `scopes.json` may not list it for a tenant's own use.
 - **Worker:** `write` on its tenant's namespace. **API:** `write` on each tenant's namespace, `admin` on none.
-- `TEMPORAL_TLS` and `TEMPORAL_TLS_CA` (a private authority). A credential goes over a connection without TLS only when
-  `TEMPORAL_TLS=off` says so, for a server on the same machine.
-- **Renewal:** both read the secret again every minute and hand a changed one to the live connection. A file that is
-  replaced is enough, with no restart. With `SECRETS_PROVIDER=env` a restart is needed.
+- `TEMPORAL_TLS` (`on` or `off`) and `TEMPORAL_TLS_CA` (the file of a private authority). A credential goes over a
+  connection without TLS only when `TEMPORAL_TLS=off` says so, for a server on the same machine. Over TLS the server must
+  be addressed by name: the client library does not take an IP address, so such a setting is refused at start.
+- **Renewal:** both read the secret again every 30 seconds (`TEMPORAL_CHECK_SECONDS`) and hand a changed one to the live
+  connection. A file that is replaced is enough, with no restart. With `SECRETS_PROVIDER=env` a restart is needed. When
+  the secret is gone or cannot be read, the last one is still used, and the log says so.
 
 ### Failing where it can be seen
 - **Readiness:** the API asks with `describeNamespace` in place of `getSystemInfo`, which also answers a wrong
   credential. It is not ready when no tenant's namespace answers. When only some do not, it stays ready and logs which:
   those tenants' runs cannot be started or stopped, and one tenant's mistake does not take the others down.
 - **Worker:** it asks about its own namespace every 30 s on the connection it works with, logs a refusal, and is not
-  ready after three in a row. Without this an expired token is silent, as the trial showed.
+  ready after three in a row. Without this an expired token is silent, as the trial showed. A worker that *starts* with a
+  credential that is refused ends, as it does when Temporal cannot be reached.
 - **Start in production:** with OIDC on, the API refuses to start without `{tenant}` in the pattern, a credential and TLS.
   It also makes one call **with no credential and expects a refusal**: a server without an authorizer accepts
-  everything, so our settings alone prove nothing.
+  everything, so our settings alone prove nothing. A server that does not answer that call has refused nothing, and the
+  API does not start either.
 
 ## Iterations
 
