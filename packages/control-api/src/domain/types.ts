@@ -1,4 +1,4 @@
-// Shared with the console (type-only imports). DRAFT.
+// The API's types. The console takes its own from the contracts, never from here.
 import type { Classification } from "@agent-platform/contracts"
 import type { JobId, TenantId } from "@agent-platform/contracts"
 

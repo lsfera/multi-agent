@@ -225,8 +225,13 @@ describe("addresses", () => {
       const a of ["127.0.0.1", "10.1.2.3", "172.20.0.2", "192.168.1.1", "169.254.169.254", "::1", "fd00::1"]
     ) expect(isInternalAddress(a), a).toBe(true)
     expect(isInternalAddress("::ffff:127.0.0.1")).toBe(true)
+    // Addresses that carry an IPv4 one, or reach nothing public: a network's own NAT64, Teredo, 6to4, discard, site-local.
+    for (const a of ["64:ff9b::a00:1", "64:ff9b:1::a00:1", "2001:0:a00:1::1", "2002:a00:1::1", "100::1", "fec0::1"]) {
+      expect(isInternalAddress(a), a).toBe(true)
+    }
     expect(isInternalAddress("93.184.216.34")).toBe(false)
     expect(isInternalAddress("2606:2800:220:1::1")).toBe(false)
+    expect(isInternalAddress("2001:4860:4860::8888")).toBe(false)
   })
 })
 

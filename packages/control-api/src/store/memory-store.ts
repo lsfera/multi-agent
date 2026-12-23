@@ -52,7 +52,7 @@ import type {
   TestRun,
   VersionMeta
 } from "./store"
-import { newestFirst } from "./store-rules"
+import { MAX_APPROVALS, newestFirst } from "./store-rules"
 
 const bindingKey = (b: Pick<Binding, "tenant" | "level" | "scopeId" | "slot">) =>
   JSON.stringify([b.tenant, b.level, b.scopeId, b.slot])
@@ -243,6 +243,7 @@ export class MemoryStore implements Store {
     Effect.sync(() => [...this.jobDefinitions.values()].sort((a, b) => a.id.localeCompare(b.id)))
   listJobDefinitions = (tenant: TenantId) =>
     Effect.map(this.listAllJobDefinitions(), (all) => all.filter((d) => d.tenant === tenant))
+  getJobDefinition = (id: string) => Effect.sync(() => [...this.jobDefinitions.values()].find((d) => d.id === id))
   insertJobDefinition = (d: JobDefinition) =>
     Effect.sync(() => {
       if (this.jobDefinitions.has(d.id)) return false
@@ -427,7 +428,10 @@ export class MemoryStore implements Store {
         .slice(0, page.limit)
     )
   getRun = (id: RunId) => Effect.sync(() => this.runs.get(id))
-  listUnendedRuns = () => Effect.sync(() => [...this.runs.values()].filter((r) => !isEnded(r.status)))
+  listUnendedRuns = (tenant?: TenantId) =>
+    Effect.sync(() =>
+      [...this.runs.values()].filter((r) => !isEnded(r.status) && (tenant === undefined || r.tenant === tenant))
+    )
   insertRunIfAbsent = (run: Run) =>
     Effect.sync(() => {
       if (this.runs.has(run.id)) return false
@@ -479,9 +483,16 @@ export class MemoryStore implements Store {
       if (!this.events.has(e.id)) this.events.set(e.id, e)
     })
   listApprovals = (tenant: TenantId, status?: Approval["status"]) =>
-    Effect.sync(() =>
-      [...this.approvals.values()].filter((a) => a.tenant === tenant && (!status || a.status === status))
-    )
+    Effect.sync(() => {
+      const all = [...this.approvals.values()].filter((a) => a.tenant === tenant && (!status || a.status === status))
+      const ended = (a: Approval) => isEnded(this.runs.get(a.runId)?.status ?? "running")
+      return [
+        ...all.filter((a) => a.status === "pending" && !ended(a)).sort((a, b) => a.id < b.id ? -1 : 1),
+        ...all.filter((a) => a.status !== "pending").sort((a, b) =>
+          (b.decidedAt ?? "").localeCompare(a.decidedAt ?? "") || (a.id < b.id ? -1 : 1)
+        )
+      ].slice(0, MAX_APPROVALS)
+    })
   listRunApprovals = (runId: RunId) => Effect.sync(() => [...this.approvals.values()].filter((a) => a.runId === runId))
   getApproval = (id: ApprovalId) => Effect.sync(() => this.approvals.get(id))
   insertApprovalIfAbsent = (a: Approval) => Effect.sync(() => {

@@ -52,7 +52,7 @@ const agent = {
   id: "a",
   name: "A",
   description: "",
-  riskTier: "standard",
+  riskTier: "standard" as const,
   tools: [read, write],
   limits: { maxSteps: 3, approvalTimeoutMs: 1000 }
 }

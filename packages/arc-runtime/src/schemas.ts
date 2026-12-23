@@ -1,4 +1,4 @@
-import { ClassificationSchema, RecordingSchema } from "@agent-platform/contracts"
+import { ClassificationSchema, RecordingSchema, RiskTierSchema } from "@agent-platform/contracts"
 import { Schema } from "effect"
 import { MAX_TASKS } from "./signals"
 
@@ -114,7 +114,7 @@ export const RunInputSchema = Schema.Struct({
 })
 
 export const SideEffectSchema = Schema.Literals(["none", "read", "write"])
-export { ClassificationSchema }
+export { ClassificationSchema, RiskTierSchema }
 /** One declared argument of a tool. Required unless `required: false`. */
 export const ParamSpecSchema = Schema.Struct({
   type: Schema.Literals(["string", "number", "boolean"]),
@@ -154,7 +154,7 @@ export const AgentDeclarationSchema = Schema.Struct({
   id: Schema.NonEmptyString,
   name: Schema.NonEmptyString,
   description: Schema.String,
-  riskTier: Schema.NonEmptyString,
+  riskTier: RiskTierSchema,
   /** It talks with a person: it may ask and wait for the answer. */
   conversation: Schema.optional(Schema.Boolean),
   /** Hash of the spec this declaration was compiled from. Reported on every run, so a run can be traced to the exact spec. */

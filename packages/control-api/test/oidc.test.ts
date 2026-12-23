@@ -118,8 +118,11 @@ describe("identity provider outage", () => {
 
   it("answers 500 (not 401) over HTTP, so an outage is not mistaken for bad logins", async () => {
     const app = createApp({ store: (await freshStore()).store, auth: down(), controller: temporal.controller })
-    const res = await app.request("/api/runs", { headers: { authorization: `Bearer ${await sign(alice)}` } })
-    expect(res.status).toBe(500)
+    const headers = { authorization: `Bearer ${await sign(alice)}` }
+    expect((await app.request("/api/runs", { headers })).status).toBe(500)
+    // The live updates too: a 401 there would sign the person out.
+    expect((await app.request("/api/events", { headers })).status).toBe(500)
+    expect((await app.request("/api/events", { headers: { authorization: "Bearer not-a-jwt" } })).status).toBe(401)
     await app.dispose()
   })
 

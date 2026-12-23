@@ -205,6 +205,14 @@ describe("the amount cap is a tenant setting", () => {
       )
     )
 
+  it("keeps both changes of two administrators at once", async () => {
+    for (let cap = 100; cap < 105; cap++) {
+      const both = await Promise.all([put("carol", { amountCap: cap }), put("carol", { amountCapped: cap % 2 === 0 })])
+      expect(both.map((r) => r.status)).toEqual([200, 200])
+      expect(await settings()).toMatchObject({ amountCap: cap, amountCapped: cap % 2 === 0 })
+    }
+  })
+
   it("is 1000 until a tenant admin sets it, and workers read it with the ingest token", async () => {
     expect(await settings()).toEqual({ tenant: "acme", separationOfDuties: true, amountCapped: true, amountCap: 1000 })
     expect(await capFor("ingest")).toBe(1000)

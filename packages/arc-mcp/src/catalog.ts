@@ -178,7 +178,7 @@ export const parameterProblem = (tool: ServedTool, schema: InputSchema): string 
   }
   for (const name of schema.required ?? []) {
     if (name === key || Object.hasOwn(tool.fixed ?? {}, name)) continue
-    const p = tool.parameters[name]
+    const p = Object.hasOwn(tool.parameters, name) ? tool.parameters[name] : undefined
     if (!p || p.required === false) return `the server requires ${name}`
   }
   return undefined
@@ -394,7 +394,7 @@ export const mcpCatalog = (options: {
 
 /** Joins catalogs. Two entries with one name are a mistake, never a silent override. */
 export const mergeCatalogs = (base: ToolCatalog, extra: ToolCatalog) => {
-  const clash = Object.keys(extra).find((name) => name in base)
+  const clash = Object.keys(extra).find((name) => Object.hasOwn(base, name))
   return clash
     ? Effect.fail(new McpSetupError({ server: "catalog", reason: `tool ${clash} is defined twice` }))
     : Effect.succeed<ToolCatalog>({ ...base, ...extra })

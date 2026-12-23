@@ -186,11 +186,13 @@ describe("agents made in the console", () => {
         [{ id: "Bad Id" }, "the id must be lower case letters, digits and dashes"],
         [{ limits: { maxSteps: 1000, approvalTimeoutMs: 1 } }, "no more than 25 steps"],
         [{ instructions: "x".repeat(8_001) }, "the instructions are longer than 8000 characters"],
-        [{ riskTier: "trusted" }, "the risk tier is standard or low_trust"],
         [{ model: { id: "m" } }, "choose the model provider: ollama, anthropic or openai"],
         [{ id: "refund-agent" }, "an agent with this id already exists"]
       ] as const
     ) expect(await t.reason(await t.createAgent(over))).toBe(said)
+    expect(await t.reason(await t.createAgent({ riskTier: "trusted" }))).toMatch(
+      /"standard" \| "low_trust"[^]*riskTier/
+    )
     expect((await t.createAgent()).status).toBe(200)
     expect((await t.createAgent()).status).toBe(409)
     expect((await t.view()).agents).toMatchObject([{ id: "stock-helper", createdBy: "carol", ready: false }])
@@ -231,6 +233,24 @@ describe("agents made in the console", () => {
     const held = await forget()
     expect([held.status, await t.reason(held)]).toEqual([409, "job refunds-by-hand uses this agent"])
     expect((await t.createAgent({ id: "refund-agent" })).status).toBe(409)
+  })
+
+  it("are not deleted while a lead in git has them in its team", async () => {
+    const t = await made()
+    const [known] = (await Effect.runPromise(t.store.listAgents(tenantId("acme")))).filter((a) =>
+      a.id === "refund-agent"
+    )
+    await Effect.runPromise(t.store.upsertAgent({ ...known!, team: ["stock-helper"] }))
+    const remove = () => t.call("DELETE", "/api/definitions/agents/stock-helper", "carol")
+    // (Its job goes first, or that would be the reason.)
+    await t.call("DELETE", "/api/definitions/jobs/stock-daily", "carol")
+    const held = await remove()
+    expect([held.status, await t.reason(held)]).toEqual([
+      409,
+      "refund-agent has this agent in its team: take it out first"
+    ])
+    await Effect.runPromise(t.store.upsertAgent(known!))
+    expect((await remove()).status).toBe(200)
   })
 
   it("forgets only the registration: an agent saved here under the same id stays, with its tests", async () => {
@@ -449,8 +469,19 @@ describe("jobs made in the console", () => {
     await t.register()
     expect((await t.admit()).status).toBe(200)
     expect([(await t.jobs())[0]!.admission.status, await t.scheduled()]).toEqual(["admitted", ["stock-daily"]])
-    expect((await t.call("POST", "/api/jobs/stock-daily/run", "bob")).status).toBe(200)
+    const run = await t.call("POST", "/api/jobs/stock-daily/run", "bob")
+    expect(run.status).toBe(200)
     expect((await t.probe.started())[0]).toMatchObject({ agentId: "stock-helper", jobId: "stock-daily" })
+    // On record from its start, though no worker has reported it: it can be opened and stopped.
+    const { runId } = (await run.json()) as { runId: string }
+    const kept = await t.call("GET", `/api/runs/${runId}`, "bob")
+    expect(kept.status).toBe(200)
+    expect(((await kept.json()) as { run: unknown }).run).toMatchObject({
+      id: runId,
+      agentId: "stock-helper",
+      requester: "bob",
+      status: "running"
+    })
   })
 
   it("keeps the test written with it, and refuses one that expects nothing", async () => {

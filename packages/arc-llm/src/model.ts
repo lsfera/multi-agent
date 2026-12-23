@@ -65,7 +65,7 @@ export const routingGateway = (
 ): ModelGatewayService => ({
   complete: (req, credential) => {
     const name = req.provider ?? defaultProvider
-    const gw = providers[name]
+    const gw = Object.hasOwn(providers, name) ? providers[name] : undefined
     return gw
       ? gw.complete(req, credential)
       : Effect.fail(new ModelFailed({ cause: `no model provider named ${name}`, retryable: false }))

@@ -1,4 +1,4 @@
-// DRAFT. Everything a use case declares or implements; the runtime supplies the rest.
+// Everything a use case declares or implements; the runtime supplies the rest.
 
 import type { Effect } from "effect"
 import type { ToolFailed } from "./errors"

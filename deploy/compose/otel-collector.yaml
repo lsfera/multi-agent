@@ -1,4 +1,4 @@
-# DRAFT, untested.
+# The local collector: what the API and the workers export goes to Jaeger (traces) and to its own output.
 receivers:
   otlp:
     protocols:

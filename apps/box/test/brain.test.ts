@@ -23,7 +23,7 @@ const spec = {
   id: "stock-assistant",
   name: "Stock assistant",
   description: "Answers questions about stock",
-  riskTier: "standard",
+  riskTier: "standard" as const,
   instructions: "Answer from the tools.",
   tools: ["stock.listItems"],
   output: { answer: { type: "string" as const, description: "The answer" } },

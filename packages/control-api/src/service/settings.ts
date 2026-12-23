@@ -3,8 +3,8 @@ import { Effect, Schema } from "effect"
 import { nowIso } from "../domain/clock"
 import { BadRequest } from "../domain/errors"
 import type { TenantSettings, User } from "../domain/types"
-import type { AuditStore, ConfigStore } from "../store/store"
-import { parse, require_, settingsRef, store } from "./core"
+import type { AuditStore, ConfigStore, LockStore } from "../store/store"
+import { parse, require_, settingsRef, store, StoreTag } from "./core"
 
 // A setting left out keeps its value; a body that changes nothing names nothing.
 const SettingsBody = Schema.Struct({
@@ -27,6 +27,13 @@ export const workerLimits = Effect.fn("api.workerLimits")(function*(tenant: Tena
   const { amountCapped, amountCap } = yield* store((s: ConfigStore) => s.getSettings(tenant))
   return { amountCapped, amountCap }
 })
+
+/** A change is of what is there: two administrators' changes at once are both kept. */
+const oneSettingsChange = <A, E, R>(change: Effect.Effect<A, E, R>, user: User) =>
+  Effect.gen(function*() {
+    const locks: LockStore = yield* StoreTag
+    return yield* locks.withLock(`settings:${user.tenant}`, change)
+  })
 
 export const putSettings = Effect.fn("api.putSettings")(function*(user: User, body: unknown) {
   yield* require_(user, "settings/write", settingsRef(user))
@@ -54,4 +61,4 @@ export const putSettings = Effect.fn("api.putSettings")(function*(user: User, bo
     )
   }
   return next
-})
+}, oneSettingsChange)

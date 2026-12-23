@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DRAFT, untested. Installs pinned tools. Pin real versions in mise.toml before relying on this.
+# Installs the tools at the versions mise.toml pins.
 set -euo pipefail
 
 # mise manages tool versions (node, pnpm, kubectl, helm, k3d, opentofu ...)

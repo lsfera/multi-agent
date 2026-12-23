@@ -25,9 +25,11 @@ flowchart LR
   G --> A["Anthropic | record | replay"]
 ```
 
-- **Spec** (`packages/arc-llm/src/spec.ts`, decoded with Effect Schema): id, instructions, tool names, output fields,
-  limits (`maxSteps`, `approvalTimeoutMs`, optional `maxTotalTokens`, `maxRepairs` and `inputTimeoutMs`), model (`id`,
-  `maxTokens`, `effort`), optional `conversation`.
+- **Spec** (`packages/arc-llm/src/spec.ts`, decoded with Effect Schema): id, instructions, risk tier (`standard` or
+  `low_trust`, no other word), tool names, output fields, limits (`maxSteps`, `approvalTimeoutMs`, optional
+  `maxTotalTokens`, `maxRepairs` and `inputTimeoutMs`), model (`id`, `maxTokens`, `effort`), optional `conversation`.
+  `maxSteps` is 40 at most (25 for an agent made in the console): each step is given what the ones before it read, and a
+  run too large for Temporal would hang, not fail.
   Example: `agents/examples/triage/src/triage.spec.json`.
 - **Catalog**: the connectors. A catalog entry is a tool descriptor plus an implementation. The descriptor holds every
   policy-relevant attribute (side effect, classification, capability, idempotency, amount field). A spec only names

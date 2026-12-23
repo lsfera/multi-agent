@@ -6,8 +6,8 @@ import { BadRequest, Conflict, NotFound } from "../domain/errors"
 import { resolve } from "../domain/scopes"
 import type { Grant, PluginView, User } from "../domain/types"
 import type { AuditStore, ConfigStore, DefinitionStore } from "../store/store"
-import { allowed, filterAllowed, parse, PluginsTag, require_, ScopesTag, store } from "./core"
-import { reconcileSchedules } from "./jobs"
+import { allowed, filterAllowed, oneAtATime, parse, PluginsTag, require_, ScopesTag, store } from "./core"
+import { reconcileSchedules, thenSchedules } from "./jobs"
 import { tenantSources } from "./sources"
 
 const pluginRef = (user: User, id: string): ResourceRef => ({ type: "Plugin", id, tenant: user.tenant })
@@ -51,89 +51,94 @@ const GrantBody = Schema.Struct({
   reason: Schema.NonEmptyString.check(Schema.isMaxLength(500))
 })
 
-export const grantPlugin = Effect.fn("api.grantPlugin")(function*(user: User, id: string, body: unknown) {
-  const plugin = yield* ownPlugin(user, id)
-  yield* require_(user, "plugins/grant", pluginRef(user, id))
-  const { entryHash, tools, reason } = yield* parse(GrantBody, body)
-  if (entryHash !== plugin.hash) {
-    return yield* Effect.fail(new Conflict({ reason: "the catalog entry changed since you reviewed it" }))
-  }
-  const names = new Set(plugin.tools.map((t) => t.name))
-  if (tools.length === 0 || tools.some((t) => !names.has(t))) {
-    return yield* Effect.fail(new BadRequest({ reason: "choose at least one of the entry's tools" }))
-  }
-  // A name another source offers would be offered twice, and no agent could use it.
-  const offered = (yield* tenantSources(user.tenant)).flatMap((s) => s.tools.map((t) => ({ name: t.name, by: s })))
-  const twice = offered.find((o) => !(o.by.kind === "catalog" && o.by.id === id) && tools.includes(o.name))
-  if (twice) {
-    return yield* Effect.fail(
-      new Conflict({ reason: `${twice.name} is offered by ${twice.by.kind} ${twice.by.id} already` })
-    )
-  }
-  const scopes = yield* ScopesTag
-  const bindings = yield* store((s: ConfigStore) => s.listBindings(user.tenant))
-  const unbound = plugin.secrets.find((x) => !resolve(scopes, bindings, { tenant: user.tenant }, x.slot).effective)
-  if (unbound) return yield* Effect.fail(new BadRequest({ reason: `bind a secret for ${unbound.slot} first` }))
-  const previous = (yield* grantsOf(user.tenant)).find((g) => g.serverId === id)
-  // An entry that turned from installed to hosted: its container goes through the installer first, or it would be left
-  // running with the tenant's secrets.
-  if (plugin.hosted && previous && !previous.hosted) {
-    return yield* Effect.fail(
-      new Conflict({ reason: "remove the installed server first: its container is still there" })
-    )
-  }
-  const at = yield* nowIso
-  const grant: Grant = {
-    tenant: user.tenant,
-    serverId: id,
-    entryHash,
-    tools: [...new Set(tools)],
-    reason,
-    grantedBy: user.id,
-    grantedAt: at,
-    desired: "installed",
-    revision: (previous?.revision ?? 0) + 1,
-    // A hosted server has nothing to install: it is ready at the address its reviewed entry gives.
-    ...(plugin.hosted
-      ? { phase: "ready", steps: ["hosted: nothing to install"], url: plugin.hosted.url, hosted: true }
-      : { phase: "pending", steps: [] }),
-    updatedAt: at
-  }
-  yield* store((s: ConfigStore) => s.putGrant(grant))
-  yield* auditPlugin(user, `${id} ${plugin.version} granted (${grant.tools.join(",")}): ${reason}`, at)
-  yield* reconcileSchedules(user.tenant) // a job that reads the server is another release: out of the catalog until admitted again
-  return { ok: true }
-})
-
-export const removePlugin = Effect.fn("api.removePlugin")(function*(user: User, id: string) {
-  yield* ownPlugin(user, id)
-  yield* require_(user, "plugins/grant", pluginRef(user, id))
-  const grant = (yield* grantsOf(user.tenant)).find((g) => g.serverId === id)
-  if (!grant) return yield* Effect.fail(new NotFound())
-  const at = yield* nowIso
-  // Nothing was installed for a grant of a hosted server, so nothing waits on the installer: it goes at once. What the
-  // grant was made for decides, not what the entry is now.
-  if (grant.hosted) {
-    yield* store((s: ConfigStore) => s.deleteGrant(grant))
-    yield* auditPlugin(user, `${id} removed`, at)
-    yield* reconcileSchedules(user.tenant)
-    return { ok: true }
-  }
-  const { detail: _, healthy: __, ...kept } = grant
-  yield* store((s: ConfigStore) =>
-    s.putGrant({
-      ...kept,
-      desired: "removed",
-      revision: grant.revision + 1,
-      phase: "pending",
-      steps: [],
+export const grantPlugin = Effect.fn("api.grantPlugin")(
+  function*(user: User, id: string, body: unknown) {
+    const plugin = yield* ownPlugin(user, id)
+    yield* require_(user, "plugins/grant", pluginRef(user, id))
+    const { entryHash, tools, reason } = yield* parse(GrantBody, body)
+    if (entryHash !== plugin.hash) {
+      return yield* Effect.fail(new Conflict({ reason: "the catalog entry changed since you reviewed it" }))
+    }
+    const names = new Set(plugin.tools.map((t) => t.name))
+    if (tools.length === 0 || tools.some((t) => !names.has(t))) {
+      return yield* Effect.fail(new BadRequest({ reason: "choose at least one of the entry's tools" }))
+    }
+    // A name another source offers would be offered twice, and no agent could use it.
+    const offered = (yield* tenantSources(user.tenant)).flatMap((s) => s.tools.map((t) => ({ name: t.name, by: s })))
+    const twice = offered.find((o) => !(o.by.kind === "catalog" && o.by.id === id) && tools.includes(o.name))
+    if (twice) {
+      return yield* Effect.fail(
+        new Conflict({ reason: `${twice.name} is offered by ${twice.by.kind} ${twice.by.id} already` })
+      )
+    }
+    const scopes = yield* ScopesTag
+    const bindings = yield* store((s: ConfigStore) => s.listBindings(user.tenant))
+    const unbound = plugin.secrets.find((x) => !resolve(scopes, bindings, { tenant: user.tenant }, x.slot).effective)
+    if (unbound) return yield* Effect.fail(new BadRequest({ reason: `bind a secret for ${unbound.slot} first` }))
+    const previous = (yield* grantsOf(user.tenant)).find((g) => g.serverId === id)
+    // An entry that turned from installed to hosted: its container goes through the installer first, or it would be left
+    // running with the tenant's secrets.
+    if (plugin.hosted && previous && !previous.hosted) {
+      return yield* Effect.fail(
+        new Conflict({ reason: "remove the installed server first: its container is still there" })
+      )
+    }
+    const at = yield* nowIso
+    const grant: Grant = {
+      tenant: user.tenant,
+      serverId: id,
+      entryHash,
+      tools: [...new Set(tools)],
+      reason,
+      grantedBy: user.id,
+      grantedAt: at,
+      desired: "installed",
+      revision: (previous?.revision ?? 0) + 1,
+      // A hosted server has nothing to install: it is ready at the address its reviewed entry gives.
+      ...(plugin.hosted
+        ? { phase: "ready", steps: ["hosted: nothing to install"], url: plugin.hosted.url, hosted: true }
+        : { phase: "pending", steps: [] }),
       updatedAt: at
-    })
-  )
-  yield* auditPlugin(user, `${id} removal requested`, at)
-  yield* reconcileSchedules(user.tenant)
-  return { ok: true }
-})
+    }
+    yield* store((s: ConfigStore) => s.putGrant(grant))
+    yield* auditPlugin(user, `${id} ${plugin.version} granted (${grant.tools.join(",")}): ${reason}`, at)
+    return { ok: true }
+  },
+  oneAtATime,
+  thenSchedules
+) // a job that reads the server is another release: out of the catalog until admitted again
+
+export const removePlugin = Effect.fn("api.removePlugin")(
+  function*(user: User, id: string) {
+    yield* ownPlugin(user, id)
+    yield* require_(user, "plugins/grant", pluginRef(user, id))
+    const grant = (yield* grantsOf(user.tenant)).find((g) => g.serverId === id)
+    if (!grant) return yield* Effect.fail(new NotFound())
+    const at = yield* nowIso
+    // Nothing was installed for a grant of a hosted server, so nothing waits on the installer: it goes at once. What the
+    // grant was made for decides, not what the entry is now.
+    if (grant.hosted) {
+      yield* store((s: ConfigStore) => s.deleteGrant(grant))
+      yield* auditPlugin(user, `${id} removed`, at)
+      return { ok: true }
+    }
+    const { detail: _, healthy: __, ...kept } = grant
+    yield* store((s: ConfigStore) =>
+      s.putGrant({
+        ...kept,
+        desired: "removed",
+        revision: grant.revision + 1,
+        phase: "pending",
+        steps: [],
+        updatedAt: at
+      })
+    )
+    yield* auditPlugin(user, `${id} removal requested`, at)
+    return { ok: true }
+  },
+  oneAtATime,
+  thenSchedules
+)
 
 const TryBody = Schema.Struct({
   tool: Schema.String,

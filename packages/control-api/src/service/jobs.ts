@@ -28,6 +28,7 @@ import {
   ControllerTag,
   filterAllowed,
   JobsTag,
+  keepStarted,
   keepVersion,
   MAX_MESSAGE,
   parse,
@@ -498,15 +499,15 @@ export const retrySchedules = Effect.gen(function*() {
   )
 })
 
-/**
- * Manual trigger. Authorized by the manager's run grant, not by a per-run approval. The human becomes the requester,
- * so separation of duties still keeps them from approving their own writes inside the run.
- */
 const RunBody = Schema.Struct({
   /** The first thing the person says, for a job whose agent holds a conversation. */
   message: Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(MAX_MESSAGE)))
 })
 
+/**
+ * Manual trigger. Authorized by the manager's run grant, not by a per-run approval. The human becomes the requester,
+ * so separation of duties still keeps them from approving their own writes inside the run.
+ */
 export const runJob = Effect.fn("api.runJob")(function*(user: User, id: JobId, body: unknown = {}) {
   yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id })
   const { job, ref, release } = yield* ownJob(user, id)
@@ -536,6 +537,7 @@ export const runJob = Effect.fn("api.runJob")(function*(user: User, id: JobId, b
     release: runRelease(release)
   })
   const startedAt = yield* nowIso
+  yield* keepStarted({ id: runId, tenant: job.tenant, agentId: job.agentId, requester: user.id, startedAt })
   yield* store((s: AuditStore) =>
     s.appendAudit({ runId, ts: startedAt, step: "job.started", outcome: `${job.id} by ${user.id}` })
   )
@@ -576,6 +578,14 @@ export const testRelease = Effect.fn("api.testRelease")(function*(user: User, id
     trial: {}
   })
   const at = yield* nowIso
+  yield* keepStarted({
+    id: runId,
+    tenant: job.tenant,
+    agentId: job.agentId,
+    requester: user.id,
+    startedAt: at,
+    trial: true
+  })
   yield* store((s: DefinitionStore) =>
     s.insertReleaseTest({ tenant: job.tenant, jobId: job.id, release: release.hash, runId, by: user.id, at })
   )

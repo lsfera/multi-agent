@@ -134,7 +134,7 @@ export function withChangeEvents(inner: Store, hub: ChangeBus): Store {
           hub.publish(a.tenant, "runs")
         }
       }),
-    listUnendedRuns: () => inner.listUnendedRuns(),
+    listUnendedRuns: (t) => inner.listUnendedRuns(t),
     listUndelivered: () => inner.listUndelivered(),
     markDelivered: (id) => inner.markDelivered(id),
     listAgents: (t) => inner.listAgents(t),
@@ -188,6 +188,7 @@ export function withChangeEvents(inner: Store, hub: ChangeBus): Store {
       }),
     listJobDefinitions: (t) => inner.listJobDefinitions(t),
     listAllJobDefinitions: () => inner.listAllJobDefinitions(),
+    getJobDefinition: (id) => inner.getJobDefinition(id),
     insertJobDefinition: (d) =>
       after(inner.insertJobDefinition(d), (inserted) => {
         if (inserted) hub.publish(d.tenant, "jobs")

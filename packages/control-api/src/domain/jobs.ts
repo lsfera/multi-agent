@@ -11,6 +11,8 @@ import { roleNames } from "./types"
 // Every fired run is an ordinary run: same Cedar checks, same human approvals, spec hash recorded. A schedule never approves anything.
 
 const Name = JobIdSchema.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,62}$/))
+/** Whether this can be a job's id, for one that arrives in an address. */
+export const isJobId = Schema.is(Name)
 const Every = Schema.String.check(Schema.isPattern(/^[1-9][0-9]*(s|m|h|d)$/))
 // Five fields (minute hour day-of-month month day-of-week), checked here (cron.ts) as well as by Temporal later: a line
 // Temporal refused would only show when the schedule is made, long after it was saved.
@@ -113,12 +115,12 @@ export const JobSchema = Schema.Struct({
   test: Schema.optional(JobTestSchema)
 }).check(
   Schema.makeFilter((j) =>
-    j.push && Object.keys(j.push.input).some((k) => k in j.input)
+    j.push && Object.keys(j.push.input).some((k) => Object.hasOwn(j.input, k))
       ? "push input fields must not collide with fixed input"
       : undefined
   ),
   Schema.makeFilter((j) =>
-    j.a2a && Object.keys(j.a2a.input).some((k) => k in j.input)
+    j.a2a && Object.keys(j.a2a.input).some((k) => Object.hasOwn(j.input, k))
       ? "a2a input fields must not collide with fixed input"
       : undefined
   )
@@ -162,13 +164,15 @@ export const loadJobs = (source: ConfigSource): Effect.Effect<Job[], Unavailable
   return jobs
 })
 
+// The keys are sorted as English sorts them, named here: left out, it is the machine's own locale, and two instances in
+// different ones would give one job two hashes. (Kept as it began, or every hash saved would change.)
 export const canonical = (v: unknown): string =>
   Array.isArray(v) ?
     `[${v.map(canonical).join(",")}]`
     : v && typeof v === "object" ?
     `{${
       Object.entries(v as Record<string, unknown>).filter(([, x]) => x !== undefined).sort(([a], [b]) =>
-        a.localeCompare(b)
+        a.localeCompare(b, "en-US")
       ).map(([k, x]) => `${JSON.stringify(k)}:${canonical(x)}`).join(",")
     }}`
     : JSON.stringify(v)

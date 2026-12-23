@@ -29,7 +29,7 @@ const ticketAgent: AgentDeclaration = {
   id: "ticket-agent",
   name: "Ticket closer",
   description: "Closes resolved tickets",
-  riskTier: "standard",
+  riskTier: "standard" as const,
   tools: [read, write],
   limits: { maxSteps: 5, approvalTimeoutMs: 60_000 }
 }
@@ -153,7 +153,7 @@ describe("cedar policy driven by descriptors", () => {
   })
   it("denies restricted data to low-trust agents whatever else permits it", async () => {
     const restricted = { ...read, name: "tickets.get_restricted", classification: "restricted" as const }
-    const lowTrust = { ...ticketAgent, riskTier: "low_trust", tools: [restricted] }
+    const lowTrust = { ...ticketAgent, riskTier: "low_trust" as const, tools: [restricted] }
     expect(await policy.decide(req(restricted, { agent: lowTrust }))).toBe("deny")
   })
 })

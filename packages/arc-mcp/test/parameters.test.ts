@@ -20,6 +20,13 @@ describe("the parameters a manifest declares against the server's schema", () =>
     )
   })
 
+  it("misses what the server requires, whatever its name", () => {
+    const needs = (name: string) => ({ properties: { [name]: { type: "string" } }, required: [name] })
+    for (const name of ["repoName", "toString"]) {
+      expect(parameterProblem(tool({}), needs(name))).toBe(`the server requires ${name}`)
+    }
+  })
+
   it("refuses a parameter the server does not take, and one with no type to compare", () => {
     expect(parameterProblem(tool({ x: { type: "string" } }), { properties: {} })).toMatch(/not one the server takes/)
     expect(parameterProblem(tool({ x: { type: "string" } }), { properties: { x: {} } })).toMatch(

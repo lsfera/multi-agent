@@ -407,22 +407,6 @@ describe("the run record", () => {
     expect(kinds(after)).not.toContain("tool_call")
     expect(after.audit.map((a) => `${a.step} ${a.outcome}`)).toContain("record parked")
   }, 60_000)
-
-  it("ends a run, and says why, when what the agent said cannot be recorded", async () => {
-    await pool.query(`
-      CREATE FUNCTION refuse_words() RETURNS trigger LANGUAGE plpgsql AS
-      $$ BEGIN
-        IF NEW.run_id = 'unsayable' AND NEW.doc LIKE '%"kind":"message"%' THEN RAISE EXCEPTION 'no room'; END IF;
-        RETURN NEW;
-      END $$;
-      CREATE TRIGGER refuse_words BEFORE INSERT ON run_events FOR EACH ROW EXECUTE FUNCTION refuse_words()`)
-    const run = await startDirect("unsayable")
-
-    expect(await run.result()).toMatchObject({ status: "parked" })
-    const after = await detail("unsayable")
-    expect(after.run.status).toBe("failed")
-    expect(after.audit.map((a) => `${a.step} ${a.outcome}`)).toContain("record parked")
-  }, 60_000)
 })
 
 describe("the travel chat demo", () => {

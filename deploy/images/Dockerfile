@@ -18,7 +18,7 @@ ARG NGINX_IMAGE=nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb
 
 FROM ${NODE_IMAGE} AS deps
 WORKDIR /src
-RUN npm install --global pnpm@12.29.0
+RUN npm install --global pnpm@12.30.1
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages ./packages
 COPY apps ./apps

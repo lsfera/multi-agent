@@ -119,8 +119,9 @@ export function createApp(rawDeps: Deps) {
   const streams = new Set<() => void>()
 
   // The edge: the only place Effects run. Typed failures become status codes; defects become a bare 500.
-  const respond = async <A>(c: Context, program: Effect.Effect<A, ApiError, svc.ApiServices>) => {
-    const out = await runtime.runPromise(program.pipe(
+  /** What the program gives, or the status and the words it failed with. */
+  const answer = <A>(c: Context, program: Effect.Effect<A, ApiError, svc.ApiServices>) =>
+    runtime.runPromise(program.pipe(
       Effect.map((value) => ({ ok: true as const, value })),
       Effect.tapError((e) =>
         e._tag === "Unavailable" ? Effect.logError("backing system failed", e.cause) : Effect.void
@@ -131,6 +132,8 @@ export function createApp(rawDeps: Deps) {
       Effect.tap((r) => Effect.annotateCurrentSpan({ "http.response.status_code": r.ok ? 200 : r.status })),
       Effect.withSpan("http.request", { attributes: { method: c.req.method, route: routePath(c) } })
     ))
+  const respond = async <A>(c: Context, program: Effect.Effect<A, ApiError, svc.ApiServices>) => {
+    const out = await answer(c, program)
     return out.ok ? c.json(out.value as never) : c.json({ error: out.error }, out.status)
   }
   const json = (c: Context) => c.req.json().catch(() => undefined)
@@ -269,10 +272,10 @@ export function createApp(rawDeps: Deps) {
 
   // Live updates (server-sent events). The console uses fetch, not EventSource, because EventSource cannot send the bearer token.
   api.get("/events", async (c) => {
-    const user = await runtime.runPromise(
-      svc.authenticate(c.req.header("authorization")).pipe(Effect.catch(() => Effect.succeed(undefined)))
-    )
-    if (!user) return c.json({ error: "unauthenticated" }, 401)
+    // Not known and not to be known now (the provider's keys cannot be read) are two things: the second passes.
+    const who = await answer(c, svc.authenticate(c.req.header("authorization")))
+    if (!who.ok) return c.json({ error: who.error }, who.status)
+    const user = who.value
     if (health.draining) return c.json({ error: "stopping" }, 503) // the console asks again, and another instance answers
     return streamSSE(c, async (stream) => {
       const off = hub.subscribe(user.tenant, (topic) => {

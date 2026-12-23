@@ -1,4 +1,4 @@
-// DRAFT, untested. Illustrative Cedar schema for the PDP decision request:
+// The Cedar schema of what is decided. For an agent's tool call:
 // (agent, tenant, tool, arguments, data class, budget state) -> allow | deny | require-approval.
 // Cedar returns allow or deny; "require approval" is modelled here as an obligation attribute
 // resolved by the decision API wrapper, since Cedar alone has no third outcome.

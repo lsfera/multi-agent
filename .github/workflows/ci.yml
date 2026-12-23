@@ -1,4 +1,4 @@
-# DRAFT. Action versions are major-tag placeholders: pin to commit SHAs before relying on this.
+# Actions are pinned to commits, with the version beside them; Renovate moves them.
 name: ci
 
 on:

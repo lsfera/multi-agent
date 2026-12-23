@@ -48,11 +48,7 @@ describe("use case 01: refund agent", () => {
     expect(t.mocks.state.refunds.size).toBe(0)
   }, 30_000)
 
-  it("5 policy engine unreachable: deny (fail closed)", async () => {
-    const t = await setup({ policyDown: true })
-    expect((await result(await t.start())).status).toBe("denied")
-    expect(t.mocks.state.refunds.size).toBe(0)
-  }, 30_000)
+  // 5, a policy engine that never answers, is in timeskipping.test.ts: it is asked again for some minutes.
 
   it("6 worker killed during the approval wait: resumes and completes once", async () => {
     const t = await setup({ approval: "never" })

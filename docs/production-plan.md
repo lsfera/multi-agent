@@ -148,6 +148,10 @@ Four images and a content layer:
     (the base has one; the box's `FROM scratch` recipe does not fit a native module), no read-only root file system
     (that is the chart's `securityContext`, and then P4 shows what needs a `tmp` volume). The base has fixed
     packages that lag Debian's, as the box's does; the scan below says by how much.
+  - `console` answers every address with a file or a 404, but for `/callback`, where the identity provider sends the
+    person back: that is the page itself. It sends a Content-Security-Policy (scripts from its own files only, no frames),
+    `nosniff` and a referrer policy. `connect-src` is open, because the provider's address is known only when the page
+    asks the API for it: an operator who puts a gateway in front can narrow it there.
   - `deploy/compose/stack.yml` runs all of it on the local stand-ins (`up --build --wait`: Postgres, Temporal, content,
     API, worker, console, gateway on :8080) and `deploy/compose/stack-smoke.sh` checks it from inside its network:
     the console, `/auth/config`, a 401 on `/api/me` and `/api/events`, the hook port (`/hooks`, `/a2a`), and each

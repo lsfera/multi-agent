@@ -29,6 +29,13 @@
       "depNameTemplate": "cedar-policy/cedar",
       "datasourceTemplate": "github-tags",
       "extractVersionTemplate": "^cedar-policy-cli-v(?<version>.+)$"
+    },
+    {
+      "description": "The pnpm the images install, which must stay at the version in mise.toml",
+      "customType": "regex",
+      "managerFilePatterns": ["/^deploy/images/Dockerfile$/", "/^apps/box/Dockerfile$/"],
+      "matchStrings": ["npm install --global (?<depName>pnpm)@(?<currentValue>\\S+)"],
+      "datasourceTemplate": "npm"
     }
   ],
   "packageRules": [
@@ -36,6 +43,11 @@
       "description": "The Cedar CLI and the wasm build are one version: they move in one pull request",
       "matchPackageNames": ["cedar-policy/cedar", "@cedar-policy/cedar-wasm"],
       "groupName": "cedar"
+    },
+    {
+      "description": "pnpm is in mise.toml and in the images' Dockerfiles: they move in one pull request",
+      "matchDepNames": ["pnpm"],
+      "groupName": "pnpm"
     },
     {
       "description": "Temporal's client, worker and workflow packages are released together",

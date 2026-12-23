@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
   buildRequest,
+  compileSpec,
   dataJson,
   decodeSpec,
   gatewayFor,
@@ -73,6 +74,10 @@ describe("output validation", () => {
     expect(validateOutput(spec, { label: "c" })).toMatch(/allowed/)
     expect(validateOutput(spec, { label: "a", extra: 1 })).toMatch(/not an output field/)
     expect(validateOutput(spec, { label: 1 })).toMatch(/must be a string/)
+    // Names every object has are names like any other.
+    expect(validateOutput(spec, { label: "a", constructor: "x" })).toBe("constructor is not an output field")
+    const odd = { ...spec, output: { constructor: { type: "string" as const, description: "d", required: false } } }
+    expect(validateOutput(odd, {})).toBeUndefined()
   })
 })
 
@@ -105,6 +110,16 @@ describe("spec hash", () => {
   })
 })
 
+describe("a spec that cannot be trusted with a run", () => {
+  it("is one with a trust word policy does not know, or with more steps than a run can carry", async () => {
+    const refused = await Effect.runPromise(Effect.flip(decodeSpec({ ...spec, riskTier: "low-trust" })))
+    expect(refused.reason).toMatch(/"standard" \| "low_trust"/)
+    const steps = (maxSteps: number) => compileSpec({ ...spec, tools: [], limits: { ...spec.limits, maxSteps } }, {})
+    expect((await Effect.runPromise(Effect.flip(steps(41)))).reason).toBe("no more than 40 steps")
+    expect((await Effect.runPromise(steps(40))).declaration.limits.maxSteps).toBe(40)
+  })
+})
+
 describe("provider routing", () => {
   it("sends a request to the provider it names, else the default, and fails closed on an unknown one", async () => {
     const a = scriptedGateway(() => toolCall("a", {}))
@@ -112,7 +127,9 @@ describe("provider routing", () => {
     const gw = routingGateway("a", { a, b })
     expect((await Effect.runPromise(gw.complete(req()))).call?.name).toBe("a")
     expect((await Effect.runPromise(gw.complete({ ...req(), provider: "b" }))).call?.name).toBe("b")
-    const err = await Effect.runPromise(Effect.flip(gw.complete({ ...req(), provider: "zzz" })))
-    expect(err).toMatchObject({ retryable: false })
+    for (const provider of ["zzz", "constructor"]) {
+      const err = await Effect.runPromise(Effect.flip(gw.complete({ ...req(), provider })))
+      expect(err).toMatchObject({ retryable: false })
+    }
   })
 })

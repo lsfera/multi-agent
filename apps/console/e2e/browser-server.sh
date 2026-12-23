@@ -10,7 +10,7 @@
 # PLAYWRIGHT_IMAGE must be the version of @playwright/test: the server launches the browser build of that version.
 set -euo pipefail
 NAME=console-e2e-browser
-IMAGE=${PLAYWRIGHT_IMAGE:-mcr.microsoft.com/playwright:v1.66.0-noble}
+IMAGE=${PLAYWRIGHT_IMAGE:-mcr.microsoft.com/playwright:v1.66.1-noble}
 PORT=${PW_SERVER_PORT:-3005}
 if [ "${1:-}" = stop ]; then
   docker rm -f "$NAME" >/dev/null

@@ -13,9 +13,9 @@ import type { RunController } from "../domain/controller"
 import { BadRequest, Forbidden, type Unavailable } from "../domain/errors"
 import type { Job } from "../domain/jobs"
 import { noScopes, type Scopes } from "../domain/scopes"
-import type { Approval, User } from "../domain/types"
+import type { Approval, Run, User } from "../domain/types"
 import type { Version } from "../domain/versions"
-import type { LockStore, Store, VersionStore } from "../store/store"
+import type { LockStore, RunStore, Store, VersionStore } from "../store/store"
 
 /** As long as anything a person types in a chat. */
 export const MAX_MESSAGE = 4000
@@ -123,11 +123,18 @@ export const require_ = (user: User, action: ConsoleAction, resource: ResourceRe
  * still so when it is written. Nothing inside may take another lock (the schedules are reconciled after it): each lock
  * holds a connection, and holders waiting for one another's would wait for ever.
  */
-export const oneAtATime = <A, E, R>(change: Effect.Effect<A, E, R>, user: User) =>
+export const oneAtATime = <A, E, R>(change: Effect.Effect<A, E, R>, { tenant }: { tenant: TenantId }) =>
   Effect.gen(function*() {
     const locks: LockStore = yield* StoreTag
-    return yield* locks.withLock(`definitions:${user.tenant}`, change)
+    return yield* locks.withLock(`definitions:${tenant}`, change)
   })
+
+/**
+ * Keeps a run that was just started, before a worker has reported it: it can be seen at once, stopped, and found by the
+ * sweep of lost runs, also when no worker is there to take it up. A report that came first stays.
+ */
+export const keepStarted = (run: Pick<Run, "id" | "tenant" | "agentId" | "requester" | "startedAt" | "trial">) =>
+  store((s: RunStore) => s.insertRunIfAbsent({ ...run, status: "running", summary: {} }))
 
 /** Keeps a version. Do this before anything points at it, so no reference is ever to content that was not kept. */
 export const keepVersion = (tenant: TenantId, by: string, v: Version) =>

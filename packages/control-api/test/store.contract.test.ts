@@ -252,10 +252,13 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
         summary: {}
       }
       await run(store.upsertRun(run1))
-      const unended = async () => (await run(store.listUnendedRuns())).filter((r) => r.id === run1.id)
+      const unended = async (tenant?: typeof a.tenant) =>
+        (await run(store.listUnendedRuns(tenant))).filter((r) => r.id === run1.id)
       expect(await unended()).toMatchObject([{ status: "running" }])
+      expect(await run(store.listUnendedRuns(a.tenant))).toMatchObject([{ id: run1.id }])
+      expect(await run(store.listUnendedRuns(tenantOf()))).toEqual([])
       await run(store.upsertRun({ ...run1, status: "failed", outcome: "escalated" }))
-      expect(await unended()).toEqual([])
+      expect([await unended(), await unended(a.tenant)]).toEqual([[], []])
     })
   })
 
@@ -316,6 +319,32 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       await run(store.insertApprovalIfAbsent(mkApproval(tenantOf())))
       expect((await run(store.listApprovals(t))).map((a) => a.id).sort()).toEqual([pending.id, done.id].sort())
       expect((await run(store.listApprovals(t, "pending"))).map((a) => a.id)).toEqual([pending.id])
+    })
+
+    it("lists what can still be decided first, then the last decided, and no question of a run that has ended", async () => {
+      const { store } = await make()
+      const t = tenantOf()
+      const at = (minute: number) => new Date(Date.UTC(2026, 11, 12, 10, minute)).toISOString()
+      const decided = [3, 1, 2].map((m) => mkApproval(t, { status: "approved", decidedBy: "alice", decidedAt: at(m) }))
+      const [open, unheard, late] = [mkApproval(t), mkApproval(t), mkApproval(t)]
+      for (const a of [...decided, open, unheard, late]) await run(store.insertApprovalIfAbsent(a))
+      const report = (a: Approval, status: "running" | "failed") =>
+        run(store.upsertRun({
+          id: a.runId,
+          tenant: t,
+          agentId: "agent",
+          status,
+          startedAt: at(0),
+          requester: "dave",
+          summary: {}
+        }))
+      await report(open, "running")
+      await report(late, "failed")
+      const listed = (await run(store.listApprovals(t))).map((a) => a.id)
+      // The run nobody has reported may still be going.
+      expect(new Set(listed.slice(0, 2))).toEqual(new Set([open.id, unheard.id]))
+      expect(listed.slice(2)).toEqual([decided[0]!.id, decided[2]!.id, decided[1]!.id])
+      expect((await run(store.listApprovals(t, "pending"))).map((a) => a.id)).not.toContain(late.id)
     })
 
     it("lists the approvals of one run", async () => {
@@ -617,6 +646,18 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       expect(next._tag).toBe("Some")
     })
 
+    it("refuses a lock asked for while holding one: under load the holders would wait for each other", async () => {
+      const { store } = await make()
+      const inner = store.withLock("b", Effect.succeed("both"))
+      const said = "lock b asked for while holding a"
+      await expect(run(store.withLock("a", inner))).rejects.toThrow(said)
+      await expect(run(store.withLockIfFree("a", inner))).rejects.toThrow(said)
+      // One after the other is no trouble, and neither is a sweep that skips when its turn is taken.
+      const after = Effect.andThen(store.withLock("a", Effect.void), store.withLock("b", Effect.succeed("later")))
+      expect(await run(after)).toBe("later")
+      expect((await run(store.withLock("a", store.withLockIfFree("b", Effect.succeed(1)))))._tag).toBe("Some")
+    })
+
     it("lets a waiter give up", async () => {
       const { store, another } = await make()
       const second = await another()
@@ -668,7 +709,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
           id: "helper",
           name: "Helper",
           description: "",
-          riskTier: "standard",
+          riskTier: "standard" as const,
           instructions: "Help.",
           tools: ["a.b"],
           output: {},
@@ -697,6 +738,8 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       expect(await run(store.insertJobDefinition({ ...job, tenant: other }))).toBe(false)
       expect(await run(store.listJobDefinitions(tenant))).toEqual([job])
       expect((await run(store.listAllJobDefinitions())).map((d) => d.id)).toContain(name)
+      expect(await run(store.getJobDefinition(name))).toEqual(job)
+      expect(await run(store.getJobDefinition(`${name}-not`))).toBeUndefined()
       // The keys bound to it alone go with it, and no others.
       const bound = (over: object) => ({
         tenant,
@@ -758,7 +801,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
           id: "helper",
           name: "Helper",
           description: "",
-          riskTier: "standard",
+          riskTier: "standard" as const,
           instructions: "Help.",
           tools: ["a.b"],
           output: {},
@@ -927,7 +970,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
         tenant: t,
         name: "Refund",
         description: "d",
-        riskTier: "standard",
+        riskTier: "standard" as const,
         capabilities: ["x"],
         tools: [],
         limits: { maxSteps: 6, approvalTimeoutMs: 1000 }
@@ -986,7 +1029,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
             id: agent,
             name: "Reader",
             description: "",
-            riskTier: "standard",
+            riskTier: "standard" as const,
             instructions: "Read.",
             tools: ["parcels.get"],
             output: {},
@@ -1145,7 +1188,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       tenant,
       name: "R",
       description: "",
-      riskTier: "standard",
+      riskTier: "standard" as const,
       capabilities: [],
       tools: [],
       limits: { maxSteps: 1, approvalTimeoutMs: 1 }
@@ -1349,7 +1392,7 @@ const sampleAgent = {
   id: "stock-helper",
   name: "Stock helper",
   description: "Says what is out of stock",
-  riskTier: "standard",
+  riskTier: "standard" as const,
   instructions: "Answer from the tools.",
   tools: ["stock.listItems"],
   output: { answer: { type: "string", description: "The answer" } },

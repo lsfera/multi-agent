@@ -22,7 +22,8 @@ binding, integration change, and new or changed agent registration. If the check
 unreachable), the next registration retries it; workers repeat theirs every 15 s. Removing a schedule does not stop a run
 already under way. [Unverified for several API instances: each checks only after what it received itself.]
 
-A webhook's `maxConcurrent` counts a run from the moment it is started, and likewise holds within one API process.
+A webhook's `maxConcurrent` counts a run from the moment it is started, and holds across API instances (they count and
+start under one lock).
 
 For an **API integration** (a tool named `<integration>.<operation>`) a change means deleting it, or saving it again with
 another address, key or operation, description and sensitivity included. Saving the same definition again changes nothing.

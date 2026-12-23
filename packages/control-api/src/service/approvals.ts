@@ -7,23 +7,9 @@ import type { Approval, User } from "../domain/types"
 import type { ApprovalStore, AuditStore, ConfigStore, RunStore } from "../store/store"
 import { allowed, approvalRef, ControllerTag, filterAllowed, parse, require_, store } from "./core"
 
-/** A question nobody can answer any more: its run has ended (it was killed, failed or finished meanwhile). */
-const unanswerable = (a: Approval) =>
-  a.status !== "pending"
-    ? Effect.succeed(false)
-    : Effect.map(
-      store((s: RunStore) => s.getRun(a.runId)),
-      (run) =>
-        run !== undefined && (run.status === "succeeded" || run.status === "failed" || run.status === "cancelled")
-    )
-
 export const listApprovals = Effect.fn("api.listApprovals")(function*(user: User, status?: Approval["status"]) {
   const list = yield* store((s: ApprovalStore) => s.listApprovals(user.tenant, status))
-  // The inbox holds what a person can still decide.
-  const open = yield* Effect.filter(list, (a) => Effect.map(unanswerable(a), (gone) => !gone), {
-    concurrency: 10
-  })
-  return yield* filterAllowed(open, (a) => allowed(user, "approvals/read", approvalRef(a)))
+  return yield* filterAllowed(list, (a) => allowed(user, "approvals/read", approvalRef(a)))
 })
 
 const DecisionBody = Schema.Struct({ approved: Schema.Boolean, reason: Schema.optional(Schema.String) })
