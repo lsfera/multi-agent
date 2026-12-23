@@ -7,6 +7,8 @@ import {
   JobGrantsSchema,
   KeptTestSchema,
   OkSchema,
+  PackPlanSchema,
+  PackUploadedSchema,
   PausedSchema,
   StartedRunSchema,
   StartedRunsSchema,
@@ -16,6 +18,7 @@ import {
 import { Effect, Layer, Schema } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { Command } from "effect/ui"
+import { HtmlFiles } from "effect/ui/html"
 import { Api, ApiFailure } from "./Api"
 import type { Topic } from "./queries"
 
@@ -288,6 +291,85 @@ export class TryPluginTool extends Command.Service<TryPluginTool>()("console/Try
   )
 }
 
+// ---- Agent packs ----
+
+/** What a tenant chose, by the setting's id: checked by the control API. */
+const PackSettings = Schema.Record(Schema.String, Schema.Unknown)
+type PackSettings = typeof PackSettings.Type
+
+/** Says what installing a pack would do. It changes nothing. */
+export class PlanPack extends Command.Service<PlanPack>()("console/PlanPack", {
+  args: { packId: Schema.String, settings: PackSettings },
+  success: PackPlanSchema,
+  error: ApiFailure
+}) {
+  static readonly layer = this.toLayer(
+    writes(
+      [],
+      (api, { packId, settings }: { readonly packId: string; readonly settings: PackSettings }) =>
+        api.call("POST", `/api/packs/${seg(packId)}/plan`, PackPlanSchema, { settings })
+    )
+  )
+}
+
+/** `plan`: the hash of the preview that was read, so what is installed is what was read. */
+export class InstallPack extends Command.Service<InstallPack>()("console/InstallPack", {
+  args: { packId: Schema.String, settings: PackSettings, plan: Schema.String },
+  success: OkSchema,
+  error: ApiFailure
+}) {
+  static readonly layer = this.toLayer(
+    writes(
+      ["packs"],
+      (api, { packId, ...body }: {
+        readonly packId: string
+        readonly settings: PackSettings
+        readonly plan: string
+      }) => api.call("POST", `/api/packs/${seg(packId)}/install`, OkSchema, body)
+    )
+  )
+}
+
+export class DetachPack extends Command.Service<DetachPack>()("console/DetachPack", {
+  args: { packId: Schema.String },
+  success: OkSchema,
+  error: ApiFailure
+}) {
+  static readonly layer = this.toLayer(
+    writes(
+      ["packs"],
+      (api, { packId }: { readonly packId: string }) => api.call("POST", `/api/packs/${seg(packId)}/detach`, OkSchema)
+    )
+  )
+}
+
+export class UploadPack extends Command.Service<UploadPack>()("console/UploadPack", {
+  args: { file: Schema.instanceOf(File) },
+  success: PackUploadedSchema,
+  error: ApiFailure
+}) {
+  static readonly layer = this.toLayer(
+    writes(["packs"], (api, { file }: { readonly file: File }) =>
+      HtmlFiles.readAsBytes(file).pipe(
+        Effect.mapError(() => new ApiFailure({ status: 0, message: `${file.name} could not be read` })),
+        Effect.flatMap((bytes) => api.call("POST", "/api/packs", PackUploadedSchema, bytes))
+      ))
+  )
+}
+
+export class RemovePackFile extends Command.Service<RemovePackFile>()("console/RemovePackFile", {
+  args: { packId: Schema.String },
+  success: OkSchema,
+  error: ApiFailure
+}) {
+  static readonly layer = this.toLayer(
+    writes(
+      ["packs"],
+      (api, { packId }: { readonly packId: string }) => api.call("DELETE", `/api/packs/${seg(packId)}/file`, OkSchema)
+    )
+  )
+}
+
 // ---- API integrations ----
 
 /** An OpenAPI document as the person pasted it: the server reads and checks it. */
@@ -549,6 +631,11 @@ export const commandsLayer = Layer.mergeAll(
   GrantPlugin.layer,
   RemovePlugin.layer,
   TryPluginTool.layer,
+  PlanPack.layer,
+  InstallPack.layer,
+  DetachPack.layer,
+  UploadPack.layer,
+  RemovePackFile.layer,
   PreviewIntegration.layer,
   CreateIntegration.layer,
   DeleteIntegration.layer,

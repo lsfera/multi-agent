@@ -42,8 +42,12 @@ const mayBind = (user: User, s: OwnScope, slot: string) => Effect.gen(function*(
   return above.open && !above.effective ? true : yield* allowed(user, "config/override", ref)
 })
 
+/** The tenant's keys as a whole: which slots there are, and what is bound to each. */
+const keysRef = (user: User) => scopeRef(user, { level: "tenant", scopeId: "" }, true)
+export const mayReadKeys = (user: User) => allowed(user, "config/read", keysRef(user))
+
 export const getConfig = Effect.fn("api.getConfig")(function*(user: User) {
-  yield* require_(user, "config/read", scopeRef(user, { level: "tenant", scopeId: "" }, true))
+  yield* require_(user, "config/read", keysRef(user))
   const scopes = yield* ScopesTag
   const bindings = yield* store((s: ConfigStore) => s.listBindings(user.tenant))
   const serverSlots = (yield* PluginsTag).list().flatMap((p) => p.secrets.map((x) => x.slot))

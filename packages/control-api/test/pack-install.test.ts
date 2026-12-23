@@ -1,11 +1,12 @@
 // Installing an agent pack (docs/agent-packs-plan.md): all of it or nothing, exactly what was previewed, and its parts
 // locked until it is detached. On a real Postgres and Temporal.
 import { canonicalHash } from "@agent-platform/arc-runtime"
+import type { DefinitionsView, IntegrationsView, JobView } from "@agent-platform/contracts"
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 import type { PackCatalog } from "../src"
 import { Unavailable } from "../src/domain/errors"
-import { runId, tenantId } from "../src/domain/ids"
+import { jobId, runId, tenantId } from "../src/domain/ids"
 import type { PackContent } from "../src/domain/packs"
 import { ChangeHub } from "../src/edge/events"
 import { address, packs, setupWith } from "./support/packs"
@@ -70,8 +71,11 @@ describe("installing a pack", () => {
       settings,
       parts: plan.parts.map(({ id, kind, version }) => ({ id, kind, version })),
       installedBy: "carol",
-      installedAt: expect.any(String)
+      installedAt: expect.any(String),
+      // What the preview said is left is still left.
+      todo: plan.todo
     }])
+    expect(plan.todo.map((x) => x.kind)).toEqual(["admit_job", "admit_job"])
     // What was chosen is in the parts themselves, and each part is the version the preview said.
     const [late] = await Effect.runPromise(t.store.listJobDefinitions(acme))
     expect(late!.job).toMatchObject({ id: "acme-late-parcels", tenant: "acme", input: { days: 6 } })
@@ -260,6 +264,116 @@ describe("installing a pack", () => {
       expect((await t.call("POST", "/api/packs/parcel-desk/detach", user)).status, user).toBe(403)
     }
     expect((await t.list()).installed).toHaveLength(1)
+  })
+})
+
+describe("what the console shows of an installed pack", () => {
+  const views = async (t: Api, user = "carol") => {
+    const { agents, skills } = await t.ok("GET", "/api/definitions", user) as DefinitionsView
+    const { integrations } = await t.ok("GET", "/api/integrations", user) as IntegrationsView
+    const jobs = await t.ok("GET", "/api/jobs", user) as JobView[]
+    return { agents, skills, integrations, jobs }
+  }
+
+  it("says on each part which pack it belongs to, and that its job is not edited by hand", async () => {
+    const t = await setup()
+    await t.addApi("ledger", "listEntries")
+    await t.ok("POST", "/api/definitions/agents", "carol", {
+      ...desk.agents.find((a) => a.id === "parcel-reader"),
+      id: "mine",
+      tools: ["ledger.listEntries"]
+    })
+    await t.install("parcel-desk", { address })
+    const pack = { id: "parcel-desk", title: "Parcel desk", origin: "git" }
+    const { agents, integrations, jobs, skills } = await views(t)
+    expect(agents.map((a) => [a.id, a.pack])).toEqual([
+      ["mine", undefined],
+      ...whole.agent.map((id) => [id, pack])
+    ])
+    expect(integrations.map((i) => [i.id, i.pack])).toEqual([["ledger", undefined], ["parcels", pack]])
+    for (const part of [...skills, ...jobs]) expect(part.pack, part.id).toEqual(pack)
+    expect(jobs.map((j) => j.canEdit)).toEqual([false, false])
+
+    await t.ok("POST", "/api/packs/parcel-desk/detach", "carol")
+    const after = await views(t)
+    for (const part of [...after.agents, ...after.skills, ...after.integrations, ...after.jobs]) {
+      expect(part.pack, part.id).toBeUndefined()
+    }
+    expect(after.jobs.map((j) => j.canEdit)).toEqual([true, true])
+  })
+
+  it("shows whoever admits a job what the form does not know of it", async () => {
+    const strict = altered((c) => ({
+      jobs: c.jobs.map((j) =>
+        j.id === "late-parcels"
+          ? { ...j, ownDatabaseLogin: true, schedule: { ...j.schedule!, startPaused: true } }
+          : { ...j, push: { ...j.push!, maxBodyBytes: 2048 } }
+      )
+    }))
+    const t = await setup({ packs: { list: () => [strict] } })
+    await t.install("parcel-desk", { address })
+    const { jobs: [late, lost] } = await views(t, "mia")
+    expect(late).toMatchObject({ ownDatabaseLogin: true, schedule: { startPaused: true } })
+    expect(lost).toMatchObject({ push: { maxBodyBytes: 2048, maxStringLength: 20 } })
+    expect(lost).not.toHaveProperty("ownDatabaseLogin")
+  })
+
+  it("shows whoever admits a job what each member of the agent's team is told", async () => {
+    const t = await setup()
+    await t.install("parcel-desk", { address })
+    const { jobs: [late] } = await views(t, "mia")
+    const told = (id: string) => desk.agents.find((a) => a.id === id)!
+    expect(late!.agent!.team).toEqual(["parcel-reader", "parcel-payer"].map((id) => ({
+      id,
+      tools: told(id).tools,
+      instructions: told(id).instructions
+    })))
+  })
+
+  it("does not say which keys are missing to someone who may not read the tenant's keys", async () => {
+    const t = await setup()
+    await t.install("parcel-desk", { address, model: { provider: "openai", id: "m" } })
+    expect((await t.call("GET", "/api/config", "bob")).status).toBe(403)
+    const [seen] = (await t.list("bob")).installed
+    expect(seen).toMatchObject({ packId: "parcel-desk" })
+    expect(seen).not.toHaveProperty("todo")
+    expect((await t.list("carol")).installed[0]!.todo).toHaveLength(3)
+  })
+
+  it("says what is left to do for it as things are now, not as they were", async () => {
+    const t = await setup()
+    const keyed = await t.plan("parcel-desk", { address, model: { provider: "openai", id: "m" } })
+    await t.ok("POST", "/api/packs/parcel-desk/install", "carol", {
+      settings: { address, model: { provider: "openai", id: "m" } },
+      plan: keyed.hash
+    })
+    const left = async () => (await t.list("mia")).installed[0]!.todo!.map((x) => [x.kind, x.slot, x.jobs])
+    const jobs = ["acme-late-parcels", "acme-parcel-lost"]
+    expect(await left()).toEqual([
+      ["bind_key", "llm.openai.apiKey", jobs],
+      ...jobs.map((id) => ["admit_job", undefined, [id]])
+    ])
+    await t.ok("PUT", "/api/config/bindings", "carol", {
+      level: "tenant",
+      scopeId: "",
+      slot: "llm.openai.apiKey",
+      secret: "kb-reader-acme",
+      allowOverride: false
+    })
+    expect((await left()).map(([kind]) => kind)).toEqual(["admit_job", "admit_job"])
+    // Written to the store, as no worker serves the agent here, without which no job is admitted.
+    const { release } = (await views(t, "mia")).jobs[0]!
+    await Effect.runPromise(t.store.putAdmission({
+      tenant: acme,
+      jobId: jobId("acme-late-parcels"),
+      release,
+      definitionHash: "-",
+      grants: { view: ["operator"], edit: [], run: ["operator"] },
+      waivedTools: [],
+      approvedBy: "mia",
+      approvedAt: "2026-12-23T10:00:00.000Z"
+    }))
+    expect(await left()).toEqual([["admit_job", undefined, ["acme-parcel-lost"]]])
   })
 })
 

@@ -15,6 +15,7 @@ import type {
   DefinitionsViewSchema,
   GrantPhaseSchema,
   GrantSchema,
+  InstalledPackSchema,
   IntegrationsViewSchema,
   JobGrantsSchema,
   JobVersionsSchema,
@@ -27,6 +28,7 @@ import type {
   PackSettingSchema,
   PacksViewSchema,
   PackUploadedSchema,
+  PartOfPackSchema,
   PluginInfoSchema,
   PluginToolInfoSchema,
   PluginViewSchema,
@@ -78,8 +80,10 @@ export type PackSettingView = typeof PackSettingSchema.Type
 export type PacksView = typeof PacksViewSchema.Type
 export type PackBlocker = typeof PackBlockerSchema.Type
 export type PackInstall = typeof PackInstallSchema.Type
+export type InstalledPack = typeof InstalledPackSchema.Type
 export type PackPlan = typeof PackPlanSchema.Type
 export type PackUploaded = typeof PackUploadedSchema.Type
+export type PartOfPack = typeof PartOfPackSchema.Type
 
 /** A job as the console's form sends it. */
 export interface NewJob {

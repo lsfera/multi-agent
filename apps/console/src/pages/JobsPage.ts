@@ -20,10 +20,12 @@ import {
   Loading,
   PageHeader,
   Pager,
+  PartOfPack,
   Problem,
   RunLink,
   SearchBox
 } from "../ui"
+import { beyondTheForm } from "./jobFacts"
 import { NewJobForm } from "./NewJobForm"
 
 const at = (iso: string | undefined) => iso ? exact(iso) : "none"
@@ -299,6 +301,7 @@ const JobCard = Html.component({
         h.span.class("badge", `badge-${admitted ? "approved" : "pending"}`).children(STATUS_TEXT[status])
       ),
       job.description !== undefined && job.description !== "" && h.p.class("lead").children(job.description),
+      job.pack !== undefined && PartOfPack(h, job.pack),
       facts(
         "When it runs",
         trigger(job),
@@ -311,6 +314,8 @@ const JobCard = Html.component({
           }`
         ),
         s && !admitted && entry("Schedule", "not running until a manager admits this job"),
+        beyondTheForm(job).length > 0 &&
+          entry("It also says", ...beyondTheForm(job).map((x) => h.div.key(x).children(x))),
         admitted && (job.admission.waivedTools?.length ?? 0) > 0 && entry(
           "Approval waived",
           `${
@@ -327,7 +332,16 @@ const JobCard = Html.component({
         job.agent?.team && h.div.key("Team").children(
           h.dt("Team, admitted with it"),
           h.dd.class("wrap").children(
-            job.agent.team.map((m) => h.div.key(m.id).children(h.strong(m.id), `: ${m.tools.join(", ") || "no tools"}`))
+            job.agent.team.map((m) =>
+              h.div.key(m.id).attr("aria-label", `member ${m.id}`).children(
+                h.strong(m.id),
+                `: ${m.tools.join(", ") || "no tools"}`,
+                m.instructions !== undefined && h.details(
+                  h.summary("Its instructions"),
+                  h.div.class("wrap").children(m.instructions)
+                )
+              )
+            )
           )
         ),
         job.agent?.peers && h.div.key("Peers").children(
@@ -455,7 +469,7 @@ const JobCard = Html.component({
           props: { label: "Remove from catalog", confirm: "Click again to remove it from the catalog", busy },
           onEmit: { Confirmed: () => JobCardMessage.ConfirmedRevoke() }
         }),
-        job.origin === "console" && has(["tenant_admin"]) && ConfirmButton(h, {
+        job.origin === "console" && job.pack === undefined && has(["tenant_admin"]) && ConfirmButton(h, {
           key: "delete",
           props: { label: "Delete job", confirm: "Click again to delete this job", busy },
           onEmit: { Confirmed: () => JobCardMessage.ConfirmedDelete() }
@@ -469,6 +483,10 @@ const JobCard = Html.component({
         h.p.class("error").children(
           `Not every test of ${job.agentId} has passed against this release. You may still admit it.`
         ),
+      m.admitting && isManager && job.pack?.origin === "file" && h.p.class("error").children(
+        `This job came with ${job.pack.title}, a pack from a file: nobody reviewed it in git. Read what its agent, `
+          + "each member of its team and its skills are told, above, before you admit it."
+      ),
       m.admitting && isManager && AdmitForm(h, {
         key: "admit",
         props: {
@@ -500,7 +518,15 @@ const JobsPageMessage = UiSchema.TaggedEnum({
 })
 
 /** What a search looks in, for a job. */
-const searchable = (j: JobView) => [j.id, j.name, j.agentId, j.description, trigger(j), STATUS_TEXT[j.admission.status]]
+const searchable = (j: JobView) => [
+  j.id,
+  j.name,
+  j.agentId,
+  j.description,
+  trigger(j),
+  STATUS_TEXT[j.admission.status],
+  j.pack?.title
+]
 
 /** The jobs the reader may see: what each does, how it was admitted, and what the reader may do with it. */
 export const JobsPage = Html.component({

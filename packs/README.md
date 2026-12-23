@@ -1,8 +1,8 @@
 # Agent packs
 
 An agent and all it needs, reviewed as one folder and installed by a tenant admin as one thing. None ships yet. A pack is
-previewed (`POST /api/packs/<id>/plan`), then installed whole or not at all, exactly as previewed. The console page and
-upgrades are the next steps of [docs/agent-packs-plan.md](../docs/agent-packs-plan.md).
+previewed (`POST /api/packs/<id>/plan`), then installed whole or not at all, exactly as previewed: on the console's Packs
+page, or through the API. Upgrades are the next step of [docs/agent-packs-plan.md](../docs/agent-packs-plan.md).
 
 ```
 packs/<id>/

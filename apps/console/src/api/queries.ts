@@ -9,6 +9,7 @@ import {
   IntegrationsViewSchema,
   JobsSchema,
   MeSchema,
+  PacksViewSchema,
   PluginsSchema,
   RunDetailSchema,
   RunSchema,
@@ -26,7 +27,17 @@ import { Api, ApiFailure } from "./Api"
  */
 
 /** The server's change topics; an event carries only one of these, never data. */
-export const TOPICS = ["runs", "approvals", "agents", "settings", "jobs", "config", "plugins", "integrations"] as const
+export const TOPICS = [
+  "runs",
+  "approvals",
+  "agents",
+  "settings",
+  "jobs",
+  "config",
+  "plugins",
+  "integrations",
+  "packs"
+] as const
 export type Topic = (typeof TOPICS)[number]
 
 const seg = encodeURIComponent
@@ -114,7 +125,8 @@ export class GetJobs extends Query.Service<GetJobs>()("console/GetJobs", {
   error: ApiFailure,
   staleTime: 0,
   refetchInterval: SAFETY_NET,
-  reactivityKeys: () => ["jobs", "integrations", "agents"]
+  // Which pack a job, an agent, a skill or an API is a part of is said with it, so each follows the packs too.
+  reactivityKeys: () => ["jobs", "integrations", "agents", "packs"]
 }) {
   static readonly layer = this.toLayer(Effect.map(get("/api/jobs", JobsSchema), (f) => () => f))
 }
@@ -124,7 +136,7 @@ export class GetDefinitions extends Query.Service<GetDefinitions>()("console/Get
   error: ApiFailure,
   staleTime: 0,
   refetchInterval: SAFETY_NET,
-  reactivityKeys: () => ["agents", "integrations"]
+  reactivityKeys: () => ["agents", "integrations", "packs"]
 }) {
   static readonly layer = this.toLayer(Effect.map(get("/api/definitions", DefinitionsViewSchema), (f) => () => f))
 }
@@ -161,9 +173,20 @@ export class GetIntegrations extends Query.Service<GetIntegrations>()("console/G
   error: ApiFailure,
   staleTime: 0,
   refetchInterval: SAFETY_NET,
-  reactivityKeys: () => ["integrations"]
+  reactivityKeys: () => ["integrations", "packs"]
 }) {
   static readonly layer = this.toLayer(Effect.map(get("/api/integrations", IntegrationsViewSchema), (f) => () => f))
+}
+
+export class GetPacks extends Query.Service<GetPacks>()("console/GetPacks", {
+  success: PacksViewSchema,
+  error: ApiFailure,
+  staleTime: 0,
+  refetchInterval: SAFETY_NET,
+  // What is still to do for an installed pack: keys to bind, jobs to admit.
+  reactivityKeys: () => ["packs", "config", "jobs", "agents", "integrations", "plugins"]
+}) {
+  static readonly layer = this.toLayer(Effect.map(get("/api/packs", PacksViewSchema), (f) => () => f))
 }
 
 export class GetConfig extends Query.Service<GetConfig>()("console/GetConfig", {
@@ -210,6 +233,7 @@ export const queriesLayer = Layer.mergeAll(
   GetAgentTests.layer,
   GetPlugins.layer,
   GetIntegrations.layer,
+  GetPacks.layer,
   GetConfig.layer,
   GetAgents.layer,
   GetSettings.layer

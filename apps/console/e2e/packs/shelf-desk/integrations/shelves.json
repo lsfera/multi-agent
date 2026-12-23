@@ -1,0 +1,6 @@
+{
+  "id": "shelves",
+  "baseUrl": "https://api.shelves.example/v1",
+  "operations": [{ "id": "listEmpty", "description": "Shelves that are empty.", "classification": "internal" }],
+  "subscription": { "header": "x-api-key", "secret": "api-acme-parcels" }
+}

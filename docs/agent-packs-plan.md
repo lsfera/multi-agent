@@ -8,8 +8,8 @@ accepted as recommended the same day. Items marked [Unverified] are not confirme
 |---|---|
 | K1 Format and preview | built 2026-12-23 |
 | K2 Install and detach, packs from a file | built 2026-12-23 |
-| K3 Console | next |
-| K4 Upgrade, settings and removal | |
+| K3 Console | built 2026-12-23 |
+| K4 Upgrade, settings and removal | next |
 | K5 Revenue as the first real pack | |
 
 ## Context
@@ -177,6 +177,20 @@ refund that a person approved.
 **K3. Console.** A Packs page (build group): list, a file picker for a zip, settings form, preview, install, what is
 still to do. Agents, Jobs, Skills and APIs say which pack a part belongs to, and so does the admission screen. Console
 e2e.
+
+As built:
+- Every part's view carries `pack` (its id, title and where it came from), so a page says so without asking for the packs,
+  and offers no Edit or Delete for it. The lock itself is the API's.
+- What is still to do is worked out at each reading, not kept from the install: a key bound since, or a job admitted
+  since, is no longer listed. It names unbound keys and jobs that are not admitted, so only those who may read both get
+  it (managers and tenant admins).
+- Whoever admits a job reads what each member of its agent's team is told, not only the lead.
+- Only settings that were changed are sent, so what a tenant left alone keeps following the pack. A changed setting drops
+  the preview.
+- A pack from a file says that nobody reviewed it in git: in the list, in the install form, on each part, and where a
+  manager admits its job.
+- A job also shows what the console's form has no field for (a database login of its own, a schedule that starts paused,
+  the limits on an event), and the form says that it keeps it.
 
 **K4. Upgrade, settings and removal.** Test first: (a) an unchanged part keeps its job admitted; (b) a changed one makes
 it stale and removes its schedule; (c) removal is refused while something outside uses a part; (d) a removed pack can

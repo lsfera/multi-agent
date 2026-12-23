@@ -7,7 +7,7 @@ import { DeleteSkill, SaveSkill } from "../api/commands"
 import { GetDefinitions } from "../api/queries"
 import { DEFAULT_SKILL_TEXT } from "../forms"
 import { short } from "../short"
-import { ConfirmButton, failureText, Loading, Missing, PageHeader, Problem } from "../ui"
+import { ConfirmButton, failureText, Loading, Missing, PageHeader, PartOfPack, Problem } from "../ui"
 
 /** Text a person wrote: the template as it stands says nothing an agent could follow. */
 const written = (text: string) => text.trim() !== "" && text.trim() !== DEFAULT_SKILL_TEXT.trim()
@@ -147,7 +147,8 @@ const SkillCard = Html.component({
         }${s.updatedBy ? ` · changed by ${s.updatedBy}` : ""} · version ${short(s.version)}`
       ),
       h.details(h.summary("Instructions"), h.div.class("wrap").children(s.text)),
-      made && canChange && h.div.class("row").children(
+      s.pack !== undefined && PartOfPack(h, s.pack),
+      made && canChange && s.pack === undefined && h.div.class("row").children(
         h.button.attr("type", "button").on("click", SkillCardMessage.ClickedEdit()).children("Edit"),
         ConfirmButton(h, {
           key: "delete",

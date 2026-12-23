@@ -18,7 +18,17 @@ import { matches, paginate } from "../list"
 import { canOpen } from "../nav"
 import { AppRoute } from "../routes"
 import { short } from "../short"
-import { Accordion, ConfirmButton, failureText, Loading, PageHeader, Pager, Problem, SearchBox } from "../ui"
+import {
+  Accordion,
+  ConfirmButton,
+  failureText,
+  Loading,
+  PageHeader,
+  Pager,
+  PartOfPack,
+  Problem,
+  SearchBox
+} from "../ui"
 import { type BodyField, defaultChoices, type FieldChoice, keepOf, payloadOf } from "./bodyChoices"
 
 // ---- A saved integration ----
@@ -107,7 +117,8 @@ const IntegrationCard = Html.component({
           )
         ))
       ),
-      h.props.canDelete && h.div.class("row").children(
+      i.pack !== undefined && PartOfPack(h, i.pack),
+      h.props.canDelete && i.pack === undefined && h.div.class("row").children(
         ConfirmButton(h, {
           key: "delete",
           props: {

@@ -1,4 +1,8 @@
 import { expect, type Page, test } from "@playwright/test"
+import { readdirSync, readFileSync, statSync } from "node:fs"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { createZipArchive, ZipEntry } from "node:zlib"
 
 async function signIn(page: Page, displayName: string) {
   await page.goto("/")
@@ -815,4 +819,164 @@ test("jobs and APIs: a search narrows the list and a part of a card opens on a c
   await page.goto("/#/jobs?find=refund-agent")
   await expect(page.getByLabel("Find a job")).toHaveValue("refund-agent")
   await expect(page.getByLabel("job refund-check")).toBeVisible()
+})
+
+const packFolder = fileURLToPath(new URL("./packs/shelf-desk", import.meta.url))
+/** The test pack as a file, about crates instead of shelves, so that it is another pack with parts of its own. */
+const cratesZip = async (): Promise<Buffer> => {
+  const other = (text: string) =>
+    text.replaceAll("shelves", "crates").replaceAll("shelf", "crate").replaceAll("Shelf", "Crate")
+  const files = readdirSync(packFolder, { recursive: true, encoding: "utf8" })
+    .filter((f) => statSync(join(packFolder, f)).isFile())
+  const chunks: Buffer[] = []
+  for await (
+    const chunk of createZipArchive(
+      await Promise.all(
+        files.map((f) => ZipEntry.create(other(f), Buffer.from(other(readFileSync(join(packFolder, f), "utf8")))))
+      )
+    )
+  ) chunks.push(Buffer.from(chunk))
+  return Buffer.concat(chunks)
+}
+
+test("packs: a tenant admin previews and installs one, its parts are locked, and detaching frees them", async ({ page }) => {
+  await signIn(page, "Carol (tenant admin)")
+  const nav = page.getByRole("navigation")
+  await nav.getByRole("link", { name: "Packs" }).click()
+  const available = page.getByLabel("pack shelf-desk", { exact: true })
+  await expect(available).toContainText("reviewed in git")
+  await expect(available).toContainText("1 API, 1 skill, 1 agent, 1 job")
+  await available.getByRole("button", { name: "Preview and install" }).click()
+  const form = page.getByLabel("install shelf-desk")
+  const install = form.getByRole("button", { name: "Install" })
+  const preview = form.getByRole("button", { name: "Preview" })
+
+  // Everything in the way is said, with who can take it away.
+  await preview.click()
+  const inTheWay = form.getByLabel("in the way")
+  await expect(inTheWay).toContainText("Change the setting above.")
+  await expect(install).toBeDisabled()
+  const address = form.getByLabel("Address of the shelves API")
+  await address.fill("https://elsewhere.example/v1")
+  await expect(form.getByLabel("preview")).toHaveCount(0) // a changed setting drops the preview
+  await preview.click()
+  await expect(inTheWay).toContainText("may not be sent to elsewhere.example")
+  await expect(inTheWay).toContainText("Whoever runs the platform solves this, in git.")
+  await expect(inTheWay).toContainText("\"apiKeys\": {\"api-acme-parcels\":[\"elsewhere.example\"]}")
+  await expect(install).toBeDisabled()
+
+  await address.fill("https://api.parcels.example/v1")
+  await form.getByLabel("When to look: repeat").selectOption("every")
+  await form.getByLabel("When to look: every").fill("1d")
+  await form.getByLabel("Empty for this many days").fill("four")
+  await preview.click()
+  await expect(inTheWay).toBeVisible() // not a number, and never taken for another
+  await form.getByLabel("Empty for this many days").fill("4")
+  await preview.click()
+  await expect(form.getByLabel("preview")).toContainText("Job acme-empty-shelves")
+  await expect(inTheWay).toHaveCount(0)
+  await form.getByText("What its agents are told").click()
+  await expect(form).toContainText("A shelf with one item left is not empty.")
+  // The live update that the pack is there comes before the answer: the install is still heard to its end.
+  await page.route("**/api/packs/shelf-desk/install", async (route) => {
+    const response = await route.fetch()
+    await expect(page.getByLabel("installed pack shelf-desk")).toBeVisible()
+    await route.fulfill({ response })
+  })
+  await install.click()
+
+  const installed = page.getByLabel("installed pack shelf-desk")
+  await expect(page.getByRole("status").filter({ hasText: "Installed Shelf desk." })).toBeVisible()
+  await expect(installed.getByLabel("still to do")).toContainText("a manager admits acme-empty-shelves before it runs")
+  await installed.getByText("Settings", { exact: true }).click()
+  await expect(installed).toContainText("When to look: every 1d")
+  await expect(installed).toContainText("Empty for this many days: 4")
+  await expect(form).toHaveCount(0)
+  await expect(available.getByRole("button", { name: "Preview and install" })).toHaveCount(0)
+
+  // Each part says which pack it is of, and has no way to be changed here.
+  await nav.getByRole("link", { name: "Agents" }).click()
+  const agent = page.getByLabel("agent shelf-reader")
+  await expect(agent).toContainText("Part of the pack Shelf desk")
+  await expect(agent.getByRole("button", { name: "Edit" })).toHaveCount(0)
+  await expect(agent.getByRole("button", { name: "Delete" })).toHaveCount(0)
+  await nav.getByRole("link", { name: "Skills" }).click()
+  const skill = page.getByLabel("skill shelf-rules", { exact: true })
+  await expect(skill).toContainText("Part of the pack Shelf desk")
+  await expect(skill.getByRole("button", { name: "Edit" })).toHaveCount(0)
+  await nav.getByRole("link", { name: "APIs" }).click()
+  const api = page.getByLabel("integration shelves")
+  await expect(api).toContainText("Part of the pack Shelf desk")
+  await expect(api.getByRole("button", { name: "Delete" })).toHaveCount(0)
+  await page.getByRole("button", { name: "Sign out" }).click()
+
+  // The manager is led from the pack to the job that waits for an admission, and may not install or detach.
+  await signIn(page, "Mia (manager)")
+  await nav.getByRole("link", { name: "Packs" }).click()
+  await expect(installed.getByRole("button", { name: "Detach" })).toHaveCount(0)
+  await expect(page.getByLabel("Pack file")).toHaveCount(0)
+  await installed.getByRole("link", { name: "Open the job" }).click()
+  await expect(page.getByLabel("Find a job")).toHaveValue("acme-empty-shelves")
+  const job = page.getByLabel("job acme-empty-shelves")
+  await expect(job).toContainText("Part of the pack Shelf desk")
+  await expect(job).toContainText("not admitted")
+  await expect(job.getByRole("button", { name: "Edit" })).toHaveCount(0)
+  await page.getByRole("button", { name: "Sign out" }).click()
+
+  // Detached, its parts are ordinary ones: an agent can be changed again.
+  await signIn(page, "Carol (tenant admin)")
+  await nav.getByRole("link", { name: "Packs" }).click()
+  await installed.getByRole("button", { name: "Detach" }).click()
+  await installed.getByRole("button", { name: "Click again to detach this pack" }).click()
+  await expect(installed).toHaveCount(0)
+  await nav.getByRole("link", { name: "Agents" }).click()
+  await expect(agent).not.toContainText("Part of the pack")
+  await expect(agent.getByRole("button", { name: "Edit" })).toBeVisible()
+  // Its ids are taken now, by what was detached.
+  await nav.getByRole("link", { name: "Packs" }).click()
+  await available.getByRole("button", { name: "Preview and install" }).click()
+  await address.fill("https://api.parcels.example/v1")
+  await preview.click()
+  await expect(inTheWay).toContainText("an agent with this id already exists")
+  await expect(install).toBeDisabled()
+})
+
+test("packs: one from a file is only this tenant's, and says that nobody reviewed it in git", async ({ page }) => {
+  await signIn(page, "Carol (tenant admin)")
+  const nav = page.getByRole("navigation")
+  await nav.getByRole("link", { name: "Packs" }).click()
+  const file = page.getByLabel("Pack file")
+  await file.setInputFiles({ name: "notes.zip", mimeType: "application/zip", buffer: Buffer.from("not a zip") })
+  await expect(page.getByRole("alert")).toBeVisible()
+  await file.setInputFiles({ name: "crate-desk.zip", mimeType: "application/zip", buffer: await cratesZip() })
+  await expect(page.getByRole("status").filter({ hasText: "Uploaded crate-desk." })).toBeVisible()
+  await expect(page.getByRole("alert")).toHaveCount(0)
+  const available = page.getByLabel("pack crate-desk", { exact: true })
+  await expect(available).toContainText("from a file: not reviewed in git, uploaded by carol")
+
+  await available.getByRole("button", { name: "Preview and install" }).click()
+  const form = page.getByLabel("install crate-desk")
+  await expect(form).toContainText("nobody reviewed it in git")
+  await form.getByLabel("Address of the crates API").fill("https://api.parcels.example/v1")
+  await form.getByRole("button", { name: "Preview" }).click()
+  await form.getByRole("button", { name: "Install" }).click()
+  const installed = page.getByLabel("installed pack crate-desk")
+  await expect(installed).toContainText("not reviewed in git")
+  // The file can go: what is installed stays.
+  await available.getByRole("button", { name: "Remove file" }).click()
+  await available.getByRole("button", { name: "Click again to remove this file" }).click()
+  await expect(available).toHaveCount(0)
+  await expect(installed).toBeVisible()
+  await page.getByRole("button", { name: "Sign out" }).click()
+
+  await signIn(page, "Mia (manager)")
+  await nav.getByRole("link", { name: "Jobs" }).click()
+  const job = page.getByLabel("job acme-empty-crates")
+  await expect(job).toContainText("which came from a file and was not reviewed in git")
+  await page.getByRole("button", { name: "Sign out" }).click()
+
+  await signIn(page, "Zed (other tenant)")
+  await nav.getByRole("link", { name: "Packs" }).click()
+  await expect(page.getByLabel("pack shelf-desk", { exact: true })).toBeVisible()
+  await expect(page.getByText("crate-desk")).toHaveCount(0)
 })

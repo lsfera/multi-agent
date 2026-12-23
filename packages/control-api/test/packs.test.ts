@@ -258,6 +258,7 @@ describe("packs in the API: who may", () => {
         kind: "input",
         of: "late-parcels",
         field: "days",
+        type: "number",
         required: false,
         default: 5
       }
