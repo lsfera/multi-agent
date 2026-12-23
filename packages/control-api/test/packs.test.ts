@@ -1,13 +1,13 @@
 // Agent packs (docs/agent-packs-plan.md): how a pack is read from git, and what a preview says before anything is done.
 import type { Source } from "@agent-platform/arc-db"
 import { testPacksRoot } from "@agent-platform/testing"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import { spawn } from "node:child_process"
 import { cp, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
-import { decodeJob, type Job, loadPackCatalog, packsRoot } from "../src"
+import { decodeJob, type Job, loadPackCatalog, packsRoot, ScopesSchema } from "../src"
 import { address, everything, kinds, none, packs, plugins, setupWith, shop } from "./support/packs"
 import { freshTemporal } from "./support/temporal"
 
@@ -63,7 +63,17 @@ describe("a pack in git", () => {
   })
 
   it("loads from the repository's own folder", async () => {
-    expect((await Effect.runPromise(loadPackCatalog(packsRoot))).list()).toEqual([])
+    const shipped = await Effect.runPromise(loadPackCatalog(packsRoot))
+    expect(shipped.list().map((p) => p.id)).toEqual(["revenue"])
+    // The demo's tenant, as config/scopes.json has it, can install each of them with nothing but its address.
+    const { tenants } = Schema.decodeUnknownSync(ScopesSchema)(
+      JSON.parse(await readFile(new URL("../../../config/scopes.json", import.meta.url), "utf8"))
+    )
+    const t = await setup({ packs: shipped, acme: tenants["acme"]! })
+    const plan = await t.plan("revenue", { address: "http://localhost:8898" })
+    expect(plan.blockers).toEqual([])
+    expect(plan.parts.filter((p) => p.kind === "job").map((p) => p.id))
+      .toEqual(["acme-collections", "acme-lead-qualification", "acme-revenue-digest"])
   })
 
   const agent = "agents/parcel-reader.spec.json"
@@ -559,7 +569,11 @@ describe("the preview of a pack", () => {
     }))
     const p = await t.plan("parcel-desk", { address })
     expect(p.blockers.map((b) => [b.reason, b.parts.map((x) => x.id), b.solvedBy])).toEqual([
-      ["an agent in git has this id", ["parcel-lead"], "platform"],
+      [
+        "an agent in git has this id (once no worker serves it, a tenant admin can forget it in the tenant settings)",
+        ["parcel-lead"],
+        "platform"
+      ],
       ["this job id is already taken", ["acme-late-parcels"], "platform"],
       ["a job in git has this id", ["acme-parcel-lost"], "platform"]
     ])

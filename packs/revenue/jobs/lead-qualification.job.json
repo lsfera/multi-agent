@@ -1,6 +1,5 @@
 {
   "id": "lead-qualification",
-  "tenant": "acme",
   "name": "Qualify a new lead",
   "description": "Started by the CRM's webhook when a lead is created. Every write still waits for a human.",
   "agentId": "lead-qualifier",

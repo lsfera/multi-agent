@@ -360,6 +360,7 @@ export function createApp(rawDeps: Deps) {
     return withId(c, ApprovalIdSchema, (u, id) => svc.decideApproval(u, id, body))
   })
   api.get("/agents", (c) => withUser(c, svc.listAgents))
+  api.delete("/agents/:id", (c) => withUser(c, (u) => definitions.forgetAgent(u, c.req.param("id"))))
   api.get("/config", (c) => withUser(c, svc.getConfig))
   api.put("/config/bindings", async (c) => {
     const body = await json(c)

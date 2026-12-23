@@ -1,6 +1,5 @@
 {
   "id": "revenue-digest",
-  "tenant": "acme",
   "name": "Weekly revenue digest",
   "description": "Every Monday morning: what is overdue and how the leads stand. Reads only.",
   "agentId": "revenue-digest",

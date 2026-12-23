@@ -1,0 +1,32 @@
+{
+  "id": "backoffice",
+  "baseUrl": "http://localhost:8898",
+  "operations": [
+    {
+      "id": "listOverdue",
+      "description": "Invoices past their due date, with how many reminders each has had.",
+      "classification": "internal"
+    },
+    {
+      "id": "sendReminder",
+      "description": "Send one payment reminder for one invoice. Changes something: a person approves it first.",
+      "classification": "internal",
+      "amountParam": "amount"
+    },
+    {
+      "id": "listLeads",
+      "description": "Sales leads, and whether each is qualified yet.",
+      "classification": "internal"
+    },
+    {
+      "id": "getLead",
+      "description": "One lead: company, size, country, source and what they wrote.",
+      "classification": "internal"
+    },
+    {
+      "id": "qualifyLead",
+      "description": "Record a lead's score (0 to 100), tier and next step. Changes the CRM: a person approves it.",
+      "classification": "internal"
+    }
+  ]
+}

@@ -2,7 +2,7 @@ import { decodeSpec, specHash } from "@agent-platform/arc-llm"
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 import { createApp, decodeJob, demoUsers, DevAuthenticator, type Job, seedDemoInto } from "../src"
-import { tenantId } from "../src/domain/ids"
+import { runId, tenantId } from "../src/domain/ids"
 import type { DefinitionsView, IntegrationsView, JobView } from "../src/domain/types"
 import type { Store } from "../src/store/store"
 import { freshStore } from "./support/store"
@@ -196,6 +196,82 @@ describe("agents made in the console", () => {
     expect((await t.view()).agents).toMatchObject([{ id: "stock-helper", createdBy: "carol", ready: false }])
     await t.register()
     expect((await t.view()).agents[0]!.ready).toBe(true)
+  })
+
+  it("forgets an agent of git that a worker registered, until one registers it again", async () => {
+    const t = await made()
+    const ids = async () => (await Effect.runPromise(t.store.listAgents(tenantId("acme")))).map((a) => a.id)
+    const forget = (user = "carol") => t.call("DELETE", "/api/agents/refund-agent", user)
+    const [known] = (await Effect.runPromise(t.store.listAgents(tenantId("acme")))).filter((a) =>
+      a.id === "refund-agent"
+    )
+    expect(known?.source).toBeUndefined()
+    expect((await forget("mia")).status).toBe(403)
+    expect((await forget("zed")).status).toBe(404)
+    // Its id is taken for as long as it is on the list, whether a worker still serves it or not.
+    expect((await t.createAgent({ id: "refund-agent" })).status).toBe(409)
+    expect((await forget()).status).toBe(200)
+    expect(await ids()).not.toContain("refund-agent")
+    expect((await forget()).status).toBe(404)
+    expect((await Effect.runPromise(t.store.listAudit(runId("-")))).at(-1)?.outcome).toBe(
+      "acme agent refund-agent of git forgotten by carol"
+    )
+    await Effect.runPromise(t.store.upsertAgent(known!))
+    expect(await ids()).toContain("refund-agent")
+    // Not one that a job here runs: its schedule would go with it.
+    expect(
+      (await t.call("POST", "/api/definitions/jobs", "carol", {
+        id: "refunds-by-hand",
+        name: "Refunds",
+        agentId: "refund-agent",
+        input: {},
+        manual: true
+      })).status
+    ).toBe(200)
+    const held = await forget()
+    expect([held.status, await t.reason(held)]).toEqual([409, "job refunds-by-hand uses this agent"])
+    expect((await t.createAgent({ id: "refund-agent" })).status).toBe(409)
+  })
+
+  it("forgets only the registration: an agent saved here under the same id stays, with its tests", async () => {
+    const t = await made()
+    // A file in git took the id of a console agent, so workers serve and register that one.
+    expect((await t.call("DELETE", "/api/definitions/jobs/stock-daily", "carol")).status).toBe(200)
+    const [mine] = (await Effect.runPromise(t.store.listAgents(tenantId("acme")))).filter((a) =>
+      a.id === "stock-helper"
+    )
+    const forget = () => t.call("DELETE", "/api/agents/stock-helper", "carol")
+    const held = await forget()
+    expect([held.status, await t.reason(held)]).toEqual([409, "this agent was made in the console: delete it there"])
+    const { source: _, ...ofGit } = mine!
+    await Effect.runPromise(t.store.upsertAgent(ofGit))
+    await Effect.runPromise(t.store.saveAgentTest({
+      tenant: tenantId("acme"),
+      agentId: "stock-helper",
+      id: "kept",
+      version: "sha256:t",
+      createdBy: "carol",
+      createdAt: new Date().toISOString()
+    }))
+    expect((await forget()).status).toBe(200)
+    expect((await t.view()).agents).toMatchObject([{ id: "stock-helper", ready: false }])
+    expect(await Effect.runPromise(t.store.listAgentTests(tenantId("acme"), "stock-helper"))).toHaveLength(1)
+    // Deleting is of what was saved here, never of a registration alone.
+    expect((await t.call("DELETE", "/api/definitions/agents/refund-agent", "carol")).status).toBe(404)
+  })
+
+  it("does not forget a member of a team whose lead a job here runs", async () => {
+    const t = await made()
+    const [known] = await Effect.runPromise(t.store.listAgents(tenantId("acme")))
+    const { source: _, team: __, ...plain } = known!
+    await Effect.runPromise(t.store.upsertAgent({ ...plain, id: "member" }))
+    await Effect.runPromise(t.store.upsertAgent({ ...plain, id: "lead", team: ["member"] }))
+    expect((await t.createJob({ id: "led", agentId: "lead" })).status).toBe(200)
+    const forget = () => t.call("DELETE", "/api/agents/member", "carol")
+    const held = await forget()
+    expect([held.status, await t.reason(held)]).toEqual([409, "job led uses this agent, in the team of lead"])
+    expect((await t.call("DELETE", "/api/definitions/jobs/led", "carol")).status).toBe(200)
+    expect((await forget()).status).toBe(200)
   })
 
   it("leads a team only of agents made here that have no team or chat of their own", async () => {

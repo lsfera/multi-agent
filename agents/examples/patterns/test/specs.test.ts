@@ -17,8 +17,8 @@ const ids = [
   "sales-helper",
   "pack-desk",
   "pack-planner",
-  "payment-analyst",
-  "revenue-digest",
+  "overdue-analyst",
+  "weekly-digest",
   "panel-desk",
   "credit-assessor"
 ]
@@ -61,16 +61,16 @@ describe("the pattern agents", () => {
     expect(spec("front-desk").team).toEqual(["billing-helper", "sales-helper"])
     for (const id of ["billing-helper", "sales-helper"]) {
       expect(spec(id).tools).toHaveLength(1)
-      expect(spec(id).tools[0]).toMatch(/^backoffice\.(list|get)/)
+      expect(spec(id).tools[0]).toMatch(/^office\.(list|get)/)
     }
     expect(spec("front-desk").output["routedTo"]!.enum).toEqual(["billing-helper", "sales-helper", "none"])
   })
 
   it("plan then execute: the planner has no tools and the plan may only name the two members that can act", () => {
     expect(spec("pack-planner").tools).toEqual([])
-    expect(spec("pack-desk").team).toEqual(["pack-planner", "payment-analyst", "revenue-digest"])
-    expect(spec("pack-planner").instructions).toContain("payment-analyst")
-    expect(spec("pack-planner").instructions).toContain("revenue-digest")
+    expect(spec("pack-desk").team).toEqual(["pack-planner", "overdue-analyst", "weekly-digest"])
+    expect(spec("pack-planner").instructions).toContain("overdue-analyst")
+    expect(spec("pack-planner").instructions).toContain("weekly-digest")
   })
 
   it("voting: one assessor, whose vote is one of three words, asked as many times as there are votes", () => {

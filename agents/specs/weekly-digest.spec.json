@@ -1,0 +1,14 @@
+{
+  "id": "weekly-digest",
+  "name": "Weekly digest",
+  "description": "A weekly summary for management: what is overdue and how the leads stand",
+  "riskTier": "low_trust",
+  "instructions": "Write the weekly revenue summary for management. Call listOverdue and listLeads once each. Report: how many invoices are overdue and their total in EUR (add the amounts yourself and show which invoices make the total), the oldest overdue invoice, how many had three reminders already, and how many leads are not yet qualified. Use only what the two lists returned and say so if either is empty. Keep it to what a manager reads in a minute.",
+  "tools": ["office.listOverdue", "office.listLeads"],
+  "output": {
+    "overdueTotal": { "type": "number", "description": "The sum of the overdue amounts in EUR" },
+    "summary": { "type": "string", "description": "The summary, a few short paragraphs or lines" }
+  },
+  "limits": { "maxSteps": 6, "approvalTimeoutMs": 600000, "maxTotalTokens": 40000 },
+  "model": { "provider": "ollama", "id": "qwen3.8:27b-mlx", "maxTokens": 4096 }
+}

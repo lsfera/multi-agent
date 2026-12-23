@@ -159,7 +159,11 @@ const takenIds = Effect.fnUntraced(function*(
         ? [taken(part("agent")(a), "an agent with this id already exists", "tenant_admin")]
         // Registered by a worker and not made here: one of those in git.
         : others.registered.some((x) => x.id === a.id)
-        ? [taken(part("agent")(a), "an agent in git has this id", "platform")]
+        ? [taken(
+          part("agent")(a),
+          "an agent in git has this id (once no worker serves it, a tenant admin can forget it in the tenant settings)",
+          "platform"
+        )]
         : []
     ),
     ...d.jobs.flatMap((j) => {

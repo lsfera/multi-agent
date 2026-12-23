@@ -88,6 +88,10 @@ before saving: the manager's admission is the check, and the admission screen sh
 input. Operators and managers can read these definitions; only the administrator writes them (Cedar
 `definitions/read|write`).
 
+- A job can also come with an **agent pack** ([packs/README.md](../packs/README.md)). It is then named `<tenant>-<job>`, which
+  is also its webhook's address (`/hooks/<tenant>-<job>`), and is admitted like any other. It cannot be changed or deleted
+  by hand until the pack is detached, and an upgrade that changes it, its agent or its API is another release.
+- Deleting a job takes away the keys bound to it alone.
 - An agent may call only tools the tenant has: of its saved API integrations, which read (`GET`) or change something
   (anything else; policy asks a person before each call, [mcp.md](mcp.md)), the queries of its data sources and the
   tools granted of catalog servers, which may read or write ([mcp.md](mcp.md)). It has bounds: 20 tools, 25 steps, 8000 characters of
