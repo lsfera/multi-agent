@@ -85,6 +85,12 @@ export const makeCedar = (schema: string, policies: string) => Effect.gen(functi
           return Effect.fail(new CedarError({ reason: `cedar error: ${JSON.stringify(answer.errors)}` }))
         }
         const { decision, diagnostics } = answer.response
+        // Cedar leaves out a policy it cannot evaluate. Were that a forbid, what is left could allow, so it decides nothing.
+        if (diagnostics.errors.length > 0) {
+          return Effect.fail(
+            new CedarError({ reason: `cedar evaluation errors: ${JSON.stringify(diagnostics.errors)}` })
+          )
+        }
         return Effect.annotateCurrentSpan({
           "cedar.decision": decision,
           "cedar.determining_policies": diagnostics.reason.join(",")
