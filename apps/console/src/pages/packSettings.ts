@@ -12,15 +12,22 @@ export const fieldsOf = (s: PackSettingView): ReadonlyArray<string> =>
   s.kind === "model"
     ? ["provider", "id"].map((x) => `${s.id}/${x}`)
     : s.kind === "schedule"
-    ? ["repeat", "every", "cron", "timezone", "overlap"].map((x) => `${s.id}/${x}`)
+    // `paused` has no box of its own: it is kept as it was chosen, through the API, or by the pack.
+    ? ["repeat", "every", "cron", "timezone", "overlap", "paused"].map((x) => `${s.id}/${x}`)
     : [s.id]
 
 const text = (v: unknown) => v === undefined ? "" : String(v)
 
-/** What the form starts from: the pack's defaults. A required setting starts empty, as each tenant gives its own. */
-export const typedFrom = (settings: ReadonlyArray<PackSettingView>): Typed =>
+/**
+ * What the form starts from: the pack's defaults, and over them what the tenant chose before (`has`). A required setting
+ * that was never given starts empty, as each tenant gives its own.
+ */
+export const typedFrom = (
+  settings: ReadonlyArray<PackSettingView>,
+  has: Readonly<Record<string, unknown>> = {}
+): Typed =>
   Object.fromEntries(settings.flatMap((s): ReadonlyArray<readonly [string, string]> => {
-    const d = s.default
+    const d: unknown = Object.hasOwn(has, s.id) ? has[s.id] : s.default
     const value: Readonly<Record<string, unknown>> = typeof d === "object" ? { ...d } : {}
     if (s.kind === "schedule") {
       return [
@@ -28,7 +35,8 @@ export const typedFrom = (settings: ReadonlyArray<PackSettingView>): Typed =>
         [`${s.id}/every`, text(value.every)],
         [`${s.id}/cron`, text(value.cron)],
         [`${s.id}/timezone`, text(value.timezone)],
-        [`${s.id}/overlap`, text(value.overlap ?? "skip")]
+        [`${s.id}/overlap`, text(value.overlap ?? "skip")],
+        [`${s.id}/paused`, text(value.startPaused)]
       ]
     }
     return s.kind === "model"
@@ -42,10 +50,11 @@ const valueOf = (s: PackSettingView, typed: Typed): unknown => {
     case "model":
       return { provider: at(`${s.id}/provider`), id: at(`${s.id}/id`) }
     case "schedule": {
-      const overlap = at(`${s.id}/overlap`)
+      const paused = at(`${s.id}/paused`)
+      const rest = { overlap: at(`${s.id}/overlap`), ...(paused === "" ? {} : { startPaused: paused === "true" }) }
       return at(`${s.id}/repeat`) === "every"
-        ? { every: at(`${s.id}/every`), overlap }
-        : { cron: at(`${s.id}/cron`), timezone: at(`${s.id}/timezone`), overlap }
+        ? { every: at(`${s.id}/every`), ...rest }
+        : { cron: at(`${s.id}/cron`), timezone: at(`${s.id}/timezone`), ...rest }
     }
     case "input": {
       const said = at(s.id)
@@ -57,7 +66,7 @@ const valueOf = (s: PackSettingView, typed: Typed): unknown => {
   }
 }
 
-/** What is sent: the settings a person changed. One left empty that has no default is missing, and the preview says so. */
+/** What is sent: the settings that differ from the pack's own. One left empty that has no default is missing, and the preview says so. */
 export const chosen = (settings: ReadonlyArray<PackSettingView>, typed: Typed): Readonly<Record<string, unknown>> => {
   const before = typedFrom(settings)
   return Object.fromEntries(
@@ -71,7 +80,8 @@ export const chosen = (settings: ReadonlyArray<PackSettingView>, typed: Typed): 
 export const said = (value: unknown): string => {
   if (value === null || typeof value !== "object") return String(value)
   const v = value as Readonly<Record<string, unknown>>
-  if (typeof v.cron === "string") return `cron ${v.cron} (${text(v.timezone)})`
-  if (typeof v.every === "string") return `every ${v.every}`
+  const paused = v.startPaused === true ? ", paused at first" : ""
+  if (typeof v.cron === "string") return `cron ${v.cron} (${text(v.timezone)})${paused}`
+  if (typeof v.every === "string") return `every ${v.every}${paused}`
   return typeof v.id === "string" ? [v.provider, v.id].filter(Boolean).join(" ") : JSON.stringify(value)
 }

@@ -420,6 +420,11 @@ export function createApp(rawDeps: Deps) {
     const body = await json(c)
     return withUser(c, (u) => packs.installPack(u, c.req.param("id"), body))
   })
+  api.post("/packs/:id/remove/plan", (c) => withUser(c, (u) => packs.planPackRemoval(u, c.req.param("id"))))
+  api.post("/packs/:id/remove", async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => packs.removePack(u, c.req.param("id"), body))
+  })
   api.post("/packs/:id/detach", (c) => withUser(c, (u) => packs.detachPack(u, c.req.param("id"))))
   // The body is the zip itself.
   api.post("/packs", async (c) => {

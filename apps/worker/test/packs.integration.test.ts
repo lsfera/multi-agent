@@ -1,6 +1,6 @@
 // An agent pack from nothing to a finished run (docs/agent-packs-plan.md): a tenant admin installs `parcel-desk` of
 // packages/testing/packs, the generic worker picks its agents up, a manager admits its job, and the team runs over a
-// parcels API of our own. The control API on a real Postgres, the worker on a real Temporal; only the model is scripted.
+// parcels API of our own; then other settings, and its removal, each under a run that waits for an approval. The control API on a real Postgres, the worker on a real Temporal; only the model is scripted.
 import {
   createApp,
   createTemporalController,
@@ -149,6 +149,28 @@ const started = async () => {
   return ids
 }
 
+/** The agents the worker serves as they are saved now. */
+const served = async () => {
+  const { agents } = await ok("carol", "GET", "/api/definitions")
+  return agents.filter((a: { ready: boolean }) => a.ready).map((a: { id: string }) => a.id)
+}
+const job = "/api/jobs/acme-late-parcels"
+const admit = async () => {
+  const { release } = (await ok("mia", "GET", "/api/jobs")).find((j: { id: string }) => j.id === "acme-late-parcels")
+  await ok("mia", "POST", `${job}/admit`, { release, view: ["operator"], edit: [], run: ["operator"] })
+}
+/** Runs the job up to the refund that waits for a person. */
+const untilApproval = async () => {
+  const { runId } = await ok("bob", "POST", `${job}/run`, {})
+  let pending: RunDetail["approvals"][number] | undefined
+  await expect.poll(async () => {
+    const { approvals } = (await call("alice", "GET", `/api/runs/${runId}.1.1`)).body
+    pending = approvals?.find((a: { status: string }) => a.status === "pending")
+    return pending !== undefined
+  }, { timeout: 60_000 }).toBe(true)
+  return { runId: runId as string, pending: pending! }
+}
+
 beforeAll(async () => {
   ;[postgres, temporal] = await Promise.all([startPostgres(), startTemporal()])
   pool = new pg.Pool({ connectionString: await postgres.database(), max: 5 })
@@ -220,34 +242,67 @@ it("installs, waits for a manager, then runs as a team whose refund waits for an
   await ok("carol", "POST", "/api/packs/parcel-desk/install", { settings, plan: plan.hash })
 
   // The worker fetches the agents as it does those typed in the console, and serves the very versions installed.
-  await expect.poll(async () => {
-    const { agents } = await ok("carol", "GET", "/api/definitions")
-    return agents.map((a: { id: string; ready: boolean }) => `${a.id} ${a.ready}`)
-  }, { timeout: 90_000, interval: 500 }).toEqual(["parcel-lead true", "parcel-payer true", "parcel-reader true"])
+  await expect.poll(served, { timeout: 90_000, interval: 500 }).toEqual([
+    "parcel-lead",
+    "parcel-payer",
+    "parcel-reader"
+  ])
 
-  const job = "/api/jobs/acme-late-parcels"
   expect((await call("bob", "POST", `${job}/run`, {})).status).toBe(403)
   expect(await started()).toEqual([])
   expect(asked).toEqual([])
 
-  const { release } = (await ok("mia", "GET", "/api/jobs")).find((j: { id: string }) => j.id === "acme-late-parcels")
-  await ok("mia", "POST", `${job}/admit`, { release, view: ["operator"], edit: [], run: ["operator"] })
-  const { runId } = await ok("bob", "POST", `${job}/run`, {})
-
-  const payment = `${runId}.1.1`
-  let pending: RunDetail["approvals"][number] | undefined
-  await expect.poll(async () => {
-    const { approvals } = (await call("alice", "GET", `/api/runs/${payment}`)).body
-    pending = approvals?.find((a: { status: string }) => a.status === "pending")
-    return pending !== undefined
-  }, { timeout: 60_000 }).toBe(true)
+  await admit()
+  const { pending, runId } = await untilApproval()
   expect(pending).toMatchObject({ tool: "parcels.refundPostage", amount: 12.5 })
   expect(asked).toEqual(["GET /late?days=6"]) // the input the tenant chose, and no refund yet
-  await ok("alice", "POST", `/api/approvals/${pending!.id}/decision`, { approved: true })
+  await ok("alice", "POST", `/api/approvals/${pending.id}/decision`, { approved: true })
 
   expect(await client.workflow.getHandle(runId).result()).toMatchObject({
     status: "succeeded",
     output: { answer: "succeeded" }
   })
   expect(refunds).toEqual([{ parcelId: "p-7", amount: 12.5 }])
+}, 240_000)
+
+it("stops what was under way when its settings change, and runs with them once a manager admits it again", async () => {
+  const { pending, runId } = await untilApproval()
+  asked.length = 0
+  const before = refunds.length
+  const settings = { address, days: 9, model: { provider: "ollama", id: "another-stand-in" } }
+  const plan = await ok("carol", "POST", "/api/packs/parcel-desk/plan", { settings })
+  expect(plan).toMatchObject({ blockers: [], interrupts: { admissions: ["acme-late-parcels"], runs: 1 } })
+  await ok("carol", "POST", "/api/packs/parcel-desk/install", { settings, plan: plan.hash })
+  expect((await call("bob", "POST", `${job}/run`, {})).status).toBe(403)
+  await expect.poll(served, { timeout: 90_000, interval: 500 }).toEqual([
+    "parcel-lead",
+    "parcel-payer",
+    "parcel-reader"
+  ])
+
+  // Approved too late: what was asked for was asked by an agent that is not that one any more.
+  await ok("alice", "POST", `/api/approvals/${pending.id}/decision`, { approved: true })
+  expect((await client.workflow.getHandle(runId).result() as { status: string }).status).not.toBe("succeeded")
+  expect(refunds.length).toBe(before)
+
+  await admit()
+  const next = await untilApproval()
+  expect(asked).toEqual(["GET /late?days=9"])
+  await ok("alice", "POST", `/api/approvals/${next.pending.id}/decision`, { approved: true })
+  expect(await client.workflow.getHandle(next.runId).result()).toMatchObject({ status: "succeeded" })
+  expect(refunds.length).toBe(before + 1)
+}, 240_000)
+
+it("is taken away under a run, which then refunds nothing", async () => {
+  const { pending, runId } = await untilApproval()
+  const before = refunds.length
+  const plan = await ok("carol", "POST", "/api/packs/parcel-desk/remove/plan")
+  expect(plan).toMatchObject({ blockers: [], interrupts: { admissions: ["acme-late-parcels"], runs: 1 } })
+  await ok("carol", "POST", "/api/packs/parcel-desk/remove", { plan: plan.hash })
+  expect((await ok("carol", "GET", "/api/definitions")).agents).toEqual([])
+  expect((await call("bob", "POST", `${job}/run`, {})).status).toBe(404)
+
+  await call("alice", "POST", `/api/approvals/${pending.id}/decision`, { approved: true })
+  expect((await client.workflow.getHandle(runId).result() as { status: string }).status).not.toBe("succeeded")
+  expect(refunds.length).toBe(before)
 }, 240_000)

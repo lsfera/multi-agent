@@ -29,6 +29,7 @@ import type {
   JobDefinition,
   LedgerClaim,
   LedgerWrite,
+  PackDefinitions,
   PackUpload,
   PackWrite,
   ReleaseTest,
@@ -53,6 +54,7 @@ import {
   JobGrantsSchema,
   type JobId,
   JobIdSchema,
+  type PackInstall,
   PackInstallSchema,
   RunEventSchema,
   type RunId,
@@ -324,7 +326,48 @@ const noAdmission = (tenant: TenantId, jobId: JobId): Statement => [
   "DELETE FROM job_admissions WHERE tenant = $1 AND job_id = $2",
   [tenant, jobId]
 ]
-/** Thrown in a transaction to undo it when one of its writes finds its id taken. */
+/** The keys bound to this job alone. They go with it: nobody could see them, and a job made again under its id would use them. */
+const noBindings = (tenant: TenantId, jobId: JobId): Statement => [
+  "DELETE FROM bindings WHERE tenant = $1 AND level = 'job' AND scope_id = $2",
+  [tenant, jobId]
+]
+/** The same definitions under other content. Each gives back a row only when there was one. */
+const newContent = ({ agents, integrations, jobs, skills }: PackDefinitions): Statement[] => [
+  ...integrations.map((i): Statement => [
+    "UPDATE api_integrations SET doc = $3::jsonb WHERE tenant = $1 AND id = $2 RETURNING id",
+    [i.tenant, i.id, json(i)]
+  ]),
+  ...skills.map((d): Statement => [
+    "UPDATE skill_definitions SET doc = $3::jsonb WHERE tenant = $1 AND id = $2 RETURNING id",
+    [d.tenant, d.id, json(d)]
+  ]),
+  ...agents.map((d): Statement => [
+    "UPDATE agent_definitions SET doc = $3::jsonb WHERE tenant = $1 AND id = $2 RETURNING id",
+    [d.tenant, d.id, json(d)]
+  ]),
+  ...jobs.map((d): Statement => [
+    "UPDATE job_definitions SET doc = $3::jsonb WHERE tenant = $1 AND id = $2 RETURNING id",
+    [d.tenant, d.id, json(d)]
+  ])
+]
+/** Takes a pack's part away, with what belongs to it alone. */
+const withoutPart = (tenant: TenantId, { id, kind }: PackInstall["parts"][number]): Statement[] => {
+  const from = (table: string, column = "id"): Statement => [
+    `DELETE FROM ${table} WHERE tenant = $1 AND ${column} = $2`,
+    [tenant, id]
+  ]
+  switch (kind) {
+    case "integration":
+      return [from("api_integrations")]
+    case "skill":
+      return [from("skill_definitions")]
+    case "agent":
+      return [from("agent_definitions"), from("agents"), from("agent_tests", "agent_id")]
+    case "job":
+      return [from("job_definitions"), noAdmission(tenant, id as JobId), noBindings(tenant, id as JobId)]
+  }
+}
+/** Thrown in a transaction to undo it when one of its writes finds its id taken, or what it was planned from changed. */
 class Taken extends Error {}
 
 export class PostgresStore implements Store {
@@ -882,7 +925,10 @@ export class PostgresStore implements Store {
       json(d)
     ]).pipe(Effect.map((rows) => rows.length === 1))
   deleteJobDefinition = (tenant: TenantId, id: JobId) =>
-    this.q("DELETE FROM job_definitions WHERE tenant = $1 AND id = $2", [tenant, id]).pipe(Effect.asVoid)
+    this.atomically(async (query) => {
+      await query("DELETE FROM job_definitions WHERE tenant = $1 AND id = $2", [tenant, id])
+      await query(...noBindings(tenant, id))
+    })
 
   listPackInstalls = (tenant: TenantId) =>
     this.q("SELECT doc FROM pack_installs WHERE tenant = $1 ORDER BY pack_id", [tenant]).pipe(
@@ -895,10 +941,21 @@ export class PostgresStore implements Store {
       }
       const { packId, tenant } = w.install
       // The record first: a second install of the pack waits here for the first, and then finds it.
-      await add([
-        "INSERT INTO pack_installs (tenant, pack_id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, pack_id) DO NOTHING RETURNING pack_id",
-        [tenant, packId, json(w.install)]
-      ])
+      await add(
+        w.upgrade
+          ? [
+            "UPDATE pack_installs SET doc = $3::jsonb WHERE tenant = $1 AND pack_id = $2 AND doc = $4::jsonb RETURNING pack_id",
+            [tenant, packId, json(w.install), json(w.upgrade.from)]
+          ]
+          : [
+            "INSERT INTO pack_installs (tenant, pack_id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, pack_id) DO NOTHING RETURNING pack_id",
+            [tenant, packId, json(w.install)]
+          ]
+      )
+      for (const p of w.upgrade?.removed ?? []) {
+        for (const statement of withoutPart(tenant, p)) await query(...statement)
+      }
+      for (const statement of w.upgrade ? newContent(w.upgrade.changed) : []) await add(statement)
       for (const i of w.integrations) await add(newIntegration(i))
       for (const d of w.skills) await add(newSkill(d))
       for (const d of w.agents) await add(newAgent(d))
@@ -909,6 +966,20 @@ export class PostgresStore implements Store {
       await query(...newAuditEntry(w.audit))
       return true
     }).pipe(Effect.catch((e) => e.cause instanceof Taken ? Effect.succeed(false) : Effect.fail(e)))
+  removePack = (install: PackInstall, audit: AuditEntry) =>
+    this.atomically(async (query) => {
+      const { packId, parts, tenant } = install
+      const gone = await query(
+        "DELETE FROM pack_installs WHERE tenant = $1 AND pack_id = $2 AND doc = $3::jsonb RETURNING pack_id",
+        [tenant, packId, json(install)]
+      )
+      if (gone.rows.length !== 1) return false
+      for (const p of parts) {
+        for (const statement of withoutPart(tenant, p)) await query(...statement)
+      }
+      await query(...newAuditEntry(audit))
+      return true
+    })
   detachPack = (tenant: TenantId, packId: string, audit: AuditEntry) =>
     this.atomically(async (query) => {
       const gone = await query("DELETE FROM pack_installs WHERE tenant = $1 AND pack_id = $2 RETURNING pack_id", [

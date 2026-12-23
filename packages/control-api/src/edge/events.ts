@@ -197,7 +197,11 @@ export function withChangeEvents(inner: Store, hub: ChangeBus): Store {
         if (won) hub.publish(d.tenant, "jobs")
       }),
     listPackInstalls: (t) => inner.listPackInstalls(t),
-    // One write, and everything it may have added.
+    // One write, and everything it may have added, changed or taken away.
+    removePack: (i, e) =>
+      after(inner.removePack(i, e), (removed) => {
+        if (removed) { for (const topic of PACK_TOPICS) hub.publish(i.tenant, topic) }
+      }),
     installPack: (w) =>
       after(inner.installPack(w), (installed) => {
         if (installed) { for (const topic of PACK_TOPICS) hub.publish(w.install.tenant, topic) }

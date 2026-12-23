@@ -297,17 +297,21 @@ export class TryPluginTool extends Command.Service<TryPluginTool>()("console/Try
 const PackSettings = Schema.Record(Schema.String, Schema.Unknown)
 type PackSettings = typeof PackSettings.Type
 
-/** Says what installing a pack would do. It changes nothing. */
+/** Says what installing a pack would do, upgrading it or changing its settings. It changes nothing. */
 export class PlanPack extends Command.Service<PlanPack>()("console/PlanPack", {
-  args: { packId: Schema.String, settings: PackSettings },
+  /** `over`: when the pack was last changed as the form saw it, null when it was not there. The API refuses if that is no longer so. */
+  args: { packId: Schema.String, settings: PackSettings, over: Schema.NullOr(Schema.String) },
   success: PackPlanSchema,
   error: ApiFailure
 }) {
   static readonly layer = this.toLayer(
     writes(
       [],
-      (api, { packId, settings }: { readonly packId: string; readonly settings: PackSettings }) =>
-        api.call("POST", `/api/packs/${seg(packId)}/plan`, PackPlanSchema, { settings })
+      (api, { over, packId, settings }: {
+        readonly packId: string
+        readonly settings: PackSettings
+        readonly over: string | null
+      }) => api.call("POST", `/api/packs/${seg(packId)}/plan`, PackPlanSchema, { settings, over })
     )
   )
 }
@@ -326,6 +330,35 @@ export class InstallPack extends Command.Service<InstallPack>()("console/Install
         readonly settings: PackSettings
         readonly plan: string
       }) => api.call("POST", `/api/packs/${seg(packId)}/install`, OkSchema, body)
+    )
+  )
+}
+
+/** Says what removing a pack would do. It changes nothing. */
+export class PlanPackRemoval extends Command.Service<PlanPackRemoval>()("console/PlanPackRemoval", {
+  args: { packId: Schema.String },
+  success: PackPlanSchema,
+  error: ApiFailure
+}) {
+  static readonly layer = this.toLayer(
+    writes(
+      [],
+      (api, { packId }: { readonly packId: string }) =>
+        api.call("POST", `/api/packs/${seg(packId)}/remove/plan`, PackPlanSchema)
+    )
+  )
+}
+
+export class RemovePack extends Command.Service<RemovePack>()("console/RemovePack", {
+  args: { packId: Schema.String, plan: Schema.String },
+  success: OkSchema,
+  error: ApiFailure
+}) {
+  static readonly layer = this.toLayer(
+    writes(
+      ["packs"],
+      (api, { packId, plan }: { readonly packId: string; readonly plan: string }) =>
+        api.call("POST", `/api/packs/${seg(packId)}/remove`, OkSchema, { plan })
     )
   )
 }
@@ -633,6 +666,8 @@ export const commandsLayer = Layer.mergeAll(
   TryPluginTool.layer,
   PlanPack.layer,
   InstallPack.layer,
+  PlanPackRemoval.layer,
+  RemovePack.layer,
   DetachPack.layer,
   UploadPack.layer,
   RemovePackFile.layer,
