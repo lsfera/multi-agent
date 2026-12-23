@@ -8,7 +8,7 @@ import { draftRequest, IntegrationRequestSchema, invalid, requestAddress } from 
 import type { ApiIntegration, ApiPreview, IntegrationsView, User } from "../domain/types"
 import { integrationVersion } from "../domain/versions"
 import type { AuditStore, DefinitionStore } from "../store/store"
-import { offeredElsewhere, reviewedId } from "./checks"
+import { offeredElsewhere, requireNotOfPack, reviewedId } from "./checks"
 import {
   allowed,
   DataSourcesTag,
@@ -116,6 +116,7 @@ export const deleteIntegration = Effect.fn("api.deleteIntegration")(function*(us
   yield* require_(user, "integrations/write", ref(user, id))
   const saved = yield* store((s: DefinitionStore) => s.listIntegrations(user.tenant))
   if (!saved.some((i) => i.id === id)) return yield* Effect.fail(new NotFound())
+  yield* requireNotOfPack(user.tenant, "integration", id)
   yield* store((s: DefinitionStore) => s.deleteIntegration(user.tenant, id))
   yield* audit(user, `${id} deleted`, yield* nowIso)
   yield* reconcileSchedules

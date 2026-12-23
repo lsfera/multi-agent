@@ -21,10 +21,12 @@ import type {
   JobViewSchema,
   MeSchema,
   PackBlockerSchema,
+  PackInstallSchema,
   PackPlanSchema,
   PackSchema,
   PackSettingSchema,
   PacksViewSchema,
+  PackUploadedSchema,
   PluginInfoSchema,
   PluginToolInfoSchema,
   PluginViewSchema,
@@ -75,7 +77,9 @@ export type PackView = typeof PackSchema.Type
 export type PackSettingView = typeof PackSettingSchema.Type
 export type PacksView = typeof PacksViewSchema.Type
 export type PackBlocker = typeof PackBlockerSchema.Type
+export type PackInstall = typeof PackInstallSchema.Type
 export type PackPlan = typeof PackPlanSchema.Type
+export type PackUploaded = typeof PackUploadedSchema.Type
 
 /** A job as the console's form sends it. */
 export interface NewJob {

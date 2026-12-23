@@ -606,6 +606,8 @@ export const PackSettingSchema = Schema.Struct({
     })
   ]))
 })
+/** Where a pack came from: reviewed in git, or a file this tenant uploaded, which nobody reviewed there. */
+export const PackOriginSchema = Schema.Literals(["git", "file"])
 export const PackSchema = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
@@ -613,6 +615,10 @@ export const PackSchema = Schema.Struct({
   version: Schema.String,
   description: Schema.String,
   hash: Schema.String,
+  origin: PackOriginSchema,
+  /** For a file: who uploaded it, and when. */
+  uploadedBy: Schema.optional(Schema.String),
+  uploadedAt: Schema.optional(Schema.String),
   parts: list(PackPartSchema),
   settings: list(PackSettingSchema),
   /** What it uses and does not bring: the tools of each catalog server and data source, peers, other APIs' tools. */
@@ -623,15 +629,36 @@ export const PackSchema = Schema.Struct({
     tools: list(Schema.String)
   })
 })
+/** The pack an uploaded file held. */
+export const PackUploadedSchema = Schema.Struct({ id: Schema.String, hash: Schema.String })
+const PartRef = Schema.Struct({ kind: PackPartSchema.fields.kind, id: Schema.String })
+/** A pack a tenant has installed, and which of its definitions are the pack's: those are changed through the pack only. */
+export const PackInstallSchema = Schema.Struct({
+  tenant: TenantIdSchema,
+  packId: Schema.String,
+  title: Schema.String,
+  version: Schema.String,
+  hash: Schema.String,
+  origin: PackOriginSchema,
+  /** What the tenant chose, by the setting's id. What it left alone is not here. */
+  settings: Schema.Record(Schema.String, Schema.Unknown),
+  /** Each with the version it was installed as. */
+  parts: list(Schema.Struct({ ...PartRef.fields, version: Schema.String })),
+  installedBy: Schema.String,
+  installedAt: Schema.String
+})
 export const PacksViewSchema = Schema.Struct({
+  /** Those it may install: the ones in git, and the files it uploaded. */
   packs: list(PackSchema),
-  /** May preview and install one. */
+  /** Those it has, also one that is no longer in git. */
+  installed: list(PackInstallSchema),
+  /** May preview, install, detach and upload one. */
   canInstall: Schema.Boolean
 })
-const PartRef = Schema.Struct({ kind: PackPartSchema.fields.kind, id: Schema.String })
 /** Why a pack cannot be installed as things are. All of them are given at once. */
 export const PackBlockerSchema = Schema.Struct({
   kind: Schema.Literals([
+    "installed",
     "setting",
     "id_taken",
     "limit",
@@ -656,9 +683,17 @@ export const PackBlockerSchema = Schema.Struct({
 })
 /** What installing a pack would do, before anything is done. */
 export const PackPlanSchema = Schema.Struct({
-  pack: Schema.Struct({ id: Schema.String, title: Schema.String, version: Schema.String, hash: Schema.String }),
+  pack: Schema.Struct({
+    id: Schema.String,
+    title: Schema.String,
+    version: Schema.String,
+    hash: Schema.String,
+    origin: PackOriginSchema
+  }),
   /** What it would add, in order, each with the version it would have. */
   parts: list(Schema.Struct({ ...PackPartSchema.fields, version: Schema.String })),
+  /** What its agents would be told: the instructions of each, and the text of each skill. */
+  texts: list(Schema.Struct({ kind: Schema.Literals(["agent", "skill"]), id: Schema.String, text: Schema.String })),
   blockers: list(PackBlockerSchema),
   /** What is left for people once it is installed. */
   todo: list(Schema.Struct({

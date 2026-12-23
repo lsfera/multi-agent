@@ -56,11 +56,12 @@ virtual: rows, not a disk. An agent that runs code or a shell is a different fea
 - **Later backends:** the port allows an S3-API adapter (large or binary files, the kept kind) with the same contract
   test; Redis or Valkey would give `run` workspaces expiry without a sweeper but adds a component and weaker durability.
   Neither is in this plan.
-- **Migration:** the first one after the Squawk lint (version 24): two new tables, so no existing rows are locked.
+- **Migration:** the next free number (24 went to agent packs), linted by Squawk: two new tables, so no existing rows are
+  locked.
 
 ## Iterations
-**W1. Run workspaces: store, API and tools.** Migration 24, `FileStore` (memory, Postgres, contract test), the service and
-the internal routes, the control-client, the four descriptors, the spec field with its checks (`specProblem`: unknown
+**W1. Run workspaces: store, API and tools.** The migration, `FileStore` (memory, Postgres, contract test), the service
+and the internal routes, the control-client, the four descriptors, the spec field with its checks (`specProblem`: unknown
 kind, a name twice, a file tool with no workspace, a workspace with no file tool), the worker's source, the disposal
 sweep, docs/agent-spec.md. Only the `run` kind.
 Test first, on real Postgres and Temporal: (a) a write through one tenant's token is not readable through another's;

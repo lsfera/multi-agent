@@ -169,8 +169,9 @@ export const draftTools = (
   id: string,
   api: ApiDocument,
   operationIds: readonly string[]
-): IntegrationTool[] =>
-  api.operations.filter((o) => operationIds.includes(o.id)).map((o) => ({
+): IntegrationTool[] => {
+  const chosen = new Set(operationIds)
+  return api.operations.filter((o) => chosen.has(o.id)).map((o) => ({
     name: `${id}.${o.id.replace(/[^A-Za-z0-9_-]+/g, "_")}`.slice(0, 60),
     operationId: o.id,
     path: o.path,
@@ -182,6 +183,7 @@ export const draftTools = (
     ...(o.method === "GET" ? {} : { method: o.method as Method }),
     ...(o.encoding ? { encoding: o.encoding } : {})
   }))
+}
 
 /** What an administrator chose for one operation, beyond its description, sensitivity and amount. */
 export interface ToolChoice {
