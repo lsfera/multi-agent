@@ -15,10 +15,8 @@ const json = (p: { data?: Uint8Array | null } | undefined): unknown =>
 /** What a run was started with: the workflow's id (the run id) and its arguments. */
 export type StartedRun = { runId: RunId } & Record<string, any>
 
-export async function freshTemporal() {
-  const address = inject("temporalAddress")
-  const namespace = `t${randomUUID().replaceAll("-", "").slice(0, 12)}`
-  const connection = await Connection.connect({ address })
+/** Makes a namespace, and waits until runs can be started and listed in it. */
+export async function makeNamespace(connection: Connection, namespace: string): Promise<Client> {
   await connection.workflowService.registerNamespace({
     namespace,
     workflowExecutionRetentionPeriod: { seconds: 86_400 as never }
@@ -34,6 +32,13 @@ export async function freshTemporal() {
       await pause(100)
     }
   }
+  return client
+}
+
+export async function freshTemporal() {
+  const address = inject("temporalAddress")
+  const namespace = `t${randomUUID().replaceAll("-", "").slice(0, 12)}`
+  const client = await makeNamespace(await Connection.connect({ address }), namespace)
   const controller: RunController = await createTemporalController(address, "agent-runs-test", undefined, namespace)
 
   const startedOnce = async (): Promise<StartedRun[]> => {

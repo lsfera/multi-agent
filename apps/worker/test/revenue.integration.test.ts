@@ -13,7 +13,8 @@ import {
   poolQueryable,
   PostgresStore,
   type RunDetail,
-  type Scopes
+  type Scopes,
+  tenantId
 } from "@agent-platform/control-api"
 import { backOfficeApi } from "@agent-platform/revenue-example"
 import { type Postgres, startPostgres, startTemporal, type Temporal } from "@agent-platform/testing"
@@ -31,6 +32,8 @@ import { setUpPack } from "../src/demo-pack"
 import { program } from "../src/program"
 
 const TASK_QUEUE = "revenue-test"
+// Each tenant's runs in a namespace of its own, as a deployment has them: team members, schedules and signals too.
+const NAMESPACE = "revenue-{tenant}"
 
 const listen = (server: Server) =>
   new Promise<string>((resolve) =>
@@ -284,7 +287,7 @@ const decide = async (runId: string, approved: boolean) => {
 const remindersOf = (invoiceId: string) => [...office.reminders.values()].filter((r) => r.invoiceId === invoiceId)
 
 beforeAll(async () => {
-  ;[postgres, temporal] = await Promise.all([startPostgres(), startTemporal()])
+  ;[postgres, temporal] = await Promise.all([startPostgres(), startTemporal({ namespaces: ["revenue-acme"] })])
   pool = new pg.Pool({ connectionString: await postgres.database(), max: 5 })
   // pool.end() returns before its connections have closed, so the server stopping at teardown ends them.
   pool.on("error", () => {})
@@ -295,7 +298,9 @@ beforeAll(async () => {
     store,
     auth,
     devAuth: auth,
-    controller: await createTemporalController(temporal.address, TASK_QUEUE),
+    controller: await createTemporalController(temporal.address, TASK_QUEUE, undefined, NAMESPACE, [
+      tenantId("acme")
+    ]),
     ingestTokens: { acme: "ingest" }, // the tenant's own, as in production: each run's first report is checked
     scopes,
     packs: await Effect.runPromise(loadPackCatalog(packsRoot))
@@ -307,11 +312,12 @@ beforeAll(async () => {
   })
 
   connection = await Connection.connect({ address: temporal.address })
-  client = new Client({ connection })
+  client = new Client({ connection, namespace: "revenue-acme" })
   specs = await mkdtemp(join(tmpdir(), "no-specs-")) // nothing in git: every agent comes from the pack
   const env = {
     TEMPORAL_ADDRESS: temporal.address,
     TASK_QUEUE,
+    TEMPORAL_NAMESPACE: NAMESPACE,
     CONTROL_API_URL: apiUrl,
     INGEST_TOKEN: "ingest",
     AGENTS_DIR: specs,

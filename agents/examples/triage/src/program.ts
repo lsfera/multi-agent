@@ -8,14 +8,8 @@ import {
   routingGateway
 } from "@agent-platform/arc-llm"
 import { anthropicGateway } from "@agent-platform/arc-llm/anthropic"
-import {
-  AgentRegistry,
-  CedarPolicyLive,
-  reporterLayerFromPromises,
-  runtimeLayer,
-  tenantQueue
-} from "@agent-platform/arc-runtime"
-import { runWorker } from "@agent-platform/arc-runtime/worker"
+import { AgentRegistry, CedarPolicyLive, reporterLayerFromPromises, runtimeLayer } from "@agent-platform/arc-runtime"
+import { runWorker, workOf } from "@agent-platform/arc-runtime/worker"
 import {
   controlApiLimits,
   httpReporter,
@@ -31,11 +25,9 @@ import { scopedModelKey } from "./model-keys"
 import { triageSpec } from "./spec"
 
 // Example worker for use case 02. The only use-case code is the catalog (connectors) and the spec file.
-// Configuration: TEMPORAL_ADDRESS, TASK_QUEUE, CONTROL_API_URL, INGEST_TOKEN, TENANT, plus
+// Configuration: TEMPORAL_ADDRESS, TASK_QUEUE, TEMPORAL_NAMESPACE, CONTROL_API_URL, INGEST_TOKEN, TENANT, plus
 //   MODEL_PROVIDER (anthropic | openai, default anthropic), OPENAI_BASE_URL and OPENAI_API_KEY (optional) for the openai provider, MODEL_MODE  live | record | replay (default live), MODEL_FIXTURES (default ./fixtures), ANTHROPIC_API_KEY (live, record).
 export const program = Effect.scoped(Effect.gen(function*() {
-  const address = yield* Config.String("TEMPORAL_ADDRESS").pipe(Config.withDefault("localhost:7233"))
-  const taskQueue = yield* Config.String("TASK_QUEUE").pipe(Config.withDefault("agent-runs"))
   const apiUrl = yield* Config.String("CONTROL_API_URL").pipe(Config.withDefault("http://localhost:8787"))
   const ingestToken = yield* Config.Redacted("INGEST_TOKEN").pipe(Config.withDefault(Redacted.make("dev-ingest")))
   // The tenant whose console shows this agent. "acme" is the demo tenant, like the other development defaults.
@@ -120,7 +112,6 @@ export const program = Effect.scoped(Effect.gen(function*() {
   )
   return yield* runWorker({
     layer: Layer.merge(services, TelemetryLive("agent-worker")),
-    taskQueue: tenantQueue(taskQueue, tenant),
-    address
+    ...(yield* workOf(tenant))
   })
 }))

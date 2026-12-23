@@ -37,7 +37,6 @@ import {
   oneAtATime,
   parse,
   PeersTag,
-  reconcileSchedules,
   require_,
   requireSkillsServed,
   ScopesTag,
@@ -46,6 +45,7 @@ import {
   tenantJobs,
   tenantSkills,
   tenantSources,
+  thenSchedules,
   usablePeers
 } from "./index"
 
@@ -420,7 +420,7 @@ export const updateJob = Effect.fn("api.updateJob")(
     return { ok: true }
   },
   oneAtATime,
-  Effect.tap(() => reconcileSchedules)
+  thenSchedules
 )
 
 export const deleteJob = Effect.fn("api.deleteJob")(
@@ -438,7 +438,7 @@ export const deleteJob = Effect.fn("api.deleteJob")(
     return { ok: true }
   },
   oneAtATime,
-  Effect.tap(() => reconcileSchedules)
+  thenSchedules
 )
 
 /** For a worker: what each console agent of its tenant says. */
@@ -489,7 +489,7 @@ export const createSkill = Effect.fn("api.createSkill")(
     return { ok: true }
   },
   oneAtATime,
-  Effect.tap(() => reconcileSchedules)
+  thenSchedules
 )
 
 /** Saves a skill again under its id: a new version, so admissions of jobs whose agent names it are stale at once. */
@@ -516,7 +516,7 @@ export const updateSkill = Effect.fn("api.updateSkill")(
     return { ok: true }
   },
   oneAtATime,
-  Effect.tap(() => reconcileSchedules)
+  thenSchedules
 )
 
 export const deleteSkill = Effect.fn("api.deleteSkill")(
@@ -544,7 +544,7 @@ export const deleteSkill = Effect.fn("api.deleteSkill")(
     return { ok: true }
   },
   oneAtATime,
-  Effect.tap(() => reconcileSchedules)
+  thenSchedules
 )
 
 // ---- Reading versions back ----

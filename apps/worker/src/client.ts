@@ -1,3 +1,4 @@
+import { tenantNamespace } from "@agent-platform/arc-runtime"
 import { Client, Connection } from "@temporalio/client"
 
 // Development only (dev sign-in): what the command line tools here ask of the control API and Temporal.
@@ -32,9 +33,11 @@ export const signIn = async (user: string): Promise<Call> => {
 export const runJob = async (call: Call, jobId: string, seconds: number) => {
   const { runId } = await call<{ runId: string }>(`/api/jobs/${jobId}/run`, undefined, "POST")
   console.log(`run ${runId}`)
+  const { tenant } = await call<{ tenant: string }>("/api/me")
   const connection = await Connection.connect({ address: process.env.TEMPORAL_ADDRESS ?? "localhost:7233" })
   try {
-    const handle = new Client({ connection }).workflow.getHandle(runId)
+    const namespace = tenantNamespace(process.env.TEMPORAL_NAMESPACE ?? "default", tenant)
+    const handle = new Client({ connection, namespace }).workflow.getHandle(runId)
     const late = new Promise<never>((_, reject) =>
       setTimeout(() => reject(new Error(`no answer after ${seconds} seconds: is the worker running?`)), seconds * 1000)
         .unref()

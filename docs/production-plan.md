@@ -272,5 +272,6 @@ Order: Renovate; Squawk and the migrate-once rule; `just` into mise; Helm lint t
 ## Limits
 
 No high availability for Postgres or Temporal. No cross-region. Sticky sessions are not needed (streams reconnect).
-Several platforms in one namespace still need their own `TASK_QUEUE` and `SCHEDULE_SCOPE`. Hook limits hold exactly
+Several platforms in one namespace still need their own `TASK_QUEUE` and `SCHEDULE_SCOPE`; with a namespace per tenant
+(`TEMPORAL_NAMESPACE`) they use different patterns instead. Hook limits hold exactly
 only with the advisory lock; the rate limit does not.

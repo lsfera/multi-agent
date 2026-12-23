@@ -467,7 +467,9 @@ export function createApp(rawDeps: Deps) {
       health.drain()
       for (const end of [...streams]) end()
     },
-    ready: () => runtime.runPromise(svc.reconcileSchedules),
+    ready: () => runtime.runPromise(svc.reconcileAllSchedules),
+    /** Tries again for the tenants whose schedules could not be made to match their jobs. */
+    retrySchedules: () => runtime.runPromise(svc.retrySchedules),
     /** Finishes what an outage left undone: decisions that did not reach their run. */
     sweep: () => runtime.runPromise(svc.deliverDecisions),
     /** Hands the events kept with writes to their handlers (the log, unless `Deps.eventHandlers` says otherwise). */

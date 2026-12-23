@@ -2,14 +2,14 @@ import { peerHost } from "@agent-platform/arc-a2a/peers"
 import { type Skill, specHash } from "@agent-platform/arc-llm"
 import { canonicalHash } from "@agent-platform/arc-runtime"
 import type { JobId, TenantId } from "@agent-platform/contracts"
-import { Effect, Ref, Schema } from "effect"
+import { Cause, Effect, Option, Ref, Schema } from "effect"
 import { createHash, randomUUID } from "node:crypto"
 import type { ResourceRef } from "../domain/authz"
 import { nowIso } from "../domain/clock"
 import type { ScheduledJob } from "../domain/controller"
-import { BadRequest, Conflict, NotFound } from "../domain/errors"
-import { runId as makeRunId } from "../domain/ids"
+import { BadRequest, Conflict, NotFound, SchedulesNotSet, Unavailable } from "../domain/errors"
 import { AdmitBodySchema, canonical, type Job, jobHash } from "../domain/jobs"
+import { manualRunId, testRunId } from "../domain/run-ids"
 import { isDbSlot, isLlmSlot, resolve, type Scopes } from "../domain/scopes"
 import type { AdmissionStatus, Agent, Binding, JobAdmission, JobGrants, JobView, User } from "../domain/types"
 import {
@@ -305,7 +305,8 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
   const visible = yield* filterAllowed(yield* tenantJobContexts(user), (c) => allowed(user, "jobs/read", c.ref))
   const controller = yield* ControllerTag
   const states = yield* controller.scheduleStates(
-    visible.filter((c) => c.job.schedule && c.status === "admitted").map((c) => c.job.id)
+    visible.filter((c) => c.job.schedule && c.status === "admitted").map((c) => c.job.id),
+    user.tenant
   )
   const agents = yield* store((s: DefinitionStore) => s.listAgents(user.tenant))
   const made = yield* store((s: DefinitionStore) => s.listAgentDefinitions(user.tenant))
@@ -441,20 +442,61 @@ const activeJobs = Effect.gen(function*() {
   return out
 })
 
-/** Makes Temporal's schedules match what is admitted: at startup and after anything that can change that. */
-export const reconcileSchedules = Effect.gen(function*() {
-  const controller = yield* ControllerTag
+/** Makes Temporal's schedules match what is admitted: every tenant's, or those of one. */
+const syncSchedules = (tenant?: TenantId) =>
+  Effect.gen(function*() {
+    const controller = yield* ControllerTag
+    const { owed } = yield* SchedulesTag
+    // One at a time across API instances: two making Temporal match what is admitted would race on create and delete.
+    const locks: LockStore = yield* StoreTag
+    yield* locks.withLock(
+      "schedules",
+      Effect.gen(function*() {
+        yield* Ref.update(owed, (o) => new Set([...o].filter((t) => tenant !== undefined && t !== tenant)))
+        yield* controller.syncSchedules(yield* activeJobs, tenant)
+      })
+    ).pipe(Effect.onError((cause) => {
+      // The tenants it could not do, else the one it was for: also when the lock itself could not be had.
+      const e = Option.getOrUndefined(Cause.findErrorOption(cause))
+      const still = e instanceof SchedulesNotSet ? e.tenants : tenant === undefined ? [] : [tenant]
+      return Ref.update(owed, (o) => new Set([...o, ...still]))
+    }))
+  }).pipe(Effect.withSpan("api.reconcileSchedules"))
+
+/**
+ * After anything of a tenant's that can change what is admitted. It fails when that tenant's schedules could not be made
+ * to match, and not for another's: those are owed, and tried again (`retrySchedules`).
+ */
+export const reconcileSchedules = (tenant: TenantId) =>
+  syncSchedules(tenant).pipe(
+    Effect.catchTag(
+      "SchedulesNotSet",
+      (e) => e.tenants.has(tenant) ? Effect.fail(new Unavailable({ cause: e })) : Effect.logWarning(e.message)
+    )
+  )
+
+/** The same, as the last step of a use case whose first argument is the person: `Effect.fn(name)(body, thenSchedules)`. */
+export const thenSchedules = <A, E, R>(effect: Effect.Effect<A, E, R>, user: User) =>
+  Effect.tap(effect, () => reconcileSchedules(user.tenant))
+
+/** At startup, for every tenant. It fails only when nothing could be checked: one tenant's trouble is not the others'. */
+export const reconcileAllSchedules = syncSchedules().pipe(
+  Effect.catchTag("SchedulesNotSet", (e) => Effect.logWarning(`${e.message}: tried again every minute`))
+)
+
+/** Tries again for the tenants whose schedules are owed. */
+export const retrySchedules = Effect.gen(function*() {
   const { owed } = yield* SchedulesTag
-  // One at a time across API instances: two making Temporal match what is admitted would race on create and delete.
-  const locks: LockStore = yield* StoreTag
-  yield* locks.withLock(
-    "schedules",
-    Effect.gen(function*() {
-      yield* Ref.set(owed, false)
-      yield* controller.syncSchedules(yield* activeJobs)
-    })
-  ).pipe(Effect.onError(() => Ref.set(owed, true))) // also when the lock itself could not be had
-}).pipe(Effect.withSpan("api.reconcileSchedules"))
+  yield* Effect.forEach(
+    yield* Ref.get(owed),
+    (tenant) =>
+      Effect.catch(
+        reconcileSchedules(tenant),
+        (e) => Effect.logWarning(`the schedules of ${tenant} still do not match its jobs`, e)
+      ),
+    { discard: true }
+  )
+})
 
 /**
  * Manual trigger. Authorized by the manager's run grant, not by a per-run approval. The human becomes the requester,
@@ -481,7 +523,7 @@ export const runJob = Effect.fn("api.runJob")(function*(user: User, id: JobId, b
   if (agent.conversation && typeof input.message !== "string") {
     return yield* Effect.fail(new BadRequest({ reason: "say something to start" }))
   }
-  const runId = makeRunId(`run-${job.id}-${yield* Effect.sync(() => randomUUID())}`) // made here, so branded here
+  const runId = manualRunId(job.id, yield* Effect.sync(() => randomUUID()))
   const controller = yield* ControllerTag
   yield* controller.start(runId, {
     agentId: job.agentId,
@@ -521,7 +563,7 @@ export const testRelease = Effect.fn("api.testRelease")(function*(user: User, id
   const sources = yield* tenantSources(job.tenant)
   const agents = yield* store((s: DefinitionStore) => s.listAgents(user.tenant))
   if (!(yield* workerServes(user.tenant, job, agent, sources, agents)).serves) return yield* Effect.fail(notServed)
-  const runId = makeRunId(`test-${job.id}-${yield* Effect.sync(() => randomUUID())}`)
+  const runId = testRunId(job.id, yield* Effect.sync(() => randomUUID()))
   const controller = yield* ControllerTag
   yield* controller.start(runId, {
     agentId: job.agentId,
@@ -551,7 +593,7 @@ export const setJobPaused = Effect.fn("api.setJobPaused")(function*(user: User, 
   if (!job.schedule) return yield* Effect.fail(new Conflict({ reason: "this job has no schedule" }))
   const { paused } = yield* parse(PauseBody, body)
   const controller = yield* ControllerTag
-  yield* controller.setSchedulePaused(job.id, paused, `${paused ? "paused" : "resumed"} by ${user.id}`)
+  yield* controller.setSchedulePaused(job.id, job.tenant, paused, `${paused ? "paused" : "resumed"} by ${user.id}`)
   const at = yield* nowIso
   yield* store((s: AuditStore) =>
     s.appendAudit({
@@ -648,7 +690,7 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: JobI
       }; run ${grants.run.join(",") || "-"}; approval waived for scheduled runs: ${waived.join(",") || "-"}`
     })
   )
-  yield* reconcileSchedules
+  yield* reconcileSchedules(job.tenant)
   return { ok: true }
 })
 
@@ -661,6 +703,6 @@ export const revokeJob = Effect.fn("api.revokeJob")(function*(user: User, id: Jo
   yield* store((s: AuditStore) =>
     s.appendAudit({ runId: "-", ts: at, step: "job.revoked", outcome: `${job.id} by ${user.id}` })
   )
-  yield* reconcileSchedules
+  yield* reconcileSchedules(job.tenant)
   return { ok: true }
 })

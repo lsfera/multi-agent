@@ -4,14 +4,17 @@ import {
   ApprovalSchema,
   AuditEntrySchema,
   RunEventSchema,
+  type RunId,
   RunIdSchema,
   RunSchema,
+  type TenantId,
   TenantIdSchema
 } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
 import { BadRequest, Conflict, Forbidden } from "../domain/errors"
-import type { ApprovalStore, AuditStore, LedgerStore, RunStore } from "../store/store"
-import { ControllerTag, parse, store } from "./core"
+import { jobOfRun } from "../domain/run-ids"
+import type { ApprovalStore, AuditStore, DefinitionStore, LedgerStore, RunStore } from "../store/store"
+import { ControllerTag, JobsTag, parse, store } from "./core"
 
 /** A registration as the control API takes it in: the tenant is checked and branded. */
 export const IngestRegistrationSchema = Schema.Struct({ ...AgentRegistrationSchema.fields, tenant: TenantIdSchema })
@@ -19,14 +22,26 @@ export const IngestRegistrationSchema = Schema.Struct({ ...AgentRegistrationSche
 // Internal ingest (platform services reporting in). Bodies are decoded with the shared contracts, not cast.
 // A report the store refuses (another tenant's run, or a run that has ended and this says otherwise) is dropped, not
 // failed: the worker would only repeat it.
-// The first report settles whose run it is, and a run's id can often be guessed (a schedule's says its job and the time),
-// so Temporal is asked whether the run is that tenant's: another could otherwise take the id first, and with it the
-// run's reports, record and kill. `scope` is the credential's tenant; the development credential has none to hold it to.
+// The first report settles whose run it is, and a run's id can often be guessed (a schedule's says its job and the time):
+// another tenant could otherwise take the id first, and with it the run's reports, record and kill. So the job the id
+// names must not be another tenant's, and Temporal must have the run as this tenant's. Neither is enough: a worker can
+// start any id on its own queue, or in its own namespace, and a job's id says nothing of a run that does not exist.
+// `scope` is the credential's tenant; the development credential has none to hold it to.
+const isOfAnother = Effect.fnUntraced(function*(run: { id: RunId; tenant: TenantId }) {
+  const id = jobOfRun(run.id)
+  if (id === undefined) return false
+  // A job in git wins its id. One deleted since belongs to nobody, and its last runs are still reported.
+  const job = (yield* JobsTag).find((j) => j.id === id) ??
+    (yield* store((s: DefinitionStore) => s.listAllJobDefinitions())).find((d) => d.id === id)
+  return job !== undefined && job.tenant !== run.tenant
+})
 export const ingestRun = Effect.fn("api.ingestRun")(function*(scope: string | undefined, body: unknown) {
   const run = yield* parse(RunSchema, body)
   if (scope !== undefined && (yield* store((s: RunStore) => s.getRun(run.id))) === undefined) {
     const controller = yield* ControllerTag
-    if (!(yield* controller.isRunOf(run.id, run.tenant))) return yield* Effect.fail(new Forbidden())
+    if ((yield* isOfAnother(run)) || !(yield* controller.isRunOf(run.id, run.tenant))) {
+      return yield* Effect.fail(new Forbidden())
+    }
   }
   yield* store((s: RunStore) => s.upsertRun(run))
 })

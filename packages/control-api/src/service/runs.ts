@@ -146,7 +146,9 @@ const hasEnded = new Conflict({ reason: "this run has ended" })
 const signalled = (run: Run, send: (controller: RunController) => Effect.Effect<void, Unavailable>) =>
   Effect.flatMap(ControllerTag, (controller) =>
     send(controller).pipe(
-      Effect.catch((e) => Effect.flatMap(controller.isOpen(run.id), (open) => Effect.fail(open ? e : hasEnded)))
+      Effect.catch((e) =>
+        Effect.flatMap(controller.isOpen(run.id, run.tenant), (open) => Effect.fail(open ? e : hasEnded))
+      )
     ))
 
 /**
@@ -156,10 +158,10 @@ const signalled = (run: Run, send: (controller: RunController) => Effect.Effect<
  */
 export const stopRun = Effect.fn("api.stopRun")(function*(run: Run, asked: string) {
   const controller = yield* ControllerTag
-  if (!(yield* controller.isOpen(run.id))) return yield* Effect.fail(hasEnded)
+  if (!(yield* controller.isOpen(run.id, run.tenant))) return yield* Effect.fail(hasEnded)
   const entry: AuditEntry = { runId: run.id, ts: yield* nowIso, step: "kill", outcome: asked }
   yield* store((s: AuditStore) => s.appendAudit(entry))
-  yield* signalled(run, (c) => c.kill(run.id))
+  yield* signalled(run, (c) => c.kill(run.id, run.tenant))
 })
 
 /** A person's answer in a conversation they started. */
@@ -172,7 +174,7 @@ export const sendMessage = Effect.fn("api.sendMessage")(function*(user: User, id
   if (questionOf(run, events) !== question) {
     return yield* Effect.fail(new Conflict({ reason: "the agent is not waiting for this answer" }))
   }
-  yield* signalled(run, (c) => c.deliverMessage(run.id, { step: question, text, by: user.id }))
+  yield* signalled(run, (c) => c.deliverMessage(run.id, run.tenant, { step: question, text, by: user.id }))
   return { ok: true }
 })
 
@@ -193,7 +195,7 @@ export const endConversation = Effect.fn("api.endConversation")(function*(user: 
 export const reconcileRuns = Effect.gen(function*() {
   const controller = yield* ControllerTag
   const close = Effect.fn("api.closeLostRun")(function*(run: Run) {
-    if (yield* controller.isOpen(run.id)) return
+    if (yield* controller.isOpen(run.id, run.tenant)) return
     // Read again: its last report may have arrived while Temporal was asked.
     const now = yield* store((s: RunStore) => s.getRun(run.id))
     if (!now || isEnded(now.status)) return

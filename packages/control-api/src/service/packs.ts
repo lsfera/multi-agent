@@ -237,7 +237,7 @@ const changing = <A, E, R>(user: User, change: Effect.Effect<A, E, R>) =>
     yield* oneAtATime(change, user)
     // What was written stands whatever Temporal says now: what is owed is made good later (SchedulesTag).
     yield* Effect.catch(
-      reconcileSchedules,
+      reconcileSchedules(user.tenant),
       (e) => Effect.logWarning("the schedules could not be checked after a change of a pack", e)
     )
     return { ok: true }

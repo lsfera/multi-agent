@@ -15,14 +15,8 @@ import {
 import { anthropicGateway } from "@agent-platform/arc-llm/anthropic"
 import { loadSkills, skillsRoot } from "@agent-platform/arc-llm/skills"
 import { catalogRoot, entryIds, loadEntry, mergeCatalogs } from "@agent-platform/arc-mcp"
-import {
-  AgentRegistry,
-  CedarPolicyLive,
-  reporterLayerFromPromises,
-  runtimeLayer,
-  tenantQueue
-} from "@agent-platform/arc-runtime"
-import { runWorker } from "@agent-platform/arc-runtime/worker"
+import { AgentRegistry, CedarPolicyLive, reporterLayerFromPromises, runtimeLayer } from "@agent-platform/arc-runtime"
+import { runWorker, workOf } from "@agent-platform/arc-runtime/worker"
 import {
   controlApiLimits,
   fetchAgentDefinitions,
@@ -53,7 +47,7 @@ import { loadSpecs } from "./specs"
 // any of these change, the worker stops and starts again with the new set; runs wait in Temporal meanwhile. Spec files
 // are read again every few seconds too, so an edited file needs no restart; one that cannot be read keeps the last
 // good set. db-catalog and mcp-catalog are read at startup. Configuration:
-// TEMPORAL_ADDRESS, TASK_QUEUE, CONTROL_API_URL, INGEST_TOKEN, TENANT, AGENTS_DIR (default agents/specs),
+// TEMPORAL_ADDRESS, TASK_QUEUE, TEMPORAL_NAMESPACE (as the control API has them), CONTROL_API_URL, INGEST_TOKEN, TENANT, AGENTS_DIR (default agents/specs),
 // DB_CATALOG_DIR (default db-catalog), CATALOG_DIR (default mcp-catalog), SKILLS_DIR (default skills), PEER_CATALOG_DIR
 // (default peer-catalog), DB_ALLOW_PLAINTEXT (off: verified TLS to
 // databases only), REST_INTERNAL_HOSTS (none). A spec picks its model with model.provider: `ollama` (OLLAMA_URL), `anthropic`
@@ -108,8 +102,6 @@ const localCatalogs = Effect.gen(function*() {
 })
 
 export const program = Effect.scoped(Effect.gen(function*() {
-  const address = yield* Config.String("TEMPORAL_ADDRESS").pipe(Config.withDefault("localhost:7233"))
-  const taskQueue = yield* Config.String("TASK_QUEUE").pipe(Config.withDefault("agent-runs"))
   // WORKFLOW_BUNDLE (none): the workflow's code built ahead (`bundleWorkflowCode`), for an image without the source.
   const workflowBundle = Option.filter(
     yield* Config.option(Config.String("WORKFLOW_BUNDLE")),
@@ -132,6 +124,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
     ),
     tenant: yield* Config.String("TENANT").pipe(Config.withDefault("acme"))
   }
+  const work = yield* workOf(api.tenant)
   const agentsDir = yield* Config.String("AGENTS_DIR").pipe(
     Config.withDefault(new URL("../../../agents/specs", import.meta.url).pathname)
   )
@@ -300,8 +293,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
       return yield* Effect.raceFirst(
         runWorker({
           layer: Layer.merge(services, TelemetryLive("agent-worker")),
-          taskQueue: tenantQueue(taskQueue, api.tenant),
-          address,
+          ...work,
           onPolling: health.isPolling,
           ...(Option.isSome(workflowBundle) ? { workflowBundle: workflowBundle.value } : {}),
           // Starting again for a new agent must not cancel a call under way for another. As long as a model call may

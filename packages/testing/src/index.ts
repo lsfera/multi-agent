@@ -54,9 +54,12 @@ export const startPostgres = async () => {
 export type Postgres = Awaited<ReturnType<typeof startPostgres>>
 
 /** A Temporal dev server with the `default` namespace, as `temporal server start-dev` runs on a developer's machine. */
-export const startTemporal = async () => {
+export const startTemporal = async ({ namespaces = [] }: { namespaces?: readonly string[] } = {}) => {
   const container = await new GenericContainer(TEMPORAL_IMAGE)
-    .withCommand(["server", "start-dev", "--ip", "0.0.0.0", "--headless"])
+    .withCommand([
+      ...["server", "start-dev", "--ip", "0.0.0.0", "--headless"],
+      ...namespaces.flatMap((n) => ["--namespace", n])
+    ])
     .withExposedPorts(7233)
     .withWaitStrategy(Wait.forLogMessage(/Server:\s+\S+:7233/))
     .start()

@@ -20,7 +20,8 @@ import {
   require_,
   ScopesTag,
   store,
-  tenantSources
+  tenantSources,
+  thenSchedules
 } from "./index"
 
 // REST APIs an administrator turns into tools: read the OpenAPI document, keep only the chosen operations. Nothing here
@@ -111,7 +112,7 @@ export const createIntegration = Effect.fn("api.createIntegration")(function*(us
   if (!(yield* store((s: DefinitionStore) => s.insertIntegration(saved)))) return yield* Effect.fail(taken)
   const key = q.subscription ? `key ${q.subscription.secret}` : "no key"
   yield* audit(user, `${saved.id} created (${saved.tools.length} operations of ${address.host}, ${key})`, at)
-  yield* reconcileSchedules // a job whose API changed is out of the catalog until admitted again
+  yield* reconcileSchedules(user.tenant) // a job whose API changed is out of the catalog until admitted again
   return { ok: true }
 }, oneAtATime)
 
@@ -126,5 +127,5 @@ export const deleteIntegration = Effect.fn("api.deleteIntegration")(
     return { ok: true }
   },
   oneAtATime,
-  Effect.tap(() => reconcileSchedules)
+  thenSchedules
 )

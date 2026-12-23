@@ -1,7 +1,7 @@
 import { type RunInput } from "@agent-platform/arc-runtime"
 import type { ApprovalId, JobId, Recording, RunId, TenantId } from "@agent-platform/contracts"
 import type { Effect } from "effect"
-import type { Unavailable } from "./errors"
+import type { SchedulesNotSet, Unavailable } from "./errors"
 import type { Job } from "./jobs"
 
 export type RunRelease = NonNullable<RunInput["release"]>
@@ -21,6 +21,10 @@ export interface ScheduleState {
   lastRunAt?: string
 }
 
+/**
+ * A run and a schedule are found where their tenant's are, so everything asked about one says whose it is: tenants may
+ * have a Temporal namespace each, and then an id alone finds nothing.
+ */
 export interface RunController {
   /** Whether Temporal answers: readiness asks it, and it is not asked for anything else. */
   ping(): Effect.Effect<void, Unavailable>
@@ -49,18 +53,33 @@ export interface RunController {
     }
   ): Effect.Effect<{ started: boolean }, Unavailable>
   /** Whether the run's workflow is still going. One Temporal does not know is not. */
-  isOpen(runId: RunId): Effect.Effect<boolean, Unavailable>
+  isOpen(runId: RunId, tenant: TenantId): Effect.Effect<boolean, Unavailable>
   /** Whether the run is this tenant's: its workflow is on that tenant's queue. One Temporal does not know is nobody's. */
   isRunOf(runId: RunId, tenant: TenantId): Effect.Effect<boolean, Unavailable>
-  /** Makes the schedules match the jobs (create or update; schedules of removed jobs are deleted). Never changes a paused/running state. */
-  syncSchedules(jobs: readonly ScheduledJob[]): Effect.Effect<void, Unavailable>
-  scheduleStates(jobIds: readonly JobId[]): Effect.Effect<Record<string, ScheduleState>, Unavailable>
-  setSchedulePaused(jobId: JobId, paused: boolean, note: string): Effect.Effect<void, Unavailable>
+  /**
+   * Makes the schedules match the jobs (create or update; schedules of removed jobs are deleted). Never changes a
+   * paused/running state. `jobs` are always those of every tenant; `tenant` is the one whose change it was, when only
+   * its schedules need looking at. What could not be set does not stop the rest: `SchedulesNotSet` says whose it was,
+   * and `Unavailable` that nothing was.
+   */
+  syncSchedules(
+    jobs: readonly ScheduledJob[],
+    tenant?: TenantId
+  ): Effect.Effect<void, Unavailable | SchedulesNotSet>
+  scheduleStates(
+    jobIds: readonly JobId[],
+    tenant: TenantId
+  ): Effect.Effect<Record<string, ScheduleState>, Unavailable>
+  setSchedulePaused(jobId: JobId, tenant: TenantId, paused: boolean, note: string): Effect.Effect<void, Unavailable>
   deliverApproval(
     runId: RunId,
     decision: { approvalId: ApprovalId; approved: boolean; approver: string; tenant: TenantId }
   ): Effect.Effect<void, Unavailable>
   /** A person's answer to the question a conversation is waiting on, named by its step. */
-  deliverMessage(runId: RunId, message: { step: number; text: string; by: string }): Effect.Effect<void, Unavailable>
-  kill(runId: RunId): Effect.Effect<void, Unavailable>
+  deliverMessage(
+    runId: RunId,
+    tenant: TenantId,
+    message: { step: number; text: string; by: string }
+  ): Effect.Effect<void, Unavailable>
+  kill(runId: RunId, tenant: TenantId): Effect.Effect<void, Unavailable>
 }
