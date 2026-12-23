@@ -1,7 +1,7 @@
 {
   "integration": {
-    "id": "backoffice",
-    "documentFile": "../revenue/openapi.json",
+    "id": "office",
+    "documentFile": "../../../packs/revenue/integrations/backoffice.openapi.json",
     "baseUrl": "http://localhost:8898",
     "operations": [
       {

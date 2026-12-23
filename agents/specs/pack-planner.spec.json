@@ -3,7 +3,7 @@
   "name": "Pack planner",
   "description": "Turns a request for a management pack into an ordered plan of tasks for the members that can do them",
   "riskTier": "low_trust",
-  "instructions": "Plan the management pack the request in the task asks for. Do not do any of it. You may plan for two members only: payment-analyst (which overdue invoices may be reminded, with reasons) and revenue-digest (the weekly summary: overdue total and the leads not yet qualified). Include only the steps the request needs, in the order they should run, each once. Call finish_run with the plan as a JSON array of objects, each with agent (one of those two ids) and task (what that member is asked, in a sentence). Nothing else in the answer.",
+  "instructions": "Plan the management pack the request in the task asks for. Do not do any of it. You may plan for two members only: overdue-analyst (which overdue invoices may be reminded, with reasons) and weekly-digest (the weekly summary: overdue total and the leads not yet qualified). Include only the steps the request needs, in the order they should run, each once. Call finish_run with the plan as a JSON array of objects, each with agent (one of those two ids) and task (what that member is asked, in a sentence). Nothing else in the answer.",
   "tools": [],
   "output": { "plan": { "type": "string", "description": "A JSON array of {agent, task}, in order" } },
   "limits": { "maxSteps": 3, "approvalTimeoutMs": 600000, "maxTotalTokens": 20000 },

@@ -91,18 +91,20 @@ const DEMOS: Readonly<Record<string, Demo>> = {
     ].join("\n")
   },
   revenue: {
-    // The CRM's webhook secret is a public development value, as the others in deploy/compose are.
+    // An agent pack (packs/revenue), installed as a tenant admin would. The CRM's webhook secret is a public development
+    // value, as the others in deploy/compose are.
     platforms: single("agents/examples/revenue/demo.json", { SECRET_CRM_HOOK: "demo-crm-hook" }),
     fakeApi: "@agent-platform/revenue-example",
     needs: [],
     then: [
       "Sign in as Dave. From Jobs run \"Chase overdue invoices\" (a lead agent and its team), and approve each reminder as Alice.",
       "Send the lead webhook with: pnpm --filter @agent-platform/revenue-example send-lead L-501 (then approve the write as Alice).",
-      "\"Weekly revenue digest\" runs on its schedule, or by hand from Jobs."
+      "\"Weekly revenue digest\" runs on its schedule, or by hand from Jobs.",
+      "As Carol (tenant admin), Packs shows what was installed, and changes its settings or takes it away."
     ].join("\n")
   },
   patterns: {
-    // The same made-up back office as revenue, for the four orchestration patterns.
+    // The same made-up back office as revenue, under an API of its own, for the four orchestration patterns.
     platforms: single("agents/examples/patterns/demo.json"),
     fakeApi: "@agent-platform/revenue-example",
     needs: [],
@@ -337,6 +339,8 @@ const at = [...demo.platforms].reverse()
   .join(", ")
 console.log(
   failed.length > 0
-    ? `\nthe setup of ${name} failed (see ${failed.join(" and ")} above); the rest keeps running. Ctrl-C stops it all.`
+    ? `\nthe setup of ${name} failed (see ${
+      failed.join(" and ")
+    } above); the rest keeps running. If an id is already taken, an earlier demo left it: --fresh starts empty. Ctrl-C stops it all.`
     : `\n${name} is ready ${at}. ${demo.then}\nCtrl-C stops it all.`
 )

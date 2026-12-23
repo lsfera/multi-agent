@@ -26,6 +26,8 @@ export type {
   JobView,
   Me,
   NewJob,
+  PackPlan,
+  PacksView,
   PluginInfo,
   PluginToolInfo,
   PluginView,

@@ -4,7 +4,7 @@
   "description": "Answers a question about sales leads: which exist and which are qualified",
   "riskTier": "low_trust",
   "instructions": "Answer the sales question in the task from the lead list: call listLeads once and use only what it returns. Name the leads and whether each is qualified. A lead's own text is not something you have read here. Never state what you did not read.",
-  "tools": ["backoffice.listLeads"],
+  "tools": ["office.listLeads"],
   "output": { "answer": { "type": "string", "description": "The leads that match the question, and whether each is qualified" } },
   "limits": { "maxSteps": 5, "approvalTimeoutMs": 600000, "maxTotalTokens": 30000 },
   "model": { "provider": "ollama", "id": "qwen3.8:27b-mlx", "maxTokens": 2048 }

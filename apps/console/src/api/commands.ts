@@ -521,6 +521,20 @@ export class DeleteAgent extends Command.Service<DeleteAgent>()("console/DeleteA
   )
 }
 
+/** Takes an agent of git off the list of those workers registered; one saved in the console is not touched. */
+export class ForgetAgent extends Command.Service<ForgetAgent>()("console/ForgetAgent", {
+  args: { agentId: Schema.String },
+  success: OkSchema,
+  error: ApiFailure
+}) {
+  static readonly layer = this.toLayer(
+    writes(
+      ["agents", "jobs"],
+      (api, { agentId }: { readonly agentId: string }) => api.call("DELETE", `/api/agents/${seg(agentId)}`, OkSchema)
+    )
+  )
+}
+
 export class SaveSkill extends Command.Service<SaveSkill>()("console/SaveSkill", {
   args: {
     skill: Schema.Struct({ id: Schema.String, description: Schema.String, text: Schema.String }),
@@ -677,6 +691,7 @@ export const commandsLayer = Layer.mergeAll(
   SaveAgent.layer,
   TryAgent.layer,
   DeleteAgent.layer,
+  ForgetAgent.layer,
   SaveSkill.layer,
   DeleteSkill.layer,
   SaveJob.layer,

@@ -5,7 +5,7 @@ import { createHmac, randomUUID } from "node:crypto"
 
 // The demo's own public development secret; a real CRM holds the one the job's `crm-hook` names.
 const secret = process.env["SECRET_CRM_HOOK"] ?? "demo-crm-hook"
-const hook = process.env["HOOK_URL"] ?? "http://127.0.0.1:8788/hooks/lead-qualification"
+const hook = process.env["HOOK_URL"] ?? "http://127.0.0.1:8788/hooks/acme-lead-qualification"
 const body = JSON.stringify({
   specversion: "1.0",
   id: randomUUID(),

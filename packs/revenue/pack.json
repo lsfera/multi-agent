@@ -1,0 +1,23 @@
+{
+  "id": "revenue",
+  "title": "Revenue",
+  "version": "1.0.0",
+  "description": "Chases overdue invoices, qualifies new leads and writes a weekly digest. A person approves every reminder and every change to the CRM. The company rules in its skills are made up, for the examples.",
+  "settings": [
+    {
+      "id": "address",
+      "label": "Address of the back office's API",
+      "kind": "address",
+      "integration": "backoffice",
+      "required": true
+    },
+    { "id": "model", "label": "Model", "kind": "model" },
+    { "id": "digest", "label": "When the digest is written", "kind": "schedule", "job": "revenue-digest" },
+    {
+      "id": "crm",
+      "label": "Secret of the CRM's webhook",
+      "kind": "hook_secret",
+      "job": "lead-qualification"
+    }
+  ]
+}

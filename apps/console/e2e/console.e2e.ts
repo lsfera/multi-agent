@@ -115,6 +115,38 @@ test("tenant admin changes separation of duties and the amount cap, and sees the
   await expect(page.getByText("Saved.")).toBeVisible()
 })
 
+test("a tenant admin forgets an agent that git no longer has, but not one a job here runs", async ({ page, request }) => {
+  const register = (id: string) =>
+    request.post("http://localhost:8787/internal/agents", {
+      headers: { "x-ingest-token": "dev-ingest" },
+      data: {
+        tenant: "acme",
+        id,
+        name: "Left behind",
+        description: "Was in git",
+        riskTier: "standard",
+        tools: [],
+        limits: { maxSteps: 4, approvalTimeoutMs: 60_000 }
+      }
+    })
+  expect((await register("left-behind")).ok()).toBe(true)
+  await signIn(page, "Carol (tenant admin)")
+  await page.getByRole("navigation").getByRole("link", { name: "Tenant settings" }).click()
+  const card = page.getByLabel("registered agent left-behind")
+  await card.getByRole("button", { name: "Forget" }).click()
+  await card.getByRole("button", { name: "Click again to forget this agent" }).click()
+  await expect(card).toHaveCount(0)
+  await expect(page.getByRole("status").filter({ hasText: "Forgot left-behind." })).toBeVisible()
+  // A worker that still serves it brings it back.
+  expect((await register("left-behind")).ok()).toBe(true)
+  await expect(card).toBeVisible()
+  const used = page.getByLabel("registered agent refund-agent")
+  await used.getByRole("button", { name: "Forget" }).click()
+  await used.getByRole("button", { name: "Click again to forget this agent" }).click()
+  await expect(page.getByRole("status").filter({ hasText: "job refund-check uses this agent" })).toBeVisible()
+  await expect(used).toBeVisible()
+})
+
 test("catalog: a manager admits a job with role assignments, then each role can do only what it was given", async ({ page }) => {
   // Before admission nobody but managers and tenant admins can even see the job.
   await signIn(page, "Bob (operator)")

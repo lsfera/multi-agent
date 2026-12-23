@@ -1,6 +1,7 @@
 # Agent packs
 
-An agent and all it needs, reviewed as one folder and installed by a tenant admin as one thing. None ships yet. A pack is
+An agent and all it needs, reviewed as one folder and installed by a tenant admin as one thing. One ships:
+[`revenue`](revenue/pack.json), use cases 09 to 11 ([its README](../agents/examples/revenue/README.md)). A pack is
 previewed (`POST /api/packs/<id>/plan`), then installed whole or not at all, exactly as previewed: on the console's Packs
 page, or through the API. An upgrade, other settings and a removal are previewed and done the same way. The design is in
 [docs/agent-packs-plan.md](../docs/agent-packs-plan.md).
@@ -16,8 +17,8 @@ packs/<id>/
 ```
 
 - **Read strictly when the API starts.** A field or file it does not know, or an agent that names something the pack
-  neither brings nor requires, stops the API. Every problem is listed at once. `packages/testing/packs` holds two
-  complete examples.
+  neither brings nor requires, stops the API. Every problem is listed at once. [`revenue`](revenue) is a
+  complete example, and `packages/testing/packs` holds two that use everything a pack can say.
 - **No secrets.** A pack names a secret; its value is never here. Every tenant sees every pack, so nothing in one may be
   private to a customer.
 - **`requires`** is what its agents use and it does not bring: `servers` and `databases` (each with the tools used),
@@ -34,3 +35,25 @@ packs/<id>/
   manager again, and its runs under way stop.
 - **Removing it** (`POST /api/packs/<id>/remove`) takes every part away, unless something else uses one of them.
 - An installed job is named `<tenant>-<job>`, because job ids are unique across tenants.
+
+## Writing one
+
+1. **Make it work by hand first**, in the console of a development platform: the API, the skills, the agents, the job. Try
+   the agents there, and run the job.
+2. **Write the folder.** Each part is what the console or a file in git already says: an agent as in `agents/specs`, a
+   skill as in `skills`, a job as in `jobs` without its `tenant`. An API is the address, the operations the agents may
+   call (each with a description and a sensitivity, and `amountParam` for one that moves money) and its OpenAPI document.
+3. **Choose ids that will not clash.** An API, a skill or an agent has the same id in every tenant that installs the pack,
+   and an id already in use blocks the install. An agent that leaves `agents/specs` for a pack stays on the list of those
+   workers registered: once no worker serves it, a tenant admin forgets it in the tenant settings (and looks again 15
+   seconds later, as a worker that still serves it brings it back).
+4. **Declare as settings only what must differ per tenant**, and make those with no sensible default `required`: an
+   address nearly always is. What is not a setting cannot be changed without detaching the pack.
+5. **Say what it needs under `requires`.** What only `config/scopes.json` can give (the host a key may go to, a webhook's
+   secret, an A2A client) is not declared: the preview works it out and shows the line to add.
+6. **Check it.** `pnpm --filter @agent-platform/control-api exec vitest run test/packs.test.ts` reads every folder here as
+   the API will, and lists every problem at once.
+7. **Try it as a file before it is reviewed:** zip the folder and upload it on the Packs page of a development platform.
+   Preview, install, admit its jobs, run them, then remove it. The same folder is the same pack once it is in git, and
+   the one in git is then the one offered.
+8. **Keep it small.** A pack is installed whole. If a tenant could want one job without the others, make two packs.
