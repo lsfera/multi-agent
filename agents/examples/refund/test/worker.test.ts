@@ -1,4 +1,11 @@
-import { Brain, CedarPolicyLive, fixedLimits, type RunResult, runtimeLayer } from "@agent-platform/arc-runtime"
+import {
+  Brain,
+  CedarPolicyLive,
+  fixedLimits,
+  openTemporal,
+  type RunResult,
+  runtimeLayer
+} from "@agent-platform/arc-runtime"
 import { runWorker } from "@agent-platform/arc-runtime/worker"
 import { storeReporterLayer, tenantId } from "@agent-platform/control-api"
 import { Client, Connection } from "@temporalio/client"
@@ -20,7 +27,9 @@ describe("worker entrypoint", () => {
       brain: Layer.effect(Brain, Effect.fail("brain config invalid")),
       reporter: storeReporterLayer(await freshStore())
     })
-    const exit = await Effect.runPromiseExit(Effect.scoped(runWorker({ layer: broken, taskQueue: "never", address })))
+    const exit = await Effect.runPromiseExit(
+      Effect.scoped(runWorker({ layer: broken, taskQueue: "never", temporal: openTemporal(address) }))
+    )
     expect(Exit.isFailure(exit)).toBe(true)
     expect(JSON.stringify(exit)).toContain("WorkerStartFailed")
   })
@@ -37,7 +46,7 @@ describe("worker entrypoint", () => {
       brain: ScriptedRefundBrain,
       reporter: storeReporterLayer(store)
     })
-    const worker = Effect.runFork(Effect.scoped(runWorker({ layer, taskQueue, address })))
+    const worker = Effect.runFork(Effect.scoped(runWorker({ layer, taskQueue, temporal: openTemporal(address) })))
     const connection = await Connection.connect({ address })
     try {
       const client = new Client({ connection })

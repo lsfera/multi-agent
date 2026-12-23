@@ -1,5 +1,5 @@
 import { loadPeers, peersRoot } from "@agent-platform/arc-a2a/peers"
-import { configProvider, secretsProvider } from "@agent-platform/arc-config"
+import { configProvider, secretsProvider, temporalCredential } from "@agent-platform/arc-config"
 import { dbCatalogRoot, loadSource, sourceIds } from "@agent-platform/arc-db"
 import {
   type AgentSpec,
@@ -47,8 +47,9 @@ import { loadSpecs } from "./specs"
 // any of these change, the worker stops and starts again with the new set; runs wait in Temporal meanwhile. Spec files
 // are read again every few seconds too, so an edited file needs no restart; one that cannot be read keeps the last
 // good set. db-catalog and mcp-catalog are read at startup. Configuration:
-// TEMPORAL_ADDRESS, TASK_QUEUE, TEMPORAL_NAMESPACE (as the control API has them), CONTROL_API_URL, INGEST_TOKEN, TENANT, AGENTS_DIR (default agents/specs),
-// DB_CATALOG_DIR (default db-catalog), CATALOG_DIR (default mcp-catalog), SKILLS_DIR (default skills), PEER_CATALOG_DIR
+// TEMPORAL_ADDRESS, TEMPORAL_TLS, TEMPORAL_TLS_CA, TASK_QUEUE, TEMPORAL_NAMESPACE (as the control API has them), the
+// secret `temporal` (this tenant's credential for Temporal, none in development), CONTROL_API_URL, INGEST_TOKEN, TENANT,
+// AGENTS_DIR (default agents/specs), DB_CATALOG_DIR (default db-catalog), CATALOG_DIR (default mcp-catalog), SKILLS_DIR (default skills), PEER_CATALOG_DIR
 // (default peer-catalog), DB_ALLOW_PLAINTEXT (off: verified TLS to
 // databases only), REST_INTERNAL_HOSTS (none). A spec picks its model with model.provider: `ollama` (OLLAMA_URL), `anthropic`
 // (ANTHROPIC_API_KEY) or `openai` (OPENAI_BASE_URL, OPENAI_API_KEY); without one, MODEL_PROVIDER (default anthropic).
@@ -124,7 +125,8 @@ export const program = Effect.scoped(Effect.gen(function*() {
     ),
     tenant: yield* Config.String("TENANT").pipe(Config.withDefault("acme"))
   }
-  const work = yield* workOf(api.tenant)
+  const secrets = yield* secretsProvider()
+  const work = yield* workOf(api.tenant, temporalCredential(secrets))
   const agentsDir = yield* Config.String("AGENTS_DIR").pipe(
     Config.withDefault(new URL("../../../agents/specs", import.meta.url).pathname)
   )
@@ -138,7 +140,6 @@ export const program = Effect.scoped(Effect.gen(function*() {
   const folder = yield* configProvider({ documents: {}, folders: { agents: agentsDir } })
   // A bad file at startup stops the worker; later, while someone edits one, the last good set is served.
   const goodFiles = yield* Ref.make(yield* loadSpecs(folder))
-  const secrets = yield* secretsProvider()
 
   const defaultProvider = yield* Config.String("MODEL_PROVIDER").pipe(Config.withDefault("anthropic"))
   const ollamaUrl = yield* Config.String("OLLAMA_URL").pipe(Config.withDefault("http://host.docker.internal:11434"))
@@ -295,6 +296,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
           layer: Layer.merge(services, TelemetryLive("agent-worker")),
           ...work,
           onPolling: health.isPolling,
+          onAccess: health.isAnswered,
           ...(Option.isSome(workflowBundle) ? { workflowBundle: workflowBundle.value } : {}),
           // Starting again for a new agent must not cancel a call under way for another. As long as a model call may
           // take.

@@ -75,7 +75,9 @@ Postgres is already required, so everything shared goes through it.
    put a database write on every hook call [Unverified whether that matters: it is cheap next to starting a run].
    - Decision for Luca: accept N× (recommended), or a fixed-window counter in Postgres.
 5. **Refuse to start without what production needs.** With OIDC on (the existing "this is not a demo" switch), the API
-   refuses to start without `DATABASE_URL` and `TEMPORAL_ADDRESS`, as it already does for the service tokens.
+   refuses to start without `DATABASE_URL` and `TEMPORAL_ADDRESS`, as it already does for the service tokens. Since
+   [temporal-access-plan.md](temporal-access-plan.md) T2 it also needs a Temporal namespace per tenant, a credential sent
+   over TLS, and a server that turns away a caller without one.
 6. **Rolling updates and migrations.** Today an old instance exits when the database is ahead. During a rolling update
    the old pods would restart-loop until replaced. Rule: a migration only adds (new tables, nullable columns, indexes);
    a release that removes something comes one release later. The old pods then run on the new schema. The check
@@ -167,12 +169,12 @@ Four images and a content layer:
 - Shutdown: on SIGTERM stop being ready, then close the live streams (clients reconnect to another instance), then drain.
   The worker already drains for two minutes, so `terminationGracePeriodSeconds` is 150.
 - As built (P2): `/livez` answers with no check; `/readyz` is 200 only when the instance is not draining, `Store.ping` (one
-  query) answers and `RunController.ping` (Temporal's system info) answers, each within 2 s, and says which failed (names,
-  never addresses or error text). The hook port serves the same two paths. On SIGTERM the API fails readiness, ends the
+  query) answers and `RunController.ping` (any tenant's Temporal namespace) answers, each within 2 s, and says which failed
+  (names, never addresses or error text). The hook port serves the same two paths. On SIGTERM the API fails readiness, ends the
   live streams (a new one is refused with 503), waits `DRAIN_SECONDS` (0 by default; the chart sets about 5, for the
   endpoints to be taken away), then closes its servers. The worker's `HEALTH_PORT` (none by default) serves `/livez` and
-  `/readyz`: ready while it polls its queue and the control API has each of its agents registered; it stops being ready
-  when it stops polling, before it drains its calls. The worker's grace period is the drain (2 minutes) plus a margin.
+  `/readyz`: ready while it polls its queue, Temporal answers it and the control API has each of its agents registered; it
+  stops being ready when it stops polling, before it drains its calls. The worker's grace period is the drain (2 minutes) plus a margin.
 - Configuration is environment and files, as now. Secrets use the `file` provider on a mounted Secret. Native adapters
   for a cloud's secret service are item 9 of "Next" and stay out.
 

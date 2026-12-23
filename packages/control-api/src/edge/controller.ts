@@ -1,4 +1,12 @@
-import { isNamespacePerTenant, type RunInput, tenantNamespace, tenantQueue } from "@agent-platform/arc-runtime"
+import {
+  connectionTo,
+  isNamespacePerTenant,
+  renewal,
+  type RunInput,
+  type TemporalAccess,
+  tenantNamespace,
+  tenantQueue
+} from "@agent-platform/arc-runtime"
 import type { ApprovalId, JobId, Recording, RunId, TenantId } from "@agent-platform/contracts"
 import {
   Client,
@@ -83,6 +91,7 @@ const scheduleDefinition = (
 /** A namespace, and whose runs are in it: one tenant's, or everyone's. */
 interface Space {
   readonly client: Client
+  readonly namespace: string
   readonly serves: (tenant: TenantId) => boolean
   readonly tenant?: TenantId
 }
@@ -94,17 +103,15 @@ interface Space {
  */
 const spacesOf = (connection: Connection, pattern: string, tenants: readonly TenantId[]) => {
   if (!isNamespacePerTenant(pattern)) {
-    const shared: Space = {
-      client: new Client({ connection, namespace: tenantNamespace(pattern, "") }),
-      serves: () => true
-    }
+    const namespace = tenantNamespace(pattern, "")
+    const shared: Space = { client: new Client({ connection, namespace }), namespace, serves: () => true }
     return { all: [shared], of: (_: TenantId) => Effect.succeed(shared) }
   }
-  const own = new Map(tenants.map((tenant): [TenantId, Space] => [tenant, {
-    client: new Client({ connection, namespace: tenantNamespace(pattern, tenant) }),
-    serves: (t) => t === tenant,
-    tenant
-  }]))
+  const own = new Map(tenants.map((tenant): [TenantId, Space] => {
+    const namespace = tenantNamespace(pattern, tenant)
+    const client = new Client({ connection, namespace })
+    return [tenant, { client, namespace, serves: (t) => t === tenant, tenant }]
+  }))
   return {
     all: [...own.values()],
     of: (tenant: TenantId) => {
@@ -186,6 +193,46 @@ const syncSpace = (client: Client, jobs: readonly ScheduledJob[], queueBase: str
     return failed
   })
 
+/** Within what a readiness check waits (health.ts), so that which tenant's did not answer is still said. */
+const ASK_TIMEOUT_MS = 1_500
+
+/** Asks about a namespace: what a credential is needed for, unlike the server's own version, which anyone is told. */
+const describe = (connection: Connection, namespace: string) =>
+  call(() =>
+    connection.withDeadline(
+      Date.now() + ASK_TIMEOUT_MS,
+      () => connection.workflowService.describeNamespace({ namespace })
+    )
+  )
+
+/**
+ * Whether any tenant's namespace answers. One that does not is that tenant's trouble: its runs cannot be started or
+ * stopped, and the others' can, so it is said in the log (once, not at every probe) and the instance stays ready.
+ */
+const pingOf = (connection: Connection, spaces: readonly Space[]) => {
+  let silent = ""
+  return Effect.gen(function*() {
+    const failed: Array<{ who: string; e: Unavailable }> = []
+    yield* Effect.forEach(
+      spaces,
+      (s) =>
+        describe(connection, s.namespace).pipe(
+          Effect.catch((e) => Effect.sync(() => failed.push({ who: s.tenant ?? s.namespace, e })))
+        ),
+      { concurrency: "unbounded", discard: true }
+    )
+    const [first] = failed
+    const now = failed.map((f) => f.who).sort().join(", ")
+    if (now !== silent) {
+      silent = now
+      yield* first
+        ? Effect.logWarning(`the Temporal namespace of ${now} does not answer`, first.e)
+        : Effect.logInfo("every Temporal namespace answers again")
+    }
+    if (first && failed.length === spaces.length) return yield* Effect.fail(first.e)
+  })
+}
+
 /** `queueBase`: each tenant's runs go on `<queueBase>.<tenant>`, which only that tenant's workers poll. */
 const overSpaces = (
   connection: Connection,
@@ -197,8 +244,9 @@ const overSpaces = (
   const signal = (runId: RunId, tenant: TenantId, name: "approval" | "message" | "kill", ...args: unknown[]) =>
     Effect.flatMap(clientOf(tenant), (c) => attempt(() => c.workflow.getHandle(runId).signal(name, ...args)))
   const found = (runId: RunId, tenant: TenantId) => Effect.flatMap(clientOf(tenant), (c) => workflowOf(c, runId))
+  const ping = pingOf(connection, spaces.all)
   return {
-    ping: () => attempt(() => connection.workflowService.getSystemInfo({})),
+    ping: () => ping,
     deliverApproval: (runId, d) => signal(runId, d.tenant, "approval", d),
     kill: (runId, tenant) => signal(runId, tenant, "kill"),
     deliverMessage: (runId, tenant, m) => signal(runId, tenant, "message", m),
@@ -283,21 +331,69 @@ const overSpaces = (
   }
 }
 
+const settingsOf = (access: TemporalAccess) =>
+  Effect.mapError(connectionTo(access), (cause) => new Unavailable({ cause }))
+
+/** gRPC's PERMISSION_DENIED and UNAUTHENTICATED: the two ways of turning a caller away. */
+const TURNED_AWAY: ReadonlySet<unknown> = new Set([7, 16])
+const NOT_FOUND = 5
+const STRANGER_TIMEOUT_MS = 10_000
+
 /**
- * Scoped Temporal adapter: the connection is closed when the scope ends (graceful shutdown). `tenants`: those with a
- * namespace, where each has its own (`TEMPORAL_NAMESPACE`).
+ * Fails unless the server turns away a caller with no credential. Our settings alone prove nothing: a server that does
+ * not check takes our credential and everyone else's call too. An answer that is neither (it cannot be reached) is not
+ * taken for a refusal.
+ */
+export const requireGuarded = (access: TemporalAccess, namespace: string): Effect.Effect<void, Unavailable> =>
+  Effect.scoped(Effect.gen(function*() {
+    const { apiKey: _, ...stranger } = yield* settingsOf(access)
+    const connection = yield* Effect.acquireRelease(
+      Effect.sync(() => Connection.lazy(stranger)),
+      (c) => Effect.promise(() => c.close().catch(() => {}))
+    )
+    const open = new Unavailable({
+      cause: `Temporal at ${access.address} answers a caller with no credential: turn its authorizer on`
+    })
+    yield* Effect.tryPromise({
+      try: () =>
+        connection.withDeadline(
+          Date.now() + STRANGER_TIMEOUT_MS,
+          () => connection.workflowService.describeNamespace({ namespace })
+        ),
+      catch: (cause) => cause as { code?: unknown }
+    }).pipe(
+      Effect.matchEffect({
+        onSuccess: () => Effect.fail(open),
+        onFailure: (e) =>
+          TURNED_AWAY.has(e.code)
+            ? Effect.void
+            // It looked for the namespace on a stranger's behalf.
+            : Effect.fail(e.code === NOT_FOUND ? open : new Unavailable({ cause: e }))
+      })
+    )
+  }))
+
+/**
+ * Scoped Temporal adapter: the connection is closed when the scope ends (graceful shutdown), and its credential is kept
+ * current while it lives. `tenants`: those with a namespace, where each has its own (`TEMPORAL_NAMESPACE`).
  */
 export const temporalControllerScoped = (
-  address: string,
+  access: TemporalAccess,
   tenants: readonly TenantId[],
   queueBase = process.env.TASK_QUEUE ?? "agent-runs",
   scope = process.env.SCHEDULE_SCOPE,
   namespace = process.env.TEMPORAL_NAMESPACE ?? "default"
 ): Effect.Effect<RunController, Unavailable, Scope.Scope> =>
   Effect.gen(function*() {
+    const made = yield* settingsOf(access)
     const connection = yield* Effect.acquireRelease(
-      Effect.tryPromise({ try: () => Connection.connect({ address }), catch: (cause) => new Unavailable({ cause }) }),
+      call(() => Connection.connect(made)),
       (c) => Effect.promise(() => c.close().catch(() => {})) // a finalizer never fails
+    )
+    yield* Effect.sleep(access.check).pipe(
+      Effect.andThen(renewal(access, made, (credential) => connection.setApiKey(credential))),
+      Effect.forever,
+      Effect.forkScoped
     )
     return yield* Effect.try({
       try: () => overSpaces(connection, spacesOf(connection, namespace, tenants), queueBase, schedulePrefix(scope)),
@@ -305,7 +401,7 @@ export const temporalControllerScoped = (
     })
   })
 
-/** Temporal adapter, unscoped (tests): run id == workflow id; signals match the refund workflow ("approval", "kill"). */
+/** Temporal adapter, unscoped and without a credential (tests): run id == workflow id; signals match the refund workflow ("approval", "kill"). */
 export async function createTemporalController(
   address = process.env.TEMPORAL_ADDRESS ?? "localhost:7233",
   queueBase = process.env.TASK_QUEUE ?? "agent-runs",
@@ -314,7 +410,7 @@ export async function createTemporalController(
   tenants: readonly TenantId[] = []
 ): Promise<RunController> {
   const prefix = schedulePrefix(scope)
-  const connection = await Connection.connect({ address })
+  const connection = await Connection.connect({ address, tls: false })
   return overSpaces(connection, spacesOf(connection, namespace, tenants), queueBase, prefix)
 }
 

@@ -1,7 +1,8 @@
 import { peersRoot } from "@agent-platform/arc-a2a/peers"
-import { configProvider, secretsProvider } from "@agent-platform/arc-config"
+import { configProvider, secretsProvider, temporalCredential } from "@agent-platform/arc-config"
 import { dbCatalogRoot } from "@agent-platform/arc-db"
 import { skillsRoot } from "@agent-platform/arc-llm/skills"
+import { connectionTo, isNamespacePerTenant, temporalAccess, tenantNamespace } from "@agent-platform/arc-runtime"
 import { TelemetryLive } from "@agent-platform/telemetry"
 import { serve } from "@hono/node-server"
 import { Cause, Clock, Config, Effect, Exit, Fiber, Option, Redacted, Schedule } from "effect"
@@ -20,13 +21,13 @@ import { poolQueryable, storePool } from "../store/migrations"
 import { PostgresStore } from "../store/postgres"
 import { MemoryStore, seedDemo, type Store } from "../store/store"
 import { createApp, type Deps } from "./app"
-import { RecordingController, type RunController, temporalControllerScoped } from "./controller"
+import { RecordingController, requireGuarded, type RunController, temporalControllerScoped } from "./controller"
 import type { ChangeBus } from "./events"
 import { createHookApp } from "./hooks"
 import { migrateOnly } from "./migrate"
 import { directoryMapping, discover, groupsMapping, OidcAuthenticator } from "./oidc"
 import { PgChangeBus } from "./pg-bus"
-import { requireProduction } from "./production"
+import { isProduction, requireProduction } from "./production"
 import { MissingServiceTokens, resolveServiceTokens } from "./service-tokens"
 import { dispatchOnWake, Wake } from "./wake"
 
@@ -54,7 +55,11 @@ const main = Effect.scoped(Effect.gen(function*() {
     installer: Option.map(yield* Config.option(Config.Redacted("INSTALLER_TOKEN")), Redacted.value)
   })
   if (tokens instanceof MissingServiceTokens) return yield* Effect.fail(tokens)
+  const secrets = yield* secretsProvider()
   const temporal = yield* Config.option(Config.String("TEMPORAL_ADDRESS"))
+  // TEMPORAL_TLS, TEMPORAL_TLS_CA and the secret `temporal` (docs/temporal-access-plan.md).
+  const access = yield* temporalAccess(temporalCredential(secrets))
+  const namespaces = yield* Config.String("TEMPORAL_NAMESPACE").pipe(Config.withDefault("default"))
   // Where the console sends a reader for a run's trace, for example http://localhost:16686 (Jaeger).
   const traceUi = yield* Config.option(Config.URL("TRACE_UI_URL"))
 
@@ -62,12 +67,17 @@ const main = Effect.scoped(Effect.gen(function*() {
   // SAMPLE_DATA=on asks for the sample runs and approval the browser tests read. They have no workflow behind them.
   const databaseUrl = yield* Config.option(Config.Redacted("DATABASE_URL"))
   const sampleData = yield* Config.Literals(["on", "off"], "SAMPLE_DATA").pipe(Config.withDefault("off"))
-  // With OIDC this is a deployment: no memory store and no recording controller.
+  // With OIDC this is a deployment: no memory store, no recording controller and no Temporal that takes anyone's call.
+  const production = isProduction({ oidc: Option.isSome(issuer), sample: sampleData === "on" })
+  const { apiKey } = yield* connectionTo(access)
   const notProduction = requireProduction({
     oidc: Option.isSome(issuer),
+    sample: sampleData === "on",
     database: Option.isSome(databaseUrl),
     temporal: Option.isSome(temporal),
-    sample: sampleData === "on"
+    namespaces: isNamespacePerTenant(namespaces),
+    credential: apiKey !== undefined,
+    tls: access.tls !== "off" // unset, it goes with the credential
   })
   if (notProduction) return yield* Effect.fail(notProduction)
   const { store, changes }: { store: Store; changes: ChangeBus | undefined } = yield* Option.match(databaseUrl, {
@@ -150,15 +160,19 @@ const main = Effect.scoped(Effect.gen(function*() {
   })
   const jobs: readonly Job[] = yield* loadJobs(documents)
   const scopes = yield* loadScopes(documents)
-  const secrets = yield* secretsProvider()
   const unknownTeam = jobs.find((j) => j.team && !scopes.tenants[j.tenant]?.teams.includes(j.team))
   if (unknownTeam) {
     return yield* Effect.fail(new Unavailable({ cause: `job ${unknownTeam.id}: unknown team ${unknownTeam.team}` }))
   }
   // Where each tenant has a Temporal namespace (TEMPORAL_NAMESPACE with {tenant}), those of scopes.json do.
+  const tenants = Object.keys(scopes.tenants).map(tenantId)
   const controller: RunController = yield* Option.match(temporal, {
     onNone: () => Effect.succeed<RunController>(new RecordingController()),
-    onSome: (address) => temporalControllerScoped(address, Object.keys(scopes.tenants).map(tenantId))
+    onSome: () =>
+      Effect.gen(function*() {
+        if (production) yield* requireGuarded(access, tenantNamespace(namespaces, tenants[0] ?? "none"))
+        return yield* temporalControllerScoped(access, tenants)
+      })
   })
 
   const catalogDir = yield* Config.String("CATALOG_DIR").pipe(

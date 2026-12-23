@@ -1,0 +1,69 @@
+# A Temporal server (temporalio/server 1.32) that checks who calls: the settings of the tests' guarded server
+# (startGuardedTemporal in ../src/index.ts). What a real server needs of this is marked "Access"; the rest is one
+# process with its data in memory.
+
+global:
+  # Access: every call needs a token signed by a key of the set, which carries `permissions`, a list of
+  # "<namespace>:<read|write|admin>". A call without one is answered only for the server's own version and health.
+  authorization:
+    jwtKeyProvider:
+      keySourceURIs: ["file:///etc/temporal/access/jwks.json"]
+      refreshInterval: 1m
+    permissionsClaimName: permissions
+    authorizer: default
+    claimMapper: default
+  # Access: a token is as good as a password, so the connection it is sent over is encrypted.
+  tls:
+    frontend:
+      server:
+        certFile: /etc/temporal/access/server.pem
+        keyFile: /etc/temporal/access/server.key
+  membership:
+    maxJoinDuration: 30s
+    broadcastAddress: "127.0.0.1"
+
+services:
+  frontend:
+    rpc: { grpcPort: 7233, membershipPort: 6933, bindOnIP: "0.0.0.0" }
+  # Access: the server's own system workers have no token and come in here, past the authorizer. It must be configured and
+  # started (`--service internal-frontend`), or the server does not start, and must not be reachable from outside.
+  internal-frontend:
+    rpc: { grpcPort: 7236, membershipPort: 6936, bindOnLocalHost: true }
+  history:
+    rpc: { grpcPort: 7234, membershipPort: 6934, bindOnLocalHost: true }
+  matching:
+    rpc: { grpcPort: 7235, membershipPort: 6935, bindOnLocalHost: true }
+  worker:
+    rpc: { grpcPort: 7239, membershipPort: 6939, bindOnLocalHost: true }
+
+persistence:
+  defaultStore: data
+  visibilityStore: visibility
+  numHistoryShards: 1
+  datastores:
+    data:
+      sql: &memory
+        pluginName: sqlite
+        databaseName: default
+        connectAddr: localhost
+        connectProtocol: tcp
+        connectAttributes: { mode: memory, cache: private }
+        maxConns: 1
+        maxIdleConns: 1
+        maxConnLifetime: 1h
+    visibility:
+      sql: *memory
+
+clusterMetadata:
+  enableGlobalNamespace: false
+  failoverVersionIncrement: 10
+  masterClusterName: active
+  currentClusterName: active
+  clusterInformation:
+    active: { enabled: true, initialFailoverVersion: 1, rpcName: frontend, rpcAddress: "localhost:7236" }
+
+dynamicConfigClient:
+  filepath: /etc/temporal/access/dynamic.yaml
+  pollInterval: 1m
+
+log: { stdout: true, level: warn }

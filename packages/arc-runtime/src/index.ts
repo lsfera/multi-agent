@@ -20,6 +20,16 @@ export {
   type MessageSignal,
   READ_SKILL_TOOL
 } from "./signals"
+export {
+  BadTemporalAccess,
+  connectionTo,
+  openTemporal,
+  type ReadCredential,
+  renewal,
+  type TemporalAccess,
+  temporalAccess,
+  type TemporalConnection
+} from "./temporal-access"
 export { cutAt, optional } from "./text"
 export { runTrace } from "./trace"
 export * from "./types"

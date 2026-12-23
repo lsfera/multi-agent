@@ -4,6 +4,14 @@ import { readFileSync } from "node:fs"
 import { createRuntimeActivities } from "./activities"
 import { tenantNamespace, tenantQueue } from "./queues"
 import type { RuntimeServices } from "./services"
+import {
+  connectionTo,
+  openTemporal,
+  type ReadCredential,
+  renewal,
+  type TemporalAccess,
+  temporalAccess
+} from "./temporal-access"
 import { workflowsPath } from "./workflows-path"
 
 /** The worker could not start (layers did not build, no connection, or the workflow bundle failed). */
@@ -16,13 +24,19 @@ export interface WorkerOptions<E> {
   /** The use case's services (registry, policy, brain, reporter). A layer that fails to build fails startup. */
   readonly layer: Layer.Layer<RuntimeServices, E>
   readonly taskQueue: string
-  readonly address?: string
+  /** How to reach Temporal; a development server on this machine when absent. */
+  readonly temporal?: TemporalAccess
   /** The Temporal namespace the runs are in (`tenantNamespace`); `default` when absent. */
   readonly namespace?: string
   /** How long a stopping worker lets calls under way finish. Without it they are cancelled at once and retried. */
   readonly drainTime?: Duration.Input
   /** Told when the worker starts polling its queue (true) and when it stops (false): what a readiness probe reports. */
   readonly onPolling?: (polling: boolean) => void
+  /**
+   * Told, every `temporal.check`, whether Temporal still answers this worker about its namespace. A worker whose
+   * credential has run out goes on polling without a word and gets nothing, so it has to ask.
+   */
+  readonly onAccess?: (answered: boolean) => void
   /**
    * A file of the workflow's code, built ahead by `bundleWorkflowCode` (the image build). Without it the worker bundles
    * the workflow from its source at start, which needs the source and the build tools in the image.
@@ -34,21 +48,59 @@ const start = <A>(stage: string, f: () => Promise<A>) =>
   Effect.tryPromise({ try: f, catch: (cause) => new WorkerStartFailed({ stage, cause }) })
 
 /**
- * Where a tenant's worker finds its work, from the settings the control API reads too: TEMPORAL_ADDRESS (default
- * localhost:7233), TASK_QUEUE (agent-runs) and TEMPORAL_NAMESPACE (default). Both sides must be given the same ones, or
- * runs are started where no worker looks.
+ * Where a tenant's worker finds its work, from the settings the control API reads too: those of `temporalAccess`,
+ * TASK_QUEUE (agent-runs) and TEMPORAL_NAMESPACE (default). Both sides must be given the same ones, or runs are started
+ * where no worker looks. `credential` opens the tenant's namespace, and no other.
  */
-export const workOf = (tenant: string) =>
+export const workOf = (tenant: string, credential: ReadCredential = Effect.succeedNone) =>
   Effect.gen(function*() {
-    const address = yield* Config.String("TEMPORAL_ADDRESS").pipe(Config.withDefault("localhost:7233"))
+    const temporal = yield* temporalAccess(credential)
     const queueBase = yield* Config.String("TASK_QUEUE").pipe(Config.withDefault("agent-runs"))
     const pattern = yield* Config.String("TEMPORAL_NAMESPACE").pipe(Config.withDefault("default"))
     const namespace = yield* Effect.try({
       try: () => tenantNamespace(pattern, tenant),
       catch: (cause) => new WorkerStartFailed({ stage: "namespace", cause })
     })
-    return { address, taskQueue: tenantQueue(queueBase, tenant), namespace }
+    return { temporal, taskQueue: tenantQueue(queueBase, tenant), namespace }
   })
+
+const ASK_TIMEOUT_MS = 10_000
+
+/** While the worker works: its credential renewed when it was replaced, and Temporal asked whether it is still let in. */
+const keepAccess = (
+  connection: NativeConnection,
+  namespace: string,
+  renew: Effect.Effect<void>,
+  onAccess: (answered: boolean) => void
+) => {
+  let refused = false
+  const ask = Effect.tryPromise(() =>
+    connection.withDeadline(
+      Date.now() + ASK_TIMEOUT_MS,
+      () => connection.workflowService.describeNamespace({ namespace })
+    )
+  )
+  return renew.pipe(
+    Effect.andThen(ask),
+    Effect.matchEffect({
+      onSuccess: () => {
+        onAccess(true)
+        if (!refused) return Effect.void
+        refused = false
+        return Effect.logInfo(`Temporal answers for namespace ${namespace} again`)
+      },
+      onFailure: (e) => {
+        onAccess(false)
+        if (refused) return Effect.void
+        refused = true
+        return Effect.logWarning(
+          `Temporal does not answer for namespace ${namespace}: this worker gets no work`,
+          e.cause
+        )
+      }
+    })
+  )
+}
 
 /**
  * Runs a Temporal worker for the generic agent workflow until the surrounding fiber is interrupted.
@@ -65,8 +117,13 @@ export const runWorker = <E>(
       (r) => Effect.promise(() => r.dispose().catch(() => {}))
     )
     yield* start("services", () => rt.ready) // bad policy or config fails here, before we poll for work
+    const access = o.temporal ?? openTemporal()
+    const namespace = o.namespace ?? "default"
+    const made = yield* connectionTo(access).pipe(
+      Effect.mapError((cause) => new WorkerStartFailed({ stage: "connect", cause }))
+    )
     const connection = yield* Effect.acquireRelease(
-      start("connect", () => NativeConnection.connect({ address: o.address ?? "localhost:7233" })),
+      start("connect", () => NativeConnection.connect(made)),
       (c) => Effect.promise(() => c.close().catch(() => {}))
     )
     const worker = yield* start(
@@ -74,7 +131,7 @@ export const runWorker = <E>(
       () =>
         Worker.create({
           connection,
-          namespace: o.namespace ?? "default",
+          namespace,
           taskQueue: o.taskQueue,
           ...(o.workflowBundle === undefined
             ? { workflowsPath }
@@ -92,7 +149,13 @@ export const runWorker = <E>(
         await running.catch(() => undefined)
       })
     )
-    yield* Effect.logInfo(`agent worker polling task queue ${o.taskQueue} in namespace ${o.namespace ?? "default"}`)
+    yield* Effect.logInfo(`agent worker polling task queue ${o.taskQueue} in namespace ${namespace}`)
+    const renew = renewal(access, made, (credential) => connection.setApiKey(credential))
+    yield* Effect.sleep(access.check).pipe(
+      Effect.andThen(keepAccess(connection, namespace, renew, o.onAccess ?? (() => {}))),
+      Effect.forever,
+      Effect.forkScoped
+    )
     return yield* Effect.tryPromise({ try: () => running, catch: (cause) => new WorkerCrashed({ cause }) }).pipe(
       Effect.flatMap(() => Effect.never)
     )

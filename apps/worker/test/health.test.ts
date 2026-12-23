@@ -33,6 +33,19 @@ describe("what a probe asks of the worker", () => {
     expect(h.ready()).toBe(true)
   })
 
+  it("is not ready once Temporal has not answered a few times in a row, though it goes on polling", () => {
+    const h = new WorkerHealth()
+    h.expect(["a"])
+    h.isPolling(true)
+    h.isRegistered("a", true)
+    for (const ok of [false, false, true, false, false]) h.isAnswered(ok)
+    expect(h.ready()).toBe(true) // the streak was broken
+    h.isAnswered(false)
+    expect(h.status()).toEqual({ ready: false, polling: true, temporal: false, registered: 1, agents: 1 })
+    h.isAnswered(true)
+    expect(h.ready()).toBe(true)
+  })
+
   it("starts again with nothing registered between two rounds of serving", () => {
     const h = new WorkerHealth()
     h.expect(["a"])
@@ -56,7 +69,13 @@ describe("what a probe asks of the worker", () => {
       h.expect(["a"])
       h.isPolling(true)
       h.isRegistered("a", true)
-      expect(await (await get("/readyz")).json()).toEqual({ ready: true, polling: true, registered: 1, agents: 1 })
+      expect(await (await get("/readyz")).json()).toEqual({
+        ready: true,
+        polling: true,
+        temporal: true,
+        registered: 1,
+        agents: 1
+      })
       expect((await get("/other")).status).toBe(404)
       expect((await get("/readyz", "POST")).status).toBe(405)
     } finally {

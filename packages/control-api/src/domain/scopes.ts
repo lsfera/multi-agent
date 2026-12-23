@@ -1,4 +1,4 @@
-import { type ConfigSource, SecretName } from "@agent-platform/arc-config"
+import { type ConfigSource, isPlatformSecret, SecretName } from "@agent-platform/arc-config"
 import { Effect, Option, Schema } from "effect"
 import { Unavailable } from "./errors"
 import type { Binding, ScopeLevel } from "./types"
@@ -6,6 +6,12 @@ import type { Binding, ScopeLevel } from "./types"
 // Where a setting (an API key, a server password) comes from. A slot is bound to a secret NAME at a level; values stay in
 // the secret store. The organization's levels, teams and permitted names live in git; narrower bindings are made in the
 // console. The most specific binding wins, unless a wider one does not allow override.
+
+/** A secret a tenant may use. The platform's own are never one: bound to a slot, one would be sent to that slot's server. */
+const TenantSecret = SecretName.check(
+  Schema.makeFilter((name) => isPlatformSecret(name) ? `${name} is the platform's own secret` : undefined)
+)
+const isTenantSecret = Schema.is(TenantSecret)
 
 const ORDER = ["organization", "tenant", "team", "job"] as const
 export const SlotSchema = Schema.String.check(
@@ -27,7 +33,7 @@ export const ScopesSchema = Schema.Struct({
         : "levels must start with organization and go from wider to narrower"
     )
   ),
-  organization: Schema.Record(SlotSchema, Schema.Struct({ secret: SecretName, allowOverride: Schema.Boolean })).check(
+  organization: Schema.Record(SlotSchema, Schema.Struct({ secret: TenantSecret, allowOverride: Schema.Boolean })).check(
     // Tenants must not end up sharing a database login by default.
     Schema.makeFilter((o) => Object.keys(o).some(isDbSlot) ? "database slots start at tenant level" : undefined)
   ),
@@ -36,7 +42,7 @@ export const ScopesSchema = Schema.Struct({
     Schema.String,
     Schema.Struct({
       teams: Schema.Array(Schema.NonEmptyString),
-      secrets: Schema.Array(SecretName),
+      secrets: Schema.Array(TenantSecret),
       /** Data sources (db-catalog ids) this tenant has: each gets a `db.<id>.url` slot. */
       databases: Schema.optional(Schema.Array(Schema.NonEmptyString)),
       /**
@@ -51,18 +57,24 @@ export const ScopesSchema = Schema.Struct({
        * administrator sets an integration's address in the console, so without this any secret could be sent anywhere.
        */
       apiKeys: Schema.optional(
-        Schema.Record(SecretName, Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1)))
+        // The names are checked here: a record leaves out a key that its own schema does not take, without a word.
+        Schema.Record(Schema.String, Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1))).check(
+          Schema.makeFilter((keys) => {
+            const wrong = Object.keys(keys).find((name) => !isTenantSecret(name))
+            return wrong === undefined ? undefined : `${wrong} is not the name of a secret a tenant may use`
+          })
+        )
       ),
       /**
        * Secrets a webhook of a job made in the console may be checked with. A tenant admin picks one when making the
        * job, so without this list any secret could become a hook's: jobs in git name theirs in the file.
        */
-      hookSecrets: Schema.optional(Schema.Array(SecretName)),
+      hookSecrets: Schema.optional(Schema.Array(TenantSecret)),
       /**
        * Who may call this tenant's jobs over A2A: client id to the secret that holds its bearer token. Which jobs each
        * may call is the job's `a2a.clients`.
        */
-      a2aClients: Schema.optional(Schema.Record(Schema.NonEmptyString, SecretName))
+      a2aClients: Schema.optional(Schema.Record(Schema.NonEmptyString, TenantSecret))
     })
   )
 })

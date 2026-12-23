@@ -250,6 +250,13 @@ of `scopes.json`. When the two sides are given different settings, runs start wh
 Without the setting all tenants share `default`. Runs and schedules do not move when it changes: see "Moving an
 installation" in [temporal-access-plan.md](temporal-access-plan.md).
 
+What keeps one tenant's worker out of another's namespace is Temporal itself, when it checks who calls. The control API
+and each worker then have a credential, the secret named `temporal` (a signed token): a worker's for its own tenant's
+namespace, the API's for every tenant's. It is sent over TLS (`TEMPORAL_TLS`, `TEMPORAL_TLS_CA`), and one that is replaced
+in the secret store is taken up within 30 seconds, with no restart when the store is `file` or `postgres`. With sign-in
+through OIDC the API does not start without all of this, or on a Temporal that answers a caller with no credential.
+Development and the demos have none of it.
+
 - **A peer** is `peer-catalog/<id>/peer.json` (`PEER_CATALOG_DIR`), reviewed in git: the card's address, the skill it
   must offer, the name of the secret with our token, what the model is told, a classification, a capability and a
   timeout. All are required ([peer-catalog/README.md](../peer-catalog/README.md)).
@@ -283,7 +290,7 @@ unassigned ticket); **push** = a producer hands the run its input (an event, a q
 - A person with both `tenant_admin` and `manager` can write a job in the console and admit it: no separation of duties
   is enforced between the two.
 - The console shows the release in force and the admitted versions, not a name's history or what changed between them.
-- Workers and the API reach Temporal with no credential of their own. The API takes a run's reports only from its tenant, but
-  a worker that spoke to Temporal directly could signal, start or read another tenant's run, also with a namespace per
-  tenant: it is a credential for each that will keep them apart ([temporal-access-plan.md](temporal-access-plan.md), T2).
+- Setting up a Temporal that checks its callers is still by hand: a namespace and a signed token per tenant, and the
+  server's own settings ([temporal-access-plan.md](temporal-access-plan.md), T3). On one that does not, whoever reaches it
+  can signal, start or read any tenant's run. Whoever holds a tenant's own worker credential can approve that tenant's runs.
 - "This job id is already taken" tells a tenant administrator that another tenant uses the id.
