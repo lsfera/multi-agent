@@ -194,7 +194,7 @@ export function createApp(rawDeps: Deps) {
   })
   ingest.post("/runs", async (c) => {
     const body = await json(c)
-    return reportsTenant(c, body, svc.ingestRun(body))
+    return reportsTenant(c, body, svc.ingestRun(c.get("scope"), body))
   })
   ingest.post("/approvals", async (c) => {
     const body = await json(c)

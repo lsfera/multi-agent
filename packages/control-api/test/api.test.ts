@@ -262,6 +262,48 @@ describe("operator", () => {
     expect(await t.probe.signals(runId("run-1"), "kill")).toHaveLength(1)
   })
 
+  it("is told that a run has ended, instead of a failure, and no kill is recorded", async () => {
+    const kill = async (id: string) => {
+      const res = await t.app.request(`/api/runs/${id}/kill`, { method: "POST", headers: t.as("bob") })
+      const kills = (await Effect.runPromise(t.store.listAudit(runId(id)))).filter((a) => a.step === "kill")
+      return [res.status, (await res.json()).error, kills.length]
+    }
+    // One whose last report has not arrived, and one that has said it ended.
+    for (const id of ["run-1", "run-2"]) {
+      await t.probe.close(runId(id))
+      expect(await kill(id)).toEqual([409, "this run has ended", 0])
+    }
+  })
+
+  it("stops a workflow that is still going, whatever the run's record says", async () => {
+    // As one reset in Temporal, or closed here as lost.
+    expect((await Effect.runPromise(t.store.getRun(runId("run-2"))))?.status).toBe("succeeded")
+    expect((await t.app.request("/api/runs/run-2/kill", { method: "POST", headers: t.as("bob") })).status).toBe(200)
+    expect(await t.probe.signals(runId("run-2"), "kill")).toHaveLength(1)
+  })
+
+  it("is on record as having asked, also when the answer to the kill is lost and the run ends of it", async () => {
+    const { kill } = t.controller
+    t.controller.kill = (id) =>
+      kill(id).pipe(
+        Effect.andThen(Effect.promise(() => t.probe.close(id))),
+        Effect.andThen(Effect.fail(new Unavailable({ cause: "the connection was lost" })))
+      )
+    const res = await t.app.request("/api/runs/run-1/kill", { method: "POST", headers: t.as("bob") })
+    expect([res.status, (await res.json()).error]).toEqual([409, "this run has ended"])
+    expect((await Effect.runPromise(t.store.listAudit(runId("run-1")))).at(-1)).toMatchObject({
+      step: "kill",
+      outcome: "requested by bob"
+    })
+  })
+
+  it("is told of a failure when Temporal cannot be reached: the run may still be going", async () => {
+    t.controller.kill = () => Effect.fail(new Unavailable({ cause: "temporal is down" }))
+    expect((await t.app.request("/api/runs/run-1/kill", { method: "POST", headers: t.as("bob") })).status).toBe(500)
+    t.controller.isOpen = () => Effect.fail(new Unavailable({ cause: "temporal is down" }))
+    expect((await t.app.request("/api/runs/run-1/kill", { method: "POST", headers: t.as("bob") })).status).toBe(500)
+  })
+
   describe("pages of runs", () => {
     const add = (id: string, requester: string, minute: number, status: Run["status"] = "succeeded") =>
       Effect.runPromise(t.store.upsertRun({

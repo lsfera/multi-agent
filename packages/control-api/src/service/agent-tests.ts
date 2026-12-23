@@ -107,7 +107,7 @@ const MATCH_TEXT: Record<Match, string> = { equals: "", same_items: "the items "
 /** What did not hold, in words. */
 export const unmet = (expect: Expectations, got: Record<string, unknown>): string[] =>
   Object.entries(expect).flatMap(([field, { match, value }]) =>
-    !(field in got)
+    !Object.hasOwn(got, field)
       ? [`${field}: expected ${MATCH_TEXT[match]}${value}, got nothing`]
       : matches(match, got[field], value)
       ? []

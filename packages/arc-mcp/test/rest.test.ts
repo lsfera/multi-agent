@@ -264,6 +264,12 @@ describe("the REST server", () => {
     expect(urlFor(baseUrl, tool, { parcelId: ".." })).toBeUndefined()
   })
 
+  it("leaves out an optional argument that was not given, also when every object has something of that name", () => {
+    const tool = integration.tools.find((t) => t.operationId === "listParcels")!
+    const odd = { ...tool, parameters: [{ ...tool.parameters[0]!, name: "constructor", required: false }] }
+    expect(urlFor(baseUrl, odd, {})?.search).toBe("")
+  })
+
   it("answers with a code when the API fails", async () => {
     const url = await start()
     expect(await call(url, "parcels.listParcels", {}, { key: "wrong" })).toEqual({ failed: "server_error" })

@@ -102,7 +102,8 @@ From the assessment of 2026-12-15 (items 2 and 3 of its ten; the rest are listed
   already waiting on the old queue `agent-runs` are not picked up.
 - **A credential per tenant.** `INGEST_TOKENS=acme=..,globex=..` on the API; a worker's `INGEST_TOKEN` is its
   tenant's. Reports (`runs`, `approvals`, `agents`, bindings) must name that tenant; record and audit entries must
-  belong to a run it reported; every read takes `?tenant=` of its own. With OIDC the single `INGEST_TOKEN` is not
+  belong to a run it reported, and a run's first report is refused unless Temporal has the run on that tenant's queue
+  (ids can be guessed: a schedule's run is `job-<job>-<time>`); every read takes `?tenant=` of its own. With OIDC the single `INGEST_TOKEN` is not
   mounted. *Con:* one more value per tenant to deploy and rotate.
 - **A run's status moves forward.** The store refuses a report that reopens an ended run or moves a run to another
   tenant (a late or repeated report is dropped with 200: the worker would only retry it). `startRun` now reports the run

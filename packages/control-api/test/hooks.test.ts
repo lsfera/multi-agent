@@ -123,6 +123,14 @@ describe("hook ingress: what was admitted", () => {
 })
 
 describe("hook ingress: accepting", () => {
+  it("does not take over a run another tenant's job of the same name started and nobody recorded", async () => {
+    const id = hookRunId("ticket-hook", "evt-1")
+    const theirs = { agentId: "a", tenant: tenantId("globex"), requester: "hook:ticket-hook", input: {} }
+    await Effect.runPromise(controller.start(id, theirs))
+    expect((await post(event())).status).toBe(409)
+    expect(await Effect.runPromise(store.getRun(id))).toBeUndefined()
+  })
+
   it("starts a run from a signed CloudEvent: declared fields only, fixed input kept, requester is the hook, no waivers", async () => {
     const res = await post(event())
     expect(res.status).toBe(202)

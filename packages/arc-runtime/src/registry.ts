@@ -74,7 +74,7 @@ export class AgentRegistry {
         return `write tool ${t.name} must be idempotent (honor the idempotency key) or be called at most once, and say so`
       }
       for (const f of [...(t.summaryFields ?? []), ...(t.amountField ? [t.amountField] : [])]) {
-        if (!(f in t.parameters)) return `tool ${t.name}: ${f} is used but not declared in parameters`
+        if (!Object.hasOwn(t.parameters, f)) return `tool ${t.name}: ${f} is used but not declared in parameters`
       }
       if (t.amountField && t.parameters[t.amountField]?.type !== "number") {
         return `tool ${t.name}: amountField ${t.amountField} must be a number parameter`

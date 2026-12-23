@@ -47,7 +47,7 @@ const expectProblem = (expect: typeof ExpectationsSchema.Type, end: Record<strin
   if (fields.length === 0) return "say what the end must hold: at least one field"
   if (fields.length > 20) return "no more than 20 expected fields"
   if (fields.some(([k, v]) => k.length > 60 || String(v.value).length > 2_000)) return "an expected field is too long"
-  const missing = fields.find(([k]) => !(k in end))
+  const missing = fields.find(([k]) => !Object.hasOwn(end, k))
   return missing ? `the run's end has no field ${missing[0]}` : undefined
 }
 
