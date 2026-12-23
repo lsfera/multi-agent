@@ -125,6 +125,21 @@ describe("use case 01: refund agent", () => {
     30_000
   )
 
+  it.each(["model", "policy"] as const)(
+    "16 killed while the %s decides on a refund nobody has to approve: cancelled, no refund",
+    async (by) => {
+      let started!: (h: { signal: (name: string) => Promise<void> }) => void
+      const run = new Promise<{ signal: (name: string) => Promise<void> }>((resolve) => (started = resolve))
+      const t = await setup({ whileDeciding: { by, run: async () => (await run).signal("kill") } })
+      const h = await t.start({ approvalWaivers: ["payments.refund"] })
+      started(h)
+      expect((await result(h)).status).toBe("cancelled")
+      expect(t.mocks.state.refunds.size).toBe(0)
+      expect(t.mocks.state.audit.map((a) => a.step)).not.toContain("tool:payments.refund")
+    },
+    30_000
+  )
+
   it("15 a waiver for another tool changes nothing: the refund still waits for a human", async () => {
     const t = await setup({ approval: "never" })
     expect((await result(await t.start({ approvalWaivers: ["orders.get"], approvalTimeoutMs: 500 }))).status).toBe(

@@ -24,6 +24,8 @@ export interface Faults {
   approval: "approve" | "reject" | "delay" | "never"
   approvalDelayMs: number
   orderAmount: number
+  /** Awaited while the model, or policy, decides on the refund: what happens to the run meanwhile. */
+  whileDeciding?: { by: "model" | "policy"; run: () => Promise<void> }
 }
 
 export const defaultFaults = (): Faults => ({
@@ -61,13 +63,19 @@ export function createMocks(client: Client, faults: Faults) {
     }
   }
 
+  const meanwhile = (by: "model" | "policy", tool?: string) =>
+    faults.whileDeciding?.by === by && tool === "payments.refund"
+      ? Effect.promise(faults.whileDeciding.run)
+      : Effect.void
+
   const brain = Layer.succeed(Brain, {
     next: (ctx) => Effect.suspend((): Effect.Effect<unknown, BrainFailed> => {
       if (faults.modelDown) return Effect.fail(new BrainFailed({ cause: "model unavailable" }))
       if (faults.runawayModel) {
         return Effect.succeed({ type: "tool", tool: "orders.get", args: { orderId: String(ctx.input.orderId) } })
       }
-      return Effect.succeed(scriptedRefundNext(ctx))
+      const next = scriptedRefundNext(ctx)
+      return Effect.as(meanwhile("model", "tool" in next ? next.tool : undefined), next)
     })
   })
 
@@ -78,7 +86,8 @@ export function createMocks(client: Client, faults: Faults) {
       const cedar = yield* Policy
       const down = Effect.fail(new PolicyUnavailable({ cause: "policy engine unreachable" }))
       return Policy.of({
-        decide: (req) => faults.policyDown ? down : cedar.decide(req),
+        decide: (req) =>
+          faults.policyDown ? down : Effect.andThen(meanwhile("policy", req.tool.name), cedar.decide(req)),
         isAllowed: (req, granted) => faults.policyDown ? down : cedar.isAllowed(req, granted)
       })
     })

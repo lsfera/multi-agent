@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { createApp, demoUsers, DevAuthenticator } from "../src"
-import { runId, tenantId } from "../src/domain/ids"
+import { approvalId, runId, tenantId } from "../src/domain/ids"
 import { freshStore } from "./support/store"
 
 // A worker's credential belongs to one tenant: what it reports or reads is that tenant's.
@@ -21,7 +21,13 @@ const setup = async () => {
       body: JSON.stringify(body)
     })
   const get = (path: string, token: string) => app.request(`/internal${path}`, { headers: { "x-ingest-token": token } })
-  return { store, post, get }
+  const decide = (who: string, id: string) =>
+    app.request(`/api/approvals/${id}/decision`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${devAuth.issue(who, Date.now())}`, "content-type": "application/json" },
+      body: JSON.stringify({ approved: true })
+    })
+  return { store, post, get, decide }
 }
 
 const run = (over: Record<string, unknown> = {}) => ({
@@ -45,9 +51,61 @@ describe("an ingest credential is tied to a tenant", () => {
     expect(await Effect_run(t.store.getRun(runId("run-2")))).toBeUndefined()
     // and cannot register an agent, or approve, for acme
     expect((await t.post("/agents", "globex-token", { tenant: "acme", id: "x" })).status).toBe(403)
-    const approval = { id: "ap-1", runId: "run-1", tenant: "acme", requester: "dave", amount: 5, status: "pending" }
+    const approval = {
+      id: "appr-run-1-1",
+      runId: "run-1",
+      tenant: "acme",
+      requester: "dave",
+      amount: 5,
+      status: "pending"
+    }
     expect((await t.post("/approvals", "globex-token", approval)).status).toBe(403)
     expect((await t.post("/approvals", "acme-token", approval)).status).toBe(200)
+  })
+
+  it("takes an approval only for a run of its own tenant, under that run's id", async () => {
+    const t = await setup()
+    await t.post("/runs", "acme-token", run())
+    await t.post("/runs", "globex-token", run({ id: "run-g", tenant: "globex", requester: "zoe" }))
+    const planted = {
+      id: "appr-run-1-1",
+      runId: "run-1",
+      tenant: "globex",
+      requester: "zoe",
+      amount: 1,
+      status: "pending"
+    }
+    // globex's worker names its own tenant but acme's run, then its own run but the id acme's run will ask with
+    expect((await t.post("/approvals", "globex-token", planted)).status).toBe(403)
+    expect((await t.post("/approvals", "globex-token", { ...planted, runId: "run-g" })).status).toBe(400)
+    expect((await t.post("/approvals", "globex-token", { ...planted, id: "appr-run-9-1", runId: "run-9" })).status)
+      .toBe(403) // a run no one reported
+    const asked = { ...planted, tenant: "acme", requester: "dave", amount: 900 }
+    expect((await t.post("/approvals", "acme-token", asked)).status).toBe(200)
+    expect((await t.post("/approvals", "acme-token", asked)).status).toBe(200) // a retry
+    expect(await Effect_run(t.store.getApproval(approvalId("appr-run-1-1")))).toMatchObject({
+      tenant: "acme",
+      amount: 900
+    })
+  })
+
+  it("does not take an approval already held by another tenant for its own, and lets nobody decide that one", async () => {
+    const t = await setup()
+    await t.post("/runs", "acme-token", run())
+    // As one planted before the check above was there.
+    const planted = {
+      id: approvalId("appr-run-1-1"),
+      runId: runId("run-1"),
+      tenant: tenantId("globex"),
+      requester: "zoe",
+      amount: 1,
+      status: "pending" as const
+    }
+    await Effect_run(t.store.insertApprovalIfAbsent(planted))
+    const asked = { ...planted, tenant: "acme", requester: "dave", amount: 900 }
+    expect((await t.post("/approvals", "acme-token", asked)).status).toBe(409)
+    expect((await t.decide("zed", "appr-run-1-1")).status).toBe(404)
+    expect((await Effect_run(t.store.getApproval(planted.id)))?.status).toBe("pending")
   })
 
   it("refuses record and audit entries of another tenant's run, and of a run no one reported", async () => {
