@@ -8,7 +8,7 @@ merged when CI is green.
 |---|---|
 | T1 A namespace per tenant | built 2026-12-23 |
 | T2 Credentials, checked by the server | built 2026-12-23 |
-| T3 Setting it up, and moving an installation | not started |
+| T3 Setting it up, and moving an installation | built 2026-12-23: [temporal-access.md](temporal-access.md) |
 
 ## Context
 

@@ -24,5 +24,8 @@ export const tenantNamespace = (pattern: string, tenant: string) => {
   if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(tenant)) {
     throw new Error(`tenant "${tenant}" cannot be part of a namespace: lower-case letters, digits and hyphens only`)
   }
-  return pattern.replaceAll(TENANT, tenant)
+  const namespace = pattern.replaceAll(TENANT, tenant)
+  // The server's own: a credential that names it opens every namespace.
+  if (namespace === "temporal-system") throw new Error(`tenant "${tenant}" would have Temporal's own namespace`)
+  return namespace
 }

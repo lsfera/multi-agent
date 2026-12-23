@@ -44,6 +44,7 @@ Specs are in [`agents/specs`](agents/specs), jobs in [`jobs`](jobs).
 | `packages/arc-config` | where secrets and configuration are read from |
 | `packages/control-api`, `packages/control-client`, `apps/console` | the API, what workers say to it, and the web console |
 | `apps/worker`, `apps/installer`, `apps/box` | the generic worker, the MCP installer, one isolated LLM step |
+| `apps/temporal-access` | keys, namespaces and credentials for a Temporal server that checks its callers |
 | `policy`, `contracts`, `deploy` | Cedar schema and policies, wire contracts, local stand-ins |
 
 ## Checks
@@ -61,7 +62,7 @@ pnpm --filter @agent-platform/console build
 - Agents and jobs: [agent spec](docs/agent-spec.md), [jobs](docs/jobs.md), [run record and chat](docs/run-record.md)
 - Tools: [MCP servers](docs/mcp.md), [databases](docs/database.md)
 - Operations: [keys by scope](docs/config-scopes.md), [traces and logs](docs/observability.md),
-  [debugging](docs/debugging.md), [the box](docs/box.md)
+  [debugging](docs/debugging.md), [the box](docs/box.md), [access to Temporal](docs/temporal-access.md)
 - Plans: [current](docs/dev-experience-plan.md), [orchestration](docs/orchestration-plan.md),
   [job input modes](docs/job-input-modes.md), [web search](docs/web-search-plan.md),
   [WhatsApp](docs/whatsapp-channel-plan.md), [use case 01](docs/use-case-01.md)
