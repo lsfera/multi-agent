@@ -20,6 +20,11 @@ import type {
   JobVersionsSchema,
   JobViewSchema,
   MeSchema,
+  PackBlockerSchema,
+  PackPlanSchema,
+  PackSchema,
+  PackSettingSchema,
+  PacksViewSchema,
   PluginInfoSchema,
   PluginToolInfoSchema,
   PluginViewSchema,
@@ -66,6 +71,11 @@ export type ApiPreview = typeof ApiPreviewSchema.Type
 export type ApiTool = typeof ApiToolSchema.Type
 export type ApiIntegration = typeof ApiIntegrationSchema.Type
 export type IntegrationsView = typeof IntegrationsViewSchema.Type
+export type PackView = typeof PackSchema.Type
+export type PackSettingView = typeof PackSettingSchema.Type
+export type PacksView = typeof PacksViewSchema.Type
+export type PackBlocker = typeof PackBlockerSchema.Type
+export type PackPlan = typeof PackPlanSchema.Type
 
 /** A job as the console's form sends it. */
 export interface NewJob {

@@ -1,0 +1,25 @@
+{
+  "id": "parcel-audit",
+  "title": "Parcel audit",
+  "version": "0.1.0",
+  "description": "Checks refunds against the books of others. It brings no tool of its own, for tests of what a pack requires.",
+  "requires": {
+    "servers": {
+      "fake-kb": [
+        "kb.search"
+      ]
+    },
+    "databases": {
+      "shop": [
+        "shop.open_tickets",
+        "shop.refunds"
+      ]
+    },
+    "peers": [
+      "stock"
+    ],
+    "tools": [
+      "ledger.listEntries"
+    ]
+  }
+}

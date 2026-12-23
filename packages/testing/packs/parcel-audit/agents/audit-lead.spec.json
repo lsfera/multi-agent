@@ -1,0 +1,26 @@
+{
+  "id": "audit-lead",
+  "name": "Audit lead",
+  "description": "Audit lead, for tests",
+  "riskTier": "standard",
+  "instructions": "Do what the task says, from your tools only.",
+  "tools": [],
+  "output": {
+    "answer": {
+      "type": "string",
+      "description": "The answer"
+    }
+  },
+  "limits": {
+    "maxSteps": 6,
+    "approvalTimeoutMs": 3600000
+  },
+  "model": {
+    "provider": "ollama",
+    "id": "stand-in"
+  },
+  "team": [
+    "audit-books",
+    "audit-mail"
+  ]
+}

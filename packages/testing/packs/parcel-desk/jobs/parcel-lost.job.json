@@ -1,0 +1,17 @@
+{
+  "id": "parcel-lost",
+  "name": "A parcel was lost",
+  "agentId": "parcel-lead",
+  "input": {},
+  "manual": false,
+  "push": {
+    "eventType": "com.carrier.parcel.lost",
+    "secret": "hook-parcels",
+    "input": {
+      "parcelId": "string"
+    },
+    "maxStringLength": 20,
+    "ratePerMinute": 30,
+    "maxConcurrent": 5
+  }
+}

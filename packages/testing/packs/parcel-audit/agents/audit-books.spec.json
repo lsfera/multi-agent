@@ -1,0 +1,25 @@
+{
+  "id": "audit-books",
+  "name": "Audit books",
+  "description": "Audit books, for tests",
+  "riskTier": "standard",
+  "instructions": "Do what the task says, from your tools only.",
+  "tools": [
+    "shop.refunds",
+    "ledger.listEntries"
+  ],
+  "output": {
+    "answer": {
+      "type": "string",
+      "description": "The answer"
+    }
+  },
+  "limits": {
+    "maxSteps": 6,
+    "approvalTimeoutMs": 3600000
+  },
+  "model": {
+    "provider": "ollama",
+    "id": "stand-in"
+  }
+}

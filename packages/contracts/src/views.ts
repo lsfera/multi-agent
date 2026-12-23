@@ -575,3 +575,100 @@ export const IntegrationsViewSchema = Schema.Struct({
   /** Secrets that may be used as an API key, each with the only hosts it may be sent to. Never values. */
   keys: list(Schema.Struct({ secret: Schema.String, hosts: Schema.Array(Schema.String) }))
 })
+
+// ---- Agent packs ----
+
+/** A part of a pack. A job is named as in the pack in a list of packs, and as it would be installed in a plan. */
+export const PackPartSchema = Schema.Struct({
+  kind: Schema.Literals(["integration", "skill", "agent", "job"]),
+  id: Schema.String,
+  name: Schema.String
+})
+/** Something a tenant may choose about a pack, and which part it changes. */
+export const PackSettingSchema = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  kind: Schema.Literals(["address", "key", "model", "schedule", "hook_secret", "input"]),
+  /** The integration or job it belongs to. Absent for the model, which is that of every agent of the pack. */
+  of: Schema.optional(Schema.String),
+  /** For an input: the field of the job's input. */
+  field: Schema.optional(Schema.String),
+  /** There is no default: each tenant gives its own. */
+  required: Schema.Boolean,
+  default: Schema.optional(Schema.Union([
+    Scalar,
+    Schema.Struct({ provider: Schema.optional(Schema.String), id: Schema.String }),
+    Schema.Struct({
+      cron: Schema.optional(Schema.String),
+      every: Schema.optional(Schema.String),
+      timezone: Schema.optional(Schema.String),
+      overlap: Schema.String
+    })
+  ]))
+})
+export const PackSchema = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  /** For people. What identifies the pack is `hash`, over everything in it. */
+  version: Schema.String,
+  description: Schema.String,
+  hash: Schema.String,
+  parts: list(PackPartSchema),
+  settings: list(PackSettingSchema),
+  /** What it uses and does not bring: the tools of each catalog server and data source, peers, other APIs' tools. */
+  requires: Schema.Struct({
+    servers: Schema.Record(Schema.String, list(Schema.String)),
+    databases: Schema.Record(Schema.String, list(Schema.String)),
+    peers: list(Schema.String),
+    tools: list(Schema.String)
+  })
+})
+export const PacksViewSchema = Schema.Struct({
+  packs: list(PackSchema),
+  /** May preview and install one. */
+  canInstall: Schema.Boolean
+})
+const PartRef = Schema.Struct({ kind: PackPartSchema.fields.kind, id: Schema.String })
+/** Why a pack cannot be installed as things are. All of them are given at once. */
+export const PackBlockerSchema = Schema.Struct({
+  kind: Schema.Literals([
+    "setting",
+    "id_taken",
+    "limit",
+    "key",
+    "hook_secret",
+    "a2a_client",
+    "server",
+    "database",
+    "peer",
+    "tool",
+    "rule"
+  ]),
+  reason: Schema.String,
+  /** The parts it stands in the way of. */
+  parts: list(PartRef),
+  /** The setting to change, when it is one. */
+  setting: Schema.optional(Schema.String),
+  /** `tenant_admin`: in the console. `platform`: whoever deploys the platform, in git. */
+  solvedBy: Schema.Literals(["tenant_admin", "platform"]),
+  /** What to add under the tenant in `config/scopes.json`, when that lifts it. */
+  scopes: Schema.optional(Schema.String)
+})
+/** What installing a pack would do, before anything is done. */
+export const PackPlanSchema = Schema.Struct({
+  pack: Schema.Struct({ id: Schema.String, title: Schema.String, version: Schema.String, hash: Schema.String }),
+  /** What it would add, in order, each with the version it would have. */
+  parts: list(Schema.Struct({ ...PackPartSchema.fields, version: Schema.String })),
+  blockers: list(PackBlockerSchema),
+  /** What is left for people once it is installed. */
+  todo: list(Schema.Struct({
+    kind: Schema.Literals(["bind_key", "admit_job"]),
+    reason: Schema.String,
+    /** For a key: the slot to bind a secret to. */
+    slot: Schema.optional(Schema.String),
+    /** The jobs it is for. */
+    jobs: list(Schema.String)
+  })),
+  /** Identity of all of the above for this tenant: installing names it, so what is installed is what was read. */
+  hash: Schema.String
+})

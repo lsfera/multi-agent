@@ -1,4 +1,5 @@
 export { type DataSourceCatalog, loadDataSources, noDataSources } from "./catalog/data-sources"
+export { loadPackCatalog, noPacks, type PackCatalog, packsRoot } from "./catalog/packs"
 export { loadPeerCatalog, noPeers, type PeerCatalog } from "./catalog/peers"
 export type { PluginCatalog } from "./catalog/plugins"
 export { loadPluginCatalog } from "./catalog/plugins-mcp"

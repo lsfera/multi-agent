@@ -7,6 +7,7 @@ import { serve } from "@hono/node-server"
 import { Cause, Clock, Config, Effect, Exit, Fiber, Option, Redacted, Schedule } from "effect"
 import { readFile } from "node:fs/promises"
 import { loadDataSources } from "../catalog/data-sources"
+import { loadPackCatalog, packsRoot } from "../catalog/packs"
 import { loadPeerCatalog } from "../catalog/peers"
 import { loadPluginCatalog } from "../catalog/plugins-mcp"
 import { loadSkillCatalog } from "../catalog/skills"
@@ -175,6 +176,8 @@ const main = Effect.scoped(Effect.gen(function*() {
 
   const peers = yield* loadPeerCatalog(yield* Config.String("PEER_CATALOG_DIR").pipe(Config.withDefault(peersRoot)))
 
+  const packs = yield* loadPackCatalog(yield* Config.String("PACKS_DIR").pipe(Config.withDefault(packsRoot)))
+
   const wake = yield* Wake.make
   // A write on another instance nudges this one's dispatcher, and a write here nudges theirs.
   if (changes?.nudge && changes.onNudge) {
@@ -195,6 +198,7 @@ const main = Effect.scoped(Effect.gen(function*() {
         dataSources,
         skills,
         peers,
+        packs,
         installerToken: tokens.installer,
         ...(tokens.ingest === undefined ? {} : { ingestToken: tokens.ingest }),
         ingestTokens: tokens.ingestTokens,

@@ -1,0 +1,17 @@
+{
+  "id": "audit",
+  "name": "Audit refunds",
+  "agentId": "audit-lead",
+  "input": {},
+  "manual": true,
+  "a2a": {
+    "clients": [
+      "auditors"
+    ],
+    "input": {
+      "month": "string"
+    },
+    "ratePerMinute": 10,
+    "maxConcurrent": 2
+  }
+}

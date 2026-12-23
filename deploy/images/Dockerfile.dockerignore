@@ -17,6 +17,7 @@
 !db-catalog
 !peer-catalog
 !mcp-catalog
+!packs
 **/node_modules
 **/dist
 **/.env*

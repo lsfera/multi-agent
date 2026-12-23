@@ -1,0 +1,45 @@
+{
+  "id": "parcel-desk",
+  "title": "Parcel desk",
+  "version": "1.0.0",
+  "description": "Finds late parcels and refunds their postage once a person approves. All of it is made up, for tests.",
+  "settings": [
+    {
+      "id": "address",
+      "label": "Address of the parcels API",
+      "kind": "address",
+      "integration": "parcels",
+      "required": true
+    },
+    {
+      "id": "key",
+      "label": "Key of the parcels API",
+      "kind": "key",
+      "integration": "parcels"
+    },
+    {
+      "id": "model",
+      "label": "Model",
+      "kind": "model"
+    },
+    {
+      "id": "when",
+      "label": "When to look for late parcels",
+      "kind": "schedule",
+      "job": "late-parcels"
+    },
+    {
+      "id": "hook",
+      "label": "Secret of the carrier's webhook",
+      "kind": "hook_secret",
+      "job": "parcel-lost"
+    },
+    {
+      "id": "days",
+      "label": "Late after this many days",
+      "kind": "input",
+      "job": "late-parcels",
+      "field": "days"
+    }
+  ]
+}

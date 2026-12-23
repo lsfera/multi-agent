@@ -52,7 +52,8 @@ ENV NODE_ENV=production \
   CATALOG_DIR=/content/mcp-catalog \
   DB_CATALOG_DIR=/content/db-catalog \
   SKILLS_DIR=/content/skills \
-  PEER_CATALOG_DIR=/content/peer-catalog
+  PEER_CATALOG_DIR=/content/peer-catalog \
+  PACKS_DIR=/content/packs
 USER node
 EXPOSE 8787 8788
 ENTRYPOINT ["node", "/app/api.mjs"]
@@ -97,6 +98,7 @@ COPY skills /content/skills
 COPY db-catalog /content/db-catalog
 COPY peer-catalog /content/peer-catalog
 COPY mcp-catalog /content/mcp-catalog
+COPY packs /content/packs
 RUN mkdir /shared && chown node:node /shared
 USER node
 # `cp -a /content/. /shared/` is the whole job: the volume is the init container's to fill.

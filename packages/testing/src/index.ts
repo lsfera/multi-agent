@@ -10,6 +10,9 @@ import { GenericContainer, Network, type StartedTestContainer, Wait } from "test
 /** A catalog with one MCP server entry, `fake-kb`, for tests: the repository's own `mcp-catalog/` ships only a hosted one, with nothing to install. */
 export const testCatalogRoot = new URL("../catalog", import.meta.url).pathname
 
+/** Two agent packs for tests: `parcel-desk` brings all it uses, `parcel-audit` requires one thing of every kind. */
+export const testPacksRoot = new URL("../packs", import.meta.url).pathname
+
 const POSTGRES_IMAGE = "pgvector/pgvector:pg16"
 const TEMPORAL_IMAGE = "temporalio/temporal:1.10.2"
 const PASSWORD = "platform"
