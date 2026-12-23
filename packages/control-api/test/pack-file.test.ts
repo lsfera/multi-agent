@@ -252,6 +252,21 @@ describe("uploading a pack", () => {
     expect((await t.list()).packs.map((p) => `${p.id} ${p.origin}`)).toEqual(["parcel-audit git", "parcel-desk git"])
   })
 
+  it("lists one kept by a release that said less of its settings as this one does", async () => {
+    const t = await setup()
+    expect((await t.upload(await zip(ownDesk()))).status).toBe(200)
+    const days = async () =>
+      (await t.list()).packs.find((p) => p.id === "own-desk")!.settings.find((x) => x.id === "days")
+    const now = await days()
+    expect(now).toMatchObject({ kind: "input", type: "number" })
+    const { rows: [kept] } = await t.pool.query("SELECT doc FROM pack_uploads")
+    const settings = kept.doc.summary.settings.map(({ type: _, ...said }: { type?: string }) => said)
+    await t.pool.query("UPDATE pack_uploads SET doc = $1", [
+      JSON.stringify({ ...kept.doc, summary: { ...kept.doc.summary, settings } })
+    ])
+    expect(await days()).toEqual(now)
+  })
+
   it("holds a pack kept by an earlier release to the rules of this one", async () => {
     const t = await setup()
     // As one uploaded when agents could have more steps and jobs run more often: it is kept with a hash that matches.

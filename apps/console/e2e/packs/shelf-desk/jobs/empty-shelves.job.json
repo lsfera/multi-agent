@@ -1,0 +1,8 @@
+{
+  "id": "empty-shelves",
+  "name": "Look for empty shelves",
+  "agentId": "shelf-reader",
+  "input": { "days": 2 },
+  "manual": true,
+  "schedule": { "cron": "0 6 * * 1", "timezone": "Europe/Rome", "overlap": "skip" }
+}

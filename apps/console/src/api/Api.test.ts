@@ -28,10 +28,14 @@ const answering = (status: number, body: unknown) => {
 const call = <S extends Schema.Decoder<unknown>>(
   layer: Layer.Layer<HttpClient.HttpClient>,
   schema: S,
-  token?: string
+  token?: string,
+  body?: unknown
 ) =>
   Effect.runPromiseExit(
-    Effect.flatMap(Effect.service(Api), (api) => api.call("GET", "/api/runs", schema)).pipe(
+    Effect.flatMap(
+      Effect.service(Api),
+      (api) => api.call(body === undefined ? "GET" : "POST", "/api/runs", schema, body)
+    ).pipe(
       Effect.provide(Api.layer.pipe(Layer.provide(Layer.mergeAll(layer, Token.layerMemory(token)))))
     )
   )
@@ -49,6 +53,16 @@ describe("Api.call", () => {
     const exit = await call(layer, RunsSchema, "token-1")
     expect(Exit.isSuccess(exit) && exit.value).toEqual([run])
     expect(asked[0]?.headers["authorization"]).toBe("Bearer token-1")
+  })
+  it("sends a file as it is and anything else as JSON", async () => {
+    const { asked, layer } = answering(200, [])
+    await call(layer, RunsSchema, "t", new Uint8Array([80, 75, 3, 4]))
+    await call(layer, RunsSchema, "t", { a: 1 })
+    const [file, json] = asked.map((r) => r.body)
+    expect(file).toMatchObject({ _tag: "Uint8Array", contentType: "application/zip" })
+    expect(file?._tag === "Uint8Array" && [...file.body]).toEqual([80, 75, 3, 4])
+    expect(json?._tag === "Uint8Array" && new TextDecoder().decode(json.body)).toBe("{\"a\":1}")
+    expect(asked[1]?.headers["content-type"]).toBe("application/json")
   })
   it("refuses an answer that does not fit, as a failure like any other", async () => {
     for (const [schema, body] of [[RunsSchema, [{ ...run, status: "bogus" }]], [JobsSchema, [{ id: "j" }]]] as const) {

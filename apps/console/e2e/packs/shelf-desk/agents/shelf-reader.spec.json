@@ -1,0 +1,12 @@
+{
+  "id": "shelf-reader",
+  "name": "Shelf reader",
+  "description": "Finds empty shelves",
+  "riskTier": "standard",
+  "instructions": "Say which shelves have been empty for the days in the task.",
+  "tools": ["shelves.listEmpty"],
+  "skills": ["shelf-rules"],
+  "output": { "answer": { "type": "string", "description": "The empty shelves" } },
+  "limits": { "maxSteps": 6, "approvalTimeoutMs": 3600000 },
+  "model": { "provider": "ollama", "id": "stand-in" }
+}

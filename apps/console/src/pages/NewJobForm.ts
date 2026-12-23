@@ -8,6 +8,7 @@ import { SaveJob, saveJob } from "../api/commands"
 import { GetDefinitions, GetJobs } from "../api/queries"
 import { DEFAULT_QUESTION, freeId, slug, titleOf } from "../forms"
 import { Missing } from "../ui"
+import { beyondTheForm } from "./jobFacts"
 
 /** What an event is usually called, for each way a webhook may be signed. */
 const EVENT_TYPE = { stripe: "checkout.session.completed", cloudevents: "com.example.ticket.created" } as const
@@ -315,6 +316,9 @@ export const NewJobForm = Html.component({
     return h.div.class("card").attr("aria-label", initial ? `edit job ${initial.id}` : "new job").children(
       initial !== null && h.p.class("muted").children(
         "Saving makes a new release: the job leaves the catalog, and its schedule stops, until a manager admits it again."
+      ),
+      initial !== null && beyondTheForm(initial).length > 0 && h.p.class("muted").children(
+        `This form has no field for the following, and keeps it: ${beyondTheForm(initial).join("; ")}.`
       ),
       h.label(
         "Agent ",

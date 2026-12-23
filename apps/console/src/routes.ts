@@ -20,6 +20,7 @@ export const AppRoute = Route.union({
   ChatRun: Route.make("/chat/:id", { params: { id: Schema.String } }),
   /** `find`: what the search box starts with, so a link can arrive at the list already narrowed. */
   Apis: Route.make("/apis", { search: { find: Schema.optional(Schema.String) } }),
+  Packs: Route.make("/packs"),
   Catalog: Route.make("/catalog"),
   Agents: Route.make("/agents"),
   Skills: Route.make("/skills"),

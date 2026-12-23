@@ -1,0 +1,12 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Shelves", "version": "1" },
+  "paths": {
+    "/empty": {
+      "get": {
+        "operationId": "listEmpty",
+        "parameters": [{ "name": "days", "in": "query", "required": true, "schema": { "type": "integer" } }]
+      }
+    }
+  }
+}
