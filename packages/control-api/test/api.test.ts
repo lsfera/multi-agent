@@ -284,8 +284,8 @@ describe("operator", () => {
 
   it("is on record as having asked, also when the answer to the kill is lost and the run ends of it", async () => {
     const { kill } = t.controller
-    t.controller.kill = (id) =>
-      kill(id).pipe(
+    t.controller.kill = (id, tenant) =>
+      kill(id, tenant).pipe(
         Effect.andThen(Effect.promise(() => t.probe.close(id))),
         Effect.andThen(Effect.fail(new Unavailable({ cause: "the connection was lost" })))
       )

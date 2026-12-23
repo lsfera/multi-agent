@@ -7,12 +7,13 @@ export { loadSkillCatalog, noSkills, type SkillCatalog } from "./catalog/skills"
 export { type Authenticator, demoUsers, DevAuthenticator } from "./domain/auth"
 export { approvalId, jobId, runId, tenantId } from "./domain/ids"
 export { decodeJob, type Job, jobHash, jobHash as jobHashForTest, JobSchema, loadJobs } from "./domain/jobs"
+export { hookRunId } from "./domain/run-ids"
 export { loadScopes, noScopes, resolve as resolveScope, type Scopes, ScopesSchema } from "./domain/scopes"
 export * from "./domain/types"
 export { createApp, type Deps } from "./edge/app"
 export { createTemporalController, RecordingController, type RunController } from "./edge/controller"
 export type { ScheduledJob } from "./edge/controller"
-export { createHookApp, type HookDeps, hookRunId, verifySignature } from "./edge/hooks"
+export { createHookApp, type HookDeps, verifySignature } from "./edge/hooks"
 export {
   type ClaimsToUser,
   directoryMapping,

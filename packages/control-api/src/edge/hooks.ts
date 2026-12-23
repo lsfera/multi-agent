@@ -6,9 +6,9 @@ import { type DataSourceCatalog, noDataSources } from "../catalog/data-sources"
 import { noPeers, type PeerCatalog } from "../catalog/peers"
 import { noPlugins, type PluginCatalog } from "../catalog/plugins"
 import { noSkills, type SkillCatalog } from "../catalog/skills"
-import { runId as makeRunId } from "../domain/ids"
 import { inputFrom, readCapped } from "../domain/input"
 import { type Job, jobHash, type JobPush } from "../domain/jobs"
+import { hookRunId } from "../domain/run-ids"
 import { noScopes, type Scopes } from "../domain/scopes"
 import { admissionStatus, jobBindingsHash, releaseOf, runRelease, sourcesOf } from "../service"
 import type { Store } from "../store/store"
@@ -159,10 +159,6 @@ export const findHookJob = (d: Pick<HookDeps, "jobs" | "store">, jobId: string) 
     const made = (yield* d.store.listAllJobDefinitions()).find((m) => m.id === jobId)?.job
     return made?.push ? { job: made, push: made.push, fromConsole: true } : undefined
   })
-
-/** Event id to run id: stable, and safe as a workflow id whatever the caller sent. */
-export const hookRunId = (jobId: string, eventId: string) =>
-  makeRunId(`hook-${jobId}-${createHash("sha256").update(eventId).digest("hex").slice(0, 32)}`)
 
 const handle = (
   d: HookDeps,

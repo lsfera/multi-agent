@@ -6,7 +6,7 @@ merged when CI is green.
 
 | Iteration | Status |
 |---|---|
-| T1 A namespace per tenant | not started |
+| T1 A namespace per tenant | built 2026-12-23 |
 | T2 Credentials, checked by the server | not started |
 | T3 Setting it up, and moving an installation | not started |
 
@@ -72,20 +72,22 @@ needs no change to the workflow's code.
   the account goes at the end (`agents-{tenant}.a1b2c`). Without `{tenant}` it is one shared namespace, and the default
   stays `default`, so development, the demos and most tests do not change.
 - Tenant names have no rule today (any text in `config/scopes.json`). With `{tenant}` in the pattern, a name must be
-  lower-case letters, digits and hyphens, checked at start.
+  lower-case letters, digits and hyphens, checked at start. Only the tenants of `scopes.json` have a namespace: for any
+  other, nothing is started. A misspelt `{tenant}` is refused at start, as it would be one shared namespace.
 - `RunController` takes the tenant wherever it takes a run or a job (`isOpen`, `kill`, `deliverApproval`,
   `deliverMessage`, `scheduleStates`, `setSchedulePaused`), and holds one client per tenant. Every caller already knows
   the tenant.
 - Schedules are reconciled per tenant, over every tenant in `scopes.json`, so one whose last job is gone has its
-  schedules removed too. One tenant's namespace that does not answer must not stop the API from starting or keep the
-  other tenants' schedules from being set.
+  schedules removed too. One tenant's namespace that does not answer does not stop the API from starting or keep the
+  other tenants' schedules from being set; that tenant's are tried again every minute. The person whose change it was is
+  told when it is their own tenant's that could not be set.
 - Queues keep their names. Platforms that share a server use different patterns (`supply-a-{tenant}`).
 
 ### Run ids, which namespaces make worse
 Temporal keeps a run id unique within a namespace. Today that means across tenants, and #85 relies on it: the first
 report of a run is taken if Temporal has the run on that tenant's queue. With a namespace each, acme's worker could start
 a run in **its own** namespace under the id of globex's next scheduled run (`job-<job>-<time>`, easy to guess) and report
-it first. The API would record it as acme's, and refuse globex's real run. (Found by reading the code, not reproduced.)
+it first. The API would record it as acme's, and refuse globex's real run. (Reproduced on a real server in T1's tests.)
 
 So the API also checks the id itself. An id made for a job names it (`job-`, `run-`, `hook-`, `a2a-`, `test-`, then the
 job, then a time, a random part or a digest of fixed form), and a job has one tenant: a first report is refused when the

@@ -1,7 +1,8 @@
 import { NativeConnection, Worker } from "@temporalio/worker"
-import { Data, Duration, Effect, type Layer, type Scope } from "effect"
+import { Config, Data, Duration, Effect, type Layer, type Scope } from "effect"
 import { readFileSync } from "node:fs"
 import { createRuntimeActivities } from "./activities"
+import { tenantNamespace, tenantQueue } from "./queues"
 import type { RuntimeServices } from "./services"
 import { workflowsPath } from "./workflows-path"
 
@@ -16,6 +17,8 @@ export interface WorkerOptions<E> {
   readonly layer: Layer.Layer<RuntimeServices, E>
   readonly taskQueue: string
   readonly address?: string
+  /** The Temporal namespace the runs are in (`tenantNamespace`); `default` when absent. */
+  readonly namespace?: string
   /** How long a stopping worker lets calls under way finish. Without it they are cancelled at once and retried. */
   readonly drainTime?: Duration.Input
   /** Told when the worker starts polling its queue (true) and when it stops (false): what a readiness probe reports. */
@@ -29,6 +32,23 @@ export interface WorkerOptions<E> {
 
 const start = <A>(stage: string, f: () => Promise<A>) =>
   Effect.tryPromise({ try: f, catch: (cause) => new WorkerStartFailed({ stage, cause }) })
+
+/**
+ * Where a tenant's worker finds its work, from the settings the control API reads too: TEMPORAL_ADDRESS (default
+ * localhost:7233), TASK_QUEUE (agent-runs) and TEMPORAL_NAMESPACE (default). Both sides must be given the same ones, or
+ * runs are started where no worker looks.
+ */
+export const workOf = (tenant: string) =>
+  Effect.gen(function*() {
+    const address = yield* Config.String("TEMPORAL_ADDRESS").pipe(Config.withDefault("localhost:7233"))
+    const queueBase = yield* Config.String("TASK_QUEUE").pipe(Config.withDefault("agent-runs"))
+    const pattern = yield* Config.String("TEMPORAL_NAMESPACE").pipe(Config.withDefault("default"))
+    const namespace = yield* Effect.try({
+      try: () => tenantNamespace(pattern, tenant),
+      catch: (cause) => new WorkerStartFailed({ stage: "namespace", cause })
+    })
+    return { address, taskQueue: tenantQueue(queueBase, tenant), namespace }
+  })
 
 /**
  * Runs a Temporal worker for the generic agent workflow until the surrounding fiber is interrupted.
@@ -54,6 +74,7 @@ export const runWorker = <E>(
       () =>
         Worker.create({
           connection,
+          namespace: o.namespace ?? "default",
           taskQueue: o.taskQueue,
           ...(o.workflowBundle === undefined
             ? { workflowsPath }
@@ -71,7 +92,7 @@ export const runWorker = <E>(
         await running.catch(() => undefined)
       })
     )
-    yield* Effect.logInfo(`agent worker polling task queue ${o.taskQueue}`)
+    yield* Effect.logInfo(`agent worker polling task queue ${o.taskQueue} in namespace ${o.namespace ?? "default"}`)
     return yield* Effect.tryPromise({ try: () => running, catch: (cause) => new WorkerCrashed({ cause }) }).pipe(
       Effect.flatMap(() => Effect.never)
     )

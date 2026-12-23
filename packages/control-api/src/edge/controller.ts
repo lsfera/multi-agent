@@ -1,4 +1,4 @@
-import { type RunInput, tenantQueue } from "@agent-platform/arc-runtime"
+import { isNamespacePerTenant, type RunInput, tenantNamespace, tenantQueue } from "@agent-platform/arc-runtime"
 import type { ApprovalId, JobId, Recording, RunId, TenantId } from "@agent-platform/contracts"
 import {
   Client,
@@ -11,7 +11,7 @@ import {
 } from "@temporalio/client"
 import { Data, Effect, type Scope } from "effect"
 import type { RunController, RunRelease, ScheduledJob, ScheduleState } from "../domain/controller"
-import { Unavailable } from "../domain/errors"
+import { SchedulesNotSet, Unavailable } from "../domain/errors"
 import { everyMs, type Job, jobHash } from "../domain/jobs"
 
 export type { RunController, ScheduledJob, ScheduleState }
@@ -25,7 +25,7 @@ class NoSchedule extends Data.TaggedError("NoSchedule")<{}> {}
 /** A start with an id that was used before: not run again. */
 class AlreadyStarted extends Data.TaggedError("AlreadyStarted")<{}> {}
 
-/** Schedule calls run this many at a time. */
+/** Schedule calls run this many at a time, in each namespace; and as many namespaces are looked at together. */
 const SCHEDULE_CONCURRENCY = 4
 
 /**
@@ -80,7 +80,44 @@ const scheduleDefinition = (
   }
 }
 
-/** `queueBase`: each tenant's runs go on `<queueBase>.<tenant>`, which only that tenant's workers poll. */
+/** A namespace, and whose runs are in it: one tenant's, or everyone's. */
+interface Space {
+  readonly client: Client
+  readonly serves: (tenant: TenantId) => boolean
+  readonly tenant?: TenantId
+}
+
+/**
+ * The namespaces of a `TEMPORAL_NAMESPACE` (`tenantNamespace`), over one connection. With one per tenant, only the
+ * tenants named when the API starts have one: making it is part of adding a tenant, and a run is never started in a
+ * namespace nobody made. Throws on a name that cannot be one.
+ */
+const spacesOf = (connection: Connection, pattern: string, tenants: readonly TenantId[]) => {
+  if (!isNamespacePerTenant(pattern)) {
+    const shared: Space = {
+      client: new Client({ connection, namespace: tenantNamespace(pattern, "") }),
+      serves: () => true
+    }
+    return { all: [shared], of: (_: TenantId) => Effect.succeed(shared) }
+  }
+  const own = new Map(tenants.map((tenant): [TenantId, Space] => [tenant, {
+    client: new Client({ connection, namespace: tenantNamespace(pattern, tenant) }),
+    serves: (t) => t === tenant,
+    tenant
+  }]))
+  return {
+    all: [...own.values()],
+    of: (tenant: TenantId) => {
+      const space = own.get(tenant)
+      return space
+        ? Effect.succeed(space)
+        : Effect.fail(
+          new Unavailable({ cause: `tenant ${tenant} has no Temporal namespace: it is not in scopes.json` })
+        )
+    }
+  }
+}
+
 const CLOSED: ReadonlySet<string> = new Set(["COMPLETED", "FAILED", "CANCELLED", "TERMINATED", "TIMED_OUT"])
 
 /** The run's workflow as Temporal has it; none when it knows no such run. */
@@ -92,119 +129,180 @@ const workflowOf = (client: Client, runId: RunId) =>
     })
   )
 
-const fromClient = (client: Client, queueBase: string, prefix: string): RunController => ({
-  ping: () => attempt(() => client.workflowService.getSystemInfo({})),
-  deliverApproval: (runId, d) => attempt(() => client.workflow.getHandle(runId).signal("approval", d)),
-  kill: (runId) => attempt(() => client.workflow.getHandle(runId).signal("kill")),
-  // Only what is known to be over is not open: a paused one, or a status this client does not know, is still going.
-  isOpen: (runId) => Effect.map(workflowOf(client, runId), (w) => w !== undefined && !CLOSED.has(w.status.name)),
-  isRunOf: (runId, tenant) =>
-    Effect.map(workflowOf(client, runId), (w) => w?.taskQueue === tenantQueue(queueBase, tenant)),
-  deliverMessage: (runId, m) => attempt(() => client.workflow.getHandle(runId).signal("message", m)),
-  // REJECT_DUPLICATE: a second start with the same id is not run again, even after the first finished (retention permitting).
-  start: (runId, input) =>
-    Effect.tryPromise({
-      try: () =>
-        client.workflow.start("agentRun", {
-          taskQueue: tenantQueue(queueBase, input.tenant),
-          workflowId: runId,
-          args: [input],
-          workflowIdReusePolicy: WorkflowIdReusePolicy.REJECT_DUPLICATE
-        }),
-      catch: (cause) =>
-        cause instanceof WorkflowExecutionAlreadyStartedError ? new AlreadyStarted() : new Unavailable({ cause })
-    }).pipe(
-      Effect.as({ started: true }),
-      Effect.catchTag("AlreadyStarted", () => Effect.succeed({ started: false }))
-    ),
-  syncSchedules: (jobs) =>
-    Effect.gen(function*() {
-      const wanted = new Map<string, { scheduled: ScheduledJob; schedule: NonNullable<Job["schedule"]> }>(
-        jobs.flatMap((j) =>
-          j.job.schedule ? [[`${prefix}${j.job.id}`, { scheduled: j, schedule: j.job.schedule }] as const] : []
-        )
+/** Makes the schedules of one namespace match `jobs`, all of its tenants'. Returns the jobs whose schedule was not set. */
+const syncSpace = (client: Client, jobs: readonly ScheduledJob[], queueBase: string, prefix: string) =>
+  Effect.gen(function*() {
+    // Asked first: a namespace that does not answer is said once, not once for each of its jobs.
+    const found = yield* call(async () => {
+      const ids: string[] = []
+      for await (const f of client.schedule.list()) ids.push(f.scheduleId)
+      return ids
+    })
+    const wanted = new Map<string, { scheduled: ScheduledJob; schedule: NonNullable<Job["schedule"]> }>(
+      jobs.flatMap((j) =>
+        j.job.schedule ? [[`${prefix}${j.job.id}`, { scheduled: j, schedule: j.job.schedule }] as const] : []
       )
-      // One job's schedule that cannot be set must not stop the others: each is tried, and the failures reported once
-      // all are done (the caller tries again later).
-      const failed: string[] = []
-      yield* Effect.forEach(wanted, ([id, { scheduled, schedule }]) => {
-        const def = scheduleDefinition(scheduled, schedule, queueBase, prefix)
-        if (!def) {
-          failed.push(scheduled.job.id)
-          return Effect.logError(`job ${scheduled.job.id}: schedule has no cron or every`)
-        }
-        return Effect.tryPromise({
-          // keep paused/running as the operators left it
-          try: () => client.schedule.getHandle(id).update((prev) => ({ ...def, state: prev.state })),
-          catch: (cause) => cause instanceof ScheduleNotFoundError ? new NoSchedule() : new Unavailable({ cause })
-        }).pipe(
-          Effect.catchTag("NoSchedule", () =>
-            attempt(() =>
-              client.schedule.create({
-                scheduleId: id,
-                ...def,
-                state: { paused: schedule.startPaused ?? false, note: "created from git" }
-              })
-            )),
-          Effect.catch((e) =>
-            Effect.sync(() => failed.push(scheduled.job.id)).pipe(
-              Effect.andThen(Effect.logError(`the schedule of job ${scheduled.job.id} cannot be set`, e))
-            )
-          )
-        )
-      }, { concurrency: SCHEDULE_CONCURRENCY, discard: true })
-      const found = yield* call(async () => {
-        const ids: string[] = []
-        for await (const f of client.schedule.list()) ids.push(f.scheduleId)
-        return ids
-      })
-      yield* Effect.forEach(
-        found.filter((id) => id.startsWith(prefix) && !wanted.has(id)),
-        (id) =>
-          attempt(() =>
-            client.schedule.getHandle(id).delete().catch((e: unknown) => {
-              // Temporal's list lags, so it may name one that is already gone: that is what was wanted.
-              if (!(e instanceof ScheduleNotFoundError)) throw e
-            })
-          ),
-        { concurrency: SCHEDULE_CONCURRENCY, discard: true }
-      )
-      if (failed.length > 0) {
-        return yield* Effect.fail(new Unavailable({ cause: `schedules not set for ${failed.sort().join(", ")}` }))
+    )
+    // One job's schedule that cannot be set must not stop the others: each is tried, and the failures reported once
+    // all are done (the caller tries again later).
+    const failed: Job[] = []
+    yield* Effect.forEach(wanted, ([id, { scheduled, schedule }]) => {
+      const def = scheduleDefinition(scheduled, schedule, queueBase, prefix)
+      if (!def) {
+        failed.push(scheduled.job)
+        return Effect.logError(`job ${scheduled.job.id}: schedule has no cron or every`)
       }
-    }),
-  scheduleStates: (jobIds) =>
-    Effect.forEach(jobIds, (id) =>
-      Effect.tryPromise({
-        try: () => client.schedule.getHandle(`${prefix}${id}`).describe(),
+      return Effect.tryPromise({
+        // keep paused/running as the operators left it
+        try: () => client.schedule.getHandle(id).update((prev) => ({ ...def, state: prev.state })),
         catch: (cause) => cause instanceof ScheduleNotFoundError ? new NoSchedule() : new Unavailable({ cause })
       }).pipe(
-        Effect.map((d): [string, ScheduleState][] => [[id, {
-          paused: d.state.paused,
-          nextRuns: d.info.nextActionTimes.slice(0, 3).map((t) => t.toISOString()),
-          lastRunAt: d.info.recentActions.at(-1)?.takenAt.toISOString()
-        }]]),
-        Effect.catchTag("NoSchedule", () => Effect.succeed([])) // no schedule: no state
-      ), { concurrency: SCHEDULE_CONCURRENCY }).pipe(Effect.map((pairs) => Object.fromEntries(pairs.flat()))),
-  setSchedulePaused: (jobId, paused, note) => attempt(async () => {
-    const h = client.schedule.getHandle(`${prefix}${jobId}`)
-    await (paused ? h.pause(note) : h.unpause(note))
+        Effect.catchTag("NoSchedule", () =>
+          attempt(() =>
+            client.schedule.create({
+              scheduleId: id,
+              ...def,
+              state: { paused: schedule.startPaused ?? false, note: "created from git" }
+            })
+          )),
+        Effect.catch((e) =>
+          Effect.sync(() => failed.push(scheduled.job)).pipe(
+            Effect.andThen(Effect.logError(`the schedule of job ${scheduled.job.id} cannot be set`, e))
+          )
+        )
+      )
+    }, { concurrency: SCHEDULE_CONCURRENCY, discard: true })
+    yield* Effect.forEach(
+      found.filter((id) => id.startsWith(prefix) && !wanted.has(id)),
+      (id) =>
+        attempt(() =>
+          client.schedule.getHandle(id).delete().catch((e: unknown) => {
+            // Temporal's list lags, so it may name one that is already gone: that is what was wanted.
+            if (!(e instanceof ScheduleNotFoundError)) throw e
+          })
+        ),
+      { concurrency: SCHEDULE_CONCURRENCY, discard: true }
+    )
+    return failed
   })
-})
 
-/** Scoped Temporal adapter: the connection is closed when the scope ends (graceful shutdown). */
+/** `queueBase`: each tenant's runs go on `<queueBase>.<tenant>`, which only that tenant's workers poll. */
+const overSpaces = (
+  connection: Connection,
+  spaces: ReturnType<typeof spacesOf>,
+  queueBase: string,
+  prefix: string
+): RunController => {
+  const clientOf = (tenant: TenantId) => Effect.map(spaces.of(tenant), (s) => s.client)
+  const signal = (runId: RunId, tenant: TenantId, name: "approval" | "message" | "kill", ...args: unknown[]) =>
+    Effect.flatMap(clientOf(tenant), (c) => attempt(() => c.workflow.getHandle(runId).signal(name, ...args)))
+  const found = (runId: RunId, tenant: TenantId) => Effect.flatMap(clientOf(tenant), (c) => workflowOf(c, runId))
+  return {
+    ping: () => attempt(() => connection.workflowService.getSystemInfo({})),
+    deliverApproval: (runId, d) => signal(runId, d.tenant, "approval", d),
+    kill: (runId, tenant) => signal(runId, tenant, "kill"),
+    deliverMessage: (runId, tenant, m) => signal(runId, tenant, "message", m),
+    // Only what is known to be over is not open: a paused one, or a status this client does not know, is still going.
+    isOpen: (runId, tenant) => Effect.map(found(runId, tenant), (w) => w !== undefined && !CLOSED.has(w.status.name)),
+    isRunOf: (runId, tenant) =>
+      Effect.map(found(runId, tenant), (w) => w?.taskQueue === tenantQueue(queueBase, tenant)),
+    // REJECT_DUPLICATE: a second start with the same id is not run again, even after the first finished (retention permitting).
+    start: (runId, input) =>
+      Effect.flatMap(clientOf(input.tenant), (client) => Effect.tryPromise({
+        try: () =>
+          client.workflow.start("agentRun", {
+            taskQueue: tenantQueue(queueBase, input.tenant),
+            workflowId: runId,
+            args: [input],
+            workflowIdReusePolicy: WorkflowIdReusePolicy.REJECT_DUPLICATE
+          }),
+        catch: (cause) =>
+          cause instanceof WorkflowExecutionAlreadyStartedError ? new AlreadyStarted() : new Unavailable({ cause })
+      })).pipe(
+        Effect.as({ started: true }),
+        Effect.catchTag("AlreadyStarted", () => Effect.succeed({ started: false }))
+      ),
+    syncSchedules: (jobs, tenant) =>
+      Effect.gen(function*() {
+        const theirs = tenant === undefined ? spaces.all : [yield* spaces.of(tenant)]
+        const behind = new Set<TenantId>()
+        const what: string[] = []
+        const unanswered: Unavailable[] = []
+        yield* Effect.forEach(
+          theirs,
+          (s) =>
+            syncSpace(s.client, jobs.filter((j) => s.serves(j.job.tenant)), queueBase, prefix).pipe(
+              Effect.map((failed) => {
+                for (const j of failed) behind.add(j.tenant)
+                what.push(...failed.map((j) => j.id))
+              }),
+              Effect.catch((e) =>
+                Effect.gen(function*() {
+                  unanswered.push(e)
+                  if (s.tenant === undefined) return
+                  behind.add(s.tenant)
+                  what.push(`any job of ${s.tenant}`)
+                  yield* Effect.logError(`the Temporal namespace of ${s.tenant} does not answer`, e)
+                })
+              )
+            ),
+          { concurrency: SCHEDULE_CONCURRENCY, discard: true }
+        )
+        const [first] = unanswered
+        if (first && unanswered.length === theirs.length) return yield* Effect.fail(first)
+        // A tenant with jobs and no namespace: only where each has its own, and it was not named at start.
+        if (tenant === undefined) {
+          for (const { job } of jobs.filter((j) => !theirs.some((s) => s.serves(j.job.tenant)))) {
+            behind.add(job.tenant)
+            what.push(job.id)
+          }
+        }
+        if (behind.size > 0) {
+          return yield* Effect.fail(new SchedulesNotSet({ tenants: behind, what: what.sort().join(", ") }))
+        }
+      }),
+    scheduleStates: (jobIds, tenant) =>
+      Effect.flatMap(clientOf(tenant), (client) =>
+        Effect.forEach(jobIds, (id) =>
+          Effect.tryPromise({
+            try: () => client.schedule.getHandle(`${prefix}${id}`).describe(),
+            catch: (cause) => cause instanceof ScheduleNotFoundError ? new NoSchedule() : new Unavailable({ cause })
+          }).pipe(
+            Effect.map((d): [string, ScheduleState][] => [[id, {
+              paused: d.state.paused,
+              nextRuns: d.info.nextActionTimes.slice(0, 3).map((t) => t.toISOString()),
+              lastRunAt: d.info.recentActions.at(-1)?.takenAt.toISOString()
+            }]]),
+            Effect.catchTag("NoSchedule", () => Effect.succeed([])) // no schedule: no state
+          ), { concurrency: SCHEDULE_CONCURRENCY })).pipe(Effect.map((pairs) => Object.fromEntries(pairs.flat()))),
+    setSchedulePaused: (jobId, tenant, paused, note) =>
+      Effect.flatMap(clientOf(tenant), (client) => attempt(async () => {
+        const h = client.schedule.getHandle(`${prefix}${jobId}`)
+        await (paused ? h.pause(note) : h.unpause(note))
+      }))
+  }
+}
+
+/**
+ * Scoped Temporal adapter: the connection is closed when the scope ends (graceful shutdown). `tenants`: those with a
+ * namespace, where each has its own (`TEMPORAL_NAMESPACE`).
+ */
 export const temporalControllerScoped = (
-  address = process.env.TEMPORAL_ADDRESS ?? "localhost:7233",
+  address: string,
+  tenants: readonly TenantId[],
   queueBase = process.env.TASK_QUEUE ?? "agent-runs",
-  scope = process.env.SCHEDULE_SCOPE
+  scope = process.env.SCHEDULE_SCOPE,
+  namespace = process.env.TEMPORAL_NAMESPACE ?? "default"
 ): Effect.Effect<RunController, Unavailable, Scope.Scope> =>
   Effect.gen(function*() {
     const connection = yield* Effect.acquireRelease(
       Effect.tryPromise({ try: () => Connection.connect({ address }), catch: (cause) => new Unavailable({ cause }) }),
       (c) => Effect.promise(() => c.close().catch(() => {})) // a finalizer never fails
     )
-    const prefix = yield* Effect.try({ try: () => schedulePrefix(scope), catch: (cause) => new Unavailable({ cause }) })
-    return fromClient(new Client({ connection }), queueBase, prefix)
+    return yield* Effect.try({
+      try: () => overSpaces(connection, spacesOf(connection, namespace, tenants), queueBase, schedulePrefix(scope)),
+      catch: (cause) => new Unavailable({ cause })
+    })
   })
 
 /** Temporal adapter, unscoped (tests): run id == workflow id; signals match the refund workflow ("approval", "kill"). */
@@ -212,11 +310,12 @@ export async function createTemporalController(
   address = process.env.TEMPORAL_ADDRESS ?? "localhost:7233",
   queueBase = process.env.TASK_QUEUE ?? "agent-runs",
   scope = process.env.SCHEDULE_SCOPE,
-  namespace?: string
+  namespace = process.env.TEMPORAL_NAMESPACE ?? "default",
+  tenants: readonly TenantId[] = []
 ): Promise<RunController> {
   const prefix = schedulePrefix(scope)
-  const client = new Client({ connection: await Connection.connect({ address }), ...(namespace ? { namespace } : {}) })
-  return fromClient(client, queueBase, prefix)
+  const connection = await Connection.connect({ address })
+  return overSpaces(connection, spacesOf(connection, namespace, tenants), queueBase, prefix)
 }
 
 export class RecordingController implements RunController {
@@ -260,7 +359,7 @@ export class RecordingController implements RunController {
       ? [[id, { nextRuns: [], ...base, paused: this.paused.get(id) ?? base?.paused ?? false }]]
       : []
   })))
-  setSchedulePaused: RunController["setSchedulePaused"] = (id, paused) =>
+  setSchedulePaused: RunController["setSchedulePaused"] = (id, _tenant, paused) =>
     Effect.sync(() => {
       this.paused.set(id, paused)
     })
@@ -272,7 +371,7 @@ export class RecordingController implements RunController {
     Effect.sync(() => {
       this.kills.push(runId)
     })
-  deliverMessage = (runId: RunId, m: { step: number; text: string; by: string }) =>
+  deliverMessage = (runId: RunId, _tenant: TenantId, m: { step: number; text: string; by: string }) =>
     Effect.sync(() => {
       this.messages.push({ runId, ...m })
     })

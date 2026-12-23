@@ -8,6 +8,7 @@ import { BadRequest, Conflict, NotFound, Unavailable } from "../domain/errors"
 import { runId as makeRunId } from "../domain/ids"
 import { inputFrom, readCapped } from "../domain/input"
 import { type Job, type JobA2a, jobHash } from "../domain/jobs"
+import { a2aRunId } from "../domain/run-ids"
 import type { Run } from "../domain/types"
 import { type ApiServices, StoreTag } from "../service"
 import {
@@ -124,10 +125,8 @@ const resource = (job: Job, a2a: JobA2a, isAdmitted: boolean) => ({
  * The run a message names: the same message from the same client is the same run. The tenant is part of it, as a
  * deleted console job's id may be taken by another.
  */
-const runIdOf = ({ client, job }: Caller, messageId: string) => {
-  const digest = createHash("sha256").update(`${job.tenant}\0${client}\0${messageId}`).digest("hex")
-  return makeRunId(`a2a-${job.id}-${digest.slice(0, 32)}`)
-}
+const runIdOf = ({ client, job }: Caller, messageId: string) =>
+  a2aRunId(job.id, `${job.tenant}\0${client}\0${messageId}`)
 
 const isRunOf = (jobId: string, id: string) =>
   id.startsWith(`a2a-${jobId}-`) && /^[0-9a-f]{32}$/.test(id.slice(`a2a-${jobId}-`.length))
@@ -149,7 +148,7 @@ const stateOf = (run: Run): A2aTask["state"] =>
  */
 const current = (run: Run) =>
   Effect.gen(function*() {
-    if (ENDED.has(stateOf(run)) || (yield* (yield* ControllerTag).isOpen(run.id))) return run
+    if (ENDED.has(stateOf(run)) || (yield* (yield* ControllerTag).isOpen(run.id, run.tenant))) return run
     // It may have reported its end while we asked.
     const read = yield* store((s: RunStore) => s.getRun(run.id))
     if (!read || ENDED.has(stateOf(read))) return read ?? run

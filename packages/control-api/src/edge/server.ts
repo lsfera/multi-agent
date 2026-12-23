@@ -13,6 +13,7 @@ import { loadPluginCatalog } from "../catalog/plugins-mcp"
 import { loadSkillCatalog } from "../catalog/skills"
 import { authMode, demoUsers, DevAuthenticator, listenHost, NoSignIn } from "../domain/auth"
 import { Unavailable } from "../domain/errors"
+import { tenantId } from "../domain/ids"
 import { type Job, loadJobs } from "../domain/jobs"
 import { loadScopes } from "../domain/scopes"
 import { poolQueryable, storePool } from "../store/migrations"
@@ -136,12 +137,8 @@ const main = Effect.scoped(Effect.gen(function*() {
       }
     })
   })
-  const controller: RunController = yield* Option.match(temporal, {
-    onNone: () => Effect.succeed<RunController>(new RecordingController()),
-    onSome: (address) => temporalControllerScoped(address)
-  })
-
-  // Jobs live in git. `app.ready()` makes Temporal's schedules match the admitted ones before we accept traffic (a failure stops startup).
+  // Jobs live in git. `app.ready()` makes Temporal's schedules match the admitted ones before we accept traffic. It stops
+  // startup when none could be checked; a tenant whose own could not is tried again below.
   // CONFIG_PROVIDER says where the documents are; SCOPES_FILE and JOBS_DIR locate them for the file provider.
   const jobsDir = yield* Config.option(Config.String("JOBS_DIR"))
   const scopesFile = yield* Config.String("SCOPES_FILE").pipe(
@@ -158,6 +155,11 @@ const main = Effect.scoped(Effect.gen(function*() {
   if (unknownTeam) {
     return yield* Effect.fail(new Unavailable({ cause: `job ${unknownTeam.id}: unknown team ${unknownTeam.team}` }))
   }
+  // Where each tenant has a Temporal namespace (TEMPORAL_NAMESPACE with {tenant}), those of scopes.json do.
+  const controller: RunController = yield* Option.match(temporal, {
+    onNone: () => Effect.succeed<RunController>(new RecordingController()),
+    onSome: (address) => temporalControllerScoped(address, Object.keys(scopes.tenants).map(tenantId))
+  })
 
   const catalogDir = yield* Config.String("CATALOG_DIR").pipe(
     Config.withDefault(new URL("../../../../mcp-catalog", import.meta.url).pathname)
@@ -283,6 +285,12 @@ const main = Effect.scoped(Effect.gen(function*() {
       Effect.tryPromise({ try: () => app.deliverEvents(), catch: (cause) => new Unavailable({ cause }) })
     )
   ).pipe(Effect.forkScoped)
+  // Which tenants are owed a check is known to each instance alone, so each tries its own (the check itself is locked).
+  yield* Effect.tryPromise({ try: () => app.retrySchedules(), catch: (cause) => new Unavailable({ cause }) }).pipe(
+    Effect.catch((e) => Effect.logWarning("checking schedules again failed", e)),
+    Effect.repeat(Schedule.spaced("1 minute")),
+    Effect.forkScoped
+  )
   yield* again("pruning events", () => app.pruneEvents(), "1 minute")
   // Asks Temporal about each run still going, so less often.
   // The sample runs have no workflow behind them, and would all be closed.

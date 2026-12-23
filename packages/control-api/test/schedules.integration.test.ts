@@ -4,6 +4,7 @@ import { Effect } from "effect"
 import { randomUUID } from "node:crypto"
 import { afterAll, describe, expect, it, vi } from "vitest"
 import { createTemporalController, decodeJob } from "../src"
+import type { SchedulesNotSet } from "../src/domain/errors"
 import { runId as runIdOf, tenantId } from "../src/domain/ids"
 import { jobHash } from "../src/domain/jobs"
 
@@ -14,6 +15,7 @@ const address = temporal.address
 afterAll(() => temporal.stop())
 const queue = `jobs-test-${randomUUID()}`
 const run = <A>(e: Effect.Effect<A, unknown>) => Effect.runPromise(e)
+const acme = tenantId("acme")
 
 describe("Temporal schedules and manual starts", () => {
   const ids: string[] = []
@@ -59,7 +61,7 @@ describe("Temporal schedules and manual starts", () => {
     })
     expect(first.state.paused).toBe(false)
 
-    await run(controller.setSchedulePaused(job.id, true, "test"))
+    await run(controller.setSchedulePaused(job.id, acme, true, "test"))
     await run(
       controller.syncSchedules([{
         job: { ...job, schedule: { every: "2h", overlap: "buffer_one" } },
@@ -70,7 +72,7 @@ describe("Temporal schedules and manual starts", () => {
     const second = await handle.describe()
     expect(second.state.paused).toBe(true) // operators' pause survives a redeploy
     expect(second.spec.intervals?.[0]?.every).toBe(2 * 3_600_000)
-    expect((await run(controller.scheduleStates([job.id])))[job.id]).toMatchObject({ paused: true })
+    expect((await run(controller.scheduleStates([job.id], acme)))[job.id]).toMatchObject({ paused: true })
     expect((second.action as { args: Array<{ approvalWaivers: string[] }> }).args[0]!.approvalWaivers).toEqual([
       "payments.refund"
     ])
@@ -92,10 +94,10 @@ describe("Temporal schedules and manual starts", () => {
     // Neither has any job: each deletes only what is its own.
     await run(second.syncSchedules([]))
     await run(unscoped.syncSchedules([]))
-    expect(Object.keys(await run(first.scheduleStates([job.id])))).toEqual([job.id])
+    expect(Object.keys(await run(first.scheduleStates([job.id], acme)))).toEqual([job.id])
     await vi.waitFor(async () => {
       await run(first.syncSchedules([]))
-      expect(await run(first.scheduleStates([job.id]))).toEqual({})
+      expect(await run(first.scheduleStates([job.id], acme))).toEqual({})
     }, { timeout: 30_000, interval: 500 })
   })
 
@@ -109,10 +111,10 @@ describe("Temporal schedules and manual starts", () => {
     const paused = await mk({ schedule: { every: "1h", overlap: "skip", startPaused: true } })
     const scheduled = (job: typeof keep) => ({ job, approvalWaivers: [], release: { id: "sha256:r" } })
     await run(controller.syncSchedules([scheduled(keep), scheduled(paused)]))
-    expect((await run(controller.scheduleStates([paused.id])))[paused.id]?.paused).toBe(true)
+    expect((await run(controller.scheduleStates([paused.id], acme)))[paused.id]?.paused).toBe(true)
     await run(controller.syncSchedules([scheduled(keep)]))
-    expect(await run(controller.scheduleStates([paused.id]))).toEqual({})
-    expect(Object.keys(await run(controller.scheduleStates([keep.id])))).toEqual([keep.id])
+    expect(await run(controller.scheduleStates([paused.id], acme))).toEqual({})
+    expect(Object.keys(await run(controller.scheduleStates([keep.id], acme)))).toEqual([keep.id])
   })
 
   it("has nothing to do for a stray schedule that is already gone, though Temporal still lists it", async () => {
@@ -128,7 +130,7 @@ describe("Temporal schedules and manual starts", () => {
     await vi.waitFor(async () => expect(await listed()).toHaveLength(jobs.length), { timeout: 30_000, interval: 200 })
     // Two instances find the same strays: whoever comes second is told there is no such schedule.
     await Promise.all([run(controller.syncSchedules([])), run(controller.syncSchedules([]))])
-    expect(await run(controller.scheduleStates(jobs.map((j) => j.id)))).toEqual({})
+    expect(await run(controller.scheduleStates(jobs.map((j) => j.id), acme))).toEqual({})
   })
 
   it("sets every other job's schedule when Temporal refuses one, then says which", async () => {
@@ -142,9 +144,10 @@ describe("Temporal schedules and manual starts", () => {
       { job: good, approvalWaivers: [], release }
     ])))
     expect(outcome._tag).toBe("Failure")
-    expect(String((outcome as { failure: { cause: unknown } }).failure.cause)).toBe(
-      `schedules not set for ${refused.id}`
-    )
+    expect((outcome as { failure: SchedulesNotSet }).failure).toMatchObject({
+      message: `schedules not set for ${refused.id}`,
+      tenants: new Set(["acme"])
+    })
     const client = new Client({ connection: await Connection.connect({ address }) })
     expect((await client.schedule.getHandle(`job-${good.id}`).describe()).state.paused).toBe(false)
   })

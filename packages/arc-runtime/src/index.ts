@@ -4,7 +4,7 @@ export { CaptureContent, captureContent, CaptureContentFromEnv } from "./content
 export * as core from "./core"
 export * from "./errors"
 export { fixedLimits, reporterLayerFromPromises, runtimeLayer, toolFromPromise } from "./layers"
-export { tenantQueue } from "./queues"
+export { isNamespacePerTenant, tenantNamespace, tenantQueue } from "./queues"
 export { recordedCall, recordedObject, recorderFor } from "./record"
 export { agentCapabilities, AgentRegistry, canonicalHash, descriptorHash } from "./registry"
 export * from "./rows"

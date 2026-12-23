@@ -244,6 +244,12 @@ Platforms that share a Temporal namespace (as the two of `pnpm demo supply` shar
 that no job wants. Set the scope before the platform has schedules: after a change, those made under the old one keep
 firing and are no longer shown or removed here, so delete them in Temporal.
 
+Each tenant's runs can be in a Temporal namespace of their own: `TEMPORAL_NAMESPACE=agents-{tenant}`, the same on the
+control API and on every worker, makes it `agents-acme` for acme. The namespaces are made beforehand, one for each tenant
+of `scopes.json`. When the two sides are given different settings, runs start where no worker looks and stay `running`.
+Without the setting all tenants share `default`. Runs and schedules do not move when it changes: see "Moving an
+installation" in [temporal-access-plan.md](temporal-access-plan.md).
+
 - **A peer** is `peer-catalog/<id>/peer.json` (`PEER_CATALOG_DIR`), reviewed in git: the card's address, the skill it
   must offer, the name of the secret with our token, what the model is told, a classification, a capability and a
   timeout. All are required ([peer-catalog/README.md](../peer-catalog/README.md)).
@@ -277,8 +283,7 @@ unassigned ticket); **push** = a producer hands the run its input (an event, a q
 - A person with both `tenant_admin` and `manager` can write a job in the console and admit it: no separation of duties
   is enforced between the two.
 - The console shows the release in force and the admitted versions, not a name's history or what changed between them.
-- Workers and the API reach one Temporal namespace, with no credential of their own. The API takes a run's reports only from
-  its tenant, but a worker that spoke to Temporal directly could signal, start or read another tenant's run. Where tenants'
-  workers do not trust each other, Temporal needs access control of its own: a namespace per tenant, each with a credential
-  ([temporal-access-plan.md](temporal-access-plan.md), not built yet).
+- Workers and the API reach Temporal with no credential of their own. The API takes a run's reports only from its tenant, but
+  a worker that spoke to Temporal directly could signal, start or read another tenant's run, also with a namespace per
+  tenant: it is a credential for each that will keep them apart ([temporal-access-plan.md](temporal-access-plan.md), T2).
 - "This job id is already taken" tells a tenant administrator that another tenant uses the id.

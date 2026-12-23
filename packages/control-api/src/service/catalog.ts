@@ -101,7 +101,7 @@ export const grantPlugin = Effect.fn("api.grantPlugin")(function*(user: User, id
   }
   yield* store((s: ConfigStore) => s.putGrant(grant))
   yield* auditPlugin(user, `${id} ${plugin.version} granted (${grant.tools.join(",")}): ${reason}`, at)
-  yield* reconcileSchedules // a job that reads the server is another release: out of the catalog until admitted again
+  yield* reconcileSchedules(user.tenant) // a job that reads the server is another release: out of the catalog until admitted again
   return { ok: true }
 })
 
@@ -116,7 +116,7 @@ export const removePlugin = Effect.fn("api.removePlugin")(function*(user: User, 
   if (grant.hosted) {
     yield* store((s: ConfigStore) => s.deleteGrant(grant))
     yield* auditPlugin(user, `${id} removed`, at)
-    yield* reconcileSchedules
+    yield* reconcileSchedules(user.tenant)
     return { ok: true }
   }
   const { detail: _, healthy: __, ...kept } = grant
@@ -131,7 +131,7 @@ export const removePlugin = Effect.fn("api.removePlugin")(function*(user: User, 
     })
   )
   yield* auditPlugin(user, `${id} removal requested`, at)
-  yield* reconcileSchedules
+  yield* reconcileSchedules(user.tenant)
   return { ok: true }
 })
 
@@ -214,7 +214,7 @@ export const installerReport = Effect.fn("api.installerReport")(function*(body: 
   if (r.phase === "removed") {
     if (grant.desired !== "removed") return yield* superseded()
     yield* store((s: ConfigStore) => s.deleteGrant(grant))
-    yield* reconcileSchedules
+    yield* reconcileSchedules(r.tenant)
     return { ok: true }
   }
   const phase = r.phase
@@ -233,6 +233,6 @@ export const installerReport = Effect.fn("api.installerReport")(function*(body: 
   )
   if (!won) return yield* superseded()
   // A failed install takes the server out of the releases that read it, and one that recovers puts it back.
-  if (phase !== grant.phase) yield* reconcileSchedules
+  if (phase !== grant.phase) yield* reconcileSchedules(r.tenant)
   return { ok: true }
 })

@@ -39,14 +39,15 @@ export const ingestAgent = Effect.fn("api.ingestAgent")(function*(body: unknown)
       }
       yield* keepVersion(agent.tenant, "worker", agentVersion(spec))
     }
-    yield* Ref.set(owed, true) // before the write, so a repeat still finishes the job if anything below fails
+    // Before the write, so a repeat still finishes the job if anything below fails.
+    yield* Ref.update(owed, (o) => new Set(o).add(agent.tenant))
     yield* store((s: DefinitionStore) => s.upsertAgent(agent))
     const ts = yield* nowIso
     yield* store((s: AuditStore) =>
       s.appendAudit({ runId: "-", ts, step: "agent.registered", outcome: `${agent.id} for ${agent.tenant}` })
     )
   }
-  if (changed || (yield* Ref.get(owed))) yield* reconcileSchedules
+  if (changed || (yield* Ref.get(owed)).has(agent.tenant)) yield* reconcileSchedules(agent.tenant)
 })
 
 /** The registration shape (and the runtime's readonly declaration) as a stored agent, in plain copies. */

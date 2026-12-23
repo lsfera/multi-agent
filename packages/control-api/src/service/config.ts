@@ -126,7 +126,7 @@ export const putBinding = Effect.fn("api.putBinding")(function*(user: User, body
   const setAt = yield* nowIso
   yield* store((s: ConfigStore) => s.putBinding({ ...b, tenant: user.tenant, setBy: user.id, setAt }))
   yield* auditBinding(user, b, `set to ${b.secret}${b.allowOverride ? "" : " (no override below)"}`, setAt)
-  yield* reconcileSchedules // a job whose key changed is out of the catalog until admitted again
+  yield* reconcileSchedules(user.tenant) // a job whose key changed is out of the catalog until admitted again
   return { ok: true }
 })
 
@@ -136,7 +136,7 @@ export const deleteBinding = Effect.fn("api.deleteBinding")(function*(user: User
   yield* require_(user, "config/write", scopeRef(user, scope, true))
   yield* store((s: ConfigStore) => s.deleteBinding({ ...b, tenant: user.tenant }))
   yield* auditBinding(user, b, "removed", yield* nowIso)
-  yield* reconcileSchedules
+  yield* reconcileSchedules(user.tenant)
   return { ok: true }
 })
 

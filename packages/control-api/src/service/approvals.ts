@@ -92,7 +92,10 @@ const deliver = Effect.fn("api.deliverDecision")(function*(a: Approval) {
   }).pipe(
     Effect.as("told" as const),
     Effect.catch((e) =>
-      Effect.flatMap(controller.isOpen(a.runId), (open) => open ? Effect.fail(e) : Effect.succeed("ended" as const))
+      Effect.flatMap(
+        controller.isOpen(a.runId, a.tenant),
+        (open) => open ? Effect.fail(e) : Effect.succeed("ended" as const)
+      )
     )
   )
   if (told === "ended") {
