@@ -1,4 +1,4 @@
-# Agent packs: install an agent and its parts as one (PLAN)
+# Agent packs: install an agent and its parts as one
 
 Written 2026-12-23, from Luca's request for a better way to manage agent installation. All seven decisions were
 accepted as recommended the same day. Items marked [Unverified] are not confirmed. Each iteration is its own branch from
@@ -10,7 +10,7 @@ accepted as recommended the same day. Items marked [Unverified] are not confirme
 | K2 Install and detach, packs from a file | built 2026-12-23 |
 | K3 Console | built 2026-12-23 |
 | K4 Upgrade, settings and removal | built 2026-12-23 |
-| K5 Revenue as the first real pack | next |
+| K5 Revenue as the first real pack | built 2026-12-23 |
 
 ## Context
 An agent that does a job is several things: the revenue example is one API integration, six agents, two skills and three
@@ -71,8 +71,8 @@ manager admits.
 - A hash of all this. Installing sends it back, and is refused (409) if anything changed meanwhile, as admission does
   with a release.
 
-For example, `lead-qualification` uses the secret `crm-hook`, which is not in acme's `hookSecrets`. It works today only
-because jobs in git skip that check. The preview would say so.
+For example, `lead-qualification` uses the secret `crm-hook`, which was not in acme's `hookSecrets`. It worked only because
+jobs in git skip that check; the preview says so (K5 added it).
 
 ### Install
 1. Cedar: `definitions/write` and `integrations/write`, both. An install does nothing its admin could not do by hand, so
@@ -219,11 +219,27 @@ As built: `service/pack-plan.ts` (what a change would do), `service/packs.ts` (d
 **K5. Revenue as the first real pack.** Its files move to `packs/revenue`, and `pnpm demo revenue` installs it through the
 same API. Docs: `docs/agent-spec.md`, `docs/jobs.md`, a guide to writing a pack.
 
+As built: [`packs/revenue`](../packs/revenue), installed by `pnpm demo revenue` through the console's own routes
+(`apps/worker/src/demo-pack.ts`), and the guide in [packs/README.md](../packs/README.md). It has four settings: the back
+office's address (required), the model, when the digest is written, and the webhook's secret.
+- **The jobs have other ids now** (`acme-collections`), and so has the webhook's address (`/hooks/acme-lead-qualification`).
+- **The pattern examples have copies of the two agents they borrowed**, and an API of their own (`office`). Had they used the
+  pack's, an agent in git would have kept the pack from ever being removed.
+- **An agent that git had can be forgotten.** A worker's registration is kept when the file goes, so whoever ran revenue from
+  git could not have installed the pack: its ids stayed taken. A tenant admin now forgets such an agent in the tenant
+  settings (`DELETE /api/agents/:id`), unless a job there runs it, alone or in a team. Only the registration goes, never an
+  agent saved in the console under that id. **Known limit:** nothing records when a worker last announced an agent, so for
+  up to 15 seconds after it is forgotten the id looks free although a worker may still serve it. Look again before
+  installing a pack that uses the id; closing this needs a last-seen time on the registration.
+
 Files: `packages/control-api/src/{catalog/packs.ts,service/packs.ts,service/definitions.ts,service/integrations.ts,
 domain/versions.ts,store/*,edge/app.ts,edge/events.ts}`, `packages/contracts`, `apps/console`, `deploy/images/Dockerfile`.
 No change to the workflow, the worker's code or the package layering is expected.
 
-**Measure:** the time and the number of steps from an empty tenant to an admitted revenue job, by hand today against K3.
+**Measured** (2026-12-23), from an empty tenant to three admitted jobs. By hand: 12 forms, in an order that has to be right
+(the API with its document and five operations, two skills, six agents, three jobs), then three admissions. As a pack: one
+form with one field to fill in, a preview, then the same three admissions. The machine's part, from starting the whole
+platform with `pnpm demo revenue` to the third admission, took 9 seconds. How long a person takes was not measured.
 
 ## Risks
 - **The refactored checks** decide what may be saved in the console too. The existing definition tests must pass

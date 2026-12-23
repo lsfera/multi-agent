@@ -75,8 +75,8 @@ const AGENTS = [
   "sales-helper",
   "pack-desk",
   "pack-planner",
-  "payment-analyst",
-  "revenue-digest",
+  "overdue-analyst",
+  "weekly-digest",
   "panel-desk",
   "credit-assessor"
 ]
@@ -143,7 +143,7 @@ const frontDesk = (user: string): Call => {
 
 const billingHelper = (user: string): Call =>
   stepsSoFar(user) === 0
-    ? ["backoffice__listOverdue", note]
+    ? ["office__listOverdue", note]
     : ["finish_run", {
       answer:
         resultAt(user, 1).invoices.filter((i: any) => i.customerName.includes("Ada")).map((i: any) =>
@@ -153,7 +153,7 @@ const billingHelper = (user: string): Call =>
 
 const salesHelper = (user: string): Call =>
   stepsSoFar(user) === 0
-    ? ["backoffice__listLeads", note]
+    ? ["office__listLeads", note]
     : ["finish_run", {
       answer: resultAt(user, 1).leads.map((l: any) => `${l.company}: ${l.qualified ? "qualified" : "not qualified"}`)
         .join("; ")
@@ -162,8 +162,8 @@ const salesHelper = (user: string): Call =>
 // -- Plan then execute --
 
 const PLAN = [
-  { agent: "payment-analyst", task: "Which overdue invoices may be reminded, with reasons." },
-  { agent: "revenue-digest", task: "The weekly digest." }
+  { agent: "overdue-analyst", task: "Which overdue invoices may be reminded, with reasons." },
+  { agent: "weekly-digest", task: "The weekly digest." }
 ]
 const packPlanner = (user: string): Call => {
   const rogue = String(memberTask(user).request).includes("[rogue]")
@@ -172,7 +172,7 @@ const packPlanner = (user: string): Call => {
     : PLAN
   return ["finish_run", { plan: JSON.stringify(plan) }]
 }
-const ALLOWED = new Set(["payment-analyst", "revenue-digest"])
+const ALLOWED = new Set(["overdue-analyst", "weekly-digest"])
 
 /** Plan first, check it, then one step per call, in order. */
 const packDesk = (user: string): Call => {
@@ -190,12 +190,12 @@ const packDesk = (user: string): Call => {
 }
 const analyst = (user: string): Call =>
   stepsSoFar(user) === 0
-    ? ["backoffice__listOverdue", note]
+    ? ["office__listOverdue", note]
     : ["finish_run", { answer: JSON.stringify(resultAt(user, 1).invoices.map((i: any) => i.invoiceId)) }]
 const digest = (user: string): Call => {
   const s = stepsSoFar(user)
-  if (s === 0) return ["backoffice__listOverdue", note]
-  if (s === 1) return ["backoffice__listLeads", note]
+  if (s === 0) return ["office__listOverdue", note]
+  if (s === 1) return ["office__listLeads", note]
   const invoices: Array<{ amount: number }> = resultAt(user, 1).invoices
   return ["finish_run", { overdueTotal: invoices.reduce((sum, i) => sum + i.amount, 0), summary: "weekly digest" }]
 }
@@ -210,7 +210,7 @@ const SPLITS: Record<string, string[]> = {
 }
 const assessor = (user: string): Call => {
   const request = String(memberTask(user).request ?? memberTask(user))
-  if (stepsSoFar(user) === 0) return ["backoffice__listOverdue", note]
+  if (stepsSoFar(user) === 0) return ["office__listOverdue", note]
   const split = Object.keys(SPLITS).find((k) => request.includes(k))
   if (split) {
     const n = arrived.get(request) ?? 0
@@ -366,7 +366,7 @@ beforeAll(async () => {
   await ok("carol", "POST", "/api/integrations", {
     ...integration,
     baseUrl: await listen(office.server),
-    document: await json("agents/examples/revenue/openapi.json")
+    document: await json("packs/revenue/integrations/backoffice.openapi.json")
   })
 
   connection = await Connection.connect({ address: temporal.address })
@@ -467,15 +467,15 @@ describe("plan then execute", () => {
     expect(result).toMatchObject({
       status: "succeeded",
       output: {
-        plan: "payment-analyst > revenue-digest",
-        report: "payment-analyst: succeeded; revenue-digest: succeeded"
+        plan: "overdue-analyst > weekly-digest",
+        report: "overdue-analyst: succeeded; weekly-digest: succeeded"
       }
     })
     // Planning is its own round, and each step of the plan is a round of one: never two at once.
     expect(await delegations("pack")).toEqual([
       "pack-planner pack.0.1",
-      "payment-analyst pack.1.1",
-      "revenue-digest pack.2.1"
+      "overdue-analyst pack.1.1",
+      "weekly-digest pack.2.1"
     ])
   }, 180_000)
 

@@ -4,13 +4,14 @@ import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { type Call, signIn } from "./client"
 import { setUpIntegration } from "./demo-integration"
+import { setUpPack } from "./demo-pack"
 
-// A demo as a test, against a running control API (dev sign-in) and generic worker: adds the integration as the tenant
-// admin, then as the manager tests the job's release on the platform (a trial run, compared there with what the job's
-// test expects) and admits it if it passed. A step already done is left as it is; a saved integration that lacks what the demo wants, or says it
-// differently (an earlier version, or another demo's with the same id), is replaced. A job that holds a conversation is
-// only set up and admitted: a person has it, in the console's Chat. Needs what the demo needs: its API and its model.
-//   pnpm --filter @agent-platform/worker demo-test [demo.json]
+// A demo as a test, against a running control API (dev sign-in) and generic worker: installs the agent pack or adds the
+// integration as the tenant admin, then as the manager tests the job's release on the platform (a trial run, compared
+// there with what the job's test expects) and admits it if it passed. A step already done is left as it is; a saved
+// integration that lacks what the demo wants, or says it differently (an earlier version, or another demo's with the
+// same id), is replaced. A job that holds a conversation is only set up and admitted: a person has it, in the console's
+// Chat. Needs what the demo needs: its API and its model.   pnpm --filter @agent-platform/worker demo-test [demo.json]
 
 const IntegrationSchema = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -28,6 +29,11 @@ type Integration = typeof IntegrationSchema.Type
 const DemoSchema = Schema.Struct({
   integration: Schema.optional(IntegrationSchema),
   integrations: Schema.optional(Schema.Array(IntegrationSchema)),
+  /** An agent pack to install (packs/), with the settings it needs. Its jobs are admitted as those of alsoAdmit are. */
+  pack: Schema.optional(Schema.Struct({
+    id: Schema.NonEmptyString,
+    settings: Schema.Record(Schema.String, Schema.Unknown)
+  })),
   /** Catalog servers to grant the tenant, with every tool of each. */
   grants: Schema.optional(Schema.Array(Schema.NonEmptyString)),
   /** The job to test and admit; a demo of several jobs may name them all in alsoAdmit instead. */
@@ -42,7 +48,7 @@ const file = process.argv[2]
 const demo = Schema.decodeUnknownSync(DemoSchema)(JSON.parse(await readFile(file, "utf8")))
 
 // A file that asks for neither is a mistake (a misspelt key, say), not a demo that passed.
-if (demo.job === undefined && !demo.alsoAdmit?.length) throw new Error("the demo names no job")
+if (demo.job === undefined && !demo.alsoAdmit?.length && !demo.pack) throw new Error("the demo names no job")
 
 const integrations: readonly Integration[] = [
   ...(demo.integration ? [demo.integration] : []),
@@ -133,13 +139,15 @@ for (const { documentUrl, documentFile, ...integration } of integrations) {
   console.log(`integration ${integration.id}: ${await setUpIntegration(admin, { ...integration, document })}`)
 }
 for (const id of demo.grants ?? []) await grant(admin, id)
+const pack = demo.pack && await setUpPack(admin, demo.pack)
+if (demo.pack && pack) console.log(`pack ${demo.pack.id}: ${pack.said}`)
 const manager = await signIn("mia")
 const served = (agentId: string) =>
   until(`the worker to register ${agentId} (is it running?)`, async () => {
     const agents = await admin<Array<{ id: string }>>("/api/agents")
     return agents.some((a) => a.id === agentId) || undefined
   })
-for (const id of demo.alsoAdmit ?? []) {
+for (const id of [...(pack?.jobs ?? []), ...(demo.alsoAdmit ?? [])]) {
   await served((await jobOf(manager, id)).agentId)
   await admit(manager, id)
 }

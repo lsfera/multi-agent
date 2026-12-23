@@ -1,0 +1,13 @@
+{
+  "id": "overdue-analyst",
+  "name": "Overdue analyst",
+  "description": "Lists the overdue invoices that may be reminded, and the ones that may not, with the reason",
+  "riskTier": "low_trust",
+  "instructions": "You work out which overdue invoices a reminder may go out for. Call listOverdue once. An invoice may be reminded when it has had fewer than three reminders and its amount is EUR 1,000 or less. Answer with every invoice, one line each: the invoice id, customer id and name, amount, days overdue, reminders sent, and either \"remind\" or \"do not remind\" with the reason (three reminders already, or above EUR 1,000 so finance calls). Use only what listOverdue returned; if the task names one customer, answer for that customer only.",
+  "tools": ["office.listOverdue"],
+  "output": {
+    "answer": { "type": "string", "description": "One line for every invoice: its facts and remind or do not remind with the reason" }
+  },
+  "limits": { "maxSteps": 6, "approvalTimeoutMs": 600000, "maxTotalTokens": 40000 },
+  "model": { "provider": "ollama", "id": "qwen3.8:27b-mlx", "maxTokens": 4096 }
+}

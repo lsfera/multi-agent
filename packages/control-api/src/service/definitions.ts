@@ -247,6 +247,32 @@ export const tryAgent = Effect.fn("api.tryAgent")(function*(user: User, id: stri
   return { runId }
 })
 
+/**
+ * Takes an agent of git off the list of those a worker registered, which is kept when its file goes: its id is then free,
+ * for a pack that brings the agent now, say. Only the registration goes: an agent saved in the console under the same id,
+ * and the tests kept of it, are left alone. If a worker still serves the one of git, it is back at that worker's next
+ * announcement, within seconds.
+ */
+export const forgetAgent = Effect.fn("api.forgetAgent")(function*(user: User, id: string) {
+  yield* require_(user, "definitions/write", ref(user, id))
+  const agents = yield* store((s: DefinitionStore) => s.listAgents(user.tenant))
+  const agent = agents.find((a) => a.id === id)
+  if (!agent) return yield* Effect.fail(new NotFound())
+  if (agent.source === "console") {
+    return yield* Effect.fail(new Conflict({ reason: "this agent was made in the console: delete it there" }))
+  }
+  // A job's release covers its agent and that agent's team, so without any of them its admission would be stale.
+  const leads = new Set(agents.filter((a) => a.team?.includes(id)).map((a) => a.id))
+  const job = (yield* tenantJobs(user.tenant)).find((j) => j.agentId === id || leads.has(j.agentId))
+  if (job) {
+    const how = job.agentId === id ? "" : `, in the team of ${job.agentId}`
+    return yield* Effect.fail(new Conflict({ reason: `job ${job.id} uses this agent${how}` }))
+  }
+  yield* store((s: DefinitionStore) => s.deleteAgent(user.tenant, id))
+  yield* audit(user, `agent ${id} of git forgotten`, yield* nowIso)
+  return { ok: true }
+}, oneAtATime)
+
 export const deleteAgent = Effect.fn("api.deleteAgent")(function*(user: User, id: string) {
   yield* require_(user, "definitions/write", ref(user, id))
   const made = yield* store((s: DefinitionStore) => s.listAgentDefinitions(user.tenant))

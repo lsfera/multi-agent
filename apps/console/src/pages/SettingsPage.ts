@@ -2,9 +2,9 @@ import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { SaveSettings } from "../api/commands"
+import { ForgetAgent, SaveSettings } from "../api/commands"
 import { GetAgents, GetSettings } from "../api/queries"
-import { failureText, Loading, PageHeader, Problem } from "../ui"
+import { ConfirmButton, failureText, Loading, PageHeader, Problem } from "../ui"
 
 const SettingsPageMessage = UiSchema.TaggedEnum({
   ToggledSeparation: { on: Schema.Boolean },
@@ -12,7 +12,10 @@ const SettingsPageMessage = UiSchema.TaggedEnum({
   UpdatedCap: { cap: Schema.String },
   ClickedSave: {},
   SucceededSaveSettings: {},
-  FailedSaveSettings: { reason: Schema.String }
+  FailedSaveSettings: { reason: Schema.String },
+  ConfirmedForget: { agentId: Schema.String },
+  SucceededForget: { agentId: Schema.String },
+  FailedForget: { reason: Schema.String }
 })
 
 /** The tenant's settings and the agents its workers serve. */
@@ -23,7 +26,9 @@ export const SettingsPage = Html.component({
     separation: Schema.NullOr(Schema.Boolean),
     capped: Schema.NullOr(Schema.Boolean),
     cap: Schema.NullOr(Schema.String),
-    message: Schema.NullOr(Schema.String)
+    message: Schema.NullOr(Schema.String),
+    /** What came of forgetting an agent. */
+    forgot: Schema.NullOr(Schema.String)
   }),
   message: SettingsPageMessage,
   queries: {
@@ -31,7 +36,7 @@ export const SettingsPage = Html.component({
     agents: { query: GetAgents, args: () => ({}) }
   }
 }).make({
-  init: () => ({ separation: null, capped: null, cap: null, message: null }),
+  init: () => ({ separation: null, capped: null, cap: null, message: null, forgot: null }),
   update: {
     ToggledSeparation: ($, { on }) => $.evolve({ separation: on }),
     ToggledCap: ($, { on }) => $.evolve({ capped: on }),
@@ -56,7 +61,20 @@ export const SettingsPage = Html.component({
       )
     },
     SucceededSaveSettings: ($) => $.evolve({ message: "Saved." }),
-    FailedSaveSettings: ($, { reason }) => $.evolve({ message: reason })
+    FailedSaveSettings: ($, { reason }) => $.evolve({ message: reason }),
+    ConfirmedForget: ($, { agentId }) =>
+      $.evolve({ forgot: null }).run(
+        ForgetAgent.make({ agentId }).pipe(Command.match({
+          onSuccess: () => SettingsPageMessage.SucceededForget({ agentId }),
+          onFailure: (e) => SettingsPageMessage.FailedForget({ reason: e.message })
+        }))
+      ),
+    SucceededForget: ($, { agentId }) =>
+      $.evolve({
+        forgot:
+          `Forgot ${agentId}. If a worker still serves it, it is back within seconds: look again before you use its id.`
+      }),
+    FailedForget: ($, { reason }) => $.evolve({ forgot: reason })
   },
   view: (h, model) =>
     h.section(
@@ -106,9 +124,10 @@ export const SettingsPage = Html.component({
         }
       }),
       h.h3("Agents"),
+      model.forgot !== null && h.p.class("notice").attr("role", "status").children(model.forgot),
       AsyncResult.isSuccess(h.queries.agents) &&
         h.queries.agents.value.map((a) =>
-          h.div.key(a.id).class("card").children(
+          h.div.key(a.id).class("card").attr("aria-label", `registered agent ${a.id}`).children(
             h.div(
               h.strong(a.name),
               " ",
@@ -132,7 +151,21 @@ export const SettingsPage = Html.component({
                 )
               ))
             ),
-            h.div.class("muted").children("Which calls need approval is decided by policy, not by the agent.")
+            h.div.class("muted").children("Which calls need approval is decided by policy, not by the agent."),
+            a.source !== "console" && h.div.class("row", "wrapping").children(
+              ConfirmButton(h, {
+                key: `forget ${a.id}`,
+                props: {
+                  label: "Forget",
+                  confirm: "Click again to forget this agent",
+                  busy: h.isRunning(ForgetAgent)
+                },
+                onEmit: { Confirmed: () => SettingsPageMessage.ConfirmedForget({ agentId: a.id }) }
+              }),
+              h.span.class("muted").children(
+                "It comes from git. If its file is gone and no worker serves it any more, forget it: its id is then free."
+              )
+            )
           )
         )
     )

@@ -1,5 +1,5 @@
-// The revenue examples end to end: the control API on a real Postgres, the generic worker on a real Temporal server,
-// the made-up back office over HTTP, and the agents, skills and integration as they ship. A collections desk (a lead
+// The revenue pack end to end: installed as `pnpm demo revenue` does, its jobs admitted, on the control API on a real
+// Postgres, the generic worker on a real Temporal server and the made-up back office over HTTP. A collections desk (a lead
 // and its team) chases overdue invoices; a qualifier scores leads; a digest adds up what is overdue. Only the model is
 // scripted, as a model that follows its instructions and skills would act. Needs Docker.
 import { tenantQueue } from "@agent-platform/arc-runtime"
@@ -8,7 +8,8 @@ import {
   createTemporalController,
   demoUsers,
   DevAuthenticator,
-  loadSkillCatalog,
+  loadPackCatalog,
+  packsRoot,
   poolQueryable,
   PostgresStore,
   type RunDetail,
@@ -19,17 +20,17 @@ import { type Postgres, startPostgres, startTemporal, type Temporal } from "@age
 import { serve } from "@hono/node-server"
 import { Client, Connection } from "@temporalio/client"
 import { ConfigProvider, Effect, Fiber } from "effect"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import pg from "pg"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import type { Call as ApiCall } from "../src/client"
+import { setUpPack } from "../src/demo-pack"
 import { program } from "../src/program"
 
 const TASK_QUEUE = "revenue-test"
-const root = new URL("../../../", import.meta.url)
-const json = async (path: string) => JSON.parse(await readFile(new URL(path, root), "utf8"))
 
 const listen = (server: Server) =>
   new Promise<string>((resolve) =>
@@ -228,11 +229,10 @@ const model = createServer((request, response) => {
 // ---- The platform ----
 
 const auth = new DevAuthenticator("test", demoUsers)
-const SKILLS = ["dunning-rules", "lead-scoring"]
 const scopes: Scopes = {
   levels: ["organization", "tenant"],
   organization: {},
-  tenants: { acme: { teams: [], secrets: [], hookSecrets: [], skills: SKILLS } }
+  tenants: { acme: { teams: [], secrets: [], hookSecrets: ["crm-hook"] } }
 }
 
 let postgres: Postgres
@@ -243,7 +243,7 @@ let api: ReturnType<typeof serve>
 let client: Client
 let connection: Connection
 let worker: Fiber.Fiber<unknown, unknown>
-let agents = ""
+let specs = ""
 
 const call = async (who: string, method: string, path: string, body?: unknown) => {
   const response = await app.request(path, {
@@ -267,6 +267,9 @@ const start = (agentId: string, workflowId: string, input: Record<string, unknow
     args: [{ agentId, tenant: "acme", requester: "dave", input }]
   })
 
+/** Runs an admitted job of the pack, as the operator would. */
+const runJob = async (job: string): Promise<string> => (await ok("dave", "POST", `/api/jobs/${job}/run`, {})).runId
+
 /** Decides the next approval a run asks for, as someone who did not ask for the run. */
 const decide = async (runId: string, approved: boolean) => {
   let pending: RunDetail["approvals"][number] | undefined
@@ -288,26 +291,6 @@ beforeAll(async () => {
   const store = new PostgresStore(poolQueryable(pool))
   await Effect.runPromise(store.ensureSchema())
 
-  // The agents as they ship, on the scripted model.
-  agents = await mkdtemp(join(tmpdir(), "revenue-specs-"))
-  for (
-    const id of [
-      "collections-desk",
-      "payment-analyst",
-      "reminder-writer",
-      "reminder-sender",
-      "lead-qualifier",
-      "revenue-digest"
-    ]
-  ) {
-    const spec = await json(`agents/specs/${id}.spec.json`)
-    await writeFile(
-      join(agents, `${id}.spec.json`),
-      JSON.stringify({ ...spec, model: { provider: "ollama", id: "stand-in" } })
-    )
-  }
-
-  const skills = await Effect.runPromise(loadSkillCatalog(new URL("skills", root).pathname))
   app = createApp({
     store,
     auth,
@@ -315,7 +298,7 @@ beforeAll(async () => {
     controller: await createTemporalController(temporal.address, TASK_QUEUE),
     ingestToken: "ingest",
     scopes,
-    skills: { list: () => skills.list() }
+    packs: await Effect.runPromise(loadPackCatalog(packsRoot))
   })
   const apiUrl = await new Promise<string>((resolve) => {
     api = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" }, (info) => {
@@ -323,28 +306,40 @@ beforeAll(async () => {
     })
   })
 
-  // The tenant admin adds the back office as the demo does.
-  const { documentFile, baseUrl: _, ...integration } = (await json("agents/examples/revenue/demo.json")).integration
-  await ok("carol", "POST", "/api/integrations", {
-    ...integration,
-    baseUrl: await listen(office.server),
-    document: await json(`agents/examples/revenue/${documentFile}`)
-  })
-
   connection = await Connection.connect({ address: temporal.address })
   client = new Client({ connection })
+  specs = await mkdtemp(join(tmpdir(), "no-specs-")) // nothing in git: every agent comes from the pack
   const env = {
     TEMPORAL_ADDRESS: temporal.address,
     TASK_QUEUE,
     CONTROL_API_URL: apiUrl,
     INGEST_TOKEN: "ingest",
-    AGENTS_DIR: agents,
+    AGENTS_DIR: specs,
     REST_INTERNAL_HOSTS: "127.0.0.1",
     OLLAMA_URL: await listen(model)
   }
   worker = Effect.runFork(
     program.pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env })))
   )
+
+  // The tenant admin installs the pack as the demo does, on the scripted model.
+  const admin: ApiCall = (path, body, method = body === undefined ? "GET" : "POST") => ok("carol", method, path, body)
+  const wanted = {
+    id: "revenue",
+    settings: { address: await listen(office.server), model: { provider: "ollama", id: "stand-in" } }
+  }
+  const { jobs, said } = await setUpPack(admin, wanted)
+  expect(said).toBe("version 1.0.0 installed")
+  expect(await setUpPack(admin, wanted)).toEqual({ jobs, said: "there" })
+
+  // A manager admits each job, once a worker serves its agent.
+  for (const id of jobs) {
+    await vi.waitFor(async () => {
+      const { release } = (await ok("mia", "GET", "/api/jobs")).find((j: { id: string }) => j.id === id)
+      const grants = { view: ["operator", "approver"], edit: [], run: ["operator"] }
+      await ok("mia", "POST", `/api/jobs/${id}/admit`, { release, ...grants })
+    }, { timeout: 90_000, interval: 500 })
+  }
 }, 600_000)
 
 afterAll(async () => {
@@ -355,17 +350,18 @@ afterAll(async () => {
   await app?.dispose()
   await connection?.close()
   await pool?.end()
-  if (agents) await rm(agents, { recursive: true, force: true })
+  if (specs) await rm(specs, { recursive: true, force: true })
   await Promise.all([postgres?.stop(), temporal?.stop()])
 }, 120_000)
 
 describe("the collections desk", () => {
   it("reminds what the rules allow, each reminder written to the skill and approved by someone else", async () => {
-    const run = await start("collections-desk", "desk")
+    const id = await runJob("acme-collections")
+    const run = client.workflow.getHandle(id)
     // Round 2 is the senders: one per invoice that may be reminded (INV-2063 is above EUR 1,000, INV-2070 had three).
     expect(office.reminders.size).toBe(0)
-    expect(await decide("desk.2.1", true)).toMatchObject({ tool: "backoffice.sendReminder" })
-    expect(await decide("desk.2.2", true)).toMatchObject({ tool: "backoffice.sendReminder" })
+    expect(await decide(`${id}.2.1`, true)).toMatchObject({ tool: "backoffice.sendReminder" })
+    expect(await decide(`${id}.2.2`, true)).toMatchObject({ tool: "backoffice.sendReminder" })
     expect(await run.result()).toMatchObject({ status: "succeeded" })
     expect((await run.result() as any).output.answer).toBe("INV-2041: succeeded, INV-2057: succeeded")
 
@@ -377,19 +373,19 @@ describe("the collections desk", () => {
     expect(remindersOf("INV-2041")[0]!.message).toContain("Accounts team")
 
     // The lead's record leads to every member's run, in rounds.
-    const members = (await detail("desk")).events.flatMap((e) => e.kind === "delegation" ? e.tasks : [])
+    const members = (await detail(id)).events.flatMap((e) => e.kind === "delegation" ? e.tasks : [])
     expect(members.map((m) => `${m.agent} ${m.runId}`)).toEqual([
-      "payment-analyst desk.0.1",
-      "reminder-writer desk.1.1",
-      "reminder-writer desk.1.2",
-      "reminder-sender desk.2.1",
-      "reminder-sender desk.2.2"
+      `payment-analyst ${id}.0.1`,
+      `reminder-writer ${id}.1.1`,
+      `reminder-writer ${id}.1.2`,
+      `reminder-sender ${id}.2.1`,
+      `reminder-sender ${id}.2.2`
     ])
-    expect((await detail("desk.1.1")).events.some((e) => e.kind === "tool_call" && e.tool === "read_skill")).toBe(true)
-    expect((await detail("desk.2.1")).run).toMatchObject({
+    expect((await detail(`${id}.1.1`)).events.some((e) => e.kind === "tool_call" && e.tool === "read_skill")).toBe(true)
+    expect((await detail(`${id}.2.1`)).run).toMatchObject({
       agentId: "reminder-sender",
       requester: "dave",
-      parent: "desk"
+      parent: id
     })
   }, 180_000)
 
@@ -443,10 +439,11 @@ describe("lead qualification", () => {
 describe("the weekly digest", () => {
   it("adds up what is overdue and writes nothing", async () => {
     const before = office.reminders.size
-    const result = await (await start("revenue-digest", "digest")).result() as any
+    const id = await runJob("acme-revenue-digest")
+    const result = await client.workflow.getHandle(id).result() as any
     expect(result).toMatchObject({ status: "succeeded" })
     expect(result.output.overdueTotal).toBe(90 + 600 + 2400 + 180)
     expect(office.reminders.size).toBe(before)
-    expect((await detail("digest")).approvals).toEqual([])
+    expect((await detail(id)).approvals).toEqual([])
   }, 120_000)
 })

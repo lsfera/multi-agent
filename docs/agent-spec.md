@@ -52,6 +52,9 @@ tools:
   ([database.md](database.md));
 - the catalog servers granted to its tenant, installed or hosted ([mcp.md](mcp.md)).
 
+An agent can also come with its API, skills and jobs as one **agent pack**, which a tenant admin installs, upgrades and
+removes as one thing ([packs/README.md](../packs/README.md)). Its agents are then served like those made in the console.
+
 A tool is served when exactly one source offers it; one that two sources offer is not offered in the console either.
 Ids are unique across the three: an integration cannot take the id of a data source or catalog server (one saved before
 a source with its id came to git is not used), and a data source and a catalog server sharing an id stop the API and
