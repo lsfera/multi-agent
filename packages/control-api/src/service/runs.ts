@@ -3,7 +3,8 @@ import type { RunId } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
 import type { ResourceRef } from "../domain/authz"
 import { nowIso } from "../domain/clock"
-import { BadRequest, Conflict, NotFound } from "../domain/errors"
+import type { RunController } from "../domain/controller"
+import { BadRequest, Conflict, NotFound, type Unavailable } from "../domain/errors"
 import { isEnded } from "../domain/run"
 import type { AuditEntry, Run, RunDetail, RunEvent, User } from "../domain/types"
 import {
@@ -136,6 +137,31 @@ const MessageBody = Schema.Struct({
   question: Schema.Number
 })
 
+const hasEnded = new Conflict({ reason: "this run has ended" })
+
+/**
+ * Sends a run a signal. A run whose workflow is over takes none, which is an answer and not a failure, whether or not its
+ * last report has arrived. Any other failure stands, as the run may still be going.
+ */
+const signalled = (run: Run, send: (controller: RunController) => Effect.Effect<void, Unavailable>) =>
+  Effect.flatMap(ControllerTag, (controller) =>
+    send(controller).pipe(
+      Effect.catch((e) => Effect.flatMap(controller.isOpen(run.id), (open) => Effect.fail(open ? e : hasEnded)))
+    ))
+
+/**
+ * Stops a run. Temporal says whether there is anything to stop, not the run's record: that can say "ended" of a workflow
+ * still going (reset, or closed here as lost). `asked` is audited before the run can act on it, so that a run that ends
+ * of a kill whose answer was lost still says who asked.
+ */
+export const stopRun = Effect.fn("api.stopRun")(function*(run: Run, asked: string) {
+  const controller = yield* ControllerTag
+  if (!(yield* controller.isOpen(run.id))) return yield* Effect.fail(hasEnded)
+  const entry: AuditEntry = { runId: run.id, ts: yield* nowIso, step: "kill", outcome: asked }
+  yield* store((s: AuditStore) => s.appendAudit(entry))
+  yield* signalled(run, (c) => c.kill(run.id))
+})
+
 /** A person's answer in a conversation they started. */
 export const sendMessage = Effect.fn("api.sendMessage")(function*(user: User, id: RunId, body: unknown) {
   yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id })
@@ -146,8 +172,7 @@ export const sendMessage = Effect.fn("api.sendMessage")(function*(user: User, id
   if (questionOf(run, events) !== question) {
     return yield* Effect.fail(new Conflict({ reason: "the agent is not waiting for this answer" }))
   }
-  const controller = yield* ControllerTag
-  yield* controller.deliverMessage(run.id, { step: question, text, by: user.id })
+  yield* signalled(run, (c) => c.deliverMessage(run.id, { step: question, text, by: user.id }))
   return { ok: true }
 })
 
@@ -156,10 +181,7 @@ export const endConversation = Effect.fn("api.endConversation")(function*(user: 
   yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id })
   const run = yield* ownRun(user, id)
   yield* require_(user, "runs/reply", runRef(run))
-  const controller = yield* ControllerTag
-  yield* controller.kill(run.id)
-  const entry: AuditEntry = { runId: run.id, ts: yield* nowIso, step: "kill", outcome: `ended by ${user.id}` }
-  yield* store((s: AuditStore) => s.appendAudit(entry))
+  yield* stopRun(run, `ended by ${user.id}`)
   return { ok: true }
 })
 
@@ -207,9 +229,6 @@ export const killRun = Effect.fn("api.killRun")(function*(user: User, id: RunId)
   yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id })
   const run = yield* ownRun(user, id)
   yield* require_(user, "runs/kill", runRef(run))
-  const controller = yield* ControllerTag
-  yield* controller.kill(run.id)
-  const entry: AuditEntry = { runId: run.id, ts: yield* nowIso, step: "kill", outcome: `requested by ${user.id}` }
-  yield* store((s: AuditStore) => s.appendAudit(entry))
+  yield* stopRun(run, `requested by ${user.id}`)
   return { ok: true }
 })

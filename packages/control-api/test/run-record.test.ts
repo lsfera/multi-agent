@@ -126,6 +126,15 @@ describe("speaking in a run", () => {
     expect(await probe.signals("r-talk" as RunId, "kill")).toHaveLength(1)
   })
 
+  it("is told that the run has ended, when its workflow has and its last report has not arrived", async () => {
+    await run("r-lost", "mia")
+    await ingest("/events", said("r-lost", "agent", 1, "Still there?"))
+    await probe.close("r-lost" as RunId)
+    for (const res of [await answer("mia", "r-lost", 1), await call("mia", "POST", "/api/runs/r-lost/end")]) {
+      expect([res.status, res.body.error]).toEqual([409, "this run has ended"])
+    }
+  })
+
   it("is over for a question once it is answered, before the run says it has moved on", async () => {
     await run("r-answered", "dave")
     for (const e of [said("r-answered", "agent", 0, "Sure?"), said("r-answered", "user", 0, "yes")]) {
