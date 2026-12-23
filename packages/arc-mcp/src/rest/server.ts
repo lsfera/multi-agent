@@ -2,7 +2,7 @@ import { toNodeHandler } from "@modelcontextprotocol/node"
 import { createMcpHandler, fromJsonSchema, McpServer } from "@modelcontextprotocol/server"
 import { createRemoteJWKSet, jwtVerify } from "jose"
 import { createHash, timingSafeEqual } from "node:crypto"
-import { createServer, type IncomingMessage } from "node:http"
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import {
   bodyEntries,
   IDEMPOTENCY_HEADER,
@@ -193,7 +193,7 @@ const verifier = (auth: { issuer: string; audience: string }) => {
 
 export const serveRest = async (o: RestServerOptions) => {
   const allowed = !o.auth ? undefined : "token" in o.auth ? exactly(o.auth.token) : verifier(o.auth)
-  const server = createServer(async (request, response) => {
+  const answer = async (request: IncomingMessage, response: ServerResponse) => {
     if (request.url !== "/mcp") return void response.writeHead(404).end()
     if (allowed && !await allowed(request)) return void response.writeHead(401).end()
     const one = (name: string) => {
@@ -203,7 +203,9 @@ export const serveRest = async (o: RestServerOptions) => {
     // A handler per request, so one caller's key is never in scope for another's call.
     const handler = createMcpHandler(factory(o, one(KEY_HEADER), one(IDEMPOTENCY_HEADER)))
     await toNodeHandler(handler)(request, response)
-  })
+  }
+  // It runs in a worker's own process, which one answer that cannot be written must not end.
+  const server = createServer((request, response) => void answer(request, response).catch(() => response.destroy()))
   await new Promise<void>((resolve) => server.listen(o.port ?? 0, o.host ?? "127.0.0.1", resolve))
   const address = server.address()
   const port = typeof address === "object" && address ? address.port : 0

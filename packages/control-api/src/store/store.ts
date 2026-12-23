@@ -184,15 +184,15 @@ export interface LedgerStore {
 export interface RunStore {
   /** One page of the tenant's runs, newest first; `before` is the last run of the page before. */
   listRuns(tenant: TenantId, page: RunsPage): Effect.Effect<ReadonlyArray<Run>, Unavailable>
-  /** The runs of every tenant that have not ended. */
-  listUnendedRuns(): Effect.Effect<ReadonlyArray<Run>, Unavailable>
+  /** The runs that have not ended: a tenant's, or every tenant's. */
+  listUnendedRuns(tenant?: TenantId): Effect.Effect<ReadonlyArray<Run>, Unavailable>
   getRun(id: RunId): Effect.Effect<Run | undefined, Unavailable>
+  /** Keeps a run nothing has reported yet. False, and nothing changes, when there is one under this id. */
+  insertRunIfAbsent(run: Run): Effect.Effect<boolean, Unavailable>
   /**
    * Writes a run's report. Refused (false) when the run is another tenant's, or has ended and the report says
    * anything else: a run's status only moves forward, though the same last report sent again is taken.
    */
-  /** Keeps a run nothing has reported yet. False, and nothing changes, when there is one under this id. */
-  insertRunIfAbsent(run: Run): Effect.Effect<boolean, Unavailable>
   upsertRun(run: Run): Effect.Effect<boolean, Unavailable>
   /** The run record, in the order it was written. */
   listRunEvents(runId: RunId): Effect.Effect<ReadonlyArray<RunEvent>, Unavailable>
@@ -213,6 +213,10 @@ export interface AuditStore {
 
 /** Approvals and their delivery to the run. */
 export interface ApprovalStore {
+  /**
+   * A tenant's approvals: those a person can still decide, then the last ones decided, the newest first, 500 in
+   * all (`MAX_APPROVALS`). One still pending whose run has ended (its time was up, the run was killed) is neither.
+   */
   listApprovals(tenant: TenantId, status?: Approval["status"]): Effect.Effect<ReadonlyArray<Approval>, Unavailable>
   /** The approvals one run asked for. */
   listRunApprovals(runId: RunId): Effect.Effect<ReadonlyArray<Approval>, Unavailable>
@@ -290,6 +294,8 @@ export interface DefinitionStore {
   listJobDefinitions(tenant: TenantId): Effect.Effect<ReadonlyArray<JobDefinition>, Unavailable>
   /** Every tenant's: schedules are set for all of them at once. */
   listAllJobDefinitions(): Effect.Effect<ReadonlyArray<JobDefinition>, Unavailable>
+  /** The job made under this id, whoever's: an id is one job's across all tenants. */
+  getJobDefinition(id: string): Effect.Effect<JobDefinition | undefined, Unavailable>
   /** False when any tenant already has a job with this id. */
   insertJobDefinition(d: JobDefinition): Effect.Effect<boolean, Unavailable>
   /** Saves one again, in its own tenant only. False when that tenant has no job with this id. */
@@ -362,6 +368,7 @@ export interface OutboxStore {
  * `key`, and lets go when it ends, fails or is interrupted (a time limit); waiting is interruptible too. PostgreSQL:
  * an advisory lock on a connection of its own, taken by trying and not by waiting, so a waiter holds no connection.
  * The holder keeps one connection for the length of the effect, so the pool needs room for the locks held at once.
+ * Never ask for a lock while holding one: `withLock` dies then, rather than wait for ever under load.
  */
 export interface LockStore {
   withLock<A, E, R>(key: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | Unavailable, R>
@@ -376,7 +383,6 @@ export interface LockStore {
   ): Effect.Effect<Option.Option<A>, E | Unavailable, R>
 }
 
-/** The whole store: every port. A service asks for the one it uses (`store((s: RunStore) => ...)`). */
 /** Whether the database answers: readiness asks it (edge/health.ts). */
 export interface HealthStore {
   ping(): Effect.Effect<void, Unavailable>

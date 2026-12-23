@@ -202,6 +202,19 @@ describe("uploading a pack", () => {
     )
   })
 
+  it("keeps no more than 20, however many are sent at once", async () => {
+    const t = await setup()
+    const named = (i: number) =>
+      zip(ownDesk((f) => ({
+        ...f,
+        "pack.json": JSON.stringify({ ...JSON.parse(f["pack.json"] as string), id: `desk-${i}` })
+      })))
+    const files = await Promise.all(Array.from({ length: 24 }, (_, i) => named(i)))
+    const sent = await Promise.all(files.map((file) => t.upload(file)))
+    expect(sent.filter((r) => r.status === 200)).toHaveLength(20)
+    expect((await t.list()).packs.filter((p) => p.origin === "file")).toHaveLength(20)
+  })
+
   it("keeps nothing of a file it refuses, and says why", async () => {
     const t = await setup()
     const before = await t.rows()

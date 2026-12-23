@@ -29,7 +29,7 @@
         "id": { "type": "string", "minLength": 1 },
         "name": { "type": "string", "minLength": 1 },
         "description": { "type": "string" },
-        "riskTier": { "type": "string", "minLength": 1 },
+        "riskTier": { "enum": ["standard", "low_trust"] },
         "conversation": {
           "type": "boolean",
           "description": "It talks with a person: the model is also offered ask_user, and may answer with a Proposal of type ask."

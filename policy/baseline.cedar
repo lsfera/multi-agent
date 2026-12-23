@@ -1,4 +1,4 @@
-// DRAFT, untested. Deny by default (Cedar's default). Capabilities come from the registry entry.
+// Deny by default (Cedar's default). Capabilities come from the registry entry.
 
 // An agent may call a non-writing tool (side_effect none or read) if its registry entry grants the tool's capability.
 permit (

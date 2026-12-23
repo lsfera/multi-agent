@@ -1,14 +1,17 @@
 import { fileConfig } from "@agent-platform/arc-config"
 import { CedarLive } from "@agent-platform/cedar"
 import { Effect } from "effect"
+import { execFile } from "node:child_process"
 import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { promisify } from "node:util"
 import { beforeEach, describe, expect, it } from "vitest"
 import { type Agent, createApp, decodeJob, demoUsers, DevAuthenticator, type Job, loadJobs, seedDemoInto } from "../src"
 import { isAllowed as isAllowedEffect } from "../src/domain/authz"
 import { Unavailable } from "../src/domain/errors"
 import { jobId, runId, tenantId } from "../src/domain/ids"
+import { jobHash } from "../src/domain/jobs"
 import type { Store } from "../src/store/store"
 import { freshStore } from "./support/store"
 import { freshTemporal } from "./support/temporal"
@@ -30,6 +33,32 @@ describe("job definitions", () => {
     expect(await ok(job())).toBe(true)
     expect(await ok(job({ schedule: { every: "15m", overlap: "buffer_one" } }))).toBe(true)
     expect(await ok(job({ schedule: undefined }))).toBe(true) // manual only
+  })
+
+  it("takes an event field with a name every object has, and refuses one the fixed input has", async () => {
+    const push = (field: string) => ({
+      eventType: "x",
+      secret: "s",
+      input: { [field]: "string" },
+      ratePerMinute: 1,
+      maxConcurrent: 1
+    })
+    expect(await ok(job({ push: push("constructor") }))).toBe(true)
+    expect(await ok(job({ push: push("orderId") }))).toBe(false)
+  })
+
+  it("has the same version on a machine of another language", async () => {
+    // Danish puts "aa" after "z".
+    const [hash, sorted] = await promisify(execFile)(process.execPath, [
+      "--import",
+      "tsx",
+      "-e",
+      `import("./src/domain/jobs.ts").then(({ jobHash }) =>
+        console.log(jobHash({ z: 1, aa: 2 }), ["z", "aa"].sort((a, b) => a.localeCompare(b)).join()))`
+    ], { cwd: join(import.meta.dirname, ".."), env: { ...process.env, LC_ALL: "da_DK.UTF-8" } })
+      .then(({ stdout }) => stdout.trim().split(" "))
+    expect(sorted).toBe("z,aa")
+    expect(hash).toBe(jobHash({ aa: 2, z: 1 }))
   })
 
   it.each([

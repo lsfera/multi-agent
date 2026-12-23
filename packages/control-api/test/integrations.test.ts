@@ -63,14 +63,15 @@ const body = (over: Record<string, unknown> = {}) => ({
   ...over
 })
 
-const setup = async (jobs: Job[] = []) => {
-  const { store } = await freshStore()
+const setup = async (jobs: Job[] = [], poolSize?: number) => {
+  const { store } = await freshStore(poolSize === undefined ? {} : { poolSize })
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const scopes = {
     levels: ["organization" as const, "tenant" as const],
     organization: {},
     tenants: {
-      acme: { teams: [], secrets: ["llm-acme"], apiKeys: { "api-acme-parcels": ["api.parcels.example"] } }
+      acme: { teams: [], secrets: ["llm-acme"], apiKeys: { "api-acme-parcels": ["api.parcels.example"] } },
+      globex: { teams: [], secrets: [] }
     }
   }
   const { controller, probe } = await freshTemporal()
@@ -104,6 +105,16 @@ describe("API integrations", () => {
     expect((await t.call("DELETE", "/api/integrations/parcels", "carol")).status).toBe(200)
     expect((await t.view()).integrations).toEqual([])
     expect((await t.call("DELETE", "/api/integrations/parcels", "carol")).status).toBe(404)
+  })
+
+  it("are saved also when an instance may hold one lock at a time", async () => {
+    // A pool of two holds one lock: a save that asked for another while it held its own would wait for ever.
+    const t = await setup([], 2)
+    const both = await Promise.all([
+      t.create({ subscription: undefined }),
+      t.create({ subscription: undefined }, "zed")
+    ])
+    expect(both.map((r) => r.status)).toEqual([200, 200])
   })
 
   it("show what a document offers", async () => {

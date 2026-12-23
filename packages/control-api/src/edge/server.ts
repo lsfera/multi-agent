@@ -31,7 +31,8 @@ import { isProduction, requireProduction } from "./production"
 import { MissingServiceTokens, resolveServiceTokens } from "./service-tokens"
 import { dispatchOnWake, Wake } from "./wake"
 
-// DRAFT dev server: in-memory store, dev auth, demo data. Not a production entry point.
+// The control API's process, in development and in production alike: what it runs on (memory or Postgres, dev login or
+// OIDC, Temporal or none) comes from its settings, and requireProduction refuses the development ones with OIDC on.
 // Every resource is acquired in a scope, so SIGTERM/SIGINT releases them in reverse order (HTTP server first,
 // then the app runtime, then the Temporal connection).
 const main = Effect.scoped(Effect.gen(function*() {

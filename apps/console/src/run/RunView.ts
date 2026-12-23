@@ -9,7 +9,10 @@ import { RunRecord } from "./RunRecord"
 
 const RunViewMessage = UiSchema.TaggedEnum({ WaitedForRun: {} })
 
-/** A run is known once its worker has reported it, a moment after it is started: only a long silence is an error. */
+/**
+ * A run a person starts is on record at once. One started otherwise (a member of a team, a schedule's) is known when its
+ * worker reports it, a moment later: only a long silence is an error.
+ */
 const PATIENCE = "10 seconds"
 
 /** Whether a failed read only says the run is not known yet. */

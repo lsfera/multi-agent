@@ -49,7 +49,11 @@ const api = (o: DaemonOptions, path: string, body?: unknown) =>
       return await res.json() as unknown
     },
     catch: (e) => new ApiFailed({ reason: e instanceof Error ? e.message : "control api unreachable" })
-  })
+  }).pipe(
+    // An API that takes calls and answers none is as good as one that is down: the next round asks again.
+    Effect.timeout("10 seconds"),
+    Effect.catchTag("TimeoutError", () => Effect.fail(new ApiFailed({ reason: "the control api did not answer" })))
+  )
 
 const unexpected = () => new ApiFailed({ reason: "unexpected answer from the control api" })
 

@@ -1,5 +1,5 @@
-# DRAFT, untested. Local stand-ins for the ports (tier 1: Compose).
-# Pin image tags before use. The model gateway and the tool
+# Local stand-ins for the ports (tier 1: Compose).
+# Images are pinned by digest. The model gateway and the tool
 # gateway/PEP (agentgateway or Envoy) are intentionally left as TODOs until chosen.
 name: agent-platform
 services:

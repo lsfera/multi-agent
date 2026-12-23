@@ -182,7 +182,12 @@ describe("a trial of an agent whose skill was just changed", () => {
     expect(await t.reason(early)).toContain("skills")
     expect((await t.call("POST", "/api/agents/helper/tests/run", "carol", {})).status).toBe(409)
     await t.register()
-    expect((await t.call("POST", "/api/agents/helper/try", "carol", { input: { question: "hi" } })).status).toBe(200)
+    const tried = await t.call("POST", "/api/agents/helper/try", "carol", { input: { question: "hi" } })
+    expect(tried.status).toBe(200)
+    // On record as a trial from its start, before a worker has reported it.
+    const { runId } = (await tried.json()) as { runId: string }
+    const kept = (await (await t.call("GET", `/api/runs/${runId}`, "carol")).json()) as { run: unknown }
+    expect(kept.run).toMatchObject({ id: runId, requester: "carol", status: "running", trial: true })
   })
 })
 

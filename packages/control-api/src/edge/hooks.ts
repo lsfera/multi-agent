@@ -7,7 +7,7 @@ import { noPeers, type PeerCatalog } from "../catalog/peers"
 import { noPlugins, type PluginCatalog } from "../catalog/plugins"
 import { noSkills, type SkillCatalog } from "../catalog/skills"
 import { inputFrom, readCapped } from "../domain/input"
-import { type Job, jobHash, type JobPush } from "../domain/jobs"
+import { isJobId, type Job, jobHash, type JobPush } from "../domain/jobs"
 import { hookRunId } from "../domain/run-ids"
 import { noScopes, type Scopes } from "../domain/scopes"
 import { admissionStatus, jobBindingsHash, releaseOf, runRelease, sourcesOf } from "../service"
@@ -156,7 +156,7 @@ export const findHookJob = (d: Pick<HookDeps, "jobs" | "store">, jobId: string) 
   Effect.gen(function*() {
     const git = d.jobs.find((j) => j.id === jobId)
     if (git) return git.push ? { job: git, push: git.push, fromConsole: false } : undefined
-    const made = (yield* d.store.listAllJobDefinitions()).find((m) => m.id === jobId)?.job
+    const made = isJobId(jobId) ? (yield* d.store.getJobDefinition(jobId))?.job : undefined
     return made?.push ? { job: made, push: made.push, fromConsole: true } : undefined
   })
 
@@ -263,8 +263,8 @@ const handle = (
           // Parallelisation cap: runs of this hook that are still going (including waiting for a human). A member of a
           // team is part of its lead's run.
           const running =
-            (yield* d.store.listUnendedRuns()).filter((r) =>
-              r.tenant === job.tenant && r.requester === requester && r.parent === undefined
+            (yield* d.store.listUnendedRuns(job.tenant)).filter((r) =>
+              r.requester === requester && r.parent === undefined
             ).length
           if (running >= push.maxConcurrent) return reject(429, "too many runs of this hook are in progress", 30)
 
@@ -302,8 +302,6 @@ const handle = (
       Effect.logError("hook failed: backing system", e).pipe(Effect.as(reject(503, "temporarily unavailable")))
     )
   )
-
-/** Reads at most `max` bytes; larger bodies are refused without buffering them. */
 
 export function createHookApp(deps: HookDeps) {
   const buckets = deps.buckets ?? new TokenBuckets()

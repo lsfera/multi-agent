@@ -1,8 +1,14 @@
 import type { AgentDeclaration, ToolCatalog, ToolDescriptor, ToolImpl } from "@agent-platform/arc-runtime"
 import { ASK_TOOL, canonicalHash, DELEGATE_TOOL, MAX_TASKS, READ_SKILL_TOOL } from "@agent-platform/arc-runtime"
+import { RiskTierSchema } from "@agent-platform/contracts"
 import { Data, Effect, Schema } from "effect"
 
 export const MAX_SKILLS = 10
+/**
+ * Each step is given what the steps before it read, up to 32 KB each, and Temporal takes no more than 2 MB in one call
+ * and 50 MB in a run: a run past either would hang, not fail.
+ */
+const MAX_STEPS = 40
 
 // An agent spec is data: what the agent is for, which catalog tools it may use, what it must return, and its budgets.
 // It carries no code and no policy attributes. Tool attributes (side effect, classification, capability, idempotency)
@@ -34,7 +40,7 @@ export const AgentSpecSchema = Schema.Struct({
   id: Schema.NonEmptyString,
   name: Schema.NonEmptyString,
   description: Schema.String,
-  riskTier: Schema.NonEmptyString,
+  riskTier: RiskTierSchema,
   /** It talks with a person: it is offered `ask_user`, and a run waits for the answer. */
   conversation: Schema.optional(Schema.Boolean),
   /** The operator's instructions: goal, how to work, when to stop. Written by the tenant admin, not by the model. */
@@ -146,6 +152,10 @@ export const compileSpec = (
       return entry ? Object.keys(entry.descriptor.parameters) : undefined
     })
     if (problem) return yield* Effect.fail(new InvalidSpec({ spec: spec.id, reason: problem }))
+    // Checked here and not in specProblem: an agent made in the console is held to a lower number, and told only that.
+    if (spec.limits.maxSteps > MAX_STEPS) {
+      return yield* Effect.fail(new InvalidSpec({ spec: spec.id, reason: `no more than ${MAX_STEPS} steps` }))
+    }
     const tools: ToolDescriptor[] = []
     const impls: Record<string, ToolImpl> = {}
     for (const name of spec.tools) {
@@ -180,7 +190,7 @@ export const compileSpec = (
 /** Checks `finish_run` input against the spec's output fields: no missing, mistyped, out-of-set or extra field. */
 export const validateOutput = (spec: AgentSpec, output: Record<string, unknown>): string | undefined => {
   for (const [name, f] of Object.entries(spec.output)) {
-    const v = output[name]
+    const v = Object.hasOwn(output, name) ? output[name] : undefined
     if (v === undefined) {
       if (f.required !== false) return `${name} is required`
       continue
@@ -188,6 +198,6 @@ export const validateOutput = (spec: AgentSpec, output: Record<string, unknown>)
     if (typeof v !== f.type || (typeof v === "number" && !Number.isFinite(v))) return `${name} must be a ${f.type}`
     if (f.enum && !f.enum.includes(String(v))) return `${name} must be one of the allowed values`
   }
-  for (const name of Object.keys(output)) if (!(name in spec.output)) return `${name} is not an output field`
+  for (const name of Object.keys(output)) if (!Object.hasOwn(spec.output, name)) return `${name} is not an output field`
   return undefined
 }

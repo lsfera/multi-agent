@@ -1,6 +1,15 @@
-import { Effect } from "effect"
+import { Effect, Fiber } from "effect"
+import { TestClock } from "effect/testing"
 import { describe, expect, it } from "vitest"
-import { ControlApiUnavailable, fetchBinding, fetchGrants, httpReporter, postAgentRegistration } from "../src/index"
+import {
+  controlApiLedger,
+  ControlApiUnavailable,
+  fetchBinding,
+  fetchGrants,
+  fetchLimits,
+  httpReporter,
+  postAgentRegistration
+} from "../src/index"
 
 type Call = { url: string; init: RequestInit }
 const answering = (status: number, body: unknown = {}) => {
@@ -51,6 +60,38 @@ describe("what a worker asks", () => {
     )
       .toBe("db-acme")
     expect(api.calls[0]!.url).toBe("http://api/internal/bindings/resolve")
+  })
+
+  it("is given up when the API takes the call and does not answer", async () => {
+    let aborted = 0
+    const hang =
+      ((_: string, init: RequestInit) =>
+        new Promise((_, reject) =>
+          init.signal?.addEventListener("abort", () => {
+            aborted++
+            reject(new Error("aborted"))
+          })
+        )) as unknown as typeof fetch
+    const write = { tenant: "acme", key: "k", runId: "r", tool: "t" }
+    const failures = await Effect.runPromise(
+      Effect.gen(function*() {
+        const asked = yield* Effect.forkChild(Effect.all([
+          Effect.flip(fetchGrants("http://api", "tok", "acme", hang)),
+          Effect.flip(fetchBinding("http://api", "tok", { tenant: "acme", slot: "s" }, hang)),
+          Effect.flip(fetchLimits("http://api", "tok", "acme", hang)),
+          Effect.flip(controlApiLedger("http://api", "tok", hang).claim(write))
+        ], { concurrency: "unbounded" }))
+        yield* TestClock.adjust("10 seconds")
+        return yield* Fiber.join(asked)
+      }).pipe(Effect.provide(TestClock.layer()))
+    )
+    expect(failures).toMatchObject([
+      { _tag: "ControlApiUnavailable" },
+      { _tag: "ControlApiUnavailable" },
+      { _tag: "PolicyUnavailable" },
+      { _tag: "LedgerUnavailable" }
+    ])
+    expect(aborted).toBe(4)
   })
 
   it("fails as ControlApiUnavailable on a refusal or an answer of the wrong shape", async () => {

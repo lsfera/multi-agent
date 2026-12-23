@@ -7,7 +7,7 @@ import { isClientAllowed } from "../domain/authz"
 import { BadRequest, Conflict, NotFound, Unavailable } from "../domain/errors"
 import { runId as makeRunId } from "../domain/ids"
 import { inputFrom, readCapped } from "../domain/input"
-import { type Job, type JobA2a, jobHash } from "../domain/jobs"
+import { isJobId, type Job, type JobA2a, jobHash } from "../domain/jobs"
 import { a2aRunId } from "../domain/run-ids"
 import type { Run } from "../domain/types"
 import { type ApiServices, StoreTag } from "../service"
@@ -60,7 +60,7 @@ const findJob = (jobId: string) =>
   Effect.gen(function*() {
     const git = (yield* JobsTag).find((j) => j.id === jobId)
     if (git) return git.a2a ? { job: git, a2a: git.a2a, fromConsole: false } : undefined
-    const made = (yield* store((s: DefinitionStore) => s.listAllJobDefinitions())).find((m) => m.id === jobId)?.job
+    const made = isJobId(jobId) ? (yield* store((s: DefinitionStore) => s.getJobDefinition(jobId)))?.job : undefined
     return made?.a2a ? { job: made, a2a: made.a2a, fromConsole: true } : undefined
   })
 
@@ -226,8 +226,8 @@ const send = (
     if (!input) {
       return yield* bad(`send data with ${Object.entries(a2a.input).map(([k, t]) => `${k}: ${t}`).join(", ")}`)
     }
-    const unended = (yield* store((s: RunStore) => s.listUnendedRuns()))
-      .filter((r) => r.tenant === job.tenant && isRunOf(job.id, r.id) && !ENDED.has(stateOf(r)))
+    const unended = (yield* store((s: RunStore) => s.listUnendedRuns(job.tenant)))
+      .filter((r) => isRunOf(job.id, r.id) && !ENDED.has(stateOf(r)))
     const going = unended.length < a2a.maxConcurrent
       ? unended
       : (yield* Effect.forEach(unended, current)).filter((r) => !ENDED.has(stateOf(r)))

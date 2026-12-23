@@ -5,6 +5,9 @@ import { Schema } from "effect"
 export const ClassificationSchema = Schema.Literals(["public", "internal", "confidential", "restricted"])
 export type Classification = typeof ClassificationSchema.Type
 
+/** How far an agent is trusted. Policy names `low_trust`, so any other word must fail and not pass for more trust. */
+export const RiskTierSchema = Schema.Literals(["standard", "low_trust"])
+
 // Branded ids, so a run id cannot be taken for a tenant, a job or an approval. They brand the stored shapes the control
 // API owns (`Run`, `Approval`); what the runtime reports (`RunUpdate`, `ApprovalRecord`, `RunEvent`) stays plain strings,
 // so the runtime and the workflow need no brand. The control API brands at its edge by decoding: `RunIdSchema.make(s)`

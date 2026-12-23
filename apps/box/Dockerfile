@@ -8,7 +8,7 @@ ARG NODE_IMAGE=node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901
 
 FROM ${NODE_IMAGE} AS build
 WORKDIR /src
-RUN npm install --global pnpm@12.29.0
+RUN npm install --global pnpm@12.30.1
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages ./packages
 COPY apps/box ./apps/box

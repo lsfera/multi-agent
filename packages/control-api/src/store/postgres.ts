@@ -40,6 +40,7 @@ import type {
   TestRun,
   VersionMeta
 } from "./store"
+import { MAX_APPROVALS } from "./store-rules"
 
 import { AgentSpecSchema, SkillSchema } from "@agent-platform/arc-llm"
 import {
@@ -460,10 +461,10 @@ export class PostgresStore implements Store {
     return this.locks.with(key, this.slots.withPermits(1)(hold))
   }
 
-  /** The same lock, tried once: none if this process or another holds it, or this process has no slot left for one. */
   /** One round trip: the pool gives a connection and the server answers. */
   ping = () => this.q("SELECT 1").pipe(Effect.asVoid)
 
+  /** The same lock, tried once: none if this process or another holds it, or this process has no slot left for one. */
   withLockIfFree = <A, E, R>(
     key: string,
     effect: Effect.Effect<A, E, R>
@@ -527,8 +528,12 @@ export class PostgresStore implements Store {
       Effect.flatMap(runRows),
       Effect.map((rows) => rows.map(runFrom))
     )
-  listUnendedRuns = () =>
-    this.q("SELECT * FROM runs WHERE status NOT IN ('succeeded', 'failed', 'cancelled') ORDER BY started_at").pipe(
+  listUnendedRuns = (tenant?: TenantId) =>
+    this.q(
+      `SELECT * FROM runs WHERE status NOT IN ('succeeded', 'failed', 'cancelled')
+        AND ($1::text IS NULL OR tenant = $1) ORDER BY started_at`,
+      [tenant ?? null]
+    ).pipe(
       Effect.flatMap(runRows),
       Effect.map((rows) => rows.map(runFrom))
     )
@@ -631,8 +636,11 @@ export class PostgresStore implements Store {
     ]).pipe(Effect.asVoid)
   listApprovals = (tenant: TenantId, status?: Approval["status"]) =>
     this.q(
-      `SELECT ${APPROVAL_COLS} FROM approvals WHERE tenant = $1 AND ($2::text IS NULL OR status = $2) ORDER BY id`,
-      [tenant, status ?? null]
+      `SELECT ${APPROVAL_COLS} FROM approvals WHERE tenant = $1 AND ($2::text IS NULL OR status = $2)
+        AND (status <> 'pending' OR NOT EXISTS (SELECT 1 FROM runs WHERE runs.id = approvals.run_id
+          AND runs.status IN ('succeeded', 'failed', 'cancelled')))
+       ORDER BY status = 'pending' DESC, decided_at DESC NULLS LAST, id LIMIT $3`,
+      [tenant, status ?? null, MAX_APPROVALS]
     )
       .pipe(Effect.flatMap(approvalRows), Effect.map((rows) => rows.map(approvalFrom)))
   listRunApprovals = (runId: RunId) =>
@@ -916,6 +924,11 @@ export class PostgresStore implements Store {
   listAllJobDefinitions = () =>
     this.q("SELECT doc FROM job_definitions ORDER BY id", []).pipe(
       Effect.flatMap(jobDefinitionDocs)
+    )
+  getJobDefinition = (id: string) =>
+    this.q("SELECT doc FROM job_definitions WHERE id = $1", [id]).pipe(
+      Effect.flatMap(jobDefinitionDocs),
+      Effect.map(([found]) => found)
     )
   insertJobDefinition = (d: JobDefinition) => this.q(...newJob(d)).pipe(Effect.map((rows) => rows.length === 1))
   updateJobDefinition = (d: JobDefinition) =>

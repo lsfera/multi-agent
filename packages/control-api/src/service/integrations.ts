@@ -16,7 +16,6 @@ import {
   oneAtATime,
   parse,
   PluginsTag,
-  reconcileSchedules,
   require_,
   ScopesTag,
   store,
@@ -89,32 +88,35 @@ const audit = (user: User, what: string, ts: string) =>
     s.appendAudit({ runId: "-", ts, step: "integration", outcome: `${user.tenant} ${what} by ${user.id}` })
   )
 
-export const createIntegration = Effect.fn("api.createIntegration")(function*(user: User, body: unknown) {
-  yield* require_(user, "integrations/write", ref(user, "-"))
-  const q = yield* parse(IntegrationRequestSchema, body)
-  const reviewed = reviewedId(q.id, yield* PluginsTag, yield* DataSourcesTag)
-  if (reviewed) return yield* Effect.fail(new Conflict({ reason: reviewed }))
-  const address = yield* requestAddress(q)
-  if (q.subscription && !permitted(yield* keysOf(user.tenant), q.subscription.secret, address.host)) {
-    return yield* Effect.fail(new BadRequest({ reason: `this secret may not be sent to ${address.host}` }))
-  }
-  const { definition: _, ...draft } = yield* draftRequest(q)
-  const at = yield* nowIso
-  const saved: ApiIntegration = { tenant: user.tenant, ...draft, createdBy: user.id, createdAt: at }
-  const twice = offeredElsewhere(yield* tenantSources(user.tenant), saved)[0]
-  if (twice) return yield* Effect.fail(new Conflict({ reason: twice }))
-  const taken = new Conflict({ reason: "an integration with this id already exists" })
-  // Looked up first, so the history of a name holds only what was saved under it.
-  if ((yield* store((s: DefinitionStore) => s.listIntegrations(user.tenant))).some((i) => i.id === saved.id)) {
-    return yield* Effect.fail(taken)
-  }
-  yield* keepVersion(user.tenant, user.id, integrationVersion(saved))
-  if (!(yield* store((s: DefinitionStore) => s.insertIntegration(saved)))) return yield* Effect.fail(taken)
-  const key = q.subscription ? `key ${q.subscription.secret}` : "no key"
-  yield* audit(user, `${saved.id} created (${saved.tools.length} operations of ${address.host}, ${key})`, at)
-  yield* reconcileSchedules(user.tenant) // a job whose API changed is out of the catalog until admitted again
-  return { ok: true }
-}, oneAtATime)
+export const createIntegration = Effect.fn("api.createIntegration")(
+  function*(user: User, body: unknown) {
+    yield* require_(user, "integrations/write", ref(user, "-"))
+    const q = yield* parse(IntegrationRequestSchema, body)
+    const reviewed = reviewedId(q.id, yield* PluginsTag, yield* DataSourcesTag)
+    if (reviewed) return yield* Effect.fail(new Conflict({ reason: reviewed }))
+    const address = yield* requestAddress(q)
+    if (q.subscription && !permitted(yield* keysOf(user.tenant), q.subscription.secret, address.host)) {
+      return yield* Effect.fail(new BadRequest({ reason: `this secret may not be sent to ${address.host}` }))
+    }
+    const { definition: _, ...draft } = yield* draftRequest(q)
+    const at = yield* nowIso
+    const saved: ApiIntegration = { tenant: user.tenant, ...draft, createdBy: user.id, createdAt: at }
+    const twice = offeredElsewhere(yield* tenantSources(user.tenant), saved)[0]
+    if (twice) return yield* Effect.fail(new Conflict({ reason: twice }))
+    const taken = new Conflict({ reason: "an integration with this id already exists" })
+    // Looked up first, so the history of a name holds only what was saved under it.
+    if ((yield* store((s: DefinitionStore) => s.listIntegrations(user.tenant))).some((i) => i.id === saved.id)) {
+      return yield* Effect.fail(taken)
+    }
+    yield* keepVersion(user.tenant, user.id, integrationVersion(saved))
+    if (!(yield* store((s: DefinitionStore) => s.insertIntegration(saved)))) return yield* Effect.fail(taken)
+    const key = q.subscription ? `key ${q.subscription.secret}` : "no key"
+    yield* audit(user, `${saved.id} created (${saved.tools.length} operations of ${address.host}, ${key})`, at)
+    return { ok: true }
+  },
+  oneAtATime,
+  thenSchedules
+) // a job whose API changed is out of the catalog until admitted again
 
 export const deleteIntegration = Effect.fn("api.deleteIntegration")(
   function*(user: User, id: string) {

@@ -33,10 +33,15 @@ for (
   const [net, bits] of [
     ["::", 96],
     ["::ffff:0:0", 96],
+    // Addresses that carry an IPv4 one, which may be internal: translated (NAT64, ours and a network's own), Teredo, 6to4.
     ["64:ff9b::", 96],
+    ["64:ff9b:1::", 48],
+    ["2001::", 32],
     ["2002::", 16],
+    ["100::", 64],
     ["fc00::", 7],
     ["fe80::", 10],
+    ["fec0::", 10],
     ["ff00::", 8]
   ] as const
 ) internalV6.addSubnet(net, bits, "ipv6")

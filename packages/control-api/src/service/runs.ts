@@ -56,7 +56,7 @@ export const runsPageOf = (
 
 /** Every run still going that this person may read, newest first: what an approval waits on, whatever its age. */
 export const listOpenRuns = Effect.fn("api.listOpenRuns")(function*(user: User) {
-  const going = (yield* store((s: RunStore) => s.listUnendedRuns())).filter((r) => r.tenant === user.tenant)
+  const going = yield* store((s: RunStore) => s.listUnendedRuns(user.tenant))
   const readable = yield* filterAllowed(going, (r) => allowed(user, "runs/read", runRef(r)))
   return [...readable].sort(newestFirst)
 })

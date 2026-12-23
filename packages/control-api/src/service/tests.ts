@@ -24,7 +24,7 @@ import type {
   VersionStore
 } from "../store/store"
 import { keepable, testOutcome } from "./agent-tests"
-import { allowed, ControllerTag, keepVersion, parse, require_, store } from "./core"
+import { allowed, ControllerTag, keepStarted, keepVersion, parse, require_, store } from "./core"
 import { ownRun, runRef } from "./runs"
 import { requireSkillsServed } from "./sources"
 
@@ -234,18 +234,26 @@ export const runTests = Effect.fn("api.runTests")(function*(user: User, agentId:
             trial: { agent: agentVersion },
             replay: { test: ref.version, recording: test.recording }
           })
+          const at = yield* nowIso
+          yield* keepStarted({
+            id: runId,
+            tenant: user.tenant,
+            agentId,
+            requester: user.id,
+            startedAt: at,
+            trial: true
+          })
           yield* store((s: DefinitionStore) =>
-            Effect.flatMap(nowIso, (at) =>
-              s.insertTestRun({
-                tenant: user.tenant,
-                agentId,
-                testId: ref.id,
-                testVersion: ref.version,
-                agentVersion,
-                runId,
-                by: user.id,
-                at
-              }))
+            s.insertTestRun({
+              tenant: user.tenant,
+              agentId,
+              testId: ref.id,
+              testVersion: ref.version,
+              agentVersion,
+              runId,
+              by: user.id,
+              at
+            })
           )
           return runId
         }))

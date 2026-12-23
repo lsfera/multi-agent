@@ -37,13 +37,14 @@ export const testResult = (expect: Expected, run: Run | undefined, events: reado
   }
   if (run.status !== "succeeded") return { result: "fail", problems: [`the run ended ${run.outcome ?? run.status}`] }
   const answer = answerOf(events) ?? {}
-  const wrong = Object.entries(expect).filter(([field, expected]) => comparable(answer[field]) !== comparable(expected))
+  const given = (field: string) => Object.hasOwn(answer, field) ? answer[field] : undefined
+  const wrong = Object.entries(expect).filter(([field, expected]) => comparable(given(field)) !== comparable(expected))
   return wrong.length === 0
     ? { result: "pass" }
     : {
       result: "fail",
       problems: wrong.map(([field, expected]) =>
-        field in answer
+        Object.hasOwn(answer, field)
           ? `${field}: expected ${expected}, got ${JSON.stringify(answer[field])}`
           : `${field}: expected ${expected}, got nothing`
       )

@@ -381,13 +381,13 @@ const interrupted = Effect.fnUntraced(function*(user: User, now: Holdings, touch
   )
   const affected = new Set(agents.filter((a) => alone.has(a.id) || a.team?.some((m) => alone.has(m))).map((a) => a.id))
   const jobs = keys.size === 0 ? [] : yield* tenantJobContexts(user)
-  const runs = affected.size === 0 ? [] : yield* store((s: RunStore) => s.listUnendedRuns())
+  const runs = affected.size === 0 ? [] : yield* store((s: RunStore) => s.listUnendedRuns(user.tenant))
   return {
     admissions: jobs.filter(({ job, status }) =>
       status === "admitted" && (is("job", job.id) || affected.has(job.agentId))
     ).map(({ job }) => job.id as string),
     // A member's run is part of its lead's.
-    runs: runs.filter((r) => r.tenant === user.tenant && r.parent === undefined && affected.has(r.agentId)).length
+    runs: runs.filter((r) => r.parent === undefined && affected.has(r.agentId)).length
   }
 })
 

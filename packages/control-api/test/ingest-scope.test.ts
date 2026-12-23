@@ -177,6 +177,8 @@ describe("an ingest credential is tied to a tenant", () => {
     expect((await t.post("/audit", "acme-token", audit)).status).toBe(200)
     expect((await t.post("/audit", "globex-token", audit)).status).toBe(403)
     expect((await t.post("/audit", "acme-token", { ...audit, runId: "nobody-reported-this" })).status).toBe(403)
+    // What is no run id is a bad request, not a fault here.
+    expect((await t.post("/audit", "acme-token", { ...audit, runId: "" })).status).toBe(400)
     const event = {
       id: "e1",
       runId: "run-1",

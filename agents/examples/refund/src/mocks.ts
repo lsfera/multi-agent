@@ -6,6 +6,7 @@ import {
   Notifier,
   Policy,
   PolicyUnavailable,
+  type RunEvent,
   type RunUpdate
 } from "@agent-platform/arc-runtime"
 import type { Client } from "@temporalio/client"
@@ -13,9 +14,10 @@ import { Effect, Layer } from "effect"
 import { scriptedRefundNext } from "./brain"
 import type { RefundServices } from "./domain"
 
-// DRAFT mocks with fault injection for the scenario tests. Policy is real Cedar; the approver is a mock human.
+// Mocks with fault injection for the scenario tests. Policy is real Cedar; the approver is a mock human.
 export interface Faults {
-  policyDown: boolean
+  /** Policy leaves this many questions unanswered: Infinity, and it never answers. */
+  policyLost: number
   modelDown: boolean
   runawayModel: boolean
   paymentsDown: boolean
@@ -26,12 +28,16 @@ export interface Faults {
   orderAmount: number
   /** The control API takes no report of a run this many times (it restarts, say). */
   reportsLost: number
+  /** The same of what goes into the audit trail. */
+  auditsLost: number
+  /** And of what the agent and the person say to each other, in the run's record. */
+  wordsLost: number
   /** Awaited while the model, or policy, decides on the refund: what happens to the run meanwhile. */
   whileDeciding?: { by: "model" | "policy"; run: () => Promise<void> }
 }
 
 export const defaultFaults = (): Faults => ({
-  policyDown: false,
+  policyLost: 0,
   modelDown: false,
   runawayModel: false,
   paymentsDown: false,
@@ -39,7 +45,9 @@ export const defaultFaults = (): Faults => ({
   approval: "approve",
   approvalDelayMs: 300,
   orderAmount: 120,
-  reportsLost: 0
+  reportsLost: 0,
+  auditsLost: 0,
+  wordsLost: 0
 })
 
 export function createMocks(client: Client, faults: Faults) {
@@ -87,11 +95,15 @@ export function createMocks(client: Client, faults: Faults) {
     Policy,
     Effect.gen(function*() {
       const cedar = yield* Policy
-      const down = Effect.fail(new PolicyUnavailable({ cause: "policy engine unreachable" }))
+      const reachable = Effect.suspend(() =>
+        faults.policyLost-- > 0
+          ? Effect.fail(new PolicyUnavailable({ cause: "policy engine unreachable" }))
+          : Effect.void
+      )
       return Policy.of({
         decide: (req) =>
-          faults.policyDown ? down : Effect.andThen(meanwhile("policy", req.tool.name), cedar.decide(req)),
-        isAllowed: (req, granted) => faults.policyDown ? down : cedar.isAllowed(req, granted)
+          reachable.pipe(Effect.andThen(meanwhile("policy", req.tool.name)), Effect.andThen(cedar.decide(req))),
+        isAllowed: (req, granted) => Effect.andThen(reachable, cedar.isAllowed(req, granted))
       })
     })
   ).pipe(Layer.provide(CedarPolicyLive))
@@ -105,10 +117,13 @@ export function createMocks(client: Client, faults: Faults) {
       runs.push(u)
     },
     audit: async (e: AuditRecord) => {
+      if (faults.auditsLost-- > 0) throw new Error("control API down")
       audit.push(e)
     },
     approval: async () => undefined,
-    event: async () => undefined
+    event: async (e: RunEvent) => {
+      if (e.kind === "message" && faults.wordsLost-- > 0) throw new Error("the record refuses it")
+    }
   }
 
   // Mock HITL: "a human" answers according to the scenario and the decision arrives as a signal.

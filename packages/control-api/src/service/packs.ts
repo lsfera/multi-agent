@@ -409,7 +409,7 @@ export const uploadPack = Effect.fn("api.uploadPack")(function*(user: User, file
   const summary = packView({ pack, origin: "file", upload })
   yield* store((s: PackStore) => s.putPackUpload({ ...upload, summary }, entry(user, at, `${id} uploaded (${hash})`)))
   return { id, hash } satisfies PackUploaded
-})
+}, oneAtATime)
 
 /** Takes an uploaded pack off the list. One that is installed stays installed, and its versions are kept. */
 export const deletePackFile = Effect.fn("api.deletePackFile")(function*(user: User, id: string) {

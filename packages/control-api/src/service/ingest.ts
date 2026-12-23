@@ -32,7 +32,7 @@ const isOfAnother = Effect.fnUntraced(function*(run: { id: RunId; tenant: Tenant
   if (id === undefined) return false
   // A job in git wins its id. One deleted since belongs to nobody, and its last runs are still reported.
   const job = (yield* JobsTag).find((j) => j.id === id) ??
-    (yield* store((s: DefinitionStore) => s.listAllJobDefinitions())).find((d) => d.id === id)
+    (yield* store((s: DefinitionStore) => s.getJobDefinition(id)))
   return job !== undefined && job.tenant !== run.tenant
 })
 export const ingestRun = Effect.fn("api.ingestRun")(function*(scope: string | undefined, body: unknown) {
@@ -93,7 +93,7 @@ export const ingestApproval = Effect.fn("api.ingestApproval")(function*(body: un
  * undefined for the one development credential that is not tied to any. Anything else is Forbidden.
  */
 const TenantOfBody = Schema.Struct({ tenant: Schema.String })
-const RunOfBody = Schema.Struct({ runId: Schema.String })
+const RunOfBody = Schema.Struct({ runId: RunIdSchema })
 
 export const withinTenant = (scope: string | undefined, tenant: string) =>
   scope === undefined || scope === tenant ? Effect.void : Effect.fail(new Forbidden())
@@ -109,6 +109,6 @@ export const bodyWithinTenant = Effect.fn("api.bodyWithinTenant")(function*(scop
 export const bodyWithinRun = Effect.fn("api.bodyWithinRun")(function*(scope: string | undefined, body: unknown) {
   if (scope === undefined) return
   const { runId } = yield* parse(RunOfBody, body)
-  const run = yield* store((s: RunStore) => s.getRun(RunIdSchema.make(runId)))
+  const run = yield* store((s: RunStore) => s.getRun(runId))
   if (run === undefined || run.tenant !== scope) return yield* Effect.fail(new Forbidden())
 })

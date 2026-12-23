@@ -32,6 +32,7 @@ import {
   allowed,
   ControllerTag,
   JobsTag,
+  keepStarted,
   keepVersion,
   MAX_MESSAGE,
   oneAtATime,
@@ -241,6 +242,7 @@ export const tryAgent = Effect.fn("api.tryAgent")(function*(user: User, id: stri
     trial: agent.specHash ? { agent: agent.specHash } : {}
   })
   const at = yield* nowIso
+  yield* keepStarted({ id: runId, tenant: user.tenant, agentId: id, requester: user.id, startedAt: at, trial: true })
   yield* store((s: AuditStore) =>
     s.appendAudit({ runId, ts: at, step: "trial.started", outcome: `${id} by ${user.id}` })
   )
@@ -278,7 +280,11 @@ export const deleteAgent = Effect.fn("api.deleteAgent")(function*(user: User, id
   const made = yield* store((s: DefinitionStore) => s.listAgentDefinitions(user.tenant))
   if (!made.some((d) => d.id === id)) return yield* Effect.fail(new NotFound())
   yield* requireNotOfPack(user.tenant, "agent", id)
-  const lead = made.find((d) => d.spec.team?.includes(id))
+  // A lead in git may have an agent made here in its team, and only its registration says so. For one made here the
+  // definition does: its registration may be of before a change.
+  const lead = made.find((d) => d.spec.team?.includes(id)) ??
+    (yield* store((s: DefinitionStore) => s.listAgents(user.tenant)))
+      .find((a) => a.source !== "console" && a.team?.includes(id))
   if (lead) {
     return yield* Effect.fail(new Conflict({ reason: `${lead.id} has this agent in its team: take it out first` }))
   }

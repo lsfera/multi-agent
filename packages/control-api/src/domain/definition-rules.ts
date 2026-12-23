@@ -15,7 +15,6 @@ export const agentLimits = (s: AgentSpec): string | undefined => {
   if (!Schema.is(Slug)(s.id)) return "the id must be lower case letters, digits and dashes"
   if (s.name.length > 100 || s.description.length > 500) return "the name or description is too long"
   if (s.instructions.length > 8_000) return "the instructions are longer than 8000 characters"
-  if (s.riskTier !== "standard" && s.riskTier !== "low_trust") return "the risk tier is standard or low_trust"
   if (s.tools.length > 20) return "no more than 20 tools"
   if (Object.keys(s.output).length > 20) return "no more than 20 answer fields"
   if (s.limits.maxSteps > 25) return "no more than 25 steps"
@@ -92,7 +91,7 @@ export const jobLimits = (j: JobFields): string | undefined => {
     if (j.a2a.clients.length === 0 || j.a2a.clients.length > 10) return "name from 1 to 10 clients"
     if (fields.length > 20) return "no more than 20 fields from a call"
     if (fields.some((f) => !FIELD_NAME.test(f))) return "a field of a call is a name of letters, digits and _"
-    if (fields.some((f) => f in j.input)) return "a field of a call has the name of an input"
+    if (fields.some((f) => Object.hasOwn(j.input, f))) return "a field of a call has the name of an input"
     if (!Number.isInteger(j.a2a.ratePerMinute) || j.a2a.ratePerMinute < 1 || j.a2a.ratePerMinute > 600) {
       return "a job takes from 1 to 600 calls a minute"
     }
@@ -123,7 +122,7 @@ export const jobLimits = (j: JobFields): string | undefined => {
     if (j.push.eventType.length === 0 || j.push.eventType.length > 200) return "give the event type the hook takes"
     if (fields.length > 20) return "no more than 20 fields from an event"
     if (fields.some((f) => !FIELD_NAME.test(f))) return "an event field is a name of letters, digits and _"
-    if (fields.some((f) => f in j.input)) return "an event field has the name of an input"
+    if (fields.some((f) => Object.hasOwn(j.input, f))) return "an event field has the name of an input"
     if (!Number.isInteger(j.push.ratePerMinute) || j.push.ratePerMinute < 1 || j.push.ratePerMinute > 600) {
       return "a webhook takes from 1 to 600 events a minute"
     }

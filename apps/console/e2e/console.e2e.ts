@@ -185,10 +185,10 @@ test("catalog: a manager admits a job with role assignments, then each role can 
   await expect(bobCard).toContainText("cron 0 2 * * * (Europe/Rome)")
   await expect(bobCard.getByRole("button", { name: "Pause schedule" })).toHaveCount(0) // edit was not granted to operators
   await bobCard.getByRole("button", { name: "Run now" }).click()
-  // The run's page opens, with its own address; its worker has not reported it yet, as none runs here.
+  // The run's page opens, with its own address. The run is on record from its start, though no worker here takes it up.
   await expect(page).toHaveURL(/#\/runs\/run-refund-check-/)
-  await expect(page.getByRole("heading", { name: /run-refund-check-/ })).toBeVisible()
-  await expect(page.getByText("Waiting for the run to start…")).toBeVisible()
+  await expect(page.getByRole("heading", { name: /run-refund-check-.* running/ })).toBeVisible()
+  await expect(page.getByText("Nothing has happened yet.")).toBeVisible()
   await page.goBack()
   await expect(page.getByLabel("job refund-check")).toBeVisible()
   await page.getByRole("button", { name: "Sign out" }).click()

@@ -29,8 +29,8 @@ export const approvalSignal = defineSignal<[ApprovalDecisionSignal]>("approval")
 export const killSignal = defineSignal("kill")
 export const messageSignal = defineSignal<[MessageSignal]>("message")
 
-// Short bounded retries; exhausting them is handled below, never retried forever.
-const act = proxyActivities<RuntimeActivities>({
+// A tool call. Short bounded retries; exhausting them is handled below, never retried forever.
+const act = proxyActivities<Pick<RuntimeActivities, "callTool">>({
   startToCloseTimeout: "5 seconds",
   retry: {
     initialInterval: "50 milliseconds",
@@ -40,10 +40,13 @@ const act = proxyActivities<RuntimeActivities>({
   }
 })
 
-// That the run has started, how it stands, and how it ended. Nothing else says it, so it outlasts an API that restarts:
-// about three minutes. A start that cannot be reported ends the run before anyone could see that there was one.
-// Only the retries differ from `act`, which is no part of a history, so runs under way replay as before.
-const tell = proxyActivities<Pick<RuntimeActivities, "startRun" | "report" | "audit">>({
+// What needs the control API and nothing else: how the run stands, its record, the questions to policy (the tenant's
+// cap is read there) and to a person. It outlasts an API that restarts, about three minutes, as a run that ended at the
+// first try refused would be lost with every deployment. How often a call is tried is no part of a history, so runs
+// under way replay as before.
+const tell = proxyActivities<
+  Omit<RuntimeActivities, "callTool" | "nextStep" | "peerSend" | "peerGet" | "peerCancel">
+>({
   startToCloseTimeout: "5 seconds",
   retry: {
     initialInterval: "500 milliseconds",
@@ -244,7 +247,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       ...(trial ? { trial: true } : {}),
       ...(parent ? { parent: parent.runId } : {})
     })
-  const audit = (step: string, outcome: string) => act.audit({ runId, step, outcome })
+  const audit = (step: string, outcome: string) => tell.audit({ runId, step, outcome })
   const end = async (status: RunOutcome, output?: RunResult["output"], step = "finish"): Promise<RunResult> => {
     await tell.audit({ runId, step, outcome: status })
     // A conversation the person walked away from did not fail, and a trial that reached its first write did what one does.
@@ -268,7 +271,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
     const call = { agentId: agent.id, tenant: input.tenant, peer: t.agent, pinned }
     const ended = async (taskId: string, status: RunOutcome, output?: Record<string, unknown>) => {
       try {
-        await act.peerEnded({ step, peer: t.agent, call: t.runId, taskId, status, output })
+        await tell.peerEnded({ step, peer: t.agent, call: t.runId, taskId, status, output })
       } catch (e) {
         if (isCancellation(e)) throw e
         // The peer may have acted and it could not be written down: a person looks.
@@ -417,19 +420,19 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         if (replay) {
           // The person's replies come from the recording, in order.
           const text = replay.recording.replies[replies]
-          await act.say({ step, from: "agent", text: proposal.message })
+          await tell.say({ step, from: "agent", text: proposal.message })
           if (text === undefined) {
-            await act.notRecorded({ what: "reply", tool: ASK_TOOL, args: { message: proposal.message }, step })
+            await tell.notRecorded({ what: "reply", tool: ASK_TOOL, args: { message: proposal.message }, step })
             return await finish("unrecorded", undefined, "replay:reply")
           }
           replies++
-          await act.say({ step, from: "user", text, by: "recording" })
+          await tell.say({ step, from: "user", text, by: "recording" })
           history.push({ tool: ASK_TOOL, args: { message: proposal.message }, ...note, result: { reply: text } })
           continue
         }
         turn.reply = undefined
         turn.step = step // before it is shown, so an answer can never arrive too early to count
-        await act.say({ step, from: "agent", text: proposal.message })
+        await tell.say({ step, from: "agent", text: proposal.message })
         await update("waiting_input")
         const timeout = input.inputTimeoutMs ?? agent.limits.inputTimeoutMs ?? INPUT_TIMEOUT_MS
         await condition(() => answer() !== undefined || killed, timeout)
@@ -437,7 +440,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         turn.step = undefined
         if (killed) return await finish("cancelled")
         if (reply === undefined) return await finish("input_timeout", undefined, "input")
-        await act.say({ step, from: "user", text: reply.text, by: reply.by })
+        await tell.say({ step, from: "user", text: reply.text, by: reply.by })
         await audit("message.received", reply.by)
         await update("running")
         history.push({ tool: ASK_TOOL, args: { message: proposal.message }, ...note, result: { reply: reply.text } })
@@ -460,7 +463,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         const tasks = proposal.tasks.map((t, i) => ({ ...t, runId: `${runId}.${step}.${i + 1}` }))
         let allowed: boolean
         try {
-          allowed = await act.authorizeDelegation({
+          allowed = await tell.authorizeDelegation({
             agentId: agent.id,
             tenant: input.tenant,
             tasks,
@@ -572,7 +575,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       // Policy decides; the brain only proposes. Unreachable policy means deny (fail closed).
       let verdict: "allow" | "deny" | "require_approval"
       try {
-        verdict = await act.checkPolicy({
+        verdict = await tell.checkPolicy({
           tenant: input.tenant,
           agentId: agent.id,
           tool: tool.name,
@@ -600,7 +603,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       // it does not have is held, as in any trial.
       const recorded = replay ? recordedAnswer(replay.recording, seen, tool.name, proposal.args) : undefined
       if (replay && !recorded && tool.sideEffect !== "write") {
-        await act.notRecorded({ what: "call", tool: tool.name, args: proposal.args, step })
+        await tell.notRecorded({ what: "call", tool: tool.name, args: proposal.args, step })
         return await finish("unrecorded", undefined, `replay:${tool.name}`)
       }
       if (replay && recorded) {
@@ -609,7 +612,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
           // Decided as it was: nobody is asked.
           const decided = recordedDecision(replay.recording, tool.name, proposal.args)
           if (decided === undefined) {
-            await act.notRecorded({ what: "approval", tool: tool.name, args: proposal.args, step })
+            await tell.notRecorded({ what: "approval", tool: tool.name, args: proposal.args, step })
             return await finish("unrecorded", undefined, "replay:approval")
           }
           await audit("approval.replayed", decided ? "approved" : "rejected")
@@ -618,7 +621,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         }
         let answered
         try {
-          answered = await act.replayTool({
+          answered = await tell.replayTool({
             agentId: agent.id,
             tool: tool.name,
             args: proposal.args,
@@ -647,7 +650,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       // so the builder sees whether it would be allowed or need an approval; nobody is asked to approve a trial.
       if (trial && tool.sideEffect === "write") {
         try {
-          await act.holdWrite({ agentId: agent.id, tool: tool.name, args: proposal.args, step, pinned })
+          await tell.holdWrite({ agentId: agent.id, tool: tool.name, args: proposal.args, step, pinned })
         } catch (e) {
           rethrowFinal(e)
           return await finish("parked", undefined, recordFailed(e) ? "record" : `trial:${tool.name}`)
@@ -661,12 +664,12 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         await audit("approval.waived", tool.name)
         approved = true
       } else if (verdict === "require_approval") {
-        const described = await act.describeTool({ agentId: agent.id, tool: tool.name, args: proposal.args, pinned })
+        const described = await tell.describeTool({ agentId: agent.id, tool: tool.name, args: proposal.args, pinned })
         Object.assign(summary, described.summary)
         const approvalId = approvalIdOf(runId, step)
         decision = undefined
         pendingApprovalId = approvalId
-        await act.requestApproval({
+        await tell.requestApproval({
           approvalId,
           runId,
           tenant: input.tenant,

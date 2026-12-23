@@ -212,6 +212,7 @@ describe("a server over stdio", () => {
 describe("joining catalogs", () => {
   it("refuses a name defined twice", async () => {
     const entry = { descriptor: {} as never, impl: {} as never }
+    expect(await Effect.runPromise(mergeCatalogs({ a: entry }, { toString: entry }))).toHaveProperty("a")
     const exit = await Effect.runPromiseExit(mergeCatalogs({ a: entry }, { a: entry }))
     expect(Exit.isFailure(exit)).toBe(true)
   })

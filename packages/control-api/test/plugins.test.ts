@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 import { createApp, demoUsers, DevAuthenticator, type PluginCatalog } from "../src"
-import { runId } from "../src/domain/ids"
+import { runId, tenantId } from "../src/domain/ids"
 import type { Grant, PluginView } from "../src/domain/types"
 import { freshStore } from "./support/store"
 import { freshTemporal } from "./support/temporal"
@@ -36,7 +36,7 @@ const setup = async () => {
   const calls: unknown[] = []
   const plugins: PluginCatalog = {
     list: () => [entry],
-    content: () => undefined,
+    content: () => ({ entry }) as never,
     call: (q) => Effect.sync(() => (calls.push(q), { articles: [] }))
   }
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
@@ -115,6 +115,29 @@ describe("granting a catalog server", () => {
     expect((await t.grant("carol", { tools: ["payments.refund"] })).status).toBe(400)
     expect((await t.grant("carol", { tools: [] })).status).toBe(400)
     expect((await t.grant("carol", { reason: "" })).status).toBe(400)
+  })
+
+  it("does not offer a tool that an API integration made at the same moment offers", async () => {
+    const t = await setup()
+    await t.bind()
+    const create = () =>
+      t.call("POST", "/api/integrations", "carol", {
+        id: "orders",
+        baseUrl: "https://orders.example",
+        document: {
+          openapi: "3.0.0",
+          info: { title: "Orders" },
+          paths: { "/orders": { get: { operationId: "get" } } }
+        },
+        operations: [{ id: "get", description: "Orders", classification: "internal" }]
+      })
+    for (let i = 0; i < 5; i++) {
+      const both = await Promise.all([t.grant(), create()])
+      expect(both.map((r) => r.status).sort()).toEqual([200, 409])
+      await Effect.runPromise(t.store.deleteIntegration(tenantId("acme"), "orders"))
+      const [grant] = await Effect.runPromise(t.store.listGrants())
+      if (grant) await Effect.runPromise(t.store.deleteGrant(grant))
+    }
   })
 
   it("shows which agents use its tools", async () => {
