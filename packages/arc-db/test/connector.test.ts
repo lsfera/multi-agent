@@ -132,6 +132,26 @@ describe("the seeded shop database", () => {
     expect(await call("shop.find_customer", { text: "%%%" })).toEqual({ customers: [] })
   })
 
+  it("passes nothing for an optional argument left out, also when every object has something of that name", async () => {
+    const source = await load()
+    const query = {
+      ...source.queries[0]!,
+      name: "shop.by_team",
+      parameters: { constructor: { type: "string" as const, required: false } },
+      summaryFields: [],
+      args: ["constructor"],
+      sql: `SELECT coalesce($1::text, 'nothing') AS "team"`,
+      result: { key: "teams", fields: { team: { type: "string" as const } } }
+    }
+    const catalog = dbCatalog({
+      source: { ...source, queries: [query] },
+      loginFor,
+      secrets: secrets(),
+      allowPlaintext: true
+    })
+    expect(await Effect.runPromise(catalog["shop.by_team"]!.impl({}, ctx))).toEqual({ teams: [{ team: "nothing" }] })
+  })
+
   it("shows each job what its login may see", async () => {
     expect(await call("shop.refunds", { customerId: "C-1" })).toEqual({ failed: "not_permitted" })
     expect(await call("shop.refunds", { customerId: "C-1" }, "refund-review")).toMatchObject({
