@@ -5,7 +5,7 @@
   "description": "Looks up a traveller's home city and allowed cabin, and records a booked trip.",
   "license": "Apache-2.0",
   "source": { "kind": "manual", "url": "https://github.com/googleapis/mcp-toolbox" },
-  "version": "1.20.0",
+  "version": "1.21.0",
   "hosted": { "url": "http://localhost:5091/mcp" },
   "assessment": [
     "Parameterized statements only, as a role that reads travellers and adds trips.",

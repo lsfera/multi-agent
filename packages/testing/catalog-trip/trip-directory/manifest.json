@@ -1,5 +1,5 @@
 {
-  "server": { "id": "trip-directory", "name": "Toolbox", "version": "1.20.0" },
+  "server": { "id": "trip-directory", "name": "Toolbox", "version": "1.21.0" },
   "tools": [
     {
       "name": "directory.findTraveller",

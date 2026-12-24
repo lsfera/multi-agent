@@ -18,7 +18,7 @@
     "@agent-platform/telemetry": "workspace:*",
     "@temporalio/client": "^1.28.0",
     "@temporalio/worker": "^1.28.0",
-    "effect": "4.2.1"
+    "effect": "4.2.2"
   },
   "devDependencies": {
     "@agent-platform/control-api": "workspace:*",
@@ -26,7 +26,7 @@
     "@temporalio/testing": "^1.28.0",
     "@types/node": "^26.6.12",
     "tsx": "^4.23.16",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
 }

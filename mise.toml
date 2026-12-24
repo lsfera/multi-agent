@@ -6,13 +6,13 @@ pnpm = "12.30.1"
 kubectl = "1.38.0"
 helm = "4.3.3"
 k3d = "5.9.0"
-opentofu = "1.13.12"
+opentofu = "1.13.13"
 # Claude Code CLI via npm (the devcontainer feature has no version option, so it cannot be pinned).
-"npm:@anthropic-ai/claude-code" = "2.1.353"
+"npm:@anthropic-ai/claude-code" = "2.1.357"
 # Cedar CLI: the release binary, pinned to the version of @cedar-policy/cedar-wasm (packages/cedar). Move both together.
 "github:cedar-policy/cedar" = "cedar-policy-cli-v4.16.0"
 # Squawk: lints the SQL of new migrations (mise run migration-lint).
-"github:sbdchd/squawk" = "2.75.0"
+"github:sbdchd/squawk" = "2.76.0"
 
 # One entry point for CI and local use: `mise run <task>` (`mise tasks` lists them). Replaces the justfile.
 [tasks.up]

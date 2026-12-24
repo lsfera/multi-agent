@@ -11,7 +11,7 @@ import { soon } from "./soon"
 // What the installer needs around it, for real: a registry to take images from, a network that is closed, and one like
 // the platform's own with a database and a token issuer on it. Whoever installs a server in a test removes it.
 
-const REGISTRY_IMAGE = "registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
+const REGISTRY_IMAGE = "registry:3.1.5@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586"
 const SOCAT_IMAGE = "alpine/socat:1.8.1.3@sha256:9377a8c05fe81402d2f68885eb417d485c02c1456b9ca6b8b60ce09064252908"
 
 const docker = async (...args: string[]) => (await promisify(execFile)("docker", args)).stdout.trim()

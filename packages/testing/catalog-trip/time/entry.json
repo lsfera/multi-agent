@@ -8,7 +8,7 @@
     "kind": "manual",
     "url": "https://github.com/modelcontextprotocol/servers"
   },
-  "version": "2026.12.5",
+  "version": "2026.12.18",
   "hosted": {
     "url": "http://localhost:5092/mcp"
   },

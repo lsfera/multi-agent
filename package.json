@@ -11,7 +11,7 @@
   },
   "devDependencies": {
     "@dprint/typescript": "^0.104.2",
-    "dprint": "^0.67.1",
-    "oxlint": "^1.98.0"
+    "dprint": "^0.67.2",
+    "oxlint": "^1.99.0"
   }
 }
