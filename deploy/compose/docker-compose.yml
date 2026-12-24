@@ -55,9 +55,18 @@ services:
     command: ["dex", "serve", "/etc/dex/config.yaml"]
     volumes: ["./dex-mcp.yaml:/etc/dex/config.yaml:ro"]
     ports: ["5557:5557"]
+    networks: [default, mcp]             # a closed server fetches the keys that sign its callers' tokens
 
   # TODO gateway:    agentgateway (standalone binary or container) with a Cedar decision call
   # TODO model gw:   LiteLLM or mock-llm with recorded fixtures
+
+networks:
+  # Where installed MCP servers are called (docs/mcp.md). No way out, and no address of the host on it (Docker 28 or
+  # later), so a server here reaches only what is put on it: its callers and the issuer of their tokens.
+  mcp:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
 
 volumes:
   pgdata:

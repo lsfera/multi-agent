@@ -7,6 +7,7 @@ import { Html } from "effect/ui/html"
 import { Bind, GrantPlugin, RemovePlugin, TryPluginTool } from "../api/commands"
 import { GetConfig, GetPlugins } from "../api/queries"
 import { ConfirmButton, EmptyState, failureText, Loading, PageHeader, Problem } from "../ui"
+import { reachText, shareText } from "../words"
 
 const statusOf = (p: PluginView): { text: string; badge: string } => {
   const g = p.grant
@@ -98,6 +99,8 @@ const InstallSteps = Html.component({
         plugin.hosted
           ? entry("Address", `${plugin.hosted.url} (run by its publisher: nothing is installed)`)
           : entry("Image", plugin.image ?? ""),
+        plugin.confinement && entry("It can reach", reachText(plugin.confinement)),
+        plugin.confinement && entry("It may use", shareText(plugin.confinement)),
         entry("Source", `${plugin.source} · ${plugin.license}`),
         entry("Secrets it needs", plugin.secrets.map((s) => s.description).join(" ") || "none"),
         h.div.key("Assessment").children(

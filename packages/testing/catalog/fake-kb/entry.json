@@ -16,6 +16,7 @@
     "TOOLBOX_DISALLOWED_TOOLS": "postgres-execute-sql"
   },
   "config": { "file": "tools.yaml", "path": "/etc/toolbox/tools.yaml" },
+  "network": "platform",
   "secrets": {
     "KB_PASSWORD": {
       "slot": "mcp.fake-kb.password",

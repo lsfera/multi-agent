@@ -1,18 +1,27 @@
 import { requireSecret, type SecretStore } from "@agent-platform/arc-config"
 import { Config, Data, Effect, Redacted, Schedule, Schema } from "effect"
 import { execFile } from "node:child_process"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mcpCatalog, McpSetupError } from "./catalog"
-import type { InstalledLoadedEntry, LoadedEntry } from "./entry"
+import {
+  confinementOf,
+  type InstalledEntry,
+  type InstalledLoadedEntry,
+  type LoadedEntry,
+  type NetworkKind
+} from "./entry"
 import { type Connection, Slug } from "./manifest"
 import { clientCredentials } from "./oauth"
 
-// Installs a reviewed catalog entry with Docker: one container per tenant on the platform's network, no published port.
-// Secrets reach containers as environment variables passed through from this process, never on a command line or disk.
+// Installs a reviewed catalog entry with Docker: one container per tenant, confined (`runArgs`), on the network its entry
+// names, with no published port. Secrets reach containers as environment variables passed through from this process,
+// never on a command line or disk.
 
 const LABEL = "agent-platform.mcp"
+/** On what was started with the limits of `runArgs`: a server installed before they existed has it not. */
+const CONFINED = "agent-platform.mcp.confined"
 
 export class InstallError
   extends Data.TaggedError("InstallError")<{ readonly step: string; readonly reason: string; readonly cause?: unknown }>
@@ -90,17 +99,25 @@ export const connectionFor = (
     } satisfies Connection
   })
 
+/** The Docker networks behind each kind (`NetworkKind`). */
+export type Networks = Readonly<Record<NetworkKind, string>>
+
 export interface InstallOptions {
   loaded: InstalledLoadedEntry
   tenant: string
   /** Secret name per slot. A slot not given uses the entry's default name. */
   secretNames?: Record<string, string>
   secrets: SecretStore
-  network: string
+  networks: Networks
   /** Container that runs psql for the seed, and its superuser. */
   database: { container: string; user: string }
-  /** Publish the server on 127.0.0.1 at this port, for callers that are not on the platform network. */
+  /**
+   * Publish the server on 127.0.0.1 at this port, for callers that are not on its network. A closed server cannot be: it
+   * would have to be on a network with a way out.
+   */
   publish?: number
+  /** Where this process finds the server, when that is neither its name on the network nor a published port. */
+  url?: string
   onStep?: (step: string) => Effect.Effect<void>
 }
 
@@ -159,15 +176,171 @@ export const uninstall = (id: string, tenant: string) =>
     return true
   })
 
+/** The engine that has the isolated networks below. An older one may take the option and ignore it. */
+const ISOLATED_SINCE = [1, 48] as const
+
+const networkExists = (name: string) =>
+  dockerCli({ step: "network", args: ["network", "ls", "--format", "{{.Name}}"] }).pipe(
+    Effect.map((all) => all.split("\n").includes(name))
+  )
+
+/**
+ * A network is what its settings make it, not what it is called. The closed one must have no way out, and no address of
+ * the machine on it either: a container could otherwise reach whatever that machine publishes, the database among it.
+ */
+const requireClosed = (name: string) =>
+  Effect.gen(function*() {
+    const fail = (reason: string) => Effect.fail(new InstallError({ step: "network", reason }))
+    if (!(yield* networkExists(name))) {
+      return yield* fail(`there is no Docker network ${name}: see "What a server may reach" in docs/mcp.md`)
+    }
+    const api = yield* dockerCli({ step: "network", args: ["version", "--format", "{{.Server.APIVersion}}"] })
+    const [major = 0, minor = 0] = api.split(".").map(Number)
+    if (!(major > ISOLATED_SINCE[0] || (major === ISOLATED_SINCE[0] && minor >= ISOLATED_SINCE[1]))) {
+      return yield* fail("this Docker cannot keep a network closed: version 28 or later is needed")
+    }
+    const mode = (family: string) => `{{index .Options "com.docker.network.bridge.gateway_mode_${family}"}}`
+    const said = yield* dockerCli({
+      step: "network",
+      args: [
+        "network",
+        "inspect",
+        name,
+        "--format",
+        `{{.Internal}}|${mode("ipv4")}|{{.EnableIPv6}}|${mode("ipv6")}`
+      ]
+    })
+    const [internal, v4, hasV6, v6] = said.split("|")
+    if (internal !== "true" || v4 !== "isolated" || (hasV6 !== "false" && v6 !== "isolated")) {
+      return yield* fail(`the Docker network ${name} is not closed: it must be internal, with an isolated gateway`)
+    }
+  })
+
+/** The way out of open servers, made when it is missing. The servers on it cannot reach each other. */
+const ensureOpen = (name: string) =>
+  Effect.gen(function*() {
+    if (yield* networkExists(name)) return
+    yield* dockerCli({
+      step: "network",
+      args: ["network", "create", "--label", LABEL, "-o", "com.docker.network.bridge.enable_icc=false", name]
+    }).pipe(
+      // Another installer may have made it in the meantime.
+      Effect.catch((e) => Effect.flatMap(networkExists(name), (made) => made ? Effect.void : Effect.fail(e)))
+    )
+  })
+
+/** The networks a server joins. An open one is called over the closed one too, and has the other for its way out. */
+const networksFor = (kind: NetworkKind, networks: Networks) =>
+  kind === "open" ? [networks.closed, networks.open] : [networks[kind]]
+
+const requireNetworks = (kind: NetworkKind, networks: Networks) =>
+  Effect.gen(function*() {
+    if (kind === "platform") return
+    yield* requireClosed(networks.closed)
+    if (kind === "open") yield* ensureOpen(networks.open)
+  })
+
+/**
+ * How every installed server is started. It runs code of others, or of ours with others' packages in it, so it gets the
+ * least it can work with: nothing to write to but a small `/tmp` in memory, no rights in the kernel beyond a plain
+ * user's, and no more of the machine than its share.
+ */
+export const runArgs = (o: {
+  entry: InstalledEntry
+  name: string
+  image: string
+  hash: string
+  /** What `{{host}}` stands for in the entry's arguments: the host and port the server is called by. */
+  host: string
+  /** The names of the variables it gets. Their values come from the environment of the `docker` command. */
+  variables: readonly string[]
+  networks: Networks
+  publish?: number | undefined
+}): string[] => {
+  const { cpus, memoryMb, network } = confinementOf(o.entry)
+  return [
+    "run",
+    "-d",
+    "--name",
+    o.name,
+    ...networksFor(network, o.networks).flatMap((n) => ["--network", n]),
+    ...(o.publish ? ["-p", `127.0.0.1:${o.publish}:${o.entry.port}`] : []),
+    ...["--user", "65532:65532"],
+    ...["--cap-drop", "ALL"],
+    ...["--security-opt", "no-new-privileges"],
+    "--read-only",
+    ...["--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777"],
+    // The same for both: what it may use of the swap comes on top of the memory otherwise.
+    ...["--memory", `${memoryMb}m`, "--memory-swap", `${memoryMb}m`],
+    ...["--cpus", String(cpus)],
+    ...["--pids-limit", "128"],
+    ...["--log-driver", "local", "--log-opt", "max-size=10m", "--log-opt", "max-file=2"],
+    ...["--restart", "unless-stopped"],
+    ...["--label", `${LABEL}=${o.hash}`, "--label", `${CONFINED}=1`],
+    ...o.variables.flatMap((v) => ["-e", v]),
+    o.image,
+    ...o.entry.args.map((a) => a.replaceAll("{{host}}", o.host))
+  ]
+}
+
+/** The servers running here that were installed before they were confined. Granting one again confines it. */
+export const unconfined = dockerCli({
+  step: "inspect",
+  args: ["ps", "-a", "--filter", `label=${LABEL}`, "--format", `{{.Names}}|{{.Label "${CONFINED}"}}`]
+}).pipe(Effect.map((out) => out.split("\n").filter((l) => l.endsWith("|")).map((l) => l.slice(0, -1))))
+
+/** The image with the entry's file in it, or the image itself, fetched when this machine does not have it. */
+const imageFor = ({ config, entry, hash }: InstalledLoadedEntry) => {
+  if (!entry.config || config === undefined) {
+    return dockerCli({ step: "image", args: ["image", "inspect", entry.image, "--format", "{{.Id}}"] }).pipe(
+      Effect.catch(() => dockerCli({ step: "image", args: ["pull", "-q", entry.image] })),
+      Effect.as(entry.image)
+    )
+  }
+  const { file, path } = entry.config
+  const image = `mcp-${entry.id}:${hash.slice(7, 19)}`
+  return Effect.acquireUseRelease(
+    Effect.tryPromise({
+      try: () => mkdtemp(join(tmpdir(), "mcp-catalog-")),
+      catch: (cause) => new InstallError({ step: "image", reason: "cannot make a build directory", cause })
+    }),
+    (dir) =>
+      Effect.gen(function*() {
+        yield* Effect.tryPromise({
+          try: async () => {
+            await writeFile(join(dir, file), config)
+            // Readable to the user the server runs as, whatever this process's own files are. Not `COPY --chmod`: that
+            // gives the folders it makes on the way the same mode, and nobody can enter those.
+            await chmod(join(dir, file), 0o444)
+            await writeFile(join(dir, "Dockerfile"), `FROM ${entry.image}\nCOPY ${file} ${path}\n`)
+          },
+          catch: () => new InstallError({ step: "image", reason: "cannot write the build context" })
+        })
+        yield* dockerCli({ step: "image", args: ["build", "-q", "-t", image, dir] })
+        return image
+      }),
+    (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true }).catch(() => {}))
+  )
+}
+
 export const install = (o: InstallOptions) =>
   Effect.gen(function*() {
-    const { entry, manifest, config, seed, hash } = o.loaded
+    const { entry, hash, manifest, seed } = o.loaded
     const step = (name: string) => o.onStep?.(name) ?? Effect.void
     const tenant = yield* tenantName(o.tenant)
     const name = containerName(entry.id, tenant)
 
     // Everything that can be checked is checked before anything changes.
-    const connection = yield* connectionFor(o.loaded, tenant, { publish: o.publish }).pipe(
+    const { network } = confinementOf(entry)
+    if (o.publish && network === "closed") {
+      return yield* Effect.fail(
+        new InstallError({
+          step: "network",
+          reason: "a closed server cannot be published on this machine: whoever calls it has to be on its network"
+        })
+      )
+    }
+    const connection = yield* connectionFor(o.loaded, tenant, { publish: o.publish, url: o.url }).pipe(
       Effect.mapError((e) => new InstallError({ step: "auth", reason: e.message }))
     )
     const authEnv: Record<string, string> = {}
@@ -184,6 +357,7 @@ export const install = (o: InstallOptions) =>
     const replacing = yield* existing(name)
     // Otherwise the server fails to start, or refuses us, and all that shows is that it cannot be reached.
     if (connection.oauth) yield* checkIssuer({ ...connection.oauth, clientSecret })
+    yield* requireNetworks(network, o.networks)
 
     if (entry.seed && seed) {
       const env: Record<string, string> = {}
@@ -215,52 +389,28 @@ export const install = (o: InstallOptions) =>
       yield* step("database seeded")
     }
 
-    const image = `mcp-${entry.id}:${hash.slice(7, 19)}`
-    yield* Effect.acquireUseRelease(
-      Effect.tryPromise({
-        try: () => mkdtemp(join(tmpdir(), "mcp-catalog-")),
-        catch: (cause) => new InstallError({ step: "build", reason: "cannot make a build directory", cause })
-      }),
-      (dir) =>
-        Effect.gen(function*() {
-          yield* Effect.tryPromise({
-            try: async () => {
-              await writeFile(join(dir, entry.config.file), config)
-              await writeFile(
-                join(dir, "Dockerfile"),
-                `FROM ${entry.image}\nCOPY ${entry.config.file} ${entry.config.path}\n`
-              )
-            },
-            catch: () => new InstallError({ step: "build", reason: "cannot write the build context" })
-          })
-          yield* dockerCli({ step: "build", args: ["build", "-q", "-t", image, dir] })
-        }),
-      (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true }).catch(() => {}))
-    )
-    yield* step("image built from the pinned digest")
+    const image = yield* imageFor(o.loaded)
+    yield* step("image ready, by its pinned digest")
 
     if (replacing) yield* dockerCli({ step: "remove", args: ["rm", "-f", name] })
     const env = { ...entry.env, ...secrets.env, ...authEnv }
     yield* dockerCli({
       step: "start",
-      args: [
-        "run",
-        "-d",
-        "--name",
+      args: runArgs({
+        entry,
         name,
-        "--network",
-        o.network,
-        ...(o.publish ? ["-p", `127.0.0.1:${o.publish}:${entry.port}`] : []),
-        "--restart",
-        "unless-stopped",
-        "--label",
-        `${LABEL}=${hash}`,
-        ...Object.keys(env).flatMap((v) => ["-e", v]),
         image,
-        ...entry.args.map((a) => a.replaceAll("{{host}}", hostFor(o.loaded, tenant, o.publish)))
-      ],
+        hash,
+        host: new URL(connection.url).host,
+        variables: Object.keys(env),
+        networks: o.networks,
+        publish: o.publish
+      }),
       env
-    })
+    }).pipe(
+      // A container that could not be started is left behind by Docker, and would be in the way of the next try.
+      Effect.onError(() => dockerCli({ step: "remove", args: ["rm", "-f", name] }).pipe(Effect.ignore))
+    )
     yield* step("server started")
 
     // Installed means verified: connect exactly as a worker would. A server that fails is removed.

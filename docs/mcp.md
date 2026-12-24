@@ -39,8 +39,9 @@ reviewed [Unverified]. A Postgres knowledge base was the first entry and was rem
 before installing. Only folders are entries: `mcp-catalog/README.md` is not one.
 
 Tests use their own entry, `fake-kb` in `packages/testing/catalog` (`testCatalogRoot`): the installer, the daemon and
-the console's catalog page (the browser test sets `CATALOG_DIR`) need one. Its image is never pulled: the installer's
-tests run a stand-in for Docker. No test installs a real server any more, so the Docker path is not covered in CI.
+the console's catalog page (the browser test sets `CATALOG_DIR`) need one. `packages/arc-mcp/test/confined.test.ts`
+installs it for real, and a small server of ours that says what it can do from inside
+(`packages/testing/probe-server`), on networks the test makes.
 
 ## Use it
 
@@ -67,6 +68,42 @@ agents that need it, and is tried again every 30 seconds. The data sources and c
 the API and the worker refuse to start. A tool name another source of the tenant offers is refused when granting, and
 an API integration that would offer a granted tool's name is refused when saved.
 
+## What a server may reach
+
+An installed server runs somebody's code, so it gets the least it can work with. Every one, whatever its entry says:
+
+- is not root, has no kernel capabilities and cannot gain any;
+- cannot write to its disk. `/tmp` is 16 MB in memory, and no program can be run from it;
+- has at most 128 processes and 20 MB of logs, and 256 MB of memory and half a processor unless the entry asks for more.
+  One that takes more memory is stopped and started again; the others do not notice.
+
+The entry says what it reaches, and the console shows it to whoever grants the server:
+
+```json
+"network": "closed",
+"limits": { "memoryMb": 512, "cpus": 1 }
+```
+
+| `network` | What it reaches | Docker network |
+|---|---|---|
+| `closed` (when left out) | what is put on that network: the workers, the API, the token issuer and the other installed servers. No internet, not even to look up a name | `agent-platform_mcp`, made by Compose (`--closed-network`) |
+| `open` | the internet too, and whatever else the Docker host can reach | the one above, and `agent-platform-mcp-open`, made by the installer (`--open-network`) |
+| `platform` | the platform's own network, its database and Temporal included, and the internet | `agent-platform_default` (`--network`) |
+
+- **Docker 28 or later is needed** for `closed` and `open`. The closed network has no address of the host on it
+  (`gateway_mode_ipv4: isolated`); without that, a server could reach every port the host publishes. The installer looks
+  at the network before it starts anything and refuses one that is not closed.
+- **Whoever calls a closed or open server has to be on the closed network**: the worker, and the control API for the
+  console's try button. Locally that is the dev container, which joins it when it is next rebuilt. Until the network
+  exists, the installer says so and installs nothing.
+- **To make the network by hand**, for a platform that does not use our Compose file:
+  `docker network create --internal -o com.docker.network.bridge.gateway_mode_ipv4=isolated agent-platform_mcp`, then
+  connect the worker, the API and the token issuer to it.
+- **Servers installed by an earlier version keep running as they were**, on the platform's network and with no limits. The
+  installer names them when it starts. Granting one again confines it.
+
+An entry without `config` runs as its image is, by digest, with nothing built on top.
+
 ## Hosted servers
 
 A hosted entry has `hosted` instead of `image`, `config` and `auth`:
@@ -88,8 +125,9 @@ A hosted entry has `hosted` instead of `image`, `config` and `auth`:
 - Connecting checks what it checks for an installed server: name, version, tools and their input schema digests.
 - Servers that sign in with OAuth rather than a key (Stripe's, among others) are not covered.
 
-A worker or control API that is not on the Compose network needs a published port:
-`mcp-catalog install <id> --publish 5055` (bound to 127.0.0.1), then `MCP_URL=http://localhost:5055/mcp`.
+A worker or control API that is not on the server's Docker network needs a published port:
+`mcp-catalog install <id> --publish 5055` (bound to 127.0.0.1), then `MCP_URL=http://localhost:5055/mcp`. A `closed`
+server cannot be published.
 
 ### A key sent as a header
 
@@ -181,7 +219,7 @@ platform gets them with the client credentials grant and renews them before they
 | --- | --- |
 | Loading an entry | Strict decoding, image has a digest or the hosted address is allowed, a write says how a repeat is handled |
 | Granting | The reviewed entry is still the current one, tools are its own, secrets are bound, Cedar `plugins/grant` |
-| Installing | The installer's own catalog has the granted hash; containers it did not create are never touched (installed entries only) |
+| Installing | The installer's own catalog has the granted hash; the closed network is closed; containers it did not create are never touched (installed entries only) |
 | Admitting a job | Its release holds the version of each catalog server its agent reads (kind `catalog_entry`: the entry, manifest, configuration and seed as hashed); a change to any of them, a removed grant or a failed install makes the admission stale, and its schedule is removed at once. Installing again (to grant another tool) does not |
 | Connecting | Server name and version, tool present, input schema digest, parameters compatible |
 | Calling | Tenant has an installation, 4 s timeout, only declared result fields, 32 KB cap, errors carry a code only |
@@ -191,7 +229,7 @@ Descriptions and policy attributes come from the manifest. The server's own text
 ## Add a server
 
 `mcp-catalog add <id> [--registry <name>]` drafts `entry.json`; the registry is a preview API and its entries carry no
-digest, so pin the image yourself. Install, then `mcp-catalog inspect <id>` prints the input schemas and digests for
+digest, so pin the image yourself. Leave `network` at `closed` unless the server cannot work so. Install, then `mcp-catalog inspect <id>` prints the input schemas and digests for
 `manifest.json`. Review the folder in a pull request.
 
 Writing a server of one's own, in Python first, is planned: [mcp-tools-plan.md](mcp-tools-plan.md).
@@ -276,9 +314,13 @@ files and network, so use it for reviewed servers only.
 
 ## Gaps
 
-- An entry without `auth` has an open endpoint. Traffic, tokens and client secrets included, is plain HTTP locally.
+- An entry without `auth` has an open endpoint, and the other installed servers, another tenant's included, are on its
+  network and can call it. Traffic, tokens and client secrets included, is plain HTTP locally.
 - Secrets are visible to whoever can run `docker inspect`.
-- Local Docker only; no cloud deployment.
+- Docker hosts only: the installer does not run in a cluster.
+- A container is not a sandbox for hostile code: it shares the host's kernel. The entry is still reviewed.
+- An `open` server can reach private addresses near the Docker host, and the ports the host publishes. Locally those are
+  the development Postgres and Temporal. There is no list of allowed hosts yet.
 - A catalog server's write is safe to repeat only if the server takes a key in an argument. Our own REST server takes it
   in a header.
 - `INSTALLER_TOKEN` has a development default, like `INGEST_TOKEN`, but only with dev login. With OIDC on, it and `INGEST_TOKENS` (one credential per tenant) are required and must not be empty or the dev values (`dev-installer`, `dev-ingest`): the API refuses to start.

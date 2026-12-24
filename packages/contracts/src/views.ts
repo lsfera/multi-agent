@@ -479,6 +479,12 @@ export const PluginInfoSchema = Schema.Struct({
   image: Schema.optional(Schema.String),
   /** A server someone else runs: nothing is installed, and agents reach it at this address. */
   hosted: Schema.optional(Schema.Struct({ url: Schema.String })),
+  /** What an installed server may reach, and its share of the machine. Absent for a hosted one. */
+  confinement: Schema.optional(Schema.Struct({
+    network: Schema.Literals(["closed", "open", "platform"]),
+    memoryMb: Schema.Number,
+    cpus: Schema.Number
+  })),
   source: Schema.String,
   hash: Schema.String,
   assessment: list(Schema.String),
