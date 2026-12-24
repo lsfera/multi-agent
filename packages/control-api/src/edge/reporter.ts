@@ -30,6 +30,8 @@ export const storeReporterLayer = (store: Store): Layer.Layer<Reporter> => {
     Schema.decodeUnknownEffect(schema)(wire).pipe(Effect.mapError((cause) => new ReportFailed({ cause })))
   return Layer.succeed(Reporter, {
     run: (u) => Effect.flatMap(checked(RunSchema, toRun(u)), (run) => failed(store.upsertRun(run))),
+    // No limits here: those are the API's to keep.
+    turn: (u) => Effect.flatMap(checked(RunSchema, toRun(u)), (run) => failed(Effect.as(store.upsertRun(run), true))),
     audit: (e) => failed(Effect.flatMap(nowIso, (ts) => store.appendAudit({ ...e, ts }))),
     event: (e) => failed(store.appendRunEvent(e)),
     // activity retries must not reopen a decided approval

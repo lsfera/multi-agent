@@ -23,7 +23,8 @@ unreachable), the next registration retries it; workers repeat theirs every 15 s
 already under way. [Unverified for several API instances: each checks only after what it received itself.]
 
 A webhook's `maxConcurrent` counts a run from the moment it is started, and holds across API instances (they count and
-start under one lock).
+start under one lock). It refuses what is over it; the limits of [How many runs at once](#how-many-runs-at-once) make it
+wait.
 
 For an **API integration** (a tool named `<integration>.<operation>`) a change means deleting it, or saving it again with
 another address, key or operation, description and sensitivity included. Saving the same definition again changes nothing.
@@ -205,6 +206,39 @@ saving something else under it, leaves the earlier versions readable.
   every write waits for a human.
 - `auto` trigger: dropped (Luca, 2026-12-13). Event-driven starts are the push mode in docs/job-input-modes.md.
 
+## How many runs at once
+
+A limit on the runs that are **at work** at the same time, however they were started. A run over it is kept and waits
+its turn.
+
+| Limit | Set by | Where |
+| --- | --- | --- |
+| a tenant's | the platform's operator | `concurrentRuns` of the tenant in `scopes.json` |
+| a job's | whoever writes the job (a file, a pack or the console's form); a manager admits it | `concurrentRuns` in the job, from 1 to 1000 |
+
+Both may be left out, and then nothing is counted. A change of the job's limit is another release. A run is held to the
+limit of the job as it was when the run started, and to the tenant's as it is now.
+
+- **At work** is a run that is `running`. One that waits for a person has given its place up; when the person answers
+  it goes on at once, so a limit can be passed for a moment. A team counts once, as its lead's run, and not while all
+  its members at work wait for a person.
+- **Waiting** is the status `queued` ("waiting for its turn" in the console). The run that started first goes first; one
+  whose job is full does not hold up the others. It can be stopped like any run. It uses no worker, and its audit log
+  says `turn` when it had to wait. A schedule that skips overlapping starts sees it as the run under way.
+- **How.** A run's first report is a question, `POST /internal/runs/turn`. One transaction under a lock of the tenant
+  counts and grants, so the limit is exact with any number of API instances and workers. When a report frees a place,
+  the API gives it to the next run and tells that run (the event `TurnGranted`, then the signal `turn`). A sweep looks
+  again every 10 s, and a run asks by itself after 30 s, then after twice as long each time, up to an hour.
+- **While the API is away** a waiting run waits on. One that has not been answered yet fails after about three minutes,
+  as before. It never starts without a yes.
+- **A full queue.** With 1000 of a tenant's runs waiting, a start that a limit applies to is refused: a person and a
+  calling agent are told so, a webhook gets 429. A schedule's runs are still taken in, as Temporal starts them.
+- **Cons.** A place is held by a run that has its turn also while no worker is there to go on with it. The time a caller
+  gives a task (A2A) runs while the run waits. A job whose agent asks another job of the same tenant, over A2A, can wait
+  for a run that waits for its place: with a tenant's limit of 1 that ends only when the caller's time is up.
+- **Updating.** The API goes first, then its workers: a new worker reports and asks what an old API does not know, and
+  its runs fail after about three minutes. Runs that an old worker carries out are counted but never wait.
+
 ## Called by another agent (A2A)
 
 A job with an `a2a` block can be called by another agent, on this platform or another, over A2A 1.0 (JSON-RPC). It is
@@ -232,8 +266,8 @@ served on the hook port beside the webhooks. The plan and what is not built yet:
   `escalated` or `parked` is not lost. A client reads and cancels only its own tasks, also once the admission is gone; taking it off `clients`, or
   removing `a2a` from the job, ends that access. A run that ended without reporting it is `failed` (`escalated`).
 - **Bounds.** `metadata.hops` (1 if absent) is refused above 3, and the run starts that deep; `metadata.maxTokens` lowers
-  the run's token limit, never raises it. Rate and concurrent runs are limited per job, counted in one API
-  process.
+  the run's token limit, never raises it. Rate and concurrent runs are limited per job (the rate is counted in
+  each API process, the runs in the store).
 
 ## Asking a peer
 

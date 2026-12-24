@@ -89,6 +89,9 @@ and you can search by run, agent, person or subject. The page of a run follows i
 - **Timeline**: how long each step took, and how long it waited for a person;
 - **Event history**: every step in order. Open one to see exactly what was sent to the model or a tool and what came back.
 
+A run that says "waiting for its turn" has not begun: its job, or your organization, has as many runs at work as it may.
+It starts by itself when one of them ends or waits for a person. You need not start it again.
+
 **Kill run** stops it for good. A change that was already sent is not undone.
 
 A run says how it ended:

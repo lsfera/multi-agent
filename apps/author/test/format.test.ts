@@ -87,7 +87,8 @@ describe(`the version ${PACK_FORMAT}`, () => {
       hashes[id] = (await Effect.runPromise(packFromFolder(frozen, id))).hash
     }
     expect(hashes).toEqual({
-      everything: "sha256:e3dd0218e3616e363ef11746dd450acddb790ad786aa7654cc5fede9be70a8cb"
+      everything: "sha256:e3dd0218e3616e363ef11746dd450acddb790ad786aa7654cc5fede9be70a8cb",
+      limited: "sha256:421d7ed7f745ef9e33c46746e8b95ec47e9a0b13774aca6ccb3e72d601c2cc0d"
     })
   })
 

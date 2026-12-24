@@ -185,6 +185,9 @@ description: Deciding which items to order again, and how many
   given `restricted` data, nor is anyone in its team.
 - **Secrets are names.** Write the name of a secret, never its value, and nothing private to one customer.
 - **Settings** are the few things that differ per tenant. An address that is only an example is `"required": true`.
+- **`concurrentRuns`** in a job is how many of its runs may be at work at once, however they start; the others wait
+  their turn. Set it when what the agent calls cannot take more, or when one job could keep a tenant's others waiting.
+  Left out, only the tenant's own limit holds.
 - **An event as the start** (`push` in the job) copies only the fields you name into the input. The agent treats them as
   data, whoever sent them.
 

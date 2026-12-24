@@ -35,7 +35,10 @@ const endOf = (run: Run, events: readonly RunEvent[]): { ends: TestEnd; end: Rec
 }
 
 export const keepable = (run: Run, events: readonly RunEvent[], approvals: readonly Approval[]): Kept => {
-  if (run.status === "running" || run.status === "waiting_approval" || run.status === "waiting_input") {
+  if (
+    run.status === "queued" || run.status === "running" || run.status === "waiting_approval" ||
+    run.status === "waiting_input"
+  ) {
     return { ok: false, reason: "the run has not finished" }
   }
   // It was told its input was an assignment, which a test would not tell it again.

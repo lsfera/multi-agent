@@ -1,0 +1,22 @@
+{
+  "id": "clerk",
+  "name": "Clerk",
+  "description": "Made up",
+  "riskTier": "standard",
+  "instructions": "Do what the task says, from your tools only.",
+  "tools": [],
+  "output": {
+    "answer": {
+      "type": "string",
+      "description": "The answer"
+    }
+  },
+  "limits": {
+    "maxSteps": 25,
+    "approvalTimeoutMs": 604800000
+  },
+  "model": {
+    "provider": "ollama",
+    "id": "stand-in"
+  }
+}

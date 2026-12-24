@@ -28,6 +28,8 @@ import type { AgentDeclaration, Pinned, RunInput, RunOutcome, RunResult, RunUpda
 export const approvalSignal = defineSignal<[ApprovalDecisionSignal]>("approval")
 export const killSignal = defineSignal("kill")
 export const messageSignal = defineSignal<[MessageSignal]>("message")
+/** A place is free: a run that waits for its turn asks again. */
+export const turnSignal = defineSignal("turn")
 
 // A tool call. Short bounded retries; exhausting them is handled below, never retried forever.
 const act = proxyActivities<Pick<RuntimeActivities, "callTool">>({
@@ -116,6 +118,13 @@ function rethrowFinal(e: unknown): void {
   if (isCancellation(e) || definitionsChanged(e)) throw e
 }
 
+/**
+ * How long a run that waits for its turn goes before it asks again by itself: twice as long each time, up to an hour. It
+ * is told when its turn has come, so this is only for a telling that was lost, and a long wait must not fill its history.
+ */
+const TURN_WAIT_MS = 30_000
+const TURN_WAIT_MAX_MS = 60 * 60_000
+
 /** Characters of a delegation's results the lead is shown, and of each task it gave. */
 const RESULTS_ROOM = 4_500
 const TASK_SHOWN = 120
@@ -199,6 +208,11 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   setHandler(killSignal, () => {
     killed = true
   })
+  let called = false // told that a place is free, and not yet asked again
+  setHandler(turnSignal, () => {
+    called = true
+  })
+  const calledNow = (): boolean => called
 
   // A test answers from its recording and is a trial too. Both come only with new input, so runs under way replay as before.
   const replay = input.replay
@@ -234,19 +248,19 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
     ...(agent.specHash ? { spec: agent.specHash } : {}),
     ...Object.fromEntries(others)
   }
-  const update = (status: RunUpdate["status"], outcome?: RunOutcome) =>
-    tell.report({
-      runId,
-      tenant: input.tenant,
-      agentId: agent.id,
-      requester: input.requester,
-      status,
-      outcome,
-      startedAt,
-      summary: { ...summary, ...(outcome ? { outcome } : {}) },
-      ...(trial ? { trial: true } : {}),
-      ...(parent ? { parent: parent.runId } : {})
-    })
+  const reportOf = (status: RunUpdate["status"], outcome?: RunOutcome): RunUpdate => ({
+    runId,
+    tenant: input.tenant,
+    agentId: agent.id,
+    requester: input.requester,
+    status,
+    outcome,
+    startedAt,
+    summary: { ...summary, ...(outcome ? { outcome } : {}) },
+    ...(trial ? { trial: true } : {}),
+    ...(parent ? { parent: parent.runId } : {})
+  })
+  const update = (status: RunUpdate["status"], outcome?: RunOutcome) => tell.report(reportOf(status, outcome))
   const audit = (step: string, outcome: string) => tell.audit({ runId, step, outcome })
   const end = async (status: RunOutcome, output?: RunResult["output"], step = "finish"): Promise<RunResult> => {
     await tell.audit({ runId, step, outcome: status })
@@ -258,6 +272,27 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   }
   // A member says how it ended even while its lead is being stopped: a doubtful write must still reach a person.
   const finish: typeof end = (...args) => parent ? CancellationScope.nonCancellable(() => end(...args)) : end(...args)
+
+  /**
+   * Waits until the run may start: its tenant and its job may have only so many runs at work at once. False when it was
+   * stopped while it waited. It never starts without a yes, so while it waits an API that is away only makes it wait on.
+   */
+  const waitForTurn = async (): Promise<boolean> => {
+    if (await tell.takeTurn(reportOf("running"))) return true
+    let granted = false
+    for (let wait = TURN_WAIT_MS; !granted; wait = Math.min(wait * 2, TURN_WAIT_MAX_MS)) {
+      await condition(() => calledNow() || killed, wait)
+      if (killed) return false
+      called = false // before asking, so that a call that arrives meanwhile counts
+      try {
+        granted = await tell.takeTurn(reportOf("running"))
+      } catch (e) {
+        if (isCancellation(e)) throw e
+      }
+    }
+    await audit("turn", "granted after a wait")
+    return true
+  }
 
   /**
    * One task for a peer, to its end. Whatever leaves it unknown whether the peer acted ends it `escalated`; a run being
@@ -347,7 +382,12 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   }
 
   try {
-    await update("running")
+    // A member is part of its lead's run, which has its turn. Runs under way began without asking, and replay so.
+    if (!parent && patched("turn")) {
+      if (!(await waitForTurn())) return await finish("cancelled")
+    } else {
+      await update("running")
+    }
     if (agent.specHash) await audit("spec", agent.specHash)
     if (others.length > 0) await audit("versions", others.map(([name, version]) => `${name} ${version}`).join(" "))
     // Nothing is asked or called under anything but the admitted release. Only runs given one come this way, so those

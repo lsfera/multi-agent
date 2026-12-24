@@ -61,6 +61,7 @@ describe("words", () => {
   })
   it("says a status, and why a run ended when the status does not", () => {
     expect(statusText("waiting_input")).toBe("waiting for an answer")
+    expect(statusText("queued")).toBe("waiting for its turn")
     expect(statusText("step_limit")).toBe("step limit")
     expect(whyEnded(run())).toBeUndefined()
     expect(whyEnded(run({ status: "succeeded", outcome: "succeeded" }))).toBeUndefined()

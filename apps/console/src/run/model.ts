@@ -3,7 +3,8 @@ import type { Expectations, Match } from "@agent-platform/contracts"
 import type { AuditEntry, Run, RunDetail, RunEvent } from "@agent-platform/contracts"
 
 export const isActive = (run: Run) =>
-  run.status === "running" || run.status === "waiting_approval" || run.status === "waiting_input"
+  run.status === "queued" || run.status === "running" || run.status === "waiting_approval" ||
+  run.status === "waiting_input"
 
 type Event<K extends RunEvent["kind"]> = Extract<RunEvent, { kind: K }>
 const of = <K extends RunEvent["kind"]>(events: readonly RunEvent[], kind: K) =>

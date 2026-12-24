@@ -1,4 +1,4 @@
-import { ApprovalIdSchema, RunIdSchema, TenantIdSchema } from "@agent-platform/contracts"
+import { ApprovalIdSchema, type RunId, RunIdSchema, type TenantId, TenantIdSchema } from "@agent-platform/contracts"
 import { Schema } from "effect"
 import { isEnded } from "./run"
 import type { Approval, Run } from "./types"
@@ -23,6 +23,8 @@ export const RunEnded = Schema.TaggedStruct("RunEnded", {
   status: Schema.Literals(["succeeded", "failed", "cancelled"]),
   outcome: Schema.optional(Schema.String)
 })
+/** A run that waited for its turn has it: its tenant or its job had as many runs at work as it may. */
+export const TurnGranted = Schema.TaggedStruct("TurnGranted", { ...Common, runId: RunIdSchema })
 export const ApprovalRequested = Schema.TaggedStruct("ApprovalRequested", {
   ...Common,
   approvalId: ApprovalIdSchema,
@@ -38,7 +40,7 @@ export const ApprovalDecided = Schema.TaggedStruct("ApprovalDecided", {
   decidedBy: Schema.optional(Schema.String)
 })
 
-export const DomainEventSchema = Schema.Union([RunStarted, RunEnded, ApprovalRequested, ApprovalDecided])
+export const DomainEventSchema = Schema.Union([RunStarted, TurnGranted, RunEnded, ApprovalRequested, ApprovalDecided])
 export type DomainEvent = typeof DomainEventSchema.Type
 
 /** An event as kept: its place in the order, and when it was kept. */
@@ -64,6 +66,13 @@ export const runStarted = (r: Run): DomainEvent => ({
   agentId: r.agentId,
   requester: r.requester,
   trial: r.trial === true
+})
+
+export const turnGranted = (tenant: TenantId, runId: RunId): DomainEvent => ({
+  _tag: "TurnGranted",
+  id: `turn-granted:${runId}`,
+  tenant,
+  runId
 })
 
 const runEnded = (r: Run & { status: "succeeded" | "failed" | "cancelled" }): DomainEvent => ({

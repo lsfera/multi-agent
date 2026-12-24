@@ -27,7 +27,7 @@ const OF_A_JOB = new RegExp(
 const MEMBER = /(?:\.\d+\.\d+)+$/
 
 /** The job a run's id names, for a member of a team its lead's. None for a run of no job (a trial, a kept test). */
-export const jobOfRun = (id: RunId): string | undefined => {
+export const jobOfRun = (id: string): string | undefined => {
   const [, byPerson, byCall, bySchedule] = OF_A_JOB.exec(id.replace(MEMBER, "")) ?? []
   return byPerson ?? byCall ?? bySchedule
 }

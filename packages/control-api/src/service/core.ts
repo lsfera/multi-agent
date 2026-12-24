@@ -13,6 +13,7 @@ import type { RunController } from "../domain/controller"
 import { BadRequest, Forbidden, type Unavailable } from "../domain/errors"
 import type { Job } from "../domain/jobs"
 import { noScopes, type Scopes } from "../domain/scopes"
+import { isLimited, type TurnLimits } from "../domain/turns"
 import type { Approval, Run, User } from "../domain/types"
 import type { Version } from "../domain/versions"
 import type { LockStore, RunStore, Store, VersionStore } from "../store/store"
@@ -131,10 +132,15 @@ export const oneAtATime = <A, E, R>(change: Effect.Effect<A, E, R>, { tenant }: 
 
 /**
  * Keeps a run that was just started, before a worker has reported it: it can be seen at once, stopped, and found by the
- * sweep of lost runs, also when no worker is there to take it up. A report that came first stays.
+ * sweep of lost runs, also when no worker is there to take it up. A report that came first stays. Where a limit may make
+ * it wait, it has not begun until it has its turn, and so takes no place before a worker has it.
  */
-export const keepStarted = (run: Pick<Run, "id" | "tenant" | "agentId" | "requester" | "startedAt" | "trial">) =>
-  store((s: RunStore) => s.insertRunIfAbsent({ ...run, status: "running", summary: {} }))
+export const startedRun = (
+  run: Pick<Run, "id" | "tenant" | "agentId" | "requester" | "startedAt" | "trial">,
+  limits: TurnLimits
+): Run => ({ ...run, status: isLimited(limits) ? "queued" : "running", summary: {} })
+export const keepStarted = (...started: Parameters<typeof startedRun>) =>
+  store((s: RunStore) => s.insertRunIfAbsent(startedRun(...started)))
 
 /** Keeps a version. Do this before anything points at it, so no reference is ever to content that was not kept. */
 export const keepVersion = (tenant: TenantId, by: string, v: Version) =>

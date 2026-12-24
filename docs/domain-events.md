@@ -5,15 +5,17 @@ Items marked [Unverified] or "lean" are not decisions.
 What happened, said once, for whoever wants to know: a run began or ended, an approval was asked for or decided.
 Kept in an **outbox** with the write that made them, delivered at least once.
 
-- **The facts.** `domain/events.ts`: `RunStarted`, `RunEnded`, `ApprovalRequested`, `ApprovalDecided`. Ids, statuses and
-  amounts only, never a run's content (that is the run record's). `id` is derived from what happened
-  (`run-ended:<run>`), so the same fact kept twice is one event. `eventsOfReport` decides, in one place, what a run
-  report says happened; both adapters use it.
+- **The facts.** `domain/events.ts`: `RunStarted` (it is on record; it may still wait for its turn), `TurnGranted` (a
+  run that waited may begin, [jobs.md](jobs.md#how-many-runs-at-once)), `RunEnded`, `ApprovalRequested`,
+  `ApprovalDecided`. Ids, statuses and amounts only, never a run's content (that is the run record's). `id` is derived
+  from what happened (`run-ended:<run>`), so the same fact kept twice is one event. `eventsOfReport` decides, in one
+  place, what a run report says happened; both adapters use it.
 - **Kept with the write.** `OutboxStore` (in `Store`). In PostgreSQL the write and its events are one transaction
   (`outbox` table, migration 22); a write that did not take effect (a repeat, a refused report, a lost decision) makes
   no event. The memory adapter does the same in one step.
 - **Delivered.** `service/outbox.ts` `deliverEvents(handlers)`: the dispatcher (below) hands each pending event to the
-  `EventHandler`s (`Deps.eventHandlers`, the log by default) that have not taken it, and the store remembers who did
+  `EventHandler`s (`Deps.eventHandlers`, the log by default, and always `turnHandler`, which signals a run that its
+  turn has come) that have not taken it, and the store remembers who did
   (`taken_by`), so a retry goes only to the others. The event is delivered when all have. A failure is counted against
   the event and tried again at the next sweep, up to `MAX_DELIVERY_ATTEMPTS` (8); then it is parked in the table (not
   offered again), and the log says so as an error. Events of one run stay in order: after one fails, the later ones of
@@ -27,9 +29,10 @@ Kept in an **outbox** with the write that made them, delivered at least once.
 - **[Unverified] Several API instances.** Two sweeps may deliver one event twice (handlers are idempotent by id, so it
   is only repeated work), and `pendingEvents` does not lock rows. `docs/production-plan.md` (one sweeper at a time)
   covers it.
-- **Cons.** There is one handler (the log). An approval first reported already decided makes both events. The first real consumer is expected to be a notifier for a chat channel.
-  Events of other writes (jobs admitted, agents registered) are not made yet: add them where a consumer needs them,
-  in the same transaction.
+- **Cons.** There are two handlers: the log, and the one that tells a run its turn has come. A turn that could not be
+  told is not lost: the run asks by itself. An approval first reported already decided makes both events. The first
+  real consumer is expected to be a notifier for a chat channel. Events of other writes (jobs admitted, agents
+  registered) are not made yet: add them where a consumer needs them, in the same transaction.
 
 ## Reliability, the outbox and the options
 

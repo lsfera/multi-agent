@@ -8,10 +8,14 @@ export const ENDED_STATUSES: ReadonlyArray<Run["status"]> = ["succeeded", "faile
 
 export const isEnded = (status: Run["status"]) => ENDED_STATUSES.includes(status)
 
-/** Whether a report may be written over a run already known: same tenant, and the run has not ended unless the report repeats its end. */
+/**
+ * Whether a report may be written over a run already known: same tenant, the run has not ended unless the report repeats
+ * its end, and one that has begun is not made to wait for its turn again.
+ */
 export const reportFits = (known: Run, report: Run) =>
   known.tenant === report.tenant &&
-  (!isEnded(known.status) || (known.status === report.status && known.outcome === report.outcome))
+  (!isEnded(known.status) || (known.status === report.status && known.outcome === report.outcome)) &&
+  (report.status !== "queued" || known.status === "queued")
 
 /**
  * The run after a report, or `undefined` when the report does not fit. Who asked, which agent, whose member it is and

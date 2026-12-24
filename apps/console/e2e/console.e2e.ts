@@ -499,6 +499,9 @@ test("agents and jobs made in the console: a tenant admin writes them and a mana
   await calls.getByLabel("ordering-platform").check() // scopes.json, a2aClients
   await calls.getByRole("button", { name: "Add call field" }).click()
   await calls.getByLabel("call field 1 name").fill("sku")
+  await job.getByLabel("runs at work at once").fill("none")
+  await expect(job.getByRole("button", { name: "Save job" })).toBeDisabled() // not a number
+  await job.getByLabel("runs at work at once").fill("2")
   await job.getByRole("button", { name: "Save job" }).click()
   await expect(job).toContainText("the hour must be from 0 to 23") // checked before Temporal sees it
   await job.getByLabel("cron line").fill("0 9 * * 1-5")
@@ -517,6 +520,7 @@ test("agents and jobs made in the console: a tenant admin writes them and a mana
   await expect(card).toContainText("stock.listItems")
   await expect(card).toContainText("called by the agents ordering-platform with sku (string)")
   await expect(card).toContainText("question: What is out of stock?")
+  await expect(card).toContainText("2 runs at work, the others wait their turn")
   await expect(card).toContainText(/Test: the answer holds\s*answer: I-1/)
   await card.getByRole("button", { name: "Admit to catalog" }).click()
   await card.getByRole("button", { name: /Save/ }).click()

@@ -48,8 +48,9 @@ workflow tells apart from a failure to report the run's status (`ReportFailed`).
   then the run stops, with `record` in the audit log: `parked`, or `escalated` when a write may have happened. What needs
   only the control API (the record, the audit log, the policy check, an approval's request) is tried for about three
   minutes, so a restart or a deployment of the API ends no run; a tool call keeps its few quick tries.
-- **A run started by a person is on record at once** (a job's run, a trial, a test), as `running`, before a worker has
-  reported it: it can be opened and killed also when no worker is there to take it up.
+- **A run started by a person is on record at once** (a job's run, a trial, a test), as `running`, or `queued` where a
+  limit may make it wait ([jobs.md](jobs.md#how-many-runs-at-once)), before a worker has reported it: it can be opened
+  and killed also when no worker is there to take it up.
 - **Append only.** PostgreSQL refuses to update, delete or truncate it (migration 11). So **nothing can be erased**: a
   secret or personal data typed into a chat stays. Without `DATABASE_URL` it is in memory and lost on restart.
 - **Anyone who may see a run sees its content** (Luca): the tenant's approvers, operators and administrators, and the

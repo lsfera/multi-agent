@@ -17,10 +17,13 @@ import {
   eventsOfReport,
   MAX_DELIVERY_ATTEMPTS,
   RETRY_STEP_MS,
-  type StoredEvent
+  type StoredEvent,
+  turnGranted
 } from "../domain/events"
 import { runId } from "../domain/ids"
 import { applyReport, isEnded } from "../domain/run"
+import { jobOfRun } from "../domain/run-ids"
+import { isAtWork, nextTurns, type TurnLimits } from "../domain/turns"
 import type {
   Agent,
   ApiIntegration,
@@ -62,6 +65,8 @@ const grantKey = (g: Pick<Grant, "tenant" | "serverId">) => JSON.stringify([g.te
 /** In-memory adapter for dev and tests. Fields are public so tests can seed and inspect. */
 export class MemoryStore implements Store {
   runs = new Map<RunId, Run>()
+  /** The runs that asked for their turn, with the limit of their job. */
+  asked = new Map<RunId, number | undefined>()
   audit: AuditEntry[] = []
   events = new Map<string, RunEvent>()
   approvals = new Map<ApprovalId, Approval>()
@@ -428,10 +433,55 @@ export class MemoryStore implements Store {
         .slice(0, page.limit)
     )
   getRun = (id: RunId) => Effect.sync(() => this.runs.get(id))
-  listUnendedRuns = (tenant?: TenantId) =>
+  listUnendedRuns = (tenant?: TenantId, job?: JobId) =>
     Effect.sync(() =>
-      [...this.runs.values()].filter((r) => !isEnded(r.status) && (tenant === undefined || r.tenant === tenant))
+      [...this.runs.values()].filter((r) =>
+        !isEnded(r.status) && (tenant === undefined || r.tenant === tenant) &&
+        (job === undefined || jobOfRun(r.id) === job)
+      )
     )
+  /** Moves the waiting runs that may start to `running`, and says which. */
+  private grant(tenant: TenantId, max: number | undefined): ReadonlyArray<RunId> {
+    const own = [...this.runs.values()].filter((r) => r.tenant === tenant)
+    const atWork = new Map<string, number>()
+    for (const r of own.filter((r) => isAtWork(r, own.filter((m) => m.parent === r.id)))) {
+      const job = jobOfRun(r.id) ?? ""
+      atWork.set(job, (atWork.get(job) ?? 0) + 1)
+    }
+    const waiting = own.filter((r) => r.status === "queued" && this.asked.has(r.id)).sort((a, b) => newestFirst(b, a))
+      .map((r) => ({ id: r.id, job: jobOfRun(r.id), jobMax: this.asked.get(r.id) }))
+    const next = nextTurns(atWork, waiting, max)
+    for (const id of next) this.runs.set(id, { ...this.runs.get(id)!, status: "running" })
+    return next
+  }
+  askTurn = (run: Run, limits: TurnLimits) =>
+    Effect.sync(() => {
+      const known = this.runs.get(run.id)
+      if (known && known.tenant !== run.tenant) return "refused" as const
+      if (known && isEnded(known.status)) return "granted" as const
+      const next = applyReport(known, { ...run, status: known && known.status !== "queued" ? "running" : "queued" })!
+      this.runs.set(run.id, next)
+      this.keep(eventsOfReport(known, next))
+      if (next.status === "running") return "granted" as const
+      this.asked.set(run.id, limits.job)
+      const granted = this.grant(run.tenant, limits.tenant)
+      this.keep(granted.filter((id) => id !== run.id).map((id) => turnGranted(run.tenant, id)))
+      return granted.includes(run.id) ? "granted" as const : "waits" as const
+    })
+  grantTurns = (tenant: TenantId, max: number | undefined) =>
+    Effect.sync(() => {
+      const granted = this.grant(tenant, max)
+      this.keep(granted.map((id) => turnGranted(tenant, id)))
+      return granted.length
+    })
+  listWaitingTenants = () =>
+    Effect.sync(() => [
+      ...new Set(
+        [...this.runs.values()].filter((r) => r.status === "queued" && this.asked.has(r.id)).map((r) => r.tenant)
+      )
+    ])
+  countQueuedRuns = (tenant: TenantId) =>
+    Effect.sync(() => [...this.runs.values()].filter((r) => r.tenant === tenant && r.status === "queued").length)
   countUnendedRuns = (tenant: TenantId, requester: string) =>
     Effect.sync(() =>
       [...this.runs.values()].filter((r) =>

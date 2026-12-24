@@ -60,7 +60,10 @@ export const teamProblem = (
 }
 
 /** What the limits look at: a job as the form sends it, or as it is kept. */
-type JobFields = Pick<Job, "name" | "description" | "input" | "manual" | "schedule" | "push" | "a2a" | "test">
+type JobFields = Pick<
+  Job,
+  "name" | "description" | "input" | "manual" | "concurrentRuns" | "schedule" | "push" | "a2a" | "test"
+>
 
 const knownTimezone = (tz: string) => {
   try {
@@ -85,6 +88,12 @@ export const jobLimits = (j: JobFields): string | undefined => {
   if (expected.some(([k, v]) => k.length > 60 || String(v).length > 2_000)) return "an expected field is too long"
   if (!j.manual && !j.schedule && !j.push && !j.a2a) {
     return "choose how the job starts: by hand, on a schedule, by a webhook, by another agent"
+  }
+  if (
+    j.concurrentRuns !== undefined &&
+    !(Number.isInteger(j.concurrentRuns) && j.concurrentRuns >= 1 && j.concurrentRuns <= 1_000)
+  ) {
+    return "a job has from 1 to 1000 runs at work at once"
   }
   if (j.a2a) {
     const fields = Object.keys(j.a2a.input)

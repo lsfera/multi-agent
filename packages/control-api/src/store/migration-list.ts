@@ -265,5 +265,20 @@ export const migrations: readonly Migration[] = [
       `CREATE TABLE IF NOT EXISTS pack_uploads (tenant text NOT NULL, id text NOT NULL, doc jsonb NOT NULL,
          PRIMARY KEY (tenant, id))`
     ]
+  },
+  {
+    version: 25,
+    name: "limits on the runs at work",
+    statements: [
+      // Which job a run is of (its id says so), the limit it is held to, and when it asked for its turn.
+      `ALTER TABLE runs ADD COLUMN IF NOT EXISTS job_id text, ADD COLUMN IF NOT EXISTS concurrent_runs bigint,
+         ADD COLUMN IF NOT EXISTS asked_at timestamptz`,
+      // Counted at each run's start where there is a limit, under a lock: about 1 ms instead of 80 with 300,000 runs on
+      // record. The runner's transaction rules out CONCURRENTLY; it holds only the runs still going, and took 0.1 s to
+      // make over those 300,000.
+      `-- squawk-ignore require-concurrent-index-creation
+       CREATE INDEX IF NOT EXISTS runs_unended_tenant ON runs (tenant, status, started_at)
+         WHERE status NOT IN ('succeeded', 'failed', 'cancelled')`
+    ]
   }
 ]

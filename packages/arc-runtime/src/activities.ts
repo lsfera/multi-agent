@@ -134,6 +134,7 @@ export function createRuntimeActivities<E>(layer: Layer.Layer<RuntimeServices, E
       notRecorded: (r: Parameters<typeof core.notRecorded>[0]) => run("notRecorded", core.notRecorded(r)),
       say: (r: Parameters<typeof core.say>[0]) => run("say", core.say(r)),
       report: (u: RunUpdate) => run("report", core.report(u)),
+      takeTurn: (u: RunUpdate) => run("takeTurn", core.takeTurn(u)),
       audit: (e: AuditRecord) => run("audit", core.audit(e))
     },
     dispose: () => runtime.dispose()

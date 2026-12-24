@@ -93,6 +93,8 @@ export interface NewJob {
   agentId: string
   input: Record<string, string | number | boolean>
   manual: boolean
+  /** Runs of it that may be at work at once. */
+  concurrentRuns?: number
   schedule?:
     | { every: string; overlap: "skip" | "buffer_one" | "allow_all" }
     | { cron: string; timezone: string; overlap: "skip" | "buffer_one" | "allow_all" }

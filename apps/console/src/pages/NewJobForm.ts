@@ -60,6 +60,7 @@ const NewJobFormModel = Schema.Struct({
   inputs: Schema.Array(Pair),
   expected: Schema.Array(Pair),
   manual: Schema.Boolean,
+  concurrentRuns: Schema.String,
   called: Schema.Boolean,
   clients: Schema.Array(Schema.String),
   callFields: Schema.Array(Schema.Struct({ name: Schema.String, type: FieldType })),
@@ -97,6 +98,7 @@ const NewJobFormMessage = UiSchema.TaggedEnum({
   RemovedExpected: { index: Schema.Number },
   AddedExpected: {},
   ToggledManual: { on: Schema.Boolean },
+  UpdatedConcurrentRuns: { value: Schema.String },
   ToggledCalled: { on: Schema.Boolean },
   ToggledClient: { client: Schema.String, on: Schema.Boolean },
   UpdatedCallName: Indexed,
@@ -132,10 +134,13 @@ const scheduled = (m: NewJobFormModel) =>
   m.repeat === "every" ? m.every !== "" : m.repeat === "cron" ? m.cron !== "" && m.timezone !== "" : false
 const hooked = (m: NewJobFormModel) => m.hook && m.eventType !== "" && m.secret !== "" && unique(m.fields)
 const callable = (m: NewJobFormModel) => m.called && m.clients.length > 0 && unique(m.callFields)
+/** Empty is no limit of the job's own. */
+const isRunLimit = (text: string) => /^(?:[1-9]\d{0,2}|1000)?$/.test(text.trim())
 const complete = (m: NewJobFormModel) =>
   m.id !== "" && m.name !== "" && m.agentId !== "" && (m.manual || callable(m) || scheduled(m) || hooked(m)) &&
   (!m.called || callable(m)) &&
-  (!m.hook || hooked(m)) && (m.repeat === "none" || scheduled(m)) && unique(m.inputs) && unique(m.expected)
+  (!m.hook || hooked(m)) && (m.repeat === "none" || scheduled(m)) && unique(m.inputs) && unique(m.expected) &&
+  isRunLimit(m.concurrentRuns)
 
 /** The job the form describes, as the control API takes it. */
 const jobOf = (m: NewJobFormModel): NewJob => ({
@@ -145,6 +150,7 @@ const jobOf = (m: NewJobFormModel): NewJob => ({
   agentId: m.agentId,
   input: Object.fromEntries(m.inputs.map((f) => [f.name.trim(), f.value])),
   manual: m.manual,
+  ...(m.concurrentRuns.trim() ? { concurrentRuns: Number(m.concurrentRuns) } : {}),
   ...(m.called
     ? {
       a2a: {
@@ -197,6 +203,7 @@ export const NewJobForm = Html.component({
       inputs: j ? pairs(j.input) : [{ name: "question", value: DEFAULT_QUESTION }],
       expected: j?.test ? pairs(j.test.expect) : [],
       manual: j?.manual ?? true,
+      concurrentRuns: String(j?.concurrentRuns ?? ""),
       called: j?.a2a !== undefined,
       clients: [...(j?.a2a?.clients ?? [])],
       callFields: j?.a2a ? Object.entries(j.a2a.input).map(([name, type]) => ({ name, type })) : [],
@@ -265,6 +272,7 @@ export const NewJobForm = Html.component({
     RemovedExpected: ($, { index }) => $.evolve({ expected: (l) => without(l, index) }),
     AddedExpected: ($) => $.evolve({ expected: (l) => [...l, { name: "", value: "" }] }),
     ToggledManual: ($, { on }) => $.evolve({ manual: on }),
+    UpdatedConcurrentRuns: ($, { value }) => $.evolve({ concurrentRuns: value }),
     ToggledCalled: ($, { on }) => $.evolve({ called: on }),
     ToggledClient: ($, { client, on }) =>
       $.evolve({ clients: (l) => on ? [...l.filter((x) => x !== client), client] : l.filter((x) => x !== client) }),
@@ -540,6 +548,12 @@ export const NewJobForm = Html.component({
           )
         )
       ),
+      h.label(
+        "At most ",
+        h.input.attrs({ "aria-label": "runs at work at once", inputmode: "numeric", placeholder: "any number of" })
+          .value(m.concurrentRuns).on("input", ({ value }) => NewJobFormMessage.UpdatedConcurrentRuns({ value })),
+        " runs at work at once, however they start: the others wait their turn"
+      ),
       m.error !== null && h.p.class("error").attr("role", "alert").children(m.error),
       h.div.class("row", "wrapping").children(
         h.button.class("primary").attr("type", "button").disabled(!complete(m) || h.isRunning(SaveJob))
@@ -561,7 +575,8 @@ export const NewJobForm = Html.component({
           m.hook && m.secret === "" && "the webhook's secret",
           m.hook && !unique(m.fields) && "a different name for each event field",
           !unique(m.inputs) && "a different name for each input",
-          !unique(m.expected) && "a different name for each expected field"
+          !unique(m.expected) && "a different name for each expected field",
+          !isRunLimit(m.concurrentRuns) && "a whole number of runs at once, from 1 to 1000, or none"
         ])
       )
     )

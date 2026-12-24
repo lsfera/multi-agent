@@ -6,8 +6,10 @@ import {
   type RunEvent,
   type RunUpdate,
   toApproval,
-  toRun
+  toRun,
+  TurnSchema
 } from "@agent-platform/contracts"
+import { Schema } from "effect"
 
 // What a worker says to the control API's internal ingest endpoints. The report shapes come from the shared contracts.
 
@@ -31,8 +33,12 @@ export function httpReporter(
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs)
     }))
     if (!res.ok) throw new Error(`ingest ${path} failed: ${res.status}`)
+    return res
   }
   return {
+    /** A run's first report. An answer that is not one fails the call: a run never starts without a yes. */
+    turn: async (u: RunUpdate, signal?: AbortSignal) =>
+      Schema.decodeUnknownSync(TurnSchema)(await (await post("/runs/turn", toRun(u), signal)).json()).granted,
     run: (u: RunUpdate, signal?: AbortSignal) => post("/runs", toRun(u), signal),
     audit: (e: AuditRecord, signal?: AbortSignal) =>
       post("/audit", { ...e, ts: new Date().toISOString() } satisfies AuditEntry, signal),

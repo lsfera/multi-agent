@@ -101,6 +101,7 @@ function harness(
             sent.push(`run:${u.status}`)
             runs.push(u)
           }),
+        turn: () => Effect.succeed(true),
         audit: (_e: AuditRecord) => Effect.void,
         event: () => Effect.void,
         approval: (a: ApprovalRecord) =>
@@ -160,13 +161,13 @@ describe("core programs with test layers", () => {
         )
       )
       expect(agent.id).toBe("a")
-      expect(h.sent).toEqual(["run:running", "record:input"])
+      expect(h.sent).toEqual(["run:queued", "record:input"])
       expect(h.runs[0]).toEqual({
         runId: "r1",
         tenant: "t",
         agentId: "a",
         requester: "u",
-        status: "running",
+        status: "queued", // it has yet to ask for its turn
         startedAt: "2026-12-15T10:00:00.000Z",
         summary: {},
         trial: true

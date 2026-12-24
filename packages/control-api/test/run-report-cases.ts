@@ -28,6 +28,20 @@ export const reportCases: ReadonlyArray<ReportCase> = [
     after: { summary: { orderId: "o-2" }, startedAt: "2026-12-12T11:00:00.000Z" }
   },
   {
+    name: "a run that waited for its turn begins",
+    known: { status: "queued" },
+    report: { status: "running" },
+    written: true,
+    after: { status: "running" }
+  },
+  {
+    name: "a run that has begun is not made to wait again, as its first activity tried twice would",
+    known: { status: "running", summary: { orderId: "o-1" } },
+    report: { status: "queued", summary: { orderId: "o-2" } },
+    written: false,
+    after: { status: "running", summary: { orderId: "o-1" } }
+  },
+  {
     name: "a run may end",
     known: { status: "running" },
     report: { status: "succeeded", outcome: "done" },

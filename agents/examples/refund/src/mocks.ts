@@ -30,10 +30,16 @@ export interface Faults {
   reportsLost: number
   /** The same of what goes into the audit trail. */
   auditsLost: number
+  /** How often a run that asks for its turn is told to wait. */
+  turnsRefused: number
+  /** Then, the questions for a turn that fail: the API is away while the run waits. */
+  turnsLost: number
   /** And of what the agent and the person say to each other, in the run's record. */
   wordsLost: number
   /** Awaited while the model, or policy, decides on the refund: what happens to the run meanwhile. */
   whileDeciding?: { by: "model" | "policy"; run: () => Promise<void> }
+  /** Awaited each time a run asks for its turn, before it is answered. */
+  whileAsking?: (runId: string) => Promise<void>
 }
 
 export const defaultFaults = (): Faults => ({
@@ -47,6 +53,8 @@ export const defaultFaults = (): Faults => ({
   orderAmount: 120,
   reportsLost: 0,
   auditsLost: 0,
+  turnsRefused: 0,
+  turnsLost: 0,
   wordsLost: 0
 })
 
@@ -115,6 +123,23 @@ export function createMocks(client: Client, faults: Faults) {
         throw new Error("control API down")
       }
       runs.push(u)
+    },
+    turn: async (u: RunUpdate) => {
+      await faults.whileAsking?.(u.runId)
+      if (faults.reportsLost > 0) {
+        faults.reportsLost--
+        throw new Error("control API down")
+      }
+      if (faults.turnsRefused > 0) {
+        faults.turnsRefused--
+        return false
+      }
+      if (faults.turnsLost > 0) {
+        faults.turnsLost--
+        throw new Error("control API down")
+      }
+      runs.push(u)
+      return true
     },
     audit: async (e: AuditRecord) => {
       if (faults.auditsLost-- > 0) throw new Error("control API down")

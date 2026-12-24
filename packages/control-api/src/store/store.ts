@@ -12,6 +12,7 @@ import { Unavailable } from "../domain/errors"
 import type { StoredEvent } from "../domain/events"
 import { runId } from "../domain/ids"
 import type { Job } from "../domain/jobs"
+import type { TurnLimits } from "../domain/turns"
 import type {
   Agent,
   ApiIntegration,
@@ -184,8 +185,8 @@ export interface LedgerStore {
 export interface RunStore {
   /** One page of the tenant's runs, newest first; `before` is the last run of the page before. */
   listRuns(tenant: TenantId, page: RunsPage): Effect.Effect<ReadonlyArray<Run>, Unavailable>
-  /** The runs that have not ended: a tenant's, or every tenant's. */
-  listUnendedRuns(tenant?: TenantId): Effect.Effect<ReadonlyArray<Run>, Unavailable>
+  /** The runs that have not ended: a tenant's (or only those of one of its jobs), or every tenant's. */
+  listUnendedRuns(tenant?: TenantId, job?: JobId): Effect.Effect<ReadonlyArray<Run>, Unavailable>
   /** How many of the tenant's runs that `requester` asked for have not ended. A team counts once, as its lead's run. */
   countUnendedRuns(tenant: TenantId, requester: string): Effect.Effect<number, Unavailable>
   getRun(id: RunId): Effect.Effect<Run | undefined, Unavailable>
@@ -196,6 +197,21 @@ export interface RunStore {
    * anything else: a run's status only moves forward, though the same last report sent again is taken.
    */
   upsertRun(run: Run): Effect.Effect<boolean, Unavailable>
+  /**
+   * A run's first report, which asks for its turn (`nextTurns`). Kept as `running` when it may start now, else as
+   * `queued`; asking again is harmless. The limits hold for any number of instances asking at once. `refused`: the id is
+   * another tenant's run.
+   */
+  askTurn(run: Run, limits: TurnLimits): Effect.Effect<"granted" | "waits" | "refused", Unavailable>
+  /**
+   * Gives the places that are free to the runs that wait, and keeps a `TurnGranted` for each, by which they are told.
+   * Returns how many. `max`: the tenant's limit now.
+   */
+  grantTurns(tenant: TenantId, max: number | undefined): Effect.Effect<number, Unavailable>
+  /** The tenants with runs that have asked for their turn and wait. */
+  listWaitingTenants(): Effect.Effect<ReadonlyArray<TenantId>, Unavailable>
+  /** How many of a tenant's runs wait for their turn, those no worker has taken up yet among them. */
+  countQueuedRuns(tenant: TenantId): Effect.Effect<number, Unavailable>
   /** The run record, in the order it was written. */
   listRunEvents(runId: RunId): Effect.Effect<ReadonlyArray<RunEvent>, Unavailable>
   /** Stores an entry once: the same id again changes nothing. */

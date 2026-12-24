@@ -199,6 +199,13 @@ export function createApp(rawDeps: Deps) {
     const body = await json(c)
     return reportsTenant(c, body, svc.ingestRun(c.get("scope"), body))
   })
+  ingest.post("/runs/turn", async (c) => {
+    const body = await json(c)
+    return respond(
+      c,
+      Effect.andThen(svc.bodyWithinTenant(c.get("scope"), body), svc.takeTurn(c.get("scope"), body))
+    )
+  })
   ingest.post("/approvals", async (c) => {
     const body = await json(c)
     return reportsTenant(c, body, svc.ingestApproval(body))
@@ -475,9 +482,16 @@ export function createApp(rawDeps: Deps) {
     retrySchedules: () => runtime.runPromise(svc.retrySchedules),
     /** Finishes what an outage left undone: decisions that did not reach their run. */
     sweep: () => runtime.runPromise(svc.deliverDecisions),
-    /** Hands the events kept with writes to their handlers (the log, unless `Deps.eventHandlers` says otherwise). */
+    /**
+     * Hands the events kept with writes to their handlers: the log, unless `Deps.eventHandlers` says otherwise, and
+     * always the one that tells a run its turn has come.
+     */
     deliverEvents: () =>
-      runtime.runPromise(svc.deliverEvents(rawDeps.eventHandlers ?? [svc.logHandler])).then(() => undefined),
+      runtime.runPromise(
+        svc.deliverEvents([...(rawDeps.eventHandlers ?? [svc.logHandler]), svc.turnHandler(deps.controller)])
+      ).then(() => undefined),
+    /** Gives the places that came free with nobody to say so to the runs that wait for their turn. */
+    giveTurns: () => runtime.runPromise(svc.sweepTurns),
     /** Removes the events delivered a week ago. */
     pruneEvents: () => runtime.runPromise(svc.pruneDeliveredEvents).then(() => undefined),
     /** Closes the runs whose workflow ended without saying how. */

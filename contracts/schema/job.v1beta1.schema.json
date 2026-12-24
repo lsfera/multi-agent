@@ -43,6 +43,10 @@
     "manual": {
       "type": "boolean"
     },
+    "concurrentRuns": {
+      "type": "integer",
+      "exclusiveMinimum": 0
+    },
     "schedule": {
       "type": "object",
       "properties": {
