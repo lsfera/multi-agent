@@ -33,7 +33,7 @@ console's Packs page and tries the agent there, and a manager admits its job. Un
 
 ## A complete example
 
-A desk that looks at the stock each morning and orders what runs low. A person approves each order.
+A desk that looks at the stock each morning and orders the item that runs out first. A person approves the order.
 
 `pack.json`: what it is, what may differ per tenant, and what it needs that it does not bring.
 
@@ -42,7 +42,7 @@ A desk that looks at the stock each morning and orders what runs low. A person a
   "id": "stock-desk",
   "title": "Stock desk",
   "version": "1.0.0",
-  "description": "Looks at the stock each morning and orders what runs low. A person approves every order.",
+  "description": "Looks at the stock each morning and orders the item that runs out first. A person approves the order.",
   "settings": [
     { "id": "address", "label": "Address of the stock API", "kind": "address", "integration": "stock", "required": true },
     { "id": "key", "label": "Secret holding the API's key", "kind": "key", "integration": "stock", "required": true },
@@ -114,14 +114,14 @@ A desk that looks at the stock each morning and orders what runs low. A person a
 {
   "id": "stock-desk",
   "name": "Stock desk",
-  "description": "Finds the items that run low and orders more of them",
+  "description": "Finds the item that runs out first and orders more of it",
   "riskTier": "standard",
-  "instructions": "Order what is about to run out.\n1. List the items once.\n2. Read the skill reorder-rules and decide with it which items to order and how many.\n3. Order each of them once. total is the quantity times the unit price of that item, and nothing else.\n4. Finish with what was ordered and what was not, and why. If an order was refused, say so and do not try it again.\nIf the list cannot be read, order nothing.",
+  "instructions": "Order the item that runs out first.\n1. List the items once.\n2. Read the skill reorder-rules and decide with it which items run low.\n3. Of those, order the one that runs out first, once. total is the quantity times the unit price of that item, and nothing else.\n4. Finish with what was ordered, and name the others that run low.\nIf nothing runs low, order nothing and say so.",
   "skills": ["reorder-rules"],
   "tools": ["stock.listItems", "stock.orderItem"],
   "output": {
-    "answer": { "type": "string", "description": "What was ordered, what was not, and why, in a few lines" },
-    "ordered": { "type": "number", "description": "How many orders were made" }
+    "answer": { "type": "string", "description": "What was ordered and why, and what else runs low, in a few lines" },
+    "ordered": { "type": "string", "description": "The item ordered, or none" }
   },
   "limits": { "maxSteps": 12, "approvalTimeoutMs": 14400000, "maxTotalTokens": 100000 },
   "model": { "provider": "ollama", "id": "qwen3.8:27b-mlx", "maxTokens": 4096 }
@@ -146,7 +146,7 @@ description: Deciding which items to order again, and how many
 {
   "id": "morning-stock",
   "name": "Morning stock",
-  "description": "Looks at the stock at half past seven on working days and orders what runs low.",
+  "description": "Looks at the stock at half past seven on working days and orders the item that runs out first.",
   "agentId": "stock-desk",
   "input": {},
   "manual": true,
@@ -156,7 +156,7 @@ description: Deciding which items to order again, and how many
 
 ## Instructions that work
 
-- Say the goal, then the steps in order, then when to stop. Name what to do when a tool fails or nothing is found.
+- Say the goal, then the steps in order, then when to stop. Name what to do when nothing is found.
 - Say where each value comes from ("total is the quantity times the unit price of that item"). A model invents what it is
   not told how to find.
 - One agent, one task. A list of exceptions is a sign of two agents, or of a rule that belongs in a skill.
@@ -169,6 +169,10 @@ description: Deciding which items to order again, and how many
 
 - **What changes something waits for a person.** Any operation but a `GET` is a write, and a person approves each call. If
   an API reads with `POST`, each such read waits too: look for a `GET`.
+- **A refusal ends the run.** So does an approval nobody gives in time, and an amount over the tenant's limit. The agent does
+  not get to explain or go on, and what it did before stays done. Aim for one change in a run, made last. For several, use
+  a team and have the lead hand each change to a member as its own task: a refusal then ends that member's run only, and
+  the lead reads how it ended.
 - **Money.** Name the number at stake in `amountParam`; it must be a required number of the operation. Only then does the
   tenant's limit hold (1000 unless changed) and the approver see the amount.
 - **A write may be sent again** after a failure, with the same `Idempotency-Key`. If the API ignores that header it can act
