@@ -10,6 +10,8 @@ git config --global "url.git@github.com:.pushInsteadOf" https://github.com/
 
 pub="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/.signing-key.pub"
 [ -f "$pub" ] || exit 0
+# An exported key stays when the host stops signing with SSH, and must not replace a GPG one.
+[ "$(git config --get gpg.format)" = ssh ] || exit 0
 
 git config --global user.signingkey "$pub"
 # -F: match the key type and body, ignoring the comment.
