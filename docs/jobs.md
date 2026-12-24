@@ -19,7 +19,8 @@ with `JOBS_DIR`) or written in the console (below). It reaches people in three s
 Another release (the definition, the agent spec or a source of tools the agent reads changed) makes the admission
 **stale**: the job leaves the catalog and its schedule is removed until a manager admits it again. Staleness is checked when the API starts and after each admit, revoke, key
 binding, integration change, and new or changed agent registration. If the check fails when an agent registers (Temporal
-unreachable), the next registration retries it; workers repeat theirs every 15 s. Removing a schedule does not stop a run
+unreachable), the next registration retries it; workers repeat theirs every 15 s, which changes nothing unless the
+version is newer ([Several workers](#several-workers-of-one-tenant)). Removing a schedule does not stop a run
 already under way. [Unverified for several API instances: each checks only after what it received itself.]
 
 A webhook's `maxConcurrent` counts a run from the moment it is started, and holds across API instances (they count and
@@ -173,15 +174,33 @@ saving something else under it, leaves the earlier versions readable.
   manager admits a job (which is how a job from git, a data source and a catalog server get one).
 - An admission records its release and the job, agent and source versions in it. Each run records them too, on the
   run and in a `versions` audit entry.
-- A run is held to the agent and source versions it started with. If the worker has others at a later step, the run
-  stops with `definitions_changed`: `parked`, or `escalated` when a write may already have happened. Start a new one.
-  Runs that began before this existed are not held.
+- A run is held to the agent and source versions it started with, at every step. A worker that has others says so before
+  it does anything, and the step is tried again, by any worker of the tenant, for about a minute. If none has them by
+  then, the run stops with `definitions_changed`: `parked`, or `escalated` when a write may already have happened. Start
+  a new one. Runs that began before this existed are not held.
 - To read one: `GET /api/definitions/versions/<agent|job|integration|data_source|catalog_entry|release|test>/<hash>`, and for every version of a name
   `/api/definitions/versions/<kind>?name=<id>` (a release is listed under its job's id). Content that no longer matches its hash is not returned.
 - Not versioned: agents written as code (the refund example has no spec), policies, keys and bindings, scopes and the
   worker's own code. A catalog server's container image is pinned by digest in its versioned entry; what a hosted server
   runs is not versioned at all.
 - Nothing can be removed, so a secret or personal data typed into instructions or a job input stays.
+
+## Several workers of one tenant
+
+A tenant may have as many workers as it needs, on as many machines: they share its queue. Give each the same settings
+(`TENANT`, its `INGEST_TOKEN`, `TASK_QUEUE`) and the same specs and catalogs. Each takes on as many model and tool calls
+at once as `WORKER_STEPS` says (100).
+
+Their agents may differ for a while, when a new release goes to one machine after the other or when an agent was just
+changed in the console:
+
+- **The version that a worker began to serve last is the one that counts**: what the console shows, a manager admits and
+  new runs start with. A worker with an older one says so in its log and goes on with the runs that have that version.
+  When nobody has announced the newest for a minute, an older one counts again.
+- **A run stays on its version.** Its steps go to a worker that has it, tried again for about a minute
+  ([Versions](#versions)). Such a run may be a second or so slower at each step.
+- **A run still under way when the last worker with its version is gone is parked.** So let runs end, or start them again
+  after the update; those that wait for an approval are the likely ones.
 
 ## Triggers
 

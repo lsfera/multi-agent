@@ -145,6 +145,10 @@ export const AgentRegistrationSchema = Schema.Struct({
   skills: Schema.optional(Schema.Array(Schema.NonEmptyString)),
   /** Set for an agent made in the console: the API ignores it once that agent is deleted. */
   source: Schema.optional(Schema.Literals(["console"])),
+  /** How long this worker has served this version. Of two versions, the one a worker began to serve last counts. */
+  servedForMs: Schema.optional(Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0))),
+  /** Which worker says so: a name it gives itself at start, so that its later word can correct an earlier one. */
+  worker: Schema.optional(Schema.String.check(Schema.isMaxLength(100))),
   capabilities: Schema.optional(Schema.Array(Schema.String)),
   tools: Schema.Array(Schema.Struct({
     name: Schema.NonEmptyString,

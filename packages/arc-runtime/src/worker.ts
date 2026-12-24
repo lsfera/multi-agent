@@ -30,6 +30,8 @@ export interface WorkerOptions<E> {
   readonly namespace?: string
   /** How long a stopping worker lets calls under way finish. Without it they are cancelled at once and retried. */
   readonly drainTime?: Duration.Input
+  /** How many steps (model and tool calls, reports) it carries out at once; 100, Temporal's default, when absent. */
+  readonly steps?: number
   /** Told when the worker starts polling its queue (true) and when it stops (false): what a readiness probe reports. */
   readonly onPolling?: (polling: boolean) => void
   /**
@@ -137,6 +139,7 @@ export const runWorker = <E>(
             ? { workflowsPath }
             : { workflowBundle: { code: readFileSync(o.workflowBundle, "utf8") } }),
           activities: rt.activities,
+          ...(o.steps === undefined ? {} : { maxConcurrentActivityTaskExecutions: o.steps }),
           ...(o.drainTime === undefined ? {} : { shutdownGraceTime: Duration.toMillis(o.drainTime) })
         })
     )

@@ -1124,6 +1124,102 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       expect(await run(store.listAdmissions(other))).toHaveLength(1)
     })
 
+    describe("what workers announce", () => {
+      const clerk = (tenant: TenantId, version: string): Agent => ({
+        id: "clerk",
+        tenant,
+        name: version,
+        description: "d",
+        riskTier: "standard",
+        capabilities: [],
+        tools: [],
+        limits: { maxSteps: 1, approvalTimeoutMs: 1 }
+      })
+      const MINUTE = 60_000
+      const nameOf = async (store: Store, t: TenantId) => (await run(store.listAgents(t))).map((a) => a.name)
+
+      it("keeps the version a worker began to serve last, whoever repeats an older one", async () => {
+        const { store } = await make()
+        const t = tenantOf()
+        expect(await run(store.announceAgent(clerk(t, "one"), { forMs: 10 * MINUTE }))).toBe("changed")
+        expect(await run(store.announceAgent(clerk(t, "one"), { forMs: 10 * MINUTE }))).toBe("same")
+        expect(await run(store.announceAgent(clerk(t, "two"), { forMs: 1000 }))).toBe("changed")
+        expect(await run(store.announceAgent(clerk(t, "one"), { forMs: 10 * MINUTE }))).toBe("older")
+        expect(await run(store.announceAgent(clerk(t, "two"), { forMs: 1000 }))).toBe("same")
+        expect(await nameOf(store, t)).toEqual(["two"])
+        // Another worker with the newer version started later still: an older one that began in between stays older.
+        expect(await run(store.announceAgent(clerk(t, "three"), { forMs: 5 * MINUTE }))).toBe("older")
+        // Another tenant's agent of the same name is another agent.
+        const other = tenantOf()
+        expect(await run(store.announceAgent(clerk(other, "one"), { forMs: 10 * MINUTE }))).toBe("changed")
+        expect(await nameOf(store, t)).toEqual(["two"])
+      })
+
+      it("takes the last word from workers that do not say since when, and forgets an agent that is put on record", async () => {
+        const { store } = await make()
+        const t = tenantOf()
+        expect(await run(store.announceAgent(clerk(t, "one"), {}))).toBe("changed")
+        expect(await run(store.announceAgent(clerk(t, "two"), {}))).toBe("changed")
+        expect(await run(store.announceAgent(clerk(t, "three"), { forMs: 0 }))).toBe("changed")
+        expect(await run(store.announceAgent(clerk(t, "one"), {}))).toBe("older")
+        await run(store.upsertAgent(clerk(t, "four")))
+        expect(await run(store.announceAgent(clerk(t, "one"), { forMs: 10 * MINUTE }))).toBe("changed")
+      })
+
+      it("lets a worker correct since when it serves a version, where its first word was long on its way", async () => {
+        const { store } = await make()
+        const t = tenantOf()
+        const says = (version: string, forMs: number, by: string) =>
+          run(store.announceAgent(clerk(t, version), { forMs, by }))
+        expect(await says("one", 0, "first")).toBe("changed") // in truth it began 10 s ago
+        expect(await says("two", 5_000, "second")).toBe("older") // and this 5 s ago
+        expect(await says("one", 10_000, "third")).toBe("same") // another worker's word corrects nothing
+        expect(await says("two", 5_000, "second")).toBe("older")
+        expect(await says("one", 10_000, "first")).toBe("same")
+        expect(await says("two", 5_000, "second")).toBe("changed")
+        expect(await nameOf(store, t)).toEqual(["two"])
+      })
+
+      it("goes back to an older version when nobody has announced the newest for a minute, by the database's clock", async () => {
+        const { sql, store } = await make()
+        if (!sql) return // the memory store's clock is the process's; the rule is registrations.test.ts's
+        const t = tenantOf()
+        const announce = (version: string, servedForMs: number) =>
+          run(store.announceAgent(clerk(t, version), { forMs: servedForMs }))
+        const pass = (seconds: number) =>
+          sql(`UPDATE agents SET contested_at = contested_at - interval '${seconds} seconds' WHERE tenant = '${t}'`)
+        await announce("one", 10 * MINUTE)
+        await announce("two", 0)
+        expect(await announce("one", 10 * MINUTE)).toBe("older")
+        await pass(50)
+        expect(await announce("one", 10 * MINUTE)).toBe("older")
+        // A word of the newest and the minute begins again.
+        expect(await announce("two", 0)).toBe("same")
+        expect(await announce("one", 10 * MINUTE)).toBe("older")
+        await pass(50)
+        expect(await announce("one", 10 * MINUTE)).toBe("older")
+        await pass(11)
+        expect(await announce("one", 10 * MINUTE)).toBe("changed")
+        expect(await nameOf(store, t)).toEqual(["one"])
+      })
+
+      it("tells one of many that it changed something, over two instances", async () => {
+        const { another, store } = await make()
+        const instances = [store, await another()]
+        const t = tenantOf()
+        for (const [version, servedForMs] of [["one", 10 * MINUTE], ["two", 0]] as const) {
+          const answers = await Promise.all(
+            Array.from(
+              { length: 12 },
+              (_, i) => run(instances[i % 2]!.announceAgent(clerk(t, version), { forMs: servedForMs }))
+            )
+          )
+          expect(answers.filter((a) => a === "changed")).toHaveLength(1)
+          expect(answers.filter((a) => a === "same")).toHaveLength(11)
+        }
+      })
+    })
+
     it("replaces an agent on upsert and defaults separation of duties to ON", async () => {
       const { store } = await make()
       const t = tenantOf()

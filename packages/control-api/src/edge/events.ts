@@ -150,6 +150,10 @@ export function withChangeEvents(inner: Store, hub: ChangeBus): Store {
     markDelivered: (id) => inner.markDelivered(id),
     listAgents: (t) => inner.listAgents(t),
     upsertAgent: (a: Agent) => after(inner.upsertAgent(a), () => hub.publish(a.tenant, "agents")),
+    announceAgent: (a, served) =>
+      after(inner.announceAgent(a, served), (standing) => {
+        if (standing === "changed") hub.publish(a.tenant, "agents")
+      }),
     listAdmissions: (t) => inner.listAdmissions(t),
     putAdmission: (a: JobAdmission) => after(inner.putAdmission(a), () => hub.publish(a.tenant, "jobs")),
     deleteAdmission: (t, id) => after(inner.deleteAdmission(t, id), () => hub.publish(t, "jobs")),

@@ -364,13 +364,13 @@ describe("a conversation", () => {
     expect(received).toHaveLength(calls)
   }, 60_000)
 
-  it("parks a trial of a version the worker does not serve, before asking the model", async () => {
+  it("parks a trial of a version no worker serves, after a minute and before asking the model", async () => {
     const run = await startDirect("stale-trial", { trial: { agent: `sha256:${"0".repeat(64)}` } })
     expect(await run.result()).toMatchObject({ status: "parked" })
     const after = await detail("stale-trial")
     expect(after.run).toMatchObject({ trial: true, outcome: "parked" })
     expect(kinds(after)).not.toContain("model")
-  }, 60_000)
+  }, 120_000)
 
   it("stops waiting after a while, which is not a failure", async () => {
     const run = await startDirect("walked-away", { inputTimeoutMs: 1_000 })

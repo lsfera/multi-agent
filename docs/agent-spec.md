@@ -81,10 +81,12 @@ console ([jobs.md](jobs.md)): no TypeScript.
   so one that is down fails its calls, not the other agents. A source that cannot be served at all (a hosted server
   with no key bound) leaves out only the agents that need it; it is tried again every 30 s, and serving starts again
   only once it can be served. Of each source the worker serves only the tools its agents name.
+- It takes on 100 model and tool calls at once, or as many as `WORKER_STEPS` says. A tenant may have several workers
+  ([jobs.md](jobs.md#several-workers-of-one-tenant)).
 - It looks for changes to spec files, console agents, integrations, the tenant's data sources and its grants every 5 s,
   and starts its Temporal worker again when what it serves changes. Calls under way are finished first (up to 2 minutes,
   also when the process is stopped); new work waits until then. A run whose agent or a source it reads changed then
-  stops ([jobs.md](jobs.md#versions)).
+  stops, a minute later, unless another worker still has what it began with ([jobs.md](jobs.md#versions)).
 - A spec file that cannot be read or is not a valid spec is reported once, and the worker keeps serving the last set of
   files that was good until it is fixed.
 - Model keys per job (`LLM_KEY_SCOPES`) and recorded model runs are not served by this worker; the example workers still

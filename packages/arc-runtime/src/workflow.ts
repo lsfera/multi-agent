@@ -23,7 +23,8 @@ import {
   MAX_MEMBER_RUNS,
   type MessageSignal
 } from "./signals"
-import type { AgentDeclaration, Pinned, RunInput, RunOutcome, RunResult, RunUpdate, StepRecord } from "./types"
+import type { Pinned, RunInput, RunOutcome, RunResult, RunUpdate, StepRecord } from "./types"
+import { serves, servesTeam } from "./versions"
 
 export const approvalSignal = defineSignal<[ApprovalDecisionSignal]>("approval")
 export const killSignal = defineSignal("kill")
@@ -31,44 +32,15 @@ export const messageSignal = defineSignal<[MessageSignal]>("message")
 /** A place is free: a run that waits for its turn asks again. */
 export const turnSignal = defineSignal("turn")
 
-// A tool call. Short bounded retries; exhausting them is handled below, never retried forever.
-const act = proxyActivities<Pick<RuntimeActivities, "callTool">>({
-  startToCloseTimeout: "5 seconds",
-  retry: {
-    initialInterval: "50 milliseconds",
-    backoffCoefficient: 1,
-    maximumAttempts: 3,
-    nonRetryableErrorTypes: ["PolicyViolation"]
-  }
-})
-
-// What needs the control API and nothing else: how the run stands, its record, the questions to policy (the tenant's
-// cap is read there) and to a person. It outlasts an API that restarts, about three minutes, as a run that ended at the
-// first try refused would be lost with every deployment. How often a call is tried is no part of a history, so runs
-// under way replay as before.
-const tell = proxyActivities<
-  Omit<RuntimeActivities, "callTool" | "nextStep" | "peerSend" | "peerGet" | "peerCancel">
->({
-  startToCloseTimeout: "5 seconds",
-  retry: {
-    initialInterval: "500 milliseconds",
-    backoffCoefficient: 2,
-    maximumInterval: "30 seconds",
-    maximumAttempts: 12,
-    nonRetryableErrorTypes: ["PolicyViolation"]
-  }
-})
-
-// A write its system cannot tell from a repeat: one attempt, and a lost answer goes to a person.
-const once = proxyActivities<Pick<RuntimeActivities, "callTool">>({
-  startToCloseTimeout: "5 seconds",
-  retry: { maximumAttempts: 1 }
-})
-
-// A read that says it is slower than the usual: the same retries, with its own time and a second to report in.
-const slow = (timeoutMs: number) =>
-  proxyActivities<Pick<RuntimeActivities, "callTool">>({
-    startToCloseTimeout: timeoutMs + 1000,
+/**
+ * The steps of a run, each with its own time and retries. `allowEagerDispatch`: Temporal may hand a step straight back to
+ * the worker that asks for it, which saves a round trip. Without it any worker of the queue may take the step.
+ */
+const steps = (allowEagerDispatch: boolean) => {
+  // A tool call. Short bounded retries; exhausting them is handled below, never retried forever.
+  const act = proxyActivities<Pick<RuntimeActivities, "callTool">>({
+    allowEagerDispatch,
+    startToCloseTimeout: "5 seconds",
     retry: {
       initialInterval: "50 milliseconds",
       backoffCoefficient: 1,
@@ -77,38 +49,98 @@ const slow = (timeoutMs: number) =>
     }
   })
 
-// Asking a peer. Sent once: not every peer knows a repeat from a new request, so a lost answer goes to a person.
-const peerOnce = proxyActivities<Pick<RuntimeActivities, "peerSend">>({
-  startToCloseTimeout: "1 minute",
-  retry: { maximumAttempts: 1 }
-})
+  // What needs the control API and nothing else: how the run stands, its record, the questions to policy (the tenant's
+  // cap is read there) and to a person. It outlasts an API that restarts, about three minutes, as a run that ended at the
+  // first try refused would be lost with every deployment. How often a call is tried is no part of a history, so runs
+  // under way replay as before.
+  const tell = proxyActivities<
+    Omit<RuntimeActivities, "callTool" | "nextStep" | "peerSend" | "peerGet" | "peerCancel">
+  >({
+    allowEagerDispatch,
+    startToCloseTimeout: "5 seconds",
+    retry: {
+      initialInterval: "500 milliseconds",
+      backoffCoefficient: 2,
+      maximumInterval: "30 seconds",
+      maximumAttempts: 12,
+      nonRetryableErrorTypes: ["PolicyViolation"]
+    }
+  })
 
-// Reading and stopping its task can be repeated.
-const peers = proxyActivities<Pick<RuntimeActivities, "peerGet" | "peerCancel">>({
-  startToCloseTimeout: "30 seconds",
-  retry: {
-    initialInterval: "1 second",
-    backoffCoefficient: 2,
-    maximumAttempts: 3,
-    nonRetryableErrorTypes: ["PolicyViolation"]
-  }
-})
+  // A write its system cannot tell from a repeat: one attempt, and a lost answer goes to a person.
+  const once = proxyActivities<Pick<RuntimeActivities, "callTool">>({
+    allowEagerDispatch,
+    startToCloseTimeout: "5 seconds",
+    retry: { maximumAttempts: 1 }
+  })
 
-// Model calls are slow and cost money: a longer timeout and a gentler backoff, and a refusal or invalid output is never retried.
-const think = proxyActivities<Pick<RuntimeActivities, "nextStep">>({
-  startToCloseTimeout: "2 minutes",
-  retry: {
-    initialInterval: "1 second",
-    backoffCoefficient: 2,
-    maximumAttempts: 3,
-    nonRetryableErrorTypes: ["BrainFailedFatal"]
-  }
-})
+  // A read that says it is slower than the usual: the same retries, with its own time and a second to report in.
+  const slow = (timeoutMs: number) =>
+    proxyActivities<Pick<RuntimeActivities, "callTool">>({
+      allowEagerDispatch,
+      startToCloseTimeout: timeoutMs + 1000,
+      retry: {
+        initialInterval: "50 milliseconds",
+        backoffCoefficient: 1,
+        maximumAttempts: 3,
+        nonRetryableErrorTypes: ["PolicyViolation"]
+      }
+    })
+
+  // Asking a peer. Sent once: not every peer knows a repeat from a new request, so a lost answer goes to a person.
+  const peerOnce = proxyActivities<Pick<RuntimeActivities, "peerSend">>({
+    allowEagerDispatch,
+    startToCloseTimeout: "1 minute",
+    retry: { maximumAttempts: 1 }
+  })
+
+  // Reading and stopping its task can be repeated.
+  const peers = proxyActivities<Pick<RuntimeActivities, "peerGet" | "peerCancel">>({
+    allowEagerDispatch,
+    startToCloseTimeout: "30 seconds",
+    retry: {
+      initialInterval: "1 second",
+      backoffCoefficient: 2,
+      maximumAttempts: 3,
+      nonRetryableErrorTypes: ["PolicyViolation"]
+    }
+  })
+
+  // Model calls are slow and cost money: a longer timeout and a gentler backoff, and a refusal or invalid output is never retried.
+  const think = proxyActivities<Pick<RuntimeActivities, "nextStep">>({
+    allowEagerDispatch,
+    startToCloseTimeout: "2 minutes",
+    retry: {
+      initialInterval: "1 second",
+      backoffCoefficient: 2,
+      maximumAttempts: 3,
+      nonRetryableErrorTypes: ["BrainFailedFatal"]
+    }
+  })
+
+  return { act, tell, once, slow, peerOnce, peers, think }
+}
+type Steps = ReturnType<typeof steps>
+
+const near = steps(true)
+/** For a step the worker that asks for it cannot do: it would be handed to that worker again. */
+const anywhere = steps(false)
+const { peers, tell } = near
 
 const failureOf = (e: unknown) =>
   e instanceof ActivityFailure && e.cause instanceof ApplicationFailure ? e.cause : undefined
 const definitionsChanged = (e: unknown) => failureOf(e)?.type === "DefinitionChanged"
 const recordFailed = (e: unknown) => failureOf(e)?.type === "RecordFailed"
+
+/**
+ * How a step looks for a worker with its run's versions. Which worker takes a try is chance, so the first ones follow each
+ * other at once: where one worker in two has the version they nearly always do, and a wait costs a second at least, as
+ * Temporal's timers are no finer. Then one every 2 s for a minute, for a worker that is about to have it. With one worker
+ * in three that has it, all of them miss it less than once in 100,000 times.
+ */
+const OTHER_VERSION_AT_ONCE = 6
+const OTHER_VERSION_WAIT_MS = 2_000
+const OTHER_VERSION_MS = 60_000
 
 /** How long a conversation waits for the person when its agent does not say. */
 const INPUT_TIMEOUT_MS = 30 * 60_000
@@ -157,36 +189,6 @@ const fitted = (output: Record<string, unknown>, room: number) => {
   return text.length <= room ? output : { cut: cut(text, room) }
 }
 
-/** Is the team, member for member, the one the release names? An agent with no team has one with no members. */
-function servesTeam(
-  agent: AgentDeclaration,
-  wanted: NonNullable<RunInput["release"]>["team"] = {}
-): boolean {
-  const ids = agent.team ?? []
-  return ids.length === Object.keys(wanted).length && ids.every((id) => {
-    const member = agent.members?.[id]
-    const named = wanted[id]
-    return member !== undefined && named !== undefined && serves({ ...agent, ...specOf(member) }, named)
-  })
-}
-
-/** A member's versions, as `serves` reads an agent's. */
-const specOf = (m: NonNullable<AgentDeclaration["members"]>[string]) => ({
-  specHash: m.agent,
-  integrations: m.integrations
-})
-
-/** Does the worker serve exactly what the release names: the agent's spec and every API version? */
-function serves(
-  agent: { specHash?: string | undefined; integrations?: Readonly<Record<string, string>> | undefined },
-  release: Pick<NonNullable<RunInput["release"]>, "agent" | "integrations">
-): boolean {
-  const wanted = Object.entries(release.integrations ?? {})
-  const found = agent.integrations ?? {}
-  return release.agent === agent.specHash && wanted.length === Object.keys(found).length &&
-    wanted.every(([id, version]) => found[id] === version)
-}
-
 /** The one workflow every agent runs. Use cases declare tools and a brain; they do not write workflows. */
 export async function agentRun(input: RunInput): Promise<RunResult> {
   const runId = workflowInfo().workflowId
@@ -228,7 +230,32 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   /** Member runs a lead has started. */
   let members = 0
 
-  const agent = await tell.startRun(input) // validates the input with Effect Schema, in an activity
+  /**
+   * An activity that is held to a version of the agent, on whichever worker has it. A worker that has another one says so
+   * before it does anything, so the activity is asked for again: another worker may take it, or that one catch up. Runs
+   * that gave up at once under the earlier workflow replay as they did.
+   */
+  let on = near // from the first miss on, anywhere: the worker that has the workflow is not one that has the version
+  const held = async <A>(activity: (on: Steps) => Promise<A>): Promise<A> => {
+    for (let tries = 1, waited = 0;; tries++) {
+      try {
+        return await activity(on)
+      } catch (e) {
+        if (!definitionsChanged(e) || waited >= OTHER_VERSION_MS || killed || !patched("other-version")) throw e
+      }
+      on = anywhere
+      if (tries < OTHER_VERSION_AT_ONCE) continue
+      await condition(() => killed, OTHER_VERSION_WAIT_MS)
+      waited += OTHER_VERSION_WAIT_MS
+    }
+  }
+
+  // Validates the input with Effect Schema, in an activity. When no worker has what the run was started for, whichever
+  // there is reports it, and it is parked or fails below.
+  const agent = await held((on) => on.tell.startRun(input, { onlyIfExpected: true })).catch((e: unknown) => {
+    if (!definitionsChanged(e)) throw e
+    return tell.startRun(input)
+  })
   const tools = new Map(agent.tools.map((t) => [t.name, t]))
   // Runs begun before pinning replay as they did: no pin and no extra audit entry.
   const pinning = patched("pin-versions")
@@ -272,6 +299,10 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
   }
   // A member says how it ended even while its lead is being stopped: a doubtful write must still reach a person.
   const finish: typeof end = (...args) => parent ? CancellationScope.nonCancellable(() => end(...args)) : end(...args)
+
+  /** No worker with the run's versions was found, and nothing was done under another. Or it was stopped meanwhile. */
+  const otherVersion = () =>
+    finish(killed && patched("other-version") ? "cancelled" : "parked", undefined, "definitions_changed")
 
   /**
    * Waits until the run may start: its tenant and its job may have only so many runs at work at once. False when it was
@@ -317,13 +348,15 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
     const send = () =>
       // Not interrupted by a stop: the peer may have the task already, and then has to be told to stop it.
       CancellationScope.nonCancellable(() =>
-        peerOnce.peerSend({
-          ...call,
-          messageId: t.runId,
-          task: t.task,
-          hops: depth.depth ?? 1,
-          ...(share === undefined ? {} : { maxTokens: Math.max(1, share) })
-        })
+        held((on) =>
+          on.peerOnce.peerSend({
+            ...call,
+            messageId: t.runId,
+            task: t.task,
+            hops: depth.depth ?? 1,
+            ...(share === undefined ? {} : { maxTokens: Math.max(1, share) })
+          })
+        )
       )
     const from = { tenant: input.tenant, peer: t.agent }
     let waited = 0
@@ -388,6 +421,8 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
     } else {
       await update("running")
     }
+    // Stopped while it looked for a worker with its version: that is how it ended, not that none was found.
+    if (killed && patched("other-version")) return await finish("cancelled")
     if (agent.specHash) await audit("spec", agent.specHash)
     if (others.length > 0) await audit("versions", others.map(([name, version]) => `${name} ${version}`).join(" "))
     // Nothing is asked or called under anything but the admitted release. Only runs given one come this way, so those
@@ -435,17 +470,19 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
 
       let proposal
       try {
-        proposal = await think.nextStep({
-          agentId: agent.id,
-          tenant: input.tenant,
-          ...(input.jobId ? { jobId: input.jobId } : {}),
-          input: input.input,
-          step,
-          history,
-          pinned,
-          startedAt,
-          ...(parent ? { assigned: true } : {})
-        })
+        proposal = await held((on) =>
+          on.think.nextStep({
+            agentId: agent.id,
+            tenant: input.tenant,
+            ...(input.jobId ? { jobId: input.jobId } : {}),
+            input: input.input,
+            step,
+            history,
+            pinned,
+            startedAt,
+            ...(parent ? { assigned: true } : {})
+          })
+        )
       } catch (e) {
         rethrowFinal(e)
         return await finish("parked", undefined, recordFailed(e) ? "record" : "brain")
@@ -503,15 +540,17 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         const tasks = proposal.tasks.map((t, i) => ({ ...t, runId: `${runId}.${step}.${i + 1}` }))
         let allowed: boolean
         try {
-          allowed = await tell.authorizeDelegation({
-            agentId: agent.id,
-            tenant: input.tenant,
-            tasks,
-            step,
-            budgetRemainingPct,
-            pinned,
-            ...depth
-          }) === "allow"
+          allowed = await held((on) =>
+            on.tell.authorizeDelegation({
+              agentId: agent.id,
+              tenant: input.tenant,
+              tasks,
+              step,
+              budgetRemainingPct,
+              pinned,
+              ...depth
+            })
+          ) === "allow"
         } catch (e) {
           rethrowFinal(e)
           if (recordFailed(e)) return await finish("parked", undefined, "record")
@@ -615,16 +654,18 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       // Policy decides; the brain only proposes. Unreachable policy means deny (fail closed).
       let verdict: "allow" | "deny" | "require_approval"
       try {
-        verdict = await tell.checkPolicy({
-          tenant: input.tenant,
-          agentId: agent.id,
-          tool: tool.name,
-          args: proposal.args,
-          budgetRemainingPct,
-          step,
-          pinned,
-          ...depth
-        })
+        verdict = await held((on) =>
+          on.tell.checkPolicy({
+            tenant: input.tenant,
+            agentId: agent.id,
+            tool: tool.name,
+            args: proposal.args,
+            budgetRemainingPct,
+            step,
+            pinned,
+            ...depth
+          })
+        )
       } catch (e) {
         rethrowFinal(e)
         if (recordFailed(e)) return await finish("parked", undefined, "record")
@@ -661,16 +702,18 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         }
         let answered
         try {
-          answered = await tell.replayTool({
-            agentId: agent.id,
-            tool: tool.name,
-            args: proposal.args,
-            idempotencyKey: `${runId}:${step}:${tool.name}`,
-            approved,
-            step,
-            pinned,
-            answer: recorded
-          })
+          answered = await held((on) =>
+            on.tell.replayTool({
+              agentId: agent.id,
+              tool: tool.name,
+              args: proposal.args,
+              idempotencyKey: `${runId}:${step}:${tool.name}`,
+              approved,
+              step,
+              pinned,
+              answer: recorded
+            })
+          )
         } catch (e) {
           rethrowFinal(e)
           return await finish("parked", undefined, recordFailed(e) ? "record" : `replay:${tool.name}`)
@@ -690,7 +733,9 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       // so the builder sees whether it would be allowed or need an approval; nobody is asked to approve a trial.
       if (trial && tool.sideEffect === "write") {
         try {
-          await tell.holdWrite({ agentId: agent.id, tool: tool.name, args: proposal.args, step, pinned })
+          await held((on) =>
+            on.tell.holdWrite({ agentId: agent.id, tool: tool.name, args: proposal.args, step, pinned })
+          )
         } catch (e) {
           rethrowFinal(e)
           return await finish("parked", undefined, recordFailed(e) ? "record" : `trial:${tool.name}`)
@@ -704,22 +749,26 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         await audit("approval.waived", tool.name)
         approved = true
       } else if (verdict === "require_approval") {
-        const described = await tell.describeTool({ agentId: agent.id, tool: tool.name, args: proposal.args, pinned })
+        const described = await held((on) =>
+          on.tell.describeTool({ agentId: agent.id, tool: tool.name, args: proposal.args, pinned })
+        )
         Object.assign(summary, described.summary)
         const approvalId = approvalIdOf(runId, step)
         decision = undefined
         pendingApprovalId = approvalId
-        await tell.requestApproval({
-          approvalId,
-          runId,
-          tenant: input.tenant,
-          requester: input.requester,
-          agentId: agent.id,
-          tool: tool.name,
-          args: proposal.args,
-          step,
-          pinned
-        })
+        await held((on) =>
+          on.tell.requestApproval({
+            approvalId,
+            runId,
+            tenant: input.tenant,
+            requester: input.requester,
+            agentId: agent.id,
+            tool: tool.name,
+            args: proposal.args,
+            step,
+            pinned
+          })
+        )
         await audit("approval.requested", tool.name)
         await update("waiting_approval")
         const timeout = input.approvalTimeoutMs ?? agent.limits.approvalTimeoutMs
@@ -741,26 +790,27 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
 
       try {
         // The key is stable across retries and worker crashes, so a repeated write is the same write.
-        const call = () => (tool.atMostOnce ? once : tool.timeoutMs ? slow(tool.timeoutMs) : act).callTool({
-          agentId: agent.id,
-          tool: tool.name,
-          args: proposal.args,
-          runId,
-          tenant: input.tenant,
-          idempotencyKey: `${runId}:${step}:${tool.name}`,
-          ...(input.jobId ? { jobId: input.jobId } : {}),
-          approved,
-          budgetRemainingPct,
-          step,
-          pinned,
-          ...(trial ? { trial: true } : {}),
-          ...(replay ? { replaying: true } : {}),
-          ...(parent ? { taskId: parent.runId } : {}),
-          ...depth
-        })
+        const call = (on: Steps) =>
+          (tool.atMostOnce ? on.once : tool.timeoutMs ? on.slow(tool.timeoutMs) : on.act).callTool({
+            agentId: agent.id,
+            tool: tool.name,
+            args: proposal.args,
+            runId,
+            tenant: input.tenant,
+            idempotencyKey: `${runId}:${step}:${tool.name}`,
+            ...(input.jobId ? { jobId: input.jobId } : {}),
+            approved,
+            budgetRemainingPct,
+            step,
+            pinned,
+            ...(trial ? { trial: true } : {}),
+            ...(replay ? { replaying: true } : {}),
+            ...(parent ? { taskId: parent.runId } : {}),
+            ...depth
+          })
         // Stopping a lead must not leave a member's write half known, so it is waited for, and said.
         const made = async () => {
-          const answer = await call()
+          const answer = await held(call)
           await audit(`tool:${tool.name}`, "ok")
           return answer
         }
@@ -769,9 +819,10 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       } catch (e) {
         if (isCancellation(e)) throw e
         // A write may have happened on an earlier attempt, so a person looks at it.
-        if (definitionsChanged(e)) {
-          return await finish(tool.sideEffect === "write" ? "escalated" : "parked", undefined, "definitions_changed")
+        if (definitionsChanged(e) && tool.sideEffect === "write") {
+          return await finish("escalated", undefined, "definitions_changed")
         }
+        if (definitionsChanged(e)) return await otherVersion()
         // What could not be recorded is not carried on with. A write may have happened, so a person looks at it.
         if (recordFailed(e)) {
           return await finish(tool.sideEffect === "write" ? "escalated" : "parked", undefined, "record")
@@ -796,7 +847,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       return { status: "cancelled" }
     }
     // Nothing was done under the new definitions; the run stops where it was.
-    if (definitionsChanged(e)) return await finish("parked", undefined, "definitions_changed")
+    if (definitionsChanged(e)) return await otherVersion()
     // Something said, or an approval asked for, could not be recorded: the run stops and says so, rather than failing
     // with its status left as it was.
     if (recordFailed(e)) return await finish("parked", undefined, "record")

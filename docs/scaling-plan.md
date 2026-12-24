@@ -10,13 +10,13 @@ Written 2026-12-24, from Luca's requests of that day:
 - Kubernetes is deferred for now, and what runs without it is to be "without swarm or k8s". Where else it runs, on
   which cloud and for whom, is [deployment-plan.md](deployment-plan.md).
 
-A design: only S1 is built. The decisions at the end are open unless they say otherwise. Items marked
+A design: only S1 and S2 are built. The decisions at the end are open unless they say otherwise. Items marked
 [Unverified] are not confirmed. Each iteration is its own branch from `main`, merged when CI is green.
 
 | Iteration | Plane | Status |
 |---|---|---|
-| S1 Limits on runs, per tenant and per job | worker | built 2026-12-24, in review ([jobs.md](jobs.md#how-many-runs-at-once)) |
-| S2 Several workers of one tenant, safely | worker | |
+| S1 Limits on runs, per tenant and per job | worker | done 2026-12-24 (#104; [jobs.md](jobs.md#how-many-runs-at-once)) |
+| S2 Several workers of one tenant, safely | worker | built 2026-12-24, in review ([jobs.md](jobs.md#several-workers-of-one-tenant)) |
 | S3 Our own services on hosts that are all alike, behind a balancer | both | |
 | S4 Postgres, Temporal and sign-in as clusters | control | |
 | S5 Worker hosts: tool servers on each, and more hosts for more work | worker | |
@@ -176,19 +176,38 @@ server of one's own needs a setting for it. It can be added later.
 
 ### Several workers of one tenant, safely (S2)
 
-- **Two versions of an agent.** Two workers that hold different ones disturb each other (read in the code, not tried):
-  for seconds after an agent is changed in the console, and for minutes in a rolling update.
-  - A step that lands on the worker with the other version parks its run (`definitions_changed`).
-  - Each worker registers its own version every 15 s, so the agent flips between the two, and with it the job's
-    admission, its schedule and the audit trail.
+What two workers do whose agents differ, for seconds after a change in the console and for minutes in a rolling update,
+was tried before it was changed. The agent flipped between the two versions every few seconds, and with it the
+admission, the schedule and the audit trail. A step that landed on the other worker parked its run, and a run of an
+agent just made in the console could fail with "unknown agent".
 
-  The fix: a step that finds another version than its run's is tried again for a minute, so that a worker with the
-  right one takes it, and only then is the run parked. A registration says when its version was first seen, and an
-  older one does not replace a newer one [Unverified: which clock settles that].
-- **How much a worker takes on**: a setting, `WORKER_STEPS`, the number of model and tool calls at once (100, the
-  SDK's default, as now).
+- **A step looks for a worker with its run's version**, and so does a run's start. A worker without it says so before
+  it does anything. The step is asked for again, five times at once and then every 2 s for a minute, and only then is
+  the run parked. A run stopped meanwhile ends as stopped.
+  - From the first miss on, the steps of that run no longer go straight back to the worker that has the workflow
+    (Temporal's eager dispatch), as every try would land on the same wrong worker: 33 of 33 did.
+  - *Con:* a run whose workflow sits on the worker with the other version takes a second or so longer for each step (20 s
+    over 14 steps). It ends with the update.
+  - *Con:* when no worker has the old version any more, the runs still under way on it are parked, as before, only a
+    minute later. After a change in the console that is within seconds. In a rolling update it is when the last host is
+    updated, and it takes the runs that wait for a person above all. A worker could read an old version from the API,
+    which keeps them all ([jobs.md](jobs.md#versions)); not built.
+- **The version that a worker began to serve last counts.** Each registration says for how long the worker has served
+  its version, and the database counts back from its own clock, so the clocks of the hosts do not matter. A worker with
+  an older version is told so and goes on with the runs that have it.
+  - A registration that is long on its way makes a start look later than it was. The same worker's next one, 15 s later,
+    corrects it: each worker process gives itself a name for that. Without it a new version could count as the older
+    one for as long as the other host was not updated, as a test under load showed.
+  - If nobody announces the newest version for a minute (its host was taken away), an older one takes over.
+  - *Con:* a host that restarts on the older version in the middle of an update began last, so its version counts until
+    it is updated too. The job's admission is stale and its schedule off for that long, and both come back by themselves.
+  - A worker of before this says nothing, and then the last word counts, as it did, until a new one speaks.
+- **How much a worker takes on**: a setting, `WORKER_STEPS`, the number of calls at once (100, the SDK's default, as
+  before).
 - **Less memory for each worker**: its image starts Node with `--max-semi-space-size=2`, a smaller space for new
-  objects. A busy worker then takes 317 MB instead of 429. *Con:* 7% more processor time, of which it uses little.
+  objects. A busy worker then takes 317 MB instead of 429. *Con:* 7% more processor time, of which it uses little. The
+  API's image does not: it would save some 25 MB with nothing to do and nothing clear under load, and answer 7% fewer
+  requests a second.
 
 ### Hosts that follow the work (S5)
 
@@ -224,7 +243,8 @@ server of one's own needs a setting for it. It can be added later.
 |---|---|---|---|
 | Worker, as it is | 273 | 429 | 429 |
 | Worker, with the smaller space for new objects | 241 | 317 | 303 |
-| API | 203 | not measured | |
+| API (its load: 1,000 requests a second, not runs) | 198 | 279 | |
+| API, with the smaller space for new objects | 171 | 267 | |
 | Temporal, the real server, 512 shards | 254 | not measured | |
 | Collector | 48 | not measured | |
 | Sign-in (Dex) | 14 | not measured | |
@@ -239,6 +259,10 @@ server of one's own needs a setting for it. It can be added later.
 
 The rest was measured on one machine (16 processors), 2026-12-24, mostly one run of each, so compare the rows with
 each other, not with production.
+
+**The platform's own code updated under way**: two workers of `main` replaced by two of S2, one after the other, and
+back again, with 22 runs under way or started meanwhile. All 22 succeeded, one registration, the admission stayed, and
+no workflow task failed.
 
 **Temporal in copies**, sharing one Postgres; a model that answers at once, so that Temporal is what limits:
 

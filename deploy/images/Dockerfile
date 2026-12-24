@@ -73,7 +73,9 @@ ENV NODE_ENV=production \
   SKILLS_DIR=/content/skills \
   PEER_CATALOG_DIR=/content/peer-catalog
 USER node
-ENTRYPOINT ["node", "/app/worker.mjs"]
+# A smaller space for new objects: a busy worker takes a quarter less memory for 7% more processor time, which it hardly
+# uses. The API gains nothing from it under load (docs/scaling-plan.md, "What was measured").
+ENTRYPOINT ["node", "--max-semi-space-size=2", "/app/worker.mjs"]
 
 # ---- console: the built site, behind a web server that runs as nobody; /api, /auth and /hooks are the gateway's ----
 FROM deps AS console-build

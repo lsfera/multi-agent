@@ -54,7 +54,7 @@ export async function postAgentRegistration(
   registration: AgentRegistration,
   fetchImpl: (url: string, init: RequestInit) => Response | Promise<Response> = fetch,
   signal: AbortSignal = AbortSignal.timeout(10_000)
-): Promise<void> {
+): Promise<{ readonly current: boolean }> {
   const res = await Promise.resolve(fetchImpl(`${baseUrl}/internal/agents`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-ingest-token": token },
@@ -62,4 +62,7 @@ export async function postAgentRegistration(
     signal
   }))
   if (!res.ok) throw new Error(`agent registration failed: ${res.status}`)
+  // An API of before this was said answers without it.
+  const answer = await res.json().catch(() => undefined) as { current?: unknown } | undefined
+  return { current: answer?.current !== false }
 }

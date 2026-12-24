@@ -400,7 +400,8 @@ describe("the worker", () => {
         "tool:stock.listItems ok"
       )
 
-      // A release admitted for another agent, another API version or one more API: nothing is asked or called.
+      // A release admitted for another agent, another API version or one more API: a worker that has it is looked for
+      // during a minute, and nothing is asked or called.
       const asked = [prompts.length, received.length]
       const others = [
         { agent: "sha256:another", integrations },
@@ -408,7 +409,7 @@ describe("the worker", () => {
         { agent: specHash, integrations: { ...integrations, more: "sha256:more" } },
         { agent: specHash }
       ]
-      for (const [n, other] of others.entries()) {
+      await Promise.all(others.map(async (other, n) => {
         const refused = await temporal.client.workflow.execute("agentRun", {
           taskQueue: tenantQueue(env.TASK_QUEUE, "acme"),
           workflowId: `other-release-${n}`,
@@ -423,7 +424,7 @@ describe("the worker", () => {
         expect(refused).toMatchObject({ status: "parked" })
         expect((await audit(`other-release-${n}`)).map((a) => `${a.step} ${a.outcome}`))
           .toContain("release parked")
-      }
+      }))
       expect([prompts.length, received.length]).toEqual(asked)
 
       // The control API is away for a few seconds as a run ends: how it ended still arrives.
@@ -448,7 +449,7 @@ describe("the worker", () => {
     }
     // Stopped: the probe port is closed with the rest.
     await expect(probe("/livez")).rejects.toThrow()
-  }, 60_000)
+  }, 150_000)
 
   it("runs a workflow from code built ahead, with no workflow source read at start", async () => {
     // What an image does: the workflow's code is built at image time and the worker is only told where it is.
@@ -649,6 +650,59 @@ describe("the worker", () => {
     } finally {
       await Effect.runPromise(Fiber.interrupt(worker))
       box.close()
+    }
+  }, 90_000)
+  it("makes no more calls at once than WORKER_STEPS says, and refuses a number that is none", async () => {
+    let open = 0
+    let most = 0
+    const counting = createServer((_, response) => {
+      most = Math.max(most, ++open)
+      setTimeout(() => {
+        open--
+        response.setHeader("content-type", "application/json")
+        response.end(JSON.stringify({
+          choices: [{
+            finish_reason: "tool_calls",
+            message: {
+              content: "",
+              tool_calls: [{ function: { name: "finish_run", arguments: JSON.stringify({ answer: "done" }) } }]
+            }
+          }]
+        }))
+      }, 300)
+    })
+    const specs = await mkdtemp(join(tmpdir(), "steps-"))
+    await writeFile(join(specs, "clerk.spec.json"), JSON.stringify({ ...spec, id: "steps-clerk", tools: [] }))
+    const env = (WORKER_STEPS: string) => ({
+      TEMPORAL_ADDRESS: temporal.address,
+      TASK_QUEUE: "steps-test",
+      CONTROL_API_URL: apiUrl,
+      INGEST_TOKEN: "ingest",
+      AGENTS_DIR: specs,
+      WORKER_STEPS
+    })
+    const withEnv = (settings: Record<string, string>) =>
+      program.pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: settings })))
+    for (const wrong of ["0", "1.5"]) {
+      expect(await Effect.runPromise(Effect.flip(withEnv(env(wrong))))).toMatchObject({
+        message: "WORKER_STEPS must be a whole number, 1 or more"
+      })
+    }
+    const worker = Effect.runFork(withEnv({ ...env("2"), OLLAMA_URL: await listen(counting) }))
+    try {
+      const runs = await Promise.all([1, 2, 3, 4, 5, 6].map((n) =>
+        temporal.client.workflow.execute("agentRun", {
+          taskQueue: tenantQueue("steps-test", "acme"),
+          workflowId: `steps-run-${n}`,
+          args: [{ agentId: "steps-clerk", tenant: "acme", requester: "dave", input: { question: "how many" } }]
+        })
+      ))
+      expect(runs.map((r) => (r as { status: string }).status)).toEqual(runs.map(() => "succeeded"))
+      expect(most).toBe(2)
+    } finally {
+      await Effect.runPromise(Fiber.interrupt(worker))
+      counting.close()
+      await rm(specs, { recursive: true, force: true })
     }
   }, 90_000)
   it("stops a run whose API changed while it was under way, before anything is called", async () => {
