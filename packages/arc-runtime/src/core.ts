@@ -169,7 +169,8 @@ export const startRun = Effect.fn("arc.startRun")(
         tenant: input.tenant,
         agentId: agent.id,
         requester: input.requester,
-        status: "running",
+        // It has yet to ask for its turn (`takeTurn`). A member of a team needs none: its lead has it.
+        status: input.parent ? "running" : "queued",
         startedAt: current.scheduledAt,
         summary: agent.specHash ? { spec: agent.specHash } : {},
         ...(input.trial !== undefined || input.replay !== undefined ? { trial: true } : {}),
@@ -720,6 +721,14 @@ export const report = Effect.fn("arc.report")(function*(u: RunUpdate) {
     Effect.annotateLogs({ runId: u.runId, tenant: u.tenant, agentId: u.agentId, status: u.status })
   )
   return yield* (yield* Reporter).run(u)
+})
+/** The run says it begins, and asks whether it may: a tenant or a job may have only so many runs at work at once. */
+export const takeTurn = Effect.fn("arc.takeTurn")(function*(u: RunUpdate) {
+  const granted = yield* (yield* Reporter).turn(u)
+  yield* Effect.logInfo(granted ? "run status" : "run waits for its turn").pipe(
+    Effect.annotateLogs({ runId: u.runId, tenant: u.tenant, agentId: u.agentId, status: granted ? u.status : "queued" })
+  )
+  return granted
 })
 /** Logged before it is stored, so the log stream has the entry even when the store cannot be reached. */
 export const audit = Effect.fn("arc.audit")(function*(e: AuditRecord) {

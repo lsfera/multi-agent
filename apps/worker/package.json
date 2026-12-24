@@ -12,7 +12,7 @@
     "demo-test": "tsx src/demo-test.ts",
     "demo": "tsx src/demo.ts",
     "trip-check": "tsx src/trip-check.ts",
-    "record-histories": "RECORD_HISTORIES=on vitest run test/a2a.integration.test.ts test/trip.integration.test.ts test/conversation.integration.test.ts"
+    "record-histories": "RECORD_HISTORIES=on vitest run test/a2a.integration.test.ts test/trip.integration.test.ts test/conversation.integration.test.ts test/limits.integration.test.ts"
   },
   "dependencies": {
     "@agent-platform/arc-a2a": "workspace:*",

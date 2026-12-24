@@ -314,7 +314,9 @@ const conversation = (
   const active = isActive(run)
   const question = reply?.question
   const canSay = question !== undefined && m.sent !== question
-  const waiting = run.status === "waiting_approval"
+  const waiting = run.status === "queued"
+    ? "Waiting for its turn: others are at work"
+    : run.status === "waiting_approval"
     ? "Waiting for an approval"
     : run.status === "waiting_input" && !reply
     ? "Waiting for the person who started this chat"

@@ -134,7 +134,17 @@ export function withChangeEvents(inner: Store, hub: ChangeBus): Store {
           hub.publish(a.tenant, "runs")
         }
       }),
-    listUnendedRuns: (t) => inner.listUnendedRuns(t),
+    askTurn: (r, l) =>
+      after(inner.askTurn(r, l), (answer) => {
+        if (answer !== "refused") hub.publish(r.tenant, "runs")
+      }),
+    grantTurns: (t, max) =>
+      after(inner.grantTurns(t, max), (granted) => {
+        if (granted > 0) hub.publish(t, "runs")
+      }),
+    listWaitingTenants: () => inner.listWaitingTenants(),
+    countQueuedRuns: (t) => inner.countQueuedRuns(t),
+    listUnendedRuns: (t, job) => inner.listUnendedRuns(t, job),
     countUnendedRuns: (t, requester) => inner.countUnendedRuns(t, requester),
     listUndelivered: () => inner.listUndelivered(),
     markDelivered: (id) => inner.markDelivered(id),

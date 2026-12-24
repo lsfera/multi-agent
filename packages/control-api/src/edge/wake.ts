@@ -63,6 +63,8 @@ export function withWake(inner: Store, wake: Wake): Store {
     ...inner,
     insertRunIfAbsent: (r: Run) => nudge(inner.insertRunIfAbsent(r), (inserted) => inserted),
     upsertRun: (r: Run) => nudge(inner.upsertRun(r), (written) => written),
+    askTurn: (r, limits) => nudge(inner.askTurn(r, limits), (answer) => answer !== "refused"),
+    grantTurns: (t, max) => nudge(inner.grantTurns(t, max), (granted) => granted > 0),
     insertApprovalIfAbsent: (a: Approval) => nudge(inner.insertApprovalIfAbsent(a), (inserted) => inserted),
     decideApproval: (a: Approval) => nudge(inner.decideApproval(a), (won) => won)
   }

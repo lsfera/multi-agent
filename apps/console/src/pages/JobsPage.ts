@@ -321,6 +321,8 @@ const JobCard = Html.component({
         starts(job),
         entry("Trigger", trigger(job)),
         h.div.key("Input").children(h.dt("Input"), h.dd.class("wrap").children(lines(job.input) || "none")),
+        job.concurrentRuns !== undefined &&
+          entry("At once", `${count(job.concurrentRuns, "run")} at work, the others wait their turn`),
         s && admitted && entry(
           "Schedule",
           `${s.paused ? "paused" : "active"} · overlap ${s.overlap} · next ${at(s.nextRuns?.[0])} · last ${

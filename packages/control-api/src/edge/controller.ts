@@ -241,7 +241,7 @@ const overSpaces = (
   prefix: string
 ): RunController => {
   const clientOf = (tenant: TenantId) => Effect.map(spaces.of(tenant), (s) => s.client)
-  const signal = (runId: RunId, tenant: TenantId, name: "approval" | "message" | "kill", ...args: unknown[]) =>
+  const signal = (runId: RunId, tenant: TenantId, name: "approval" | "message" | "kill" | "turn", ...args: unknown[]) =>
     Effect.flatMap(clientOf(tenant), (c) => attempt(() => c.workflow.getHandle(runId).signal(name, ...args)))
   const found = (runId: RunId, tenant: TenantId) => Effect.flatMap(clientOf(tenant), (c) => workflowOf(c, runId))
   const ping = pingOf(connection, spaces.all)
@@ -249,6 +249,7 @@ const overSpaces = (
     ping: () => ping,
     deliverApproval: (runId, d) => signal(runId, d.tenant, "approval", d),
     kill: (runId, tenant) => signal(runId, tenant, "kill"),
+    deliverTurn: (runId, tenant) => signal(runId, tenant, "turn"),
     deliverMessage: (runId, tenant, m) => signal(runId, tenant, "message", m),
     // Only what is known to be over is not open: a paused one, or a status this client does not know, is still going.
     isOpen: (runId, tenant) => Effect.map(found(runId, tenant), (w) => w !== undefined && !CLOSED.has(w.status.name)),
@@ -418,6 +419,9 @@ export class RecordingController implements RunController {
   ping: RunController["ping"] = () => Effect.void
   approvals: Array<{ runId: RunId; approvalId: ApprovalId; approved: boolean; approver: string }> = []
   kills: RunId[] = []
+  /** Runs told that their turn has come. */
+  turns: RunId[] = []
+  deliverTurn: RunController["deliverTurn"] = (runId) => Effect.sync(() => void this.turns.push(runId))
   /** Runs whose workflow is over. */
   closed = new Set<RunId>()
   isOpen: RunController["isOpen"] = (runId) => Effect.sync(() => !this.closed.has(runId))

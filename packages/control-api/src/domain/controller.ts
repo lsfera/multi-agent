@@ -81,5 +81,7 @@ export interface RunController {
     tenant: TenantId,
     message: { step: number; text: string; by: string }
   ): Effect.Effect<void, Unavailable>
+  /** Tells a run that waits for its turn that it has it. */
+  deliverTurn(runId: RunId, tenant: TenantId): Effect.Effect<void, Unavailable>
   kill(runId: RunId, tenant: TenantId): Effect.Effect<void, Unavailable>
 }

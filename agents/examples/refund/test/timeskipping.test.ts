@@ -120,7 +120,78 @@ describe("a control API that is away", () => {
       const h = await t.start()
       // It got as far as asking a person, whom nobody plays here.
       expect(((await h.result()) as RunResult).status).toBe("approval_timeout")
-      expect(t.mocks.state.runs[0]).toMatchObject({ runId: h.workflowId, status: "running" })
+      expect(t.mocks.state.runs[0]).toMatchObject({ runId: h.workflowId, status: "queued" })
+    })
+  }, 60_000)
+})
+
+describe("a run that waits for its turn", () => {
+  const MINUTE = 60_000
+  it("asks again by itself, less and less often, when nobody tells it that a place is free", async () => {
+    await withRun({ turnsRefused: 5 }, async (t) => {
+      const before = await env.currentTimeMs()
+      // It got as far as asking a person, whom nobody plays here.
+      expect(((await (await t.start()).result()) as RunResult).status).toBe("approval_timeout")
+      // 30 s, 1, 2, 4 and 8 minutes before its turn, then the approval's hour
+      expect((await env.currentTimeMs()) - before).toBeGreaterThanOrEqual(HOUR + 15.5 * MINUTE)
+      expect(t.mocks.state.audit.map((a) => `${a.step} ${a.outcome}`)).toContain("turn granted after a wait")
+    })
+  }, 60_000)
+
+  it("asks at once when it is told", async () => {
+    await withRun({ turnsRefused: 1 }, async (t) => {
+      const before = await env.currentTimeMs()
+      const h = await t.start()
+      await h.signal("turn", undefined)
+      await t.waitUntilWaiting() // for a person, so it has begun
+      expect((await env.currentTimeMs()) - before).toBeLessThan(MINUTE / 2)
+      await h.signal("kill", undefined)
+      await h.result()
+    })
+  }, 60_000)
+
+  it("asks again at once when the call comes while it is asking", async () => {
+    let asked = 0
+    const whileAsking = async (runId: string) => {
+      // Its second question: the answer is still no, but by the time it has it, a place is free.
+      if (++asked === 2) await env.client.workflow.getHandle(runId).signal("turn")
+    }
+    await withRun({ turnsRefused: 2, whileAsking }, async (t) => {
+      const before = await env.currentTimeMs()
+      const h = await t.start()
+      await h.signal("turn", undefined)
+      await t.waitUntilWaiting()
+      expect(asked).toBe(3)
+      expect((await env.currentTimeMs()) - before).toBeLessThan(MINUTE / 2)
+      await h.signal("kill", undefined)
+      await h.result()
+    })
+  }, 60_000)
+
+  it("waits on while the control API is away, for longer than any call is tried", async () => {
+    await withRun({ turnsRefused: 1, turnsLost: 30 }, async (t) => {
+      expect(((await (await t.start()).result()) as RunResult).status).toBe("approval_timeout")
+    })
+  }, 60_000)
+
+  it("does not start when its first question is never answered", async () => {
+    await withRun({ turnsLost: Infinity }, async (t) => {
+      const before = await env.currentTimeMs()
+      // The run fails as one whose first report is never taken; the API closes its record when it is back.
+      await expect((await t.start()).result()).rejects.toThrow()
+      expect((await env.currentTimeMs()) - before).toBeGreaterThan(2 * MINUTE)
+      expect(t.mocks.state.runs.map((r) => r.status)).toEqual(["queued"])
+    })
+  }, 60_000)
+
+  it("does nothing when it is stopped while it waits", async () => {
+    await withRun({ turnsRefused: Infinity }, async (t) => {
+      const h = await t.start()
+      await env.sleep("10 minutes")
+      await h.signal("kill", undefined)
+      expect(((await h.result()) as RunResult).status).toBe("cancelled")
+      expect(t.mocks.state.runs.map((r) => r.status)).toEqual(["queued", "cancelled"])
+      expect(t.mocks.state.audit.map((a) => `${a.step} ${a.outcome}`)).toEqual(["finish cancelled"])
     })
   }, 60_000)
 })

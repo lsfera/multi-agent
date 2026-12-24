@@ -1,6 +1,7 @@
 import { type ConfigSource, isPlatformSecret, SecretName } from "@agent-platform/arc-config"
 import { Effect, Option, Schema } from "effect"
 import { Unavailable } from "./errors"
+import { ConcurrentRunsSchema } from "./turns"
 import type { Binding, ScopeLevel } from "./types"
 
 // Where a setting (an API key, a server password) comes from. A slot is bound to a secret NAME at a level; values stay in
@@ -43,6 +44,8 @@ export const ScopesSchema = Schema.Struct({
     Schema.Struct({
       teams: Schema.Array(Schema.NonEmptyString),
       secrets: Schema.Array(TenantSecret),
+      /** Runs of this tenant that may be at work at once, however they start; the others wait. Absent: no limit. */
+      concurrentRuns: Schema.optional(ConcurrentRunsSchema),
       /** Data sources (db-catalog ids) this tenant has: each gets a `db.<id>.url` slot. */
       databases: Schema.optional(Schema.Array(Schema.NonEmptyString)),
       /**

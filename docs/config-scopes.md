@@ -39,6 +39,14 @@ The secrets a webhook made in the console may check events with are listed too, 
 A console job's webhook can name only one of these; the list is checked again at each event, so removing a name stops
 the hooks that use it. Jobs in git name their secret in the job file and are reviewed there.
 
+How many of a tenant's runs may be at work at once is here too, as `concurrentRuns`. It is the operator's to set, as
+it protects the other tenants; without it there is no limit. The runs over it wait their turn
+([jobs.md](jobs.md#how-many-runs-at-once)):
+
+```json
+"tenants": { "acme": { "concurrentRuns": 20 } }
+```
+
 One name is the platform's own and is refused in all of these lists: `temporal`, the credential the control API and the
 workers reach Temporal with ([jobs.md](jobs.md)). So are the other ways to write it (`Temporal`, `temporal.next`), which
 read the same value.

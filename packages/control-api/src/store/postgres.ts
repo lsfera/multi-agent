@@ -8,8 +8,12 @@ import {
   eventsOfReport,
   MAX_DELIVERY_ATTEMPTS,
   RETRY_STEP_MS,
-  type StoredEvent
+  type StoredEvent,
+  turnGranted
 } from "../domain/events"
+import { isEnded } from "../domain/run"
+import { jobOfRun } from "../domain/run-ids"
+import { nextTurns, type TurnLimits } from "../domain/turns"
 import type {
   Agent,
   ApiIntegration,
@@ -226,6 +230,43 @@ const TestRunRow = Schema.Struct({
   tested_at: Ts
 })
 
+const INSERT_RUN = `INSERT INTO runs
+     (id, tenant, agent_id, status, outcome, started_at, requester, summary, trial, parent, job_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11)`
+// The rule of domain/run.ts (applyReport): a run id never moves between tenants, an ended run stays ended, one that has
+// begun does not wait again, a trial is one from its start.
+const UPSERT_RUN = `${INSERT_RUN}
+     ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, outcome = EXCLUDED.outcome, summary = EXCLUDED.summary,
+       started_at = EXCLUDED.started_at, job_id = EXCLUDED.job_id
+     WHERE runs.tenant = EXCLUDED.tenant
+       AND (runs.status NOT IN ('succeeded', 'failed', 'cancelled')
+         OR (runs.status = EXCLUDED.status AND runs.outcome IS NOT DISTINCT FROM EXCLUDED.outcome))
+       AND (EXCLUDED.status <> 'queued' OR runs.status = 'queued')
+     RETURNING id`
+const runValues = (r: Run) => [
+  r.id,
+  r.tenant,
+  r.agentId,
+  r.status,
+  r.outcome ?? null,
+  r.startedAt,
+  r.requester,
+  json(r.summary),
+  r.trial === true,
+  r.parent ?? null,
+  jobOfRun(r.id) ?? null
+]
+/** Taken in the transaction that counts a tenant's runs at work and gives out places. */
+const LOCK_TURNS = "SELECT pg_advisory_xact_lock(hashtextextended('turns|' || $1::text, 0))"
+const StandingRow = Schema.Struct({ status: RunStatusSchema, tenant: TenantIdSchema })
+const WorkingRows = Schema.Array(Schema.Struct({ job_id: Schema.NullOr(Schema.String), n: Schema.Number }))
+const WaitingRows = Schema.Array(
+  Schema.Struct({
+    id: RunIdSchema,
+    job_id: Schema.NullOr(Schema.String),
+    concurrent_runs: Schema.NullOr(Schema.Number)
+  })
+)
 const runFrom = (r: typeof RunRow.Type): Run => ({
   id: r.id,
   tenant: r.tenant,
@@ -273,6 +314,7 @@ const decodeRows = <S extends Schema.Decoder<unknown>>(schema: S) => {
     decode(rows).pipe(Effect.mapError((cause) => new Unavailable({ cause })))
 }
 const runRows = decodeRows(RunRow)
+const tenantRows = decodeRows(Schema.Struct({ tenant: TenantIdSchema }))
 const countRows = decodeRows(Schema.Struct({ n: Schema.Number }))
 const releaseTestRows = decodeRows(ReleaseTestRow)
 const agentTestRows = decodeRows(AgentTestRow)
@@ -529,11 +571,13 @@ export class PostgresStore implements Store {
       Effect.flatMap(runRows),
       Effect.map((rows) => rows.map(runFrom))
     )
-  listUnendedRuns = (tenant?: TenantId) =>
+  listUnendedRuns = (tenant?: TenantId, job?: JobId) =>
     this.q(
+      // A run from before version 25 has no job until it reports again; whoever asks for a job's checks the ids.
       `SELECT * FROM runs WHERE status NOT IN ('succeeded', 'failed', 'cancelled')
-        AND ($1::text IS NULL OR tenant = $1) ORDER BY started_at`,
-      [tenant ?? null]
+        AND ($1::text IS NULL OR tenant = $1) AND ($2::text IS NULL OR job_id = $2 OR job_id IS NULL)
+        ORDER BY started_at`,
+      [tenant ?? null, job ?? null]
     ).pipe(
       Effect.flatMap(runRows),
       Effect.map((rows) => rows.map(runFrom))
@@ -556,20 +600,8 @@ export class PostgresStore implements Store {
   insertRunIfAbsent = (r: Run) =>
     this.atomically(async (query) => {
       const { rows } = await query(
-        `INSERT INTO runs (id, tenant, agent_id, status, outcome, started_at, requester, summary, trial, parent)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10) ON CONFLICT (id) DO NOTHING RETURNING id`,
-        [
-          r.id,
-          r.tenant,
-          r.agentId,
-          r.status,
-          r.outcome ?? null,
-          r.startedAt,
-          r.requester,
-          json(r.summary),
-          r.trial === true,
-          r.parent ?? null
-        ]
+        `${INSERT_RUN} ON CONFLICT (id) DO NOTHING RETURNING id`,
+        runValues(r)
       )
       if (rows.length !== 1) return false
       await keepEvents(query, eventsOfReport(undefined, r))
@@ -580,32 +612,92 @@ export class PostgresStore implements Store {
       // Locked, so the status this report is judged against is the one it replaces.
       const before = await query("SELECT status FROM runs WHERE id = $1 FOR UPDATE", [r.id])
       const known = Schema.decodeUnknownOption(Schema.Struct({ status: RunStatusSchema }))(before.rows[0])
-      const { rows } = await query(
-        `INSERT INTO runs (id, tenant, agent_id, status, outcome, started_at, requester, summary, trial, parent)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10)
-     ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, outcome = EXCLUDED.outcome, summary = EXCLUDED.summary,
-       started_at = EXCLUDED.started_at
-     WHERE runs.tenant = EXCLUDED.tenant
-       AND (runs.status NOT IN ('succeeded', 'failed', 'cancelled')
-         OR (runs.status = EXCLUDED.status AND runs.outcome IS NOT DISTINCT FROM EXCLUDED.outcome))
-     RETURNING id`, // the rule of domain/run.ts (applyReport): a run id never moves between tenants, an ended run stays ended, a trial is one from its start
-        [
-          r.id,
-          r.tenant,
-          r.agentId,
-          r.status,
-          r.outcome ?? null,
-          r.startedAt,
-          r.requester,
-          json(r.summary),
-          r.trial === true,
-          r.parent ?? null
-        ]
-      )
+      const { rows } = await query(UPSERT_RUN, runValues(r))
       if (rows.length === 0) return false
       await keepEvents(query, eventsOfReport(Option.getOrUndefined(known), r))
       return true
     })
+
+  /** Moves the waiting runs that may start to `running`, and says which. Only under the lock of the tenant's turns. */
+  private async grant(query: Queryable["query"], tenant: TenantId, max: number | undefined) {
+    const working = Schema.decodeUnknownSync(WorkingRows)(
+      (await query(
+        // The rule of domain/turns.ts (isAtWork): not a team whose members at work all wait for a person.
+        `WITH teams AS (
+             SELECT parent, bool_or(status = 'running') AS at_work FROM runs
+             WHERE tenant = $1 AND status IN ('running', 'waiting_approval', 'waiting_input') AND parent IS NOT NULL
+             GROUP BY parent)
+           SELECT r.job_id, count(*)::int AS n FROM runs r LEFT JOIN teams ON teams.parent = r.id
+             WHERE r.tenant = $1 AND r.status = 'running' AND r.parent IS NULL AND coalesce(teams.at_work, true)
+             GROUP BY r.job_id`,
+        [tenant]
+      )).rows
+    )
+    // Nobody's turn, so who waits need not be read: as often as not when there is a limit.
+    if (max !== undefined && working.reduce((sum, r) => sum + r.n, 0) >= max) return []
+    const waiting = Schema.decodeUnknownSync(WaitingRows)(
+      (await query(
+        `SELECT id, job_id, concurrent_runs::float8 AS concurrent_runs FROM runs WHERE tenant = $1 AND status = 'queued' AND asked_at IS NOT NULL
+           ORDER BY started_at, id COLLATE "C"`,
+        [tenant]
+      )).rows
+    )
+    const next = nextTurns(
+      new Map(working.map((r) => [r.job_id ?? "", r.n])),
+      waiting.map((r) => ({ id: r.id, job: opt(r.job_id), jobMax: opt(r.concurrent_runs) })),
+      max
+    )
+    if (next.length === 0) return []
+    // One that was stopped meanwhile is waiting no longer: its place goes at the next look.
+    const { rows } = await query(
+      "UPDATE runs SET status = 'running' WHERE id = ANY($1) AND status = 'queued' RETURNING id",
+      [[...next]]
+    )
+    return Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ id: RunIdSchema })))(rows).map((r) => r.id)
+  }
+  askTurn = (r: Run, limits: TurnLimits) =>
+    this.atomically(async (query): Promise<"granted" | "waits" | "refused"> => {
+      // Every count and grant of a tenant is made one after the other, so no two take the same place.
+      await query(LOCK_TURNS, [r.tenant])
+      const before = await query("SELECT status, tenant FROM runs WHERE id = $1 FOR UPDATE", [r.id])
+      const known = before.rows[0] === undefined ? undefined : Schema.decodeUnknownSync(StandingRow)(before.rows[0])
+      if (known && known.tenant !== r.tenant) return "refused"
+      // Its record was closed though its workflow goes on (it was reset): it is not counted, and does not wait for ever.
+      if (known && isEnded(known.status)) return "granted"
+      const now: Run = { ...r, status: known && known.status !== "queued" ? "running" : "queued" }
+      await query(UPSERT_RUN, runValues(now))
+      await keepEvents(query, eventsOfReport(known, now))
+      if (now.status === "running") return "granted"
+      await query("UPDATE runs SET asked_at = coalesce(asked_at, now()), concurrent_runs = $2 WHERE id = $1", [
+        r.id,
+        limits.job ?? null
+      ])
+      const granted = await this.grant(query, r.tenant, limits.tenant)
+      await keepEvents(query, granted.filter((id) => id !== r.id).map((id) => turnGranted(r.tenant, id)))
+      return granted.includes(r.id) ? "granted" : "waits"
+    })
+  grantTurns = (tenant: TenantId, max: number | undefined) =>
+    this.q("SELECT 1 FROM runs WHERE tenant = $1 AND status = 'queued' AND asked_at IS NOT NULL LIMIT 1", [tenant])
+      .pipe(
+        Effect.flatMap((rows) =>
+          rows.length === 0 ? Effect.succeed(0) : this.atomically(async (query) => {
+            await query(LOCK_TURNS, [tenant])
+            const granted = await this.grant(query, tenant, max)
+            await keepEvents(query, granted.map((id) => turnGranted(tenant, id)))
+            return granted.length
+          })
+        )
+      )
+  listWaitingTenants = () =>
+    this.q("SELECT DISTINCT tenant FROM runs WHERE status = 'queued' AND asked_at IS NOT NULL").pipe(
+      Effect.flatMap(tenantRows),
+      Effect.map((rows) => rows.map((r) => r.tenant))
+    )
+  countQueuedRuns = (tenant: TenantId) =>
+    this.q("SELECT count(*)::int AS n FROM runs WHERE tenant = $1 AND status = 'queued'", [tenant]).pipe(
+      Effect.flatMap(countRows),
+      Effect.flatMap(([row]) => row ? Effect.succeed(row.n) : Effect.fail(new Unavailable({ cause: "no count" })))
+    )
 
   listAudit = (runId: RunId) =>
     this.q("SELECT run_id, ts, step, outcome FROM audit WHERE run_id = $1 ORDER BY seq", [runId]).pipe(

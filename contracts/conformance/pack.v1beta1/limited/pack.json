@@ -1,0 +1,7 @@
+{
+  "format": "v1beta1",
+  "id": "limited",
+  "title": "Limited",
+  "version": "1.0.0",
+  "description": "A job that says how many of its runs may be at work at once. Made up, and never installed."
+}

@@ -33,6 +33,7 @@ export const valueText = (key: string, value: string | number): string =>
 export const roleText = (role: Role): string => role.replaceAll("_", " ")
 
 const STATUS: Readonly<Record<string, string>> = {
+  queued: "waiting for its turn",
   waiting_approval: "waiting for approval",
   waiting_input: "waiting for an answer"
 }

@@ -14,8 +14,12 @@ import { type ApiServices, StoreTag } from "../service"
 import {
   admissionStatus,
   ControllerTag,
+  isQueueFull,
   jobBindingsHash,
   JobsTag,
+  keepStarted,
+  limitsOf,
+  QUEUE_FULL,
   releaseOf,
   runRelease,
   ScopesTag,
@@ -226,12 +230,14 @@ const send = (
     if (!input) {
       return yield* bad(`send data with ${Object.entries(a2a.input).map(([k, t]) => `${k}: ${t}`).join(", ")}`)
     }
-    const unended = (yield* store((s: RunStore) => s.listUnendedRuns(job.tenant)))
+    const unended = (yield* store((s: RunStore) => s.listUnendedRuns(job.tenant, job.id)))
       .filter((r) => isRunOf(job.id, r.id) && !ENDED.has(stateOf(r)))
     const going = unended.length < a2a.maxConcurrent
       ? unended
       : (yield* Effect.forEach(unended, current)).filter((r) => !ENDED.has(stateOf(r)))
     if (going.length >= a2a.maxConcurrent) return yield* busy("too many calls of this job are in progress")
+    const limits = limitsOf(yield* ScopesTag, job.tenant, job)
+    if (yield* store((s: RunStore) => isQueueFull(s, job.tenant, limits))) return yield* busy(QUEUE_FULL)
 
     const startedAt = new Date(nowMs).toISOString()
     const controller = yield* ControllerTag
@@ -247,16 +253,9 @@ const send = (
       ...(meta.maxTokens === undefined ? {} : { maxTotalTokens: meta.maxTokens })
     })
     // Kept at once, so the task can be read before a worker has reported it. A report that came first stays.
-    yield* store((s: RunStore) =>
-      s.insertRunIfAbsent({
-        id: runId,
-        tenant: job.tenant,
-        agentId: job.agentId,
-        status: "running",
-        startedAt,
-        requester: `a2a:${client}`,
-        summary: {}
-      })
+    yield* keepStarted(
+      { id: runId, tenant: job.tenant, agentId: job.agentId, startedAt, requester: `a2a:${client}` },
+      limits
     )
     if (started) {
       yield* store((s: AuditStore) =>

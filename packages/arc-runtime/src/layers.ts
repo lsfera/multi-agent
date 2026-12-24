@@ -58,15 +58,19 @@ export const fixedLimits = (cap: number, options: { readonly capped?: boolean } 
 /** Adapts promise-based infrastructure (an HTTP client, a store) at the edge. */
 export function reporterLayerFromPromises(r: {
   run(u: RunUpdate, signal?: AbortSignal): Promise<unknown>
+  /** Whether the run may start now. Left out where nothing limits runs: it is reported, and starts. */
+  turn?(u: RunUpdate, signal?: AbortSignal): Promise<boolean>
   audit(e: AuditRecord, signal?: AbortSignal): Promise<unknown>
   approval(a: ApprovalRecord, signal?: AbortSignal): Promise<unknown>
   event(e: RunEvent, signal?: AbortSignal): Promise<unknown>
 }) {
   // The effect's signal reaches the call, so an interrupted activity cancels its report.
-  const wrap = <A>(f: (signal: AbortSignal) => Promise<A>) =>
-    Effect.tryPromise({ try: f, catch: (cause) => new ReportFailed({ cause }) }).pipe(Effect.asVoid)
+  const asked = <A>(f: (signal: AbortSignal) => Promise<A>) =>
+    Effect.tryPromise({ try: f, catch: (cause) => new ReportFailed({ cause }) })
+  const wrap = <A>(f: (signal: AbortSignal) => Promise<A>) => Effect.asVoid(asked(f))
   return Layer.succeed(Reporter, {
     run: (u) => wrap((s) => r.run(u, s)),
+    turn: (u) => r.turn ? asked((s) => r.turn!(u, s)) : Effect.as(wrap((s) => r.run(u, s)), true),
     audit: (e) => wrap((s) => r.audit(e, s)),
     approval: (a) => wrap((s) => r.approval(a, s)),
     event: (e) => wrap((s) => r.event(e, s))

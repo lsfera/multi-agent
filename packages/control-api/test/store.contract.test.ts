@@ -19,6 +19,7 @@ import {
 } from "../src"
 import { MAX_DELIVERY_ATTEMPTS } from "../src/domain/events"
 import { approvalId, jobId, runId as toRunId, tenantId } from "../src/domain/ids"
+import { manualRunId } from "../src/domain/run-ids"
 import {
   agentVersion,
   integrationVersion,
@@ -225,6 +226,146 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       await run(store.upsertRun({ ...member, parent: undefined, status: "succeeded" }))
       expect(await run(store.getRun(member.id))).toMatchObject({ parent: lead.id, status: "succeeded" })
       expect(await run(store.getRun(lead.id))).toEqual(lead) // no parent field at all
+    })
+
+    describe("turns", () => {
+      /** A run of this job, asking later than the ones made before it. */
+      let minute = 0
+      const ofJob = (tenant: TenantId, job: string, over: Partial<Run> = {}) =>
+        mkRun(tenant, {
+          id: manualRunId(jobId(job), id()),
+          startedAt: new Date(Date.UTC(2026, 11, 12, 10, minute++)).toISOString(),
+          ...over
+        })
+      const statusOf = async (store: Store, r: Run) => (await run(store.getRun(r.id)))?.status
+      const turns = async (store: Store) =>
+        (await run(store.pendingEvents(100))).flatMap(({ event: e }) => e._tag === "TurnGranted" ? [e.runId] : [])
+
+      it("lets a tenant's runs start up to its limit, and the longest waiting next when one ends", async () => {
+        const { store } = await make()
+        const t = tenantOf()
+        const [a, b, c, d] = [ofJob(t, "one"), ofJob(t, "two"), ofJob(t, "one"), ofJob(t, "two")] as const
+        const limits = { tenant: 2 }
+        expect(await run(store.askTurn(a, limits))).toBe("granted")
+        expect(await run(store.askTurn(b, limits))).toBe("granted")
+        // d asks before c, but c was started first
+        expect(await run(store.askTurn(d, limits))).toBe("waits")
+        expect(await run(store.askTurn(c, limits))).toBe("waits")
+        expect(await run(store.askTurn(c, limits))).toBe("waits") // asking again changes nothing
+        expect(await statusOf(store, c)).toBe("queued")
+        expect(await run(store.countQueuedRuns(t))).toBe(2)
+        expect(await run(store.listWaitingTenants())).toEqual([t])
+        expect(await run(store.grantTurns(t, 2))).toBe(0)
+
+        await run(store.upsertRun({ ...a, status: "succeeded", outcome: "succeeded" }))
+        expect(await run(store.grantTurns(t, 2))).toBe(1)
+        expect(await statusOf(store, c)).toBe("running")
+        expect(await statusOf(store, d)).toBe("queued")
+        expect(await turns(store)).toEqual([c.id]) // those that were not asking are told
+        expect(await run(store.askTurn(c, limits))).toBe("granted") // and c hears yes, without taking another place
+        expect(await run(store.askTurn(d, limits))).toBe("waits")
+      })
+
+      it("keeps a job to its own limit, without holding up the tenant's others", async () => {
+        const { store } = await make()
+        const t = tenantOf()
+        const [a, b, c] = [ofJob(t, "one"), ofJob(t, "one"), ofJob(t, "two")] as const
+        expect(await run(store.askTurn(a, { job: 1 }))).toBe("granted")
+        expect(await run(store.askTurn(b, { job: 1 }))).toBe("waits")
+        expect(await run(store.askTurn(c, { job: 1 }))).toBe("granted")
+        await run(store.upsertRun({ ...c, status: "succeeded", outcome: "succeeded" }))
+        expect(await run(store.grantTurns(t, undefined))).toBe(0) // the place that came free is another job's
+        await run(store.upsertRun({ ...a, status: "failed", outcome: "escalated" }))
+        expect(await run(store.grantTurns(t, undefined))).toBe(1)
+        expect(await statusOf(store, b)).toBe("running")
+      })
+
+      it("counts neither a run that waits for a person, nor a team's members, nor another tenant's", async () => {
+        const { store } = await make()
+        const t = tenantOf()
+        const limits = { tenant: 1 }
+        const lead = ofJob(t, "one")
+        expect(await run(store.askTurn(lead, limits))).toBe("granted")
+        await run(store.upsertRun(mkRun(t, { parent: lead.id })))
+        expect(await run(store.askTurn(ofJob(tenantOf(), "one"), limits))).toBe("granted")
+        await run(store.upsertRun({ ...lead, status: "waiting_approval" }))
+        expect(await run(store.askTurn(ofJob(t, "one"), limits))).toBe("granted")
+        // The person answered: it goes on at once, and for that moment the tenant is over its limit.
+        expect(await run(store.upsertRun(lead))).toBe(true)
+        expect(await run(store.askTurn(ofJob(t, "one"), limits))).toBe("waits")
+      })
+
+      it("counts a team once, and not while its members at work all wait for a person", async () => {
+        const { store } = await make()
+        const t = tenantOf()
+        const lead = ofJob(t, "one")
+        const [one, two] = [mkRun(t, { parent: lead.id }), mkRun(t, { parent: lead.id })] as const
+        const next = ofJob(t, "one")
+        expect(await run(store.askTurn(lead, { tenant: 1 }))).toBe("granted")
+        for (const m of [one, two]) await run(store.upsertRun(m))
+        expect(await run(store.askTurn(next, { tenant: 1 }))).toBe("waits")
+        await run(store.upsertRun({ ...one, status: "waiting_approval" }))
+        expect(await run(store.grantTurns(t, 1))).toBe(0) // the other is at work
+        await run(store.upsertRun({ ...two, status: "succeeded", outcome: "succeeded" }))
+        expect(await run(store.grantTurns(t, 1))).toBe(1)
+        // The member is answered: its team is at work again, and the tenant over its limit for that moment.
+        await run(store.upsertRun(one))
+        await run(store.upsertRun({ ...next, status: "succeeded", outcome: "succeeded" }))
+        expect(await run(store.askTurn(ofJob(t, "one"), { tenant: 1 }))).toBe("waits")
+        // It ends, and its lead goes on by itself.
+        await run(store.upsertRun({ ...one, status: "succeeded", outcome: "succeeded" }))
+        expect(await run(store.grantTurns(t, 1))).toBe(0)
+        await run(store.upsertRun({ ...lead, status: "succeeded", outcome: "succeeded" }))
+        expect(await run(store.grantTurns(t, 1))).toBe(1)
+      })
+
+      it("holds a place for no run that a worker has not taken up", async () => {
+        const { store } = await make()
+        const t = tenantOf()
+        const kept = ofJob(t, "one", { status: "queued" })
+        await run(store.insertRunIfAbsent(kept))
+        expect(await run(store.listWaitingTenants())).toEqual([])
+        expect(await run(store.grantTurns(t, undefined))).toBe(0)
+        expect(await run(store.countQueuedRuns(t))).toBe(1) // though it counts as one that waits
+        expect(await run(store.askTurn(ofJob(t, "one"), { tenant: 1 }))).toBe("granted")
+        expect(await run(store.askTurn({ ...kept, status: "running" }, { tenant: 1 }))).toBe("waits")
+      })
+
+      it("gives no place to a run that was stopped while it waited, nor to another tenant's id", async () => {
+        const { store } = await make()
+        const t = tenantOf()
+        const [a, b, c] = [ofJob(t, "one"), ofJob(t, "one"), ofJob(t, "one")] as const
+        for (const r of [a, b, c]) await run(store.askTurn(r, { tenant: 1 }))
+        await run(store.upsertRun({ ...b, status: "cancelled", outcome: "cancelled" }))
+        await run(store.upsertRun({ ...a, status: "succeeded", outcome: "succeeded" }))
+        expect(await run(store.grantTurns(t, 1))).toBe(1)
+        expect([await statusOf(store, b), await statusOf(store, c)]).toEqual(["cancelled", "running"])
+        expect(await run(store.askTurn({ ...c, tenant: tenantOf() }, { tenant: 1 }))).toBe("refused")
+        expect(await run(store.getRun(c.id))).toMatchObject({ tenant: t, status: "running" })
+      })
+
+      it("holds the limit when many ask at once on several instances, and gives every place in the end", async () => {
+        const { store, another } = await make()
+        const t = tenantOf()
+        const stores = [store, await another(), await another()]
+        const runs = Array.from({ length: 24 }, () => ofJob(t, "one"))
+        const limits = { tenant: 5, job: 3 }
+        const answers = await Promise.all(runs.map((r, i) => run(stores[i % 3]!.askTurn(r, limits))))
+        expect(answers.filter((a) => a === "granted").length).toBeLessThanOrEqual(3)
+        const going = async () => (await run(store.listUnendedRuns(t))).filter((r) => r.status === "running")
+        for (let left = 24; left > 0;) {
+          const now = await going()
+          expect(now).toHaveLength(Math.min(3, left))
+          await Promise.all(now.map((r, i) =>
+            run(Effect.andThen(
+              stores[i % 3]!.upsertRun({ ...r, status: "succeeded", outcome: "succeeded" }),
+              stores[i % 3]!.grantTurns(t, 5)
+            ))
+          ))
+          left -= now.length
+        }
+        expect(await run(store.listWaitingTenants())).toEqual([])
+      })
     })
 
     it("keeps whether a run is a trial", async () => {

@@ -27,6 +27,7 @@ import { keepable, testOutcome } from "./agent-tests"
 import { allowed, ControllerTag, keepStarted, keepVersion, parse, require_, store } from "./core"
 import { ownRun, runRef } from "./runs"
 import { requireSkillsServed } from "./sources"
+import { requireRoom } from "./turns"
 
 // Tests kept from runs (docs/jobs.md#tests-kept-from-runs). A test is a version of kind `test`; an agent's test ids
 // point at one. Running a test is a trial answered from its recording: the model is live, nothing reaches an API.
@@ -218,6 +219,7 @@ export const runTests = Effect.fn("api.runTests")(function*(user: User, agentId:
   if (unknown) return yield* Effect.fail(new NotFound())
   const picked = chosen ? refs.filter((r) => chosen.includes(r.id)) : refs
   if (picked.length === 0) return yield* Effect.fail(new Conflict({ reason: "this agent has no tests yet" }))
+  const limits = yield* requireRoom(user.tenant)
   const controller = yield* ControllerTag
   const agentVersion = agent.specHash
   const runIds = yield* Effect.forEach(picked, (ref) =>
@@ -242,7 +244,7 @@ export const runTests = Effect.fn("api.runTests")(function*(user: User, agentId:
             requester: user.id,
             startedAt: at,
             trial: true
-          })
+          }, limits)
           yield* store((s: DefinitionStore) =>
             s.insertTestRun({
               tenant: user.tenant,

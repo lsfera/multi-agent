@@ -10,7 +10,17 @@ import { inputFrom, readCapped } from "../domain/input"
 import { isJobId, type Job, jobHash, type JobPush } from "../domain/jobs"
 import { hookRunId } from "../domain/run-ids"
 import { noScopes, type Scopes } from "../domain/scopes"
-import { admissionStatus, jobBindingsHash, releaseOf, runRelease, sourcesOf } from "../service"
+import {
+  admissionStatus,
+  isQueueFull,
+  jobBindingsHash,
+  limitsOf,
+  QUEUE_FULL,
+  releaseOf,
+  runRelease,
+  sourcesOf,
+  startedRun
+} from "../service"
 import type { Store } from "../store/store"
 import { type A2aDeps, createA2aRoutes } from "./a2a"
 import type { RunController } from "./controller"
@@ -264,6 +274,8 @@ const handle = (
           // team is part of its lead's run.
           const running = yield* d.store.countUnendedRuns(job.tenant, requester)
           if (running >= push.maxConcurrent) return reject(429, "too many runs of this hook are in progress", 30)
+          const limits = limitsOf(d.scopes ?? noScopes, job.tenant, job)
+          if (yield* isQueueFull(d.store, job.tenant, limits)) return reject(429, QUEUE_FULL, 30)
 
           const { started } = yield* d.controller.start(runId, {
             agentId: job.agentId,
@@ -279,15 +291,9 @@ const handle = (
             return reject(409, "this event id has been used")
           }
           // Kept at once, so it counts before a worker has reported it. A report that came first stays.
-          yield* d.store.insertRunIfAbsent({
-            id: runId,
-            tenant: job.tenant,
-            agentId: job.agentId,
-            status: "running",
-            startedAt,
-            requester,
-            summary: {}
-          })
+          yield* d.store.insertRunIfAbsent(
+            startedRun({ id: runId, tenant: job.tenant, agentId: job.agentId, startedAt, requester }, limits)
+          )
           yield* noted
           return { status: 202, body: { runId, duplicate: !started } } satisfies HookResult
         }),

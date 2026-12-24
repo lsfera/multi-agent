@@ -306,6 +306,9 @@ const main = Effect.scoped(Effect.gen(function*() {
     Effect.repeat(Schedule.spaced("1 minute")),
     Effect.forkScoped
   )
+  // A place is given to the next run when a report frees it. This is for what no report said: a run closed as lost, a
+  // limit raised, an API that stopped in between.
+  yield* again("giving out turns", () => app.giveTurns(), "10 seconds")
   yield* again("pruning events", () => app.pruneEvents(), "1 minute")
   // Asks Temporal about each run still going, so less often.
   // The sample runs have no workflow behind them, and would all be closed.

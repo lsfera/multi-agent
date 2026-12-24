@@ -4,7 +4,6 @@ import {
   ApprovalSchema,
   AuditEntrySchema,
   RunEventSchema,
-  type RunId,
   RunIdSchema,
   RunSchema,
   type TenantId,
@@ -12,9 +11,10 @@ import {
 } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
 import { BadRequest, Conflict, Forbidden } from "../domain/errors"
-import { jobOfRun } from "../domain/run-ids"
 import type { ApprovalStore, AuditStore, DefinitionStore, LedgerStore, RunStore } from "../store/store"
-import { ControllerTag, JobsTag, parse, store } from "./core"
+import { parse, store } from "./core"
+import { requireRunOf } from "./own-run"
+import { grantTurns } from "./turns"
 
 /** A registration as the control API takes it in: the tenant is checked and branded. */
 export const IngestRegistrationSchema = Schema.Struct({ ...AgentRegistrationSchema.fields, tenant: TenantIdSchema })
@@ -22,28 +22,15 @@ export const IngestRegistrationSchema = Schema.Struct({ ...AgentRegistrationSche
 // Internal ingest (platform services reporting in). Bodies are decoded with the shared contracts, not cast.
 // A report the store refuses (another tenant's run, or a run that has ended and this says otherwise) is dropped, not
 // failed: the worker would only repeat it.
-// The first report settles whose run it is, and a run's id can often be guessed (a schedule's says its job and the time):
-// another tenant could otherwise take the id first, and with it the run's reports, record and kill. So the job the id
-// names must not be another tenant's, and Temporal must have the run as this tenant's. Neither is enough: a worker can
-// start any id on its own queue, or in its own namespace, and a job's id says nothing of a run that does not exist.
-// `scope` is the credential's tenant; the development credential has none to hold it to.
-const isOfAnother = Effect.fnUntraced(function*(run: { id: RunId; tenant: TenantId }) {
-  const id = jobOfRun(run.id)
-  if (id === undefined) return false
-  // A job in git wins its id. One deleted since belongs to nobody, and its last runs are still reported.
-  const job = (yield* JobsTag).find((j) => j.id === id) ??
-    (yield* store((s: DefinitionStore) => s.getJobDefinition(id)))
-  return job !== undefined && job.tenant !== run.tenant
-})
 export const ingestRun = Effect.fn("api.ingestRun")(function*(scope: string | undefined, body: unknown) {
   const run = yield* parse(RunSchema, body)
-  if (scope !== undefined && (yield* store((s: RunStore) => s.getRun(run.id))) === undefined) {
-    const controller = yield* ControllerTag
-    if ((yield* isOfAnother(run)) || !(yield* controller.isRunOf(run.id, run.tenant))) {
-      return yield* Effect.fail(new Forbidden())
-    }
+  yield* requireRunOf(scope, run)
+  const written = yield* store((s: RunStore) => s.upsertRun(run))
+  // It ended, or waits for a person: its place, or its team's, is free. The report stands whatever comes of that, and a
+  // sweep looks again.
+  if (written && run.status !== "running" && run.status !== "queued") {
+    yield* grantTurns(run.tenant).pipe(Effect.catch((e) => Effect.logWarning(`turns of ${run.tenant} not given`, e)))
   }
-  yield* store((s: RunStore) => s.upsertRun(run))
 })
 export const ingestAudit = Effect.fn("api.ingestAudit")((body: unknown) =>
   Effect.flatMap(parse(AuditEntrySchema, body), (e) => store((s: AuditStore) => s.appendAudit(e)))

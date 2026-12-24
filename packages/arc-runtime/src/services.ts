@@ -98,6 +98,8 @@ export class Brain extends Context.Service<Brain, {
 /** Where runs, their record, audit entries and approval requests go: the control API, or memory in tests. */
 export class Reporter extends Context.Service<Reporter, {
   run(u: RunUpdate): Effect.Effect<void, ReportFailed>
+  /** A run's first report, which also asks for its turn: may it start now? False: it is kept as waiting. */
+  turn(u: RunUpdate): Effect.Effect<boolean, ReportFailed>
   audit(e: AuditRecord): Effect.Effect<void, ReportFailed>
   approval(a: ApprovalRecord): Effect.Effect<void, ReportFailed>
   /** One entry of the run record. */

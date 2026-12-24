@@ -42,6 +42,7 @@ import {
 import { testResult } from "./release-test"
 import { sourcesRead, tenantSkills, tenantSources, type ToolSource, usablePeers } from "./sources"
 import { keptTestsFor } from "./tests"
+import { requireRoom } from "./turns"
 
 // ---- Jobs (catalog): definitions in git, admitted by a manager with role assignments, then started by a human or a schedule ----
 
@@ -352,6 +353,7 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
         description: j.description,
         agentId: j.agentId,
         manual: j.manual,
+        concurrentRuns: j.concurrentRuns,
         origin,
         ...part,
         ...(j.ownDatabaseLogin ? { ownDatabaseLogin: true } : {}),
@@ -524,6 +526,7 @@ export const runJob = Effect.fn("api.runJob")(function*(user: User, id: JobId, b
   if (agent.conversation && typeof input.message !== "string") {
     return yield* Effect.fail(new BadRequest({ reason: "say something to start" }))
   }
+  const limits = yield* requireRoom(job.tenant, job)
   const runId = manualRunId(job.id, yield* Effect.sync(() => randomUUID()))
   const controller = yield* ControllerTag
   yield* controller.start(runId, {
@@ -537,7 +540,7 @@ export const runJob = Effect.fn("api.runJob")(function*(user: User, id: JobId, b
     release: runRelease(release)
   })
   const startedAt = yield* nowIso
-  yield* keepStarted({ id: runId, tenant: job.tenant, agentId: job.agentId, requester: user.id, startedAt })
+  yield* keepStarted({ id: runId, tenant: job.tenant, agentId: job.agentId, requester: user.id, startedAt }, limits)
   yield* store((s: AuditStore) =>
     s.appendAudit({ runId, ts: startedAt, step: "job.started", outcome: `${job.id} by ${user.id}` })
   )
@@ -565,6 +568,7 @@ export const testRelease = Effect.fn("api.testRelease")(function*(user: User, id
   const sources = yield* tenantSources(job.tenant)
   const agents = yield* store((s: DefinitionStore) => s.listAgents(user.tenant))
   if (!(yield* workerServes(user.tenant, job, agent, sources, agents)).serves) return yield* Effect.fail(notServed)
+  const limits = yield* requireRoom(job.tenant, job)
   const runId = testRunId(job.id, yield* Effect.sync(() => randomUUID()))
   const controller = yield* ControllerTag
   yield* controller.start(runId, {
@@ -585,7 +589,7 @@ export const testRelease = Effect.fn("api.testRelease")(function*(user: User, id
     requester: user.id,
     startedAt: at,
     trial: true
-  })
+  }, limits)
   yield* store((s: DefinitionStore) =>
     s.insertReleaseTest({ tenant: job.tenant, jobId: job.id, release: release.hash, runId, by: user.id, at })
   )

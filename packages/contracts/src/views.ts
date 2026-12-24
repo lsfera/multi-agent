@@ -295,6 +295,8 @@ export const JobViewSchema = Schema.Struct({
   description: Schema.optional(Schema.String),
   agentId: Schema.String,
   manual: Schema.Boolean,
+  /** Runs of it that may be at work at once; the others wait their turn. Absent: only the tenant's limit. */
+  concurrentRuns: Schema.optional(Schema.Number),
   /** Where the definition lives: a file in git, or made in the console. */
   origin: Schema.Literals(["git", "console"]),
   pack: Schema.optional(PartOfPackSchema),

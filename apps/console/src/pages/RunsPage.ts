@@ -5,6 +5,7 @@ import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { GetRuns } from "../api/queries"
 import { runHref } from "../routes"
+import { isActive } from "../run/model"
 import { aria, Badge, Cell, EmptyState, failureText, Loading, PageHeader, Problem, RunLink, when } from "../ui"
 import { aboutRun, whyEnded } from "../words"
 
@@ -14,7 +15,7 @@ const waitsForSomeone = (r: Run) => r.status === "waiting_approval" || r.status 
 type Filter = typeof FilterSchema.Type
 const FILTERS: Record<Filter, { readonly label: string; readonly keep: (run: Run) => boolean }> = {
   all: { label: "All", keep: () => true },
-  active: { label: "Under way", keep: (r) => r.status === "running" || waitsForSomeone(r) },
+  active: { label: "Under way", keep: isActive },
   waiting: { label: "Waiting for a person", keep: waitsForSomeone },
   failed: { label: "Failed or stopped", keep: (r) => r.status === "failed" || r.status === "cancelled" },
   trials: { label: "Trials and tests", keep: (r) => r.trial === true }

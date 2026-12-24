@@ -49,6 +49,7 @@ import {
   thenSchedules,
   usablePeers
 } from "./index"
+import { requireRoom } from "./turns"
 
 // Agents and jobs a tenant administrator writes in the console, stored by the platform instead of git. Nothing reviews
 // them on the way in, so what protects a run is the manager's admission: it covers the agent, the APIs it reads and the
@@ -232,6 +233,7 @@ export const tryAgent = Effect.fn("api.tryAgent")(function*(user: User, id: stri
   }
   yield* requireSkillsServed(user.tenant, id)
   if (agent.conversation && typeof input.message !== "string") return yield* bad("say something to start (message)")
+  const limits = yield* requireRoom(user.tenant)
   const runId = makeRunId(`trial-${id}-${yield* Effect.sync(() => randomUUID())}`)
   const controller = yield* ControllerTag
   yield* controller.start(runId, {
@@ -242,7 +244,10 @@ export const tryAgent = Effect.fn("api.tryAgent")(function*(user: User, id: stri
     trial: agent.specHash ? { agent: agent.specHash } : {}
   })
   const at = yield* nowIso
-  yield* keepStarted({ id: runId, tenant: user.tenant, agentId: id, requester: user.id, startedAt: at, trial: true })
+  yield* keepStarted(
+    { id: runId, tenant: user.tenant, agentId: id, requester: user.id, startedAt: at, trial: true },
+    limits
+  )
   yield* store((s: AuditStore) =>
     s.appendAudit({ runId, ts: at, step: "trial.started", outcome: `${id} by ${user.id}` })
   )
@@ -310,6 +315,7 @@ const CreateJob = Schema.Struct({
   agentId: Schema.String,
   input: InputSchema,
   manual: Schema.Boolean,
+  concurrentRuns: Schema.optional(Schema.Number),
   // An interval, or a cron line in a timezone. The line is checked here (cron.ts), before Temporal ever sees it.
   schedule: Schema.optional(Schema.Struct({
     every: Schema.optional(Schema.String),

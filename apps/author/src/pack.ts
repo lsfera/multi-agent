@@ -110,7 +110,8 @@ const startsBy = (j: Pack["jobs"][number]) =>
     j.schedule ? `on a schedule (${j.schedule.cron ?? `every ${j.schedule.every ?? ""}`})` : undefined,
     j.push ? `by a webhook (${j.push.eventType})` : undefined,
     j.a2a ? "by another agent" : undefined
-  ].filter((x) => x !== undefined).join(", ")
+  ].filter((x) => x !== undefined).join(", ") +
+  (j.concurrentRuns === undefined ? "" : `; at most ${j.concurrentRuns} at work at once, the others wait their turn`)
 
 /** What a sound pack does and needs, for the author to compare with what they meant. */
 export const describePack = (pack: Pack) =>

@@ -10,12 +10,12 @@ Written 2026-12-24, from Luca's requests of that day:
 - Kubernetes is deferred for now, and what runs without it is to be "without swarm or k8s". Where else it runs, on
   which cloud and for whom, is [deployment-plan.md](deployment-plan.md).
 
-A design: nothing here is built. The decisions at the end are open unless they say otherwise. Items marked
+A design: only S1 is built. The decisions at the end are open unless they say otherwise. Items marked
 [Unverified] are not confirmed. Each iteration is its own branch from `main`, merged when CI is green.
 
 | Iteration | Plane | Status |
 |---|---|---|
-| S1 Limits on runs, per tenant and per job | worker | |
+| S1 Limits on runs, per tenant and per job | worker | built 2026-12-24, in review ([jobs.md](jobs.md#how-many-runs-at-once)) |
 | S2 Several workers of one tenant, safely | worker | |
 | S3 Our own services on hosts that are all alike, behind a balancer | both | |
 | S4 Postgres, Temporal and sign-in as clusters | control | |
@@ -145,12 +145,12 @@ the limit is kept and waits its turn.
 
 | Limit | Set by | Where | Absent |
 |---|---|---|---|
-| tenant | the platform's operator | `maxRuns` of the tenant in `scopes.json` | no limit, as today |
-| job | whoever writes the job; a manager admits it | `maxRuns` in the job | only the tenant's |
+| tenant | the platform's operator | `concurrentRuns` of the tenant in `scopes.json` | no limit, as today |
+| job | whoever writes the job; a manager admits it | `concurrentRuns` in the job | only the tenant's |
 
 - **What counts.** A run that is `running`. One that waits for a person (an approval, an answer) uses nothing and
   gives its place up. When the person answers, it goes on at once and does not queue again, so the limit can be passed
-  for a moment. A team counts once, as its lead's run.
+  for a moment. A team counts once, as its lead's run, and not while all its members at work wait for a person.
 - **Waiting for a turn.** A new status, `queued`, shown in the console as such, and it can be stopped like any run.
   The oldest goes first; one whose job is full does not hold up the others.
 - **Where it is decided.** The run's workflow asks the control API for its turn before its first step. That covers
@@ -160,16 +160,16 @@ the limit is kept and waits its turn.
   exact with any number of API instances, workers and hosts. When a run ends or starts to wait, the API grants the
   next turn and tells that run. A run also asks again by itself, every 30 s at first and then less often, in case it
   was not told.
-- **If the API is away**, the run keeps asking, as for everything else it needs from the API: about three minutes,
-  then it is parked. It never starts without an answer.
+- **If the API is away**, a run's first question is tried for about three minutes, as its first report always was, and
+  then the run fails. Once it waits, it waits on. It never starts without an answer.
 - **A full queue.** Above 1,000 waiting runs for a tenant, webhooks and A2A calls are refused (429), and so is a
   person.
 - **What stays.** A webhook's `maxConcurrent` still refuses, and still counts the runs that wait for a person: it is
   part of a released format.
 
-It needs a column for a run's job and an index (a migration), which also replaces the count a webhook makes today and
-the one an A2A call still makes by reading every unfinished run. The new step in the workflow goes behind `patched()`,
-with a recorded history. `maxRuns` in a job may be left out, so the author formats stay `v1beta1`.
+It needs a column for a run's job and an index (a migration); an A2A call now reads only its own job's unfinished runs.
+The new step in the workflow goes behind `patched()`, with a recorded history. `concurrentRuns` in a job may be left
+out, so the author formats stay `v1beta1`.
 
 *Not taken:* Temporal's own fairness between jobs (`fairnessKey`). It shares a backlog out and sets no ceiling, and a
 server of one's own needs a setting for it. It can be added later.
@@ -200,8 +200,8 @@ server of one's own needs a setting for it. It can be added later.
   team's members included, divided by `WORKER_STEPS`, as a run makes one call at a time. A host that goes finishes the
   calls it has begun first (two minutes at most, as now). On own machines a person adds a host, and until then runs
   wait their turn.
-- **The limit is on runs, not on workers.** A job's runs spread over all hosts of the pool, up to its `maxRuns` and
-  its tenant's, however many hosts there are.
+- **The limit is on runs, not on workers.** A job's runs spread over all hosts of the pool, up to its `concurrentRuns`
+  and its tenant's, however many hosts there are.
 - **Pools.** A tenant names its pool in `scopes.json`. Several tenants share one, or a tenant has one alone and so
   machines of its own.
 - **Workers only where there is work.** Memory is what a worker host is paid for: each tenant's worker takes 241 MB
@@ -264,6 +264,10 @@ to disk, and Temporal its development server:
 - The API scales: twice the events with four processes, on one database. The development Temporal does not: it starts
   about 900 runs a second whoever asks.
 - One job's events take turns, so more processes do not help it: 330/s with one, 241/s with four.
+- With the limits of S1 built and none set, no slower than before, within what one run differs from the next: one job's
+  events 276 to 332/s against 278 to 298/s, eight jobs' 472 to 573/s against 527 to 589/s (one process, 32 at a time,
+  two runs of each).
+- With a limit set, a question for a turn takes the database 0.6 ms while 1,000 runs wait and 300,000 have ended.
 
 **Workers**: 200 runs under way, a model that takes 5 s to answer, three answers a run, the development Temporal:
 
@@ -309,8 +313,8 @@ machines.
 
 1. **Do tenants share worker hosts?** Recommended: yes, in a pool, with a pool of its own for a tenant that asks.
    *Con:* a worker host holds the credentials of every tenant of its pool, so who breaks into one has them all.
-2. **Do a tenant's jobs share its workers?** Recommended: yes, as today, with `maxRuns` for each job. *Con:* a job
-   that uses up a worker's memory slows its neighbours, and one worker holds the keys of all jobs of its tenant.
+2. **Do a tenant's jobs share its workers?** Recommended: yes, as today, with `concurrentRuns` for each job. *Con:* a
+   job that uses up a worker's memory slows its neighbours, and one worker holds the keys of all jobs of its tenant.
    Another tenant has workers of its own, with a memory limit each.
 3. **Over the limit: wait or refuse?** Decided (Luca, 2026-12-24): wait. A refused schedule or click is work somebody
    has to do again. *Con:* a new status, and a run may start later than its time.

@@ -4,6 +4,7 @@ import { Effect, Option, Schema } from "effect"
 import { createHash } from "node:crypto"
 import { cronProblem } from "./cron"
 import { Unavailable } from "./errors"
+import { ConcurrentRunsSchema } from "./turns"
 import { roleNames } from "./types"
 
 // A job is a run definition kept in git (like specs): which agent, with what fixed input, and how it may be started.
@@ -109,6 +110,8 @@ export const JobSchema = Schema.Struct({
   input: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number, Schema.Boolean])),
   /** May a human start it on demand? Stated explicitly. */
   manual: Schema.Boolean,
+  /** Runs of it that may be at work at once, however they start; the others wait their turn. Absent: only the tenant's limit. */
+  concurrentRuns: Schema.optional(ConcurrentRunsSchema),
   schedule: Schema.optional(ScheduleSchema),
   push: Schema.optional(PushSchema),
   a2a: Schema.optional(A2aSchema),

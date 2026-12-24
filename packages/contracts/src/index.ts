@@ -15,6 +15,8 @@ export * from "./wire"
 export const SummarySchema = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number]))
 
 export const RunStatusSchema = Schema.Literals([
+  /** Started, and waiting for its turn: its tenant or its job has as many runs at work as it may (`concurrentRuns`). */
+  "queued",
   "running",
   "waiting_approval",
   /** A conversation waiting for the person to answer. */
@@ -106,6 +108,9 @@ export const ApprovalSchema = Schema.Struct({
   decidedAt: Schema.optional(Schema.String),
   reason: Schema.optional(Schema.String)
 })
+
+/** The answer to a run that asks for its turn. Not granted: it waits, and is told when to ask again. */
+export const TurnSchema = Schema.Struct({ granted: Schema.Boolean })
 
 export type RunStatus = typeof RunStatusSchema.Type
 export type RunOutcome = typeof RunOutcomeSchema.Type

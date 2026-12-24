@@ -108,6 +108,12 @@ const timeline = RunRecordDef.fragment((h, shown: RunDetail, now: number, over: 
   const start = Date.parse(shown.run.startedAt)
   const end = endOf(shown, now)
   const spans = spansOf(shown, now)
+  if (shown.run.status === "queued") {
+    return h.p.class("muted").children(
+      "This run waits for its turn: its job, or your organization, has as many runs at work as it may. It starts by "
+        + "itself when one of them ends or waits for a person."
+    )
+  }
   if (spans.length === 0) {
     return h.p.class("muted").children(
       "Nothing has happened yet. A run starts once a worker that serves its agent takes it up; if this stays empty, "
