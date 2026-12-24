@@ -2,9 +2,12 @@
 # Brings the machines of an installation to what its folder says, one at a time: the first installation, a new release, a
 # changed setting, one more machine or tenant. Run it again after a failure: what is as it should be is left alone.
 #
-#   deploy/hosts/release.sh <folder>
+#   release.sh <folder>
 #
-#   release.env          RELEASE (a name for it) and the images: API_, WORKER_, CONSOLE_, CONTENT_, GATEWAY_, ADDRESS_IMAGE
+# What is installed is beside this script, in release.env (deploy/release/push.sh writes it): RELEASE, the release's name,
+# and API_, WORKER_, CONSOLE_, CONTENT_, GATEWAY_ and ADDRESS_IMAGE. The folder is the operator's:
+#
+#   release.env          only for images of one's own: it is taken instead of the one beside this script
 #   platform.env         the settings of the control API (DATABASE_URL, TEMPORAL_ADDRESS, OIDC_ISSUER, ...)
 #   own-machines.env     only for machines of one's own: SHARED_ADDRESS, and TLS_CERTIFICATE_FILE and TLS_KEY_FILE
 #   control/<host>.env   for each control host: DOCKER_HOST (ssh://...), and HOST_ADDRESS on machines of one's own
@@ -22,14 +25,17 @@ say() { echo "== $*"; }
 value() { sed -n "s/^$1=//p" "$2" | tail -n 1; }
 needed() { local v; v=$(value "$1" "$2"); [ -n "$v" ] || fail "$2 does not say $1"; echo "$v"; }
 
-for f in release.env platform.env; do [ -f "$folder/$f" ] || fail "no $f in $folder"; done
+[ -f "$folder/platform.env" ] || fail "no platform.env in $folder"
+images=$folder/release.env
+[ -f "$images" ] || images=$here/release.env
+[ -f "$images" ] || fail "no release.env, neither beside this script nor in $folder"
 shopt -s nullglob
 control=("$folder"/control/*.env)
 workers=("$folder"/workers/*.env)
 [ "${#control[@]}" -gt 0 ] || fail "no control host: $folder/control/<host>.env"
 
 files=(-f "$here/control.yml")
-settings=(--env-file "$folder/release.env")
+settings=(--env-file "$images")
 own=$folder/own-machines.env
 if [ -f "$own" ]; then
   files+=(-f "$here/own-machines.yml")
@@ -59,10 +65,10 @@ on() { # <host file> <compose arguments>
 for_tenant() { # <host file> <tenant> <compose arguments>
   local host=$1 tenant=$2; shift 2
   DOCKER_HOST=$(value DOCKER_HOST "$host") SETTINGS=$folder/tenants/$tenant.env TENANT=$tenant \
-    docker compose --env-file "$folder/release.env" --env-file "$host" -f "$here/worker.yml" "$@"
+    docker compose --env-file "$images" --env-file "$host" -f "$here/worker.yml" "$@"
 }
 
-release=$(needed RELEASE "$folder/release.env")
+release=$(needed RELEASE "$images")
 say "$release: the database"
 on "${control[0]}" run --rm --quiet-pull migrate
 

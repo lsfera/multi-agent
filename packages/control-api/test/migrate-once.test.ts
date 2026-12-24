@@ -76,6 +76,35 @@ describe("migrating once", () => {
     expect(api.code).toBe(0) // it was ready
   }, 90_000)
 
+  it(
+    "going back: the job leaves a database of a later release as it is, and this one's instances run on it",
+    async () => {
+      const url = await postgres.database()
+      expect((await run(url, { MIGRATE: "only" }, "exit")).code).toBe(0)
+      const c = new pg.Client({ connectionString: url })
+      await c.connect()
+      const applied = "SELECT version, applied_at FROM schema_migrations ORDER BY version"
+      const later =
+        "INSERT INTO schema_migrations (version, name, checksum) SELECT max(version) + 1, 'later', 'x' FROM schema_migrations"
+      try {
+        await c.query(later)
+        const before = (await c.query(applied)).rows
+        const job = await run(url, { MIGRATE: "only" }, "exit")
+        expect(job.output).toMatch(/of a later release than this one .*left as it is/)
+        expect(job.code).toBe(0)
+        expect((await c.query(applied)).rows).toEqual(before)
+      } finally {
+        await c.end()
+      }
+      expect((await run(url, { MIGRATE: "off" }, "ready")).code).toBe(0)
+      // An instance that migrates by itself still refuses: nobody has said that going back is meant.
+      const alone = await run(url, { MIGRATE: "on" }, "exit")
+      expect(alone.code).toBe(1)
+      expect(alone.output).toMatch(/newer than this version/)
+    },
+    90_000
+  )
+
   it("the migration job needs the database and says so", async () => {
     const { DATABASE_URL: _d, ...env } = process.env
     const child = spawn(process.execPath, ["--import", "tsx", "src/edge/server.ts"], {
