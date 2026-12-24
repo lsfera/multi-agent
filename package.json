@@ -7,7 +7,7 @@
     "lint": "oxlint",
     "prepare": "git config core.hooksPath .githooks || true",
     "demo": "pnpm --filter @agent-platform/worker demo",
-    "author": "apps/author/node_modules/.bin/tsx apps/author/src/main.ts"
+    "author": "apps/author/node_modules/.bin/tsx --disable-warning=ExperimentalWarning apps/author/src/main.ts"
   },
   "devDependencies": {
     "@dprint/typescript": "^0.104.2",
