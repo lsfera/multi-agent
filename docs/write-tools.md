@@ -98,9 +98,8 @@ The workflow [`tools`](../.github/workflows/tools.yml) checks every tool on amd6
 image of each new version to GitHub's registry, for both, and its summary gives the `pin-tool` line to run. A version is
 pushed once. If the files have changed since, it pushes nothing and says so.
 
-- **A new image may be private at first**: GitHub does not give it the repository's visibility. Make the package public in
-  its settings, or log the installer's Docker in to the registry.
-- **An image is published** to whoever can read that registry, with the tool's code in it. No secret may be in the folder.
+- **An image is published**, with the tool's code in it. This repository's can be fetched by anyone, with no login. No
+  secret may be in the folder. From a registry that asks for a login, log the installer's Docker in to it.
 - **A dependency update** changes the files and not the version. It ships when someone gives the tool another one.
 
 ## Limits

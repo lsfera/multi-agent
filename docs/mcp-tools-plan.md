@@ -9,7 +9,7 @@ is its own branch from `main`, merged when CI is green.
 |---|---|
 | M1 Lock installed servers down | done; what was learned is under Iterations. How it works: [mcp.md](mcp.md#what-a-server-may-reach) |
 | M2 A Python starter and a check | done; what differs from the design is under Iterations. How to use it: [write-tools.md](write-tools.md) |
-| M3 From source to a pinned image, with a first real tool | built; the image is not pushed yet, so `due-date` is not in the catalog. What was learned is under Iterations |
+| M3 From source to a pinned image, with a first real tool | done: `due-date` 1.0.0 is in the catalog. What was learned is under Iterations |
 
 ## Context
 
@@ -179,8 +179,9 @@ Built (2026-12-24), and learned while building it:
 - CI pushes a version once. It compares the files with those the image was built from, and asks for another version when
   they have changed.
 - Both kinds of processor are checked on machines of their own. The pushed image is built for the other kind by emulation.
-- Still to come: the first push, which publishes the image, then the entry in `mcp-catalog/` and a client for it in
-  `deploy/compose/dex-mcp.yaml`.
+- The first image was pushed the same day (`ghcr.io/lsfera/multi-agent/due-date`). It could be fetched with no login at
+  once, so nothing had to be set by hand. `pin-tool` tried it and wrote its entry in `mcp-catalog/`, and the development
+  issuer has a client for it.
 
 **Later, when someone asks:** a starter for Go or TypeScript, and a list of hosts an `open` server may reach.
 
@@ -227,5 +228,4 @@ All accepted as recommended (Luca, 2026-12-24): the first option of each.
    folders today, and this one would build and run code.
 7. **Which registry.** GitHub's, beside the code: CI needs the right to write packages, which it does not have today. Or
    the operator's own. This repository is public, and a pushed image is published to whoever can read that registry, so
-   nothing is pushed before M3. GitHub does not give a new package the repository's visibility, so it may be private at
-   first [Unverified until the first push].
+   nothing is pushed before M3.

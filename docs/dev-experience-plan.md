@@ -28,7 +28,7 @@ use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
 | 10 | Help for writing agents with an AI assistant ([write-agents-with-ai.md](write-agents-with-ai.md)) | merged 2026-12-24 (`0ec76e4`, #93) |
 | 11 | A user guide ([user-guide.md](user-guide.md)) | merged 2026-12-24 (`af9d90f`, #94) |
 | 12 | The formats an author writes, versioned as a beta ([author-formats.md](author-formats.md)) | merged 2026-12-24 (`a5f21f5`, #95) |
-| 13 | Tools in any language, Python first ([mcp-tools-plan.md](mcp-tools-plan.md)) | installed servers locked down: merged 2026-12-24 (`e0387aa`, #98); the kit for a tool: merged 2026-12-24 (`dea47d9`, #99); a first real tool, `due-date`: built, its image not pushed or pinned yet |
+| 13 | Tools in any language, Python first ([mcp-tools-plan.md](mcp-tools-plan.md)) | installed servers locked down: merged 2026-12-24 (`e0387aa`, #98); the kit for a tool: merged 2026-12-24 (`dea47d9`, #99); a first real tool, `due-date`: merged 2026-12-24 (`5134125`, #100), its image pushed and in the catalog |
 
 Update this table at the end of each iteration.
 

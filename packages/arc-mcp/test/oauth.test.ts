@@ -13,7 +13,7 @@ const configured = (issuer: string) =>
     .replace(/^issuer: .*$/m, `issuer: ${issuer}`)
     .replace("0.0.0.0:5557", "0.0.0.0:5556")
     .replace(
-      "staticClients: []",
+      /^staticClients:[\s\S]*/m,
       `staticClients:\n  - id: ${CLIENT}\n    name: kb for acme\n    secret: ${JSON.stringify(SECRET)}`
     )
 

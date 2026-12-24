@@ -1,0 +1,62 @@
+{
+  "server": {
+    "id": "due-date",
+    "name": "due-date",
+    "version": "1.0.0"
+  },
+  "tools": [
+    {
+      "name": "due-date.payment_due",
+      "remoteName": "payment_due",
+      "inputSchemaDigest": "sha256:d2e010b1224b4bf780fec830621956178382c8fa05daa9e52469ba7cdc6bb487",
+      "description": "Works out the day an invoice must be paid. It counts all days from the invoice's date; if the last one is a weekend day or a public holiday there, the next working day counts. Without a region, only holidays of the whole country do.",
+      "sideEffect": "read",
+      "classification": "public",
+      "capability": "due-dates.calculate",
+      "parameters": {
+        "invoice_date": {
+          "type": "string",
+          "description": "The invoice's date, as YYYY-MM-DD"
+        },
+        "days": {
+          "type": "number",
+          "description": "How many days there are to pay, such as 30"
+        },
+        "country": {
+          "type": "string",
+          "description": "Two letter code of the country whose holidays count, such as IT"
+        },
+        "region": {
+          "type": "string",
+          "required": false,
+          "description": "Code of the region, where holidays differ inside the country, such as BY in DE or ENG in GB"
+        }
+      },
+      "result": {
+        "kind": "rows",
+        "key": "rows",
+        "fields": {
+          "known": {
+            "type": "boolean"
+          },
+          "due": {
+            "type": "string",
+            "required": false
+          },
+          "weekday": {
+            "type": "string",
+            "required": false
+          },
+          "moved": {
+            "type": "string",
+            "required": false
+          },
+          "problem": {
+            "type": "string",
+            "required": false
+          }
+        }
+      }
+    }
+  ]
+}
