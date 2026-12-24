@@ -4,12 +4,19 @@
   "version": "0.0.0",
   "type": "module",
   "description": "Wire shapes shared by the agent runtime and the control API, as Effect Schemas. Types are derived from them.",
-  "exports": { ".": "./src/index.ts" },
-  "scripts": { "typecheck": "tsc --noEmit", "test": "vitest run" },
-  "dependencies": { "effect": "4.2.1" },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "effect": "4.2.2"
+  },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
 }

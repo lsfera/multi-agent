@@ -18,7 +18,7 @@ export const testCatalogRoot = new URL("../catalog", import.meta.url).pathname
 /** Two agent packs for tests: `parcel-desk` brings all it uses, `parcel-audit` requires one thing of every kind. */
 export const testPacksRoot = new URL("../packs", import.meta.url).pathname
 
-const TEMPORAL_IMAGE = "temporalio/temporal:1.10.2"
+const TEMPORAL_IMAGE = "temporalio/temporal:1.11.0"
 const PASSWORD = "platform"
 
 const address = (container: StartedTestContainer, port: number) =>
@@ -100,7 +100,7 @@ export const tripCatalogRoot = new URL("../catalog-trip", import.meta.url).pathn
 
 /** As in the `fake-kb` entry: Google MCP Toolbox for Databases, pinned by digest. */
 const TOOLBOX_IMAGE =
-  "us-central1-docker.pkg.dev/database-toolbox/toolbox/toolbox:1.20.0@sha256:f7d821a46ebe5ea5b06c03c1fbb73ea4ad74ec7e8d77d9b9fdd91a84cd752a9f"
+  "us-central1-docker.pkg.dev/database-toolbox/toolbox/toolbox:1.21.0@sha256:66d7c88632396bc803930cfe2d3a056df7a50bace5ffee68019c99cf8283bab2"
 
 /** The MCP reference time server, built from `time-server/`: it speaks stdio, so a proxy serves it over HTTP. */
 export const startTimeServer = async () => {

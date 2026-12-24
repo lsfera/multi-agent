@@ -29,8 +29,8 @@
     "@cedar-policy/cedar-wasm": "4.16.0",
     "@hono/node-server": "^2.1.13",
     "@temporalio/client": "^1.28.0",
-    "effect": "4.2.1",
-    "hono": "^5.0.3",
+    "effect": "4.2.2",
+    "hono": "^5.0.5",
     "jose": "6.3.1",
     "pg": "^8.23.1"
   },
@@ -40,7 +40,7 @@
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "tsx": "^4.23.16",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
 }

@@ -14,14 +14,14 @@
   "dependencies": {
     "@agent-platform/arc-config": "workspace:*",
     "@agent-platform/arc-runtime": "workspace:*",
-    "effect": "4.2.1",
+    "effect": "4.2.2",
     "pg": "^8.23.1"
   },
   "devDependencies": {
     "@agent-platform/testing": "workspace:*",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
 }

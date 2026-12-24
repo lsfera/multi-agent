@@ -16,7 +16,7 @@ A design: only S1 and S2 are built. The decisions at the end are open unless the
 | Iteration | Plane | Status |
 |---|---|---|
 | S1 Limits on runs, per tenant and per job | worker | done 2026-12-24 (#104; [jobs.md](jobs.md#how-many-runs-at-once)) |
-| S2 Several workers of one tenant, safely | worker | built 2026-12-24, in review ([jobs.md](jobs.md#several-workers-of-one-tenant)) |
+| S2 Several workers of one tenant, safely | worker | done 2026-12-24 (#105; [jobs.md](jobs.md#several-workers-of-one-tenant)) |
 | S3 Our own services on hosts that are all alike, behind a balancer | both | |
 | S4 Postgres, Temporal and sign-in as clusters | control | |
 | S5 Worker hosts: tool servers on each, and more hosts for more work | worker | |

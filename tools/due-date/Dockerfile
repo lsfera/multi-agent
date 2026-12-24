@@ -1,7 +1,7 @@
 # To change what the tool needs, change requirements.in and run, in this folder:
 #   docker build --target lock --output . .
 # It writes requirements.txt: every package with its version and hash, none of them younger than a day.
-FROM python:3.14-alpine@sha256:f7fe79c2ed17558835aaeeaa1a5236a14834ce5341bd1ef89d93646b9feaa7b3 AS base
+FROM python:3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b AS base
 
 FROM base AS locking
 RUN pip install --no-cache-dir --disable-pip-version-check --root-user-action=ignore uv==0.14.0
