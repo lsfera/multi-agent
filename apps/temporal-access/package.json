@@ -4,6 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "description": "An operator's command for a Temporal server of their own that checks its callers: signing keys, a namespace per tenant, credentials.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

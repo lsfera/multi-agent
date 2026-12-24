@@ -1,14 +1,20 @@
-# Running the platform on several hosts
+# Running the platform on machines with Docker
 
-For an operator who runs the platform on virtual or physical machines with Docker, without Kubernetes and without Swarm.
-Why it is built this way is in [scaling-plan.md](scaling-plan.md).
+For an operator who runs the platform on virtual or physical machines, without Kubernetes and without Swarm. There are two
+ways, and one command, `release.sh`, for both:
 
-**What this covers.** The gateway, the console, the API, webhooks and workers. Postgres, Temporal and sign-in are
-services that you already run, or a cloud's: the hosts get their addresses and credentials. Clusters of those on your
-own machines are the plan's S4, and installed tool servers on every worker host are S5; until then the installer runs on one
-host, as [mcp.md](mcp.md) says.
+| | [One machine](#one-machine) | [Several hosts](#several-hosts) |
+|---|---|---|
+| For | a pilot, a small installation | what must survive the loss of a machine |
+| Postgres and Temporal | on the machine, set up for you | yours, or a cloud's: you give their addresses and credentials |
+| When a machine is lost | you start another from a copy of the database | the others go on |
+| During a release | away for some seconds | nobody notices |
 
-## The idea
+Sign-in is yours in both: any provider that speaks OpenID Connect. Clusters of Postgres and Temporal on your own machines
+are step S4 of [scaling-plan.md](scaling-plan.md), which also says why it is built this way. Installed tool servers on every
+worker host are S5; until then the installer runs on one host, as [mcp.md](mcp.md) says.
+
+## Several hosts, the idea
 
 Every host of a group runs the same containers, so nothing has to decide what runs where.
 
@@ -49,17 +55,100 @@ deploy/release/push.sh registry.example.com/platform
 
 ## The folder of an installation
 
-You describe an installation in a folder, on the machine you release from:
+You describe an installation in a folder, on the machine you release from. What each container gets:
 
 ```
-platform.env           the API's settings: DATABASE_URL, TEMPORAL_ADDRESS, OIDC_ISSUER, INGEST_TOKENS, ...
-own-machines.env       only without a balancer: SHARED_ADDRESS, TLS_CERTIFICATE_FILE, TLS_KEY_FILE
-control/<host>.env     DOCKER_HOST=ssh://ops@10.0.0.11, and HOST_ADDRESS=10.0.0.11 without a balancer
+platform/              the API's
+  settings.env           its settings, one NAME=value on each line: OIDC_ISSUER, OIDC_CLIENT_ID, ...
+  scopes.json            the tenants, and what each may use (config-scopes.md)
+  secrets/<name>         one file for each secret
+  ca.pem                 only for an authority of your own (sign-in, a model): trusted beside the public ones
+tenants/<id>/          the same for that tenant's worker: settings.env, secrets/<name>
+gateway/               tls.crt and tls.key, for HTTPS
+```
+
+And the machines, in one of two forms:
+
+```
+machine.env            one machine that runs everything: DOCKER_HOST=ssh://ops@10.0.0.11, or empty for this one
+
+control/<host>.env     several: DOCKER_HOST=ssh://ops@10.0.0.11, and HOST_ADDRESS=10.0.0.11 without a balancer
 workers/<host>.env     DOCKER_HOST=ssh://ops@10.0.0.21 and TENANTS=acme globex
-tenants/<id>.env       that tenant's worker: CONTROL_API_URL, INGEST_TOKEN, TEMPORAL_ADDRESS, model keys, ...
+own-machines.env       only without a balancer: SHARED_ADDRESS
 ```
 
-It holds secrets, so keep it out of git, or encrypted.
+- **A container reads its folder in `/settings`**, and only its own: a setting that names a file says `/settings/<file>`.
+  Docker's own commands show none of it. Files in `secrets/` are read again while the container runs, so a new one is taken up
+  without a restart; any other change replaces the container.
+- **A value with a `#` needs quotes**, or the rest of it would be taken for a comment. `release.sh` refuses one without.
+- **The folder holds secrets.** Keep it out of git, or encrypted, and keep a copy of it.
+
+## One machine
+
+You need a machine with Docker (4 GB of memory carry about six tenants [Unverified]), a name for it, a certificate for that
+name, and a client in your sign-in provider that may return to `https://<name>/callback`.
+
+1. Make the folder. `machine.env` and three more things are all you write:
+
+   ```
+   machine.env              DOCKER_HOST=ssh://ops@10.0.0.11
+   platform/settings.env    OIDC_ISSUER=https://…  and OIDC_CLIENT_ID=…
+   platform/scopes.json     {"levels": ["organization", "tenant"], "organization": {},
+                             "tenants": {"acme": {"teams": [], "secrets": []}}}
+   gateway/                 tls.crt and tls.key
+   ```
+
+   Each tenant's model key goes in `tenants/<id>/settings.env` ([agent-spec.md](agent-spec.md)).
+2. Run `release/release.sh <folder>`. It takes less than a minute once the images are there.
+
+What nobody should have to think up is made there and kept in your folder: the passwords (`base/`), the keys and the
+certificate that Temporal is known by (`keys/`), and the credentials of the API and of each worker (`generated.env`,
+`secrets/temporal`). Your own `settings.env` goes before `generated.env`. **`keys/` signs credentials that open every tenant's
+runs.** No container keeps it, but each release hands it to one on the machine for some seconds.
+
+- **Another tenant** is another name in `scopes.json` and a release. To remove one, take it out there, delete `tenants/<id>/`
+  and release: its worker goes, its runs and records stay.
+- **The credentials for Temporal last a year.** Any release renews those that are two months old, so run one at least
+  every ten months; it says until when they serve. After that date the API and the workers are refused until you do.
+- **If the folder gets into the wrong hands**, delete `keys/`, `base/` and every `generated.env` in it, and release: all of them
+  are made anew, and Temporal, the database and the API refuse the old ones. Then replace your own secrets. This release takes
+  up to two and a half minutes for each tenant, as its old worker cannot reach Temporal any more to end in good order.
+- **Only 80 and 443 are open** (`HTTP_PORT` and `HTTPS_PORT` in `machine.env`). Postgres and Temporal can be reached from
+  the machine's containers only.
+- **A release replaces the API and the workers**, so people wait for some seconds. Runs go on after it.
+
+### Copies of the database
+
+Each night at 02:00 UTC the whole database is copied, with Temporal's, and 14 copies are kept (`BACKUP_AT` and
+`BACKUP_DAYS` in `machine.env`). A release of another version makes one first. **They are on the same machine**, so bring one
+away regularly, from wherever the folder is:
+
+```bash
+release/backup.sh <folder> <where to>      # makes one now, and prints its file
+```
+
+A copy holds everything the platform remembers, content included: keep it as you keep the folder. If the newest is older
+than a day, the container `platform-base-backup-1` is unhealthy (`docker ps`); nothing tells you by itself yet.
+
+**When the machine is lost**, put the new one's address in `machine.env` and start it from a copy:
+
+```bash
+release/release.sh <folder> --restore <copy>
+```
+
+- What happened after the copy was made is forgotten, and runs go on from where they were in it. **A write made in between is
+  made again**, with the same key, so a system that knows its keys takes it once. One that does not may do it twice.
+- Admitted jobs, schedules, records and open approvals are as they were in the copy.
+- It refuses a machine that has a database. To put a copy over one, first run on the machine
+  `docker compose --project-name platform-base down` and `docker volume rm platform-database`. **That deletes the database.**
+
+This is tried with every change (`deploy/hosts/one-machine-test.mjs`): installed from nothing, another release while a run
+waits for its approval, the machine thrown away, another started from the copy, and the approval given there.
+
+### From one machine to several
+
+Not tried yet. The folder stays: replace `machine.env` by `control/` and `workers/`, and give `platform/` and each tenant the
+addresses of a Postgres and a Temporal of your own (S4), after moving the database there.
 
 ## Release
 
@@ -79,7 +168,7 @@ reaches the hosts through Docker (`DOCKER_HOST`), so they need nothing but Docke
 5. removes the worker of a tenant that a host no longer works for.
 
 If a host does not get ready, it stops there, shows what that host's API or worker said, and leaves the others as they
-were. Correct the folder and run it again.
+were. Correct the folder and run it again. On one machine it makes the keys and sees to Postgres and Temporal before step 2.
 
 **Going back** is running the earlier release's `release.sh`. The database is left as the later one made it, and
 `DATABASE_VERSION` in both `release.env` files says whether that differs. *Con:* one release back is what every update
@@ -87,7 +176,12 @@ tries, as the old API works on the new tables until it is replaced. Further back
 
 **Copies of earlier releases' content stay on the hosts** until you delete them: `docker volume ls --filter name=content`.
 
-## With a balancer in front (a cloud)
+**From a release up to 2026-12-24**, move `platform.env` to `platform/settings.env`, each `tenants/<id>.env` to
+`tenants/<id>/settings.env`, and the certificate to `gateway/`. The next release then replaces every container.
+
+## Several hosts
+
+### With a balancer in front (a cloud)
 
 Leave out `own-machines.env`. Each host's gateway sends requests only to its own containers, and the balancer chooses
 the host:
@@ -103,7 +197,7 @@ the host:
   host go before it does.
 - The balancer must let a request stay open for minutes: the console's live updates are one long answer.
 
-## On machines of your own
+### On machines of your own
 
 The control hosts share one address, `SHARED_ADDRESS` (for example `10.0.0.10/24`): people, senders of events and workers
 use that one. One host has it at a time, and its gateway spreads the requests over all control hosts. When that host is
@@ -113,8 +207,7 @@ lost or not ready, another takes the address within seconds.
   address there. Most clouds' networks do not let an address move this way: use their balancer.
 - The hosts agree over the VRRP protocol (IP protocol 112), so a firewall between them must let it through. If another
   group on the network uses VRRP too, give this one its own `ADDRESS_ID` (1 to 255) in `own-machines.env`.
-- With `TLS_CERTIFICATE_FILE` and `TLS_KEY_FILE` (paths in the folder), the gateway takes HTTPS. A renewed certificate
-  needs a release.
+- With `gateway/tls.crt` and `gateway/tls.key` the gateway takes HTTPS. A renewed certificate needs a release.
 
 | Port | What | Who may reach it |
 |---|---|---|
@@ -126,7 +219,7 @@ lost or not ready, another takes the address within seconds.
 **The firewall is yours to set.** Docker opens the ports it publishes past `ufw` and `firewalld`, so filter in front of the
 machines, or in Docker's `DOCKER-USER` chain.
 
-## When a host is lost
+### When a host is lost
 
 Tried with three machines, each of them control and worker host, with runs under way
 (`deploy/hosts/hosts-test.mjs`, in CI). The machine that had the shared address was killed:
@@ -148,11 +241,10 @@ deleted, or the next release stops at it.
 
 ## Limits to know
 
-- **Secrets are readable on the hosts.** Settings, and the certificate's key, are given to containers as environment
-  variables: whoever may use Docker on a host can read them.
+- **Whoever may use Docker on a host can read its secrets.** They are files on volumes, for each container its own, and
+  Docker's commands do not show them; but who controls Docker controls the host.
 - **Between control hosts, and on port 8081, tokens travel over plain HTTP.** Those ports need a network of their own, or
-  a firewall. On machines of your own, workers can use `https://…:8444` instead, if a public authority issued the
-  certificate: there is no setting yet for one of your own.
+  a firewall. On machines of your own, workers can use `https://…:8444` instead.
 - **A worker host holds the credentials of all its tenants.** Give a tenant hosts of its own by naming it only there.
 - **Each worker may use 768 MB** (`WORKER_MEMORY` in `workers/<host>.env`). A tenant has a worker on each of its hosts, busy or not:
   about 100 MB at rest and 320 MB with 100 runs under way (measured).

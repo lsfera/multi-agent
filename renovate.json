@@ -33,8 +33,15 @@
     {
       "description": "The images that tests and the author's kit start, named in code with their digest",
       "customType": "regex",
-      "managerFilePatterns": ["/^packages/testing/src/.+\\.ts$/", "/^apps/author/src/bench\\.ts$/", "/^deploy/hosts/hosts-test\\.mjs$/"],
+      "managerFilePatterns": ["/^packages/testing/src/.+\\.ts$/", "/^apps/author/src/bench\\.ts$/", "/^deploy/hosts/test-kit\\.mjs$/"],
       "matchStrings": ["\"(?<depName>[^\"\\s:@]+):(?<currentValue>[^\"\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "description": "The images that one machine runs beside ours, which a release names",
+      "customType": "regex",
+      "managerFilePatterns": ["/^deploy/release/push\\.sh$/"],
+      "matchStrings": ["_IMAGE=(?<depName>[^\"\\s:@]+):(?<currentValue>[^\"\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"],
       "datasourceTemplate": "docker"
     },
     {
@@ -60,6 +67,11 @@
       "description": "Temporal's client, worker and workflow packages are released together",
       "matchPackageNames": ["/^@temporalio\\//"],
       "groupName": "temporal"
+    },
+    {
+      "description": "Temporal's server and the tool that makes its tables are one version",
+      "matchPackageNames": ["temporalio/server", "temporalio/admin-tools"],
+      "groupName": "temporal server"
     },
     {
       "description": "The Playwright package and the image that runs its browser must match",

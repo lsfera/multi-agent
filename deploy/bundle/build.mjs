@@ -1,5 +1,5 @@
-// Bundles the API or the worker for an image (P0 spike, docs/production-plan.md Part 2):
-//   node --import tsx deploy/bundle/build.mjs <api|worker> <out dir>
+// Bundles a program for an image (P0 spike, docs/production-plan.md Part 2): the API, the worker, or one of the operator's.
+//   node --import tsx deploy/bundle/build.mjs <one of `entries`> <out dir>
 // Our packages and the third-party code go into one file. Left out: what cannot be inlined, Temporal's native
 // worker and the Cedar WebAssembly module (loaded from node_modules at run time). The worker also gets the workflow's
 // code built ahead (workflow-bundle.js; run it with WORKFLOW_BUNDLE=<that file>). tsx is only for this build:
@@ -11,12 +11,18 @@ import { fileURLToPath } from "node:url"
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 const { build } = createRequire(join(root, "apps/box/package.json"))("esbuild") // the repo's one esbuild
-const entries = { api: "packages/control-api/src/edge/server.ts", worker: "apps/worker/src/main.ts" }
+const entries = {
+  api: "packages/control-api/src/edge/server.ts",
+  worker: "apps/worker/src/main.ts",
+  operator: "apps/operator/src/main.ts",
+  "temporal-access": "apps/temporal-access/src/main.ts",
+  "platform-config": "packages/arc-config/src/main.ts"
+}
 const runtimeModules = ["@temporalio/worker", "@temporalio/core-bridge", "@cedar-policy/cedar-wasm"]
 
 const [target, out] = process.argv.slice(2)
 if (!(target in entries) || !out) {
-  console.error("usage: node --import tsx deploy/bundle/build.mjs <api|worker> <out dir>")
+  console.error("usage: node --import tsx deploy/bundle/build.mjs <" + Object.keys(entries).join("|") + "> <out dir>")
   process.exit(2)
 }
 const nameOf = (path) => path.split("/").slice(0, path.startsWith("@") ? 2 : 1).join("/")

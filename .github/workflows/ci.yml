@@ -104,12 +104,26 @@ jobs:
         if: always()
         run: docker compose -f deploy/compose/stack.yml down -v
 
+  # The platform on one machine, a Docker daemon in a container, with its own Postgres and Temporal and sign-in through Dex:
+  # an upgrade from the last release while a run waits for its approval, then the machine is lost and another starts from a
+  # copy of its database (docs/hosts.md).
+  one-machine:
+    name: Installed on one machine, and restored on another
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: node deploy/hosts/one-machine-test.mjs
+        env:
+          FROM: ghcr.io/${{ github.repository }}/platform/release:latest
+          PLATFORMS: linux/amd64
+
   # From main, once everything above has passed: the images and the release that names them, signed as this workflow. Nothing
   # is pushed when the last release was made from the same files. Cut short by a newer push, it leaves images without a
   # release, which nobody installs.
   release:
     name: Push a release
-    needs: [static, containers, images, e2e]
+    needs: [static, containers, images, one-machine, e2e]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 30

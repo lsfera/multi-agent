@@ -5,7 +5,8 @@
 //   control-client                                      what a worker says to the API: knows the above, never control-api
 //   control-api                                         the server: never control-client (only its tests use it)
 //   console                                             knows contracts only
-//   apps and agent examples                             use the above; nothing depends on them
+//   apps and agent examples                             use the above; nothing depends on them, but for operator, which
+//                                                       makes an installation's keys as temporal-access does
 // A package that is not in the table, or has a runtime dependency the table does not give it, fails here: change the
 // table on purpose, in the same change as the dependency, and say why in CLAUDE.md.
 import { readdirSync, readFileSync, statSync } from "node:fs"
@@ -41,6 +42,7 @@ export const ALLOWED: Record<string, readonly string[]> = {
   box: ["arc-llm", "arc-runtime"],
   installer: ["arc-config", "arc-mcp"],
   "temporal-access": ["arc-config", "arc-runtime"],
+  operator: ["arc-runtime", "temporal-access"],
   // Reads a pack with the API's own code (its ./authoring), so what it accepts the platform accepts.
   // The same for a tool: it starts one with the installer's arguments and calls it with the workers' client.
   author: ["arc-config", "arc-llm", "arc-mcp", "arc-runtime", "control-api"],

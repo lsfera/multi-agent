@@ -1,0 +1,23 @@
+{
+  "name": "@agent-platform/operator",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "What release.sh asks of the operator image for an installation on one machine: its passwords, certificates, keys and credentials, and the tenants' Temporal namespaces.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@agent-platform/arc-runtime": "workspace:*",
+    "@agent-platform/temporal-access": "workspace:*",
+    "effect": "4.2.2"
+  },
+  "devDependencies": {
+    "@agent-platform/testing": "workspace:*",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -4,7 +4,8 @@ For whoever runs the platform. Each tenant's runs are in a Temporal namespace of
 into the namespaces its credential names: a tenant's worker into that tenant's, the control API into every tenant's.
 Why it is built so is in [temporal-access-plan.md](temporal-access-plan.md). Development and the demos need none of this.
 
-With sign-in through OIDC the control API does not start until all of it is there.
+With sign-in through OIDC the control API does not start until all of it is there. An installation on
+[one machine](hosts.md#one-machine) makes all of it by itself; the rest of this page is for a Temporal of your own.
 
 ## What each process is given
 

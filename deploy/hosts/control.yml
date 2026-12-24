@@ -1,6 +1,7 @@
 # What every control host runs (docs/hosts.md): the console's API, the hook port in a copy of its own, the console and the
 # gateway. All control hosts run the same, and what they share is elsewhere: Postgres, Temporal, sign-in.
-# `release.sh` starts it; the names in ${...} come from the files it reads.
+# `release.sh` starts it; the names in ${...} come from the files it reads. Settings and secrets are not among them: it
+# puts those on volumes, as files that only their container reads (/settings).
 #
 # A balancer in front asks each host's gateway for /readyz (8080) and sends nobody to one that is not ready. Machines of
 # one's own have none: own-machines.yml goes on top of this file.
@@ -13,17 +14,18 @@ x-container: &container
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
   logging: { driver: local }     # rotated, unlike Docker's default
+  labels: { settings: "${SETTINGS_HASH:-}" }   # other settings: another container
 
 x-api: &api
   <<: *container
   image: ${API_IMAGE:?}
-  env_file: ["${SETTINGS:?}"]
   environment:
     API_HOST: 0.0.0.0
     MIGRATE: "off"               # `migrate` below does it, once for each release
     # Not ready for this long before it closes, so that whoever balances has seen it: more than two of its questions.
     DRAIN_SECONDS: ${DRAIN_SECONDS:-15}
-  volumes: ["content:/content:ro"]
+    NODE_EXTRA_CA_CERTS: ${EXTRA_CA:-}   # Node takes this one from its environment only
+  volumes: ["content:/content:ro", "settings:/settings:ro"]
   depends_on:
     content: { condition: service_completed_successfully }
   stop_grace_period: 60s
@@ -54,9 +56,12 @@ services:
   gateway:
     <<: *container
     image: ${GATEWAY_IMAGE:?}
+    labels: { settings: "${GATEWAY_SETTINGS_HASH:-}" }
+    user: "1000:0"               # as its settings are; the group is what the image's own folders need
     environment:
       OWN_API: api:8787
       OWN_HOOKS: hooks:8788
+    volumes: ["gateway-settings:/settings:ro"]
     ports:
       - "${GATEWAY_PORT:-8080}:8080"      # people, webhooks and A2A: what the balancer sends on
       - "${PROGRAMS_PORT:-8081}:8081"     # workers and the installer: for their hosts only, never the public
@@ -68,17 +73,23 @@ services:
     depends_on:
       console: { condition: service_started }
 
-  # The database's migrations, once for each release and before its first host: `docker compose run --rm migrate`.
+  # The database's migrations, once for each release and before its first host.
   migrate:
     <<: *container
     profiles: [migrate]
     restart: "no"
     image: ${API_IMAGE:?}
-    env_file: ["${SETTINGS:?}"]
     environment: { MIGRATE: only }
+    volumes: ["settings:/settings:ro"]
 
 volumes:
   # One for each release: a file that a release no longer has must not stay, and the containers of the one before go on
   # reading theirs until they are replaced.
   content:
     name: platform-content-${RELEASE:?}
+  settings:                      # release.sh fills both
+    name: platform-settings
+    external: true
+  gateway-settings:
+    name: platform-gateway-settings
+    external: true

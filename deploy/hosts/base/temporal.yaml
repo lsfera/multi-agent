@@ -1,0 +1,65 @@
+# enable-template
+# Temporal for one machine (docs/hosts.md): every part of the server in one process, its data in the machine's Postgres.
+# What is marked "Access" is that of deploy/temporal/server.yaml, where each line is explained.
+
+global:
+  authorization:                 # Access
+    jwtKeyProvider:
+      keySourceURIs: ["file:///settings/jwks.json"]
+      refreshInterval: 1m
+    permissionsClaimName: permissions
+    authorizer: default
+    claimMapper: default
+  tls:                           # Access
+    frontend:
+      server:
+        certFile: /settings/server.pem
+        keyFile: /settings/server.key
+  membership:
+    maxJoinDuration: 30s
+    broadcastAddress: "127.0.0.1"
+
+services:
+  frontend:
+    rpc: { grpcPort: 7233, membershipPort: 6933, bindOnIP: "0.0.0.0" }
+  internal-frontend:             # Access: takes calls without a credential, from this container only
+    rpc: { grpcPort: 7236, membershipPort: 6936, bindOnLocalHost: true }
+  history:
+    rpc: { grpcPort: 7234, membershipPort: 6934, bindOnLocalHost: true }
+  matching:
+    rpc: { grpcPort: 7235, membershipPort: 6935, bindOnLocalHost: true }
+  worker:
+    rpc: { grpcPort: 7239, membershipPort: 6939, bindOnLocalHost: true }
+
+persistence:
+  defaultStore: data
+  visibilityStore: visibility
+  numHistoryShards: 512          # can never be changed, and is enough for a cluster too (docs/scaling-plan.md)
+  datastores:
+    data:
+      sql: &postgres
+        pluginName: postgres12
+        databaseName: temporal
+        connectAddr: "postgres:5432"
+        connectProtocol: tcp
+        user: temporal
+        password: "{{ env "TEMPORAL_PASSWORD" }}"
+        maxConns: 20
+        maxIdleConns: 20
+        maxConnLifetime: 1h
+    visibility:
+      sql:
+        <<: *postgres
+        databaseName: temporal_visibility
+        maxConns: 10
+        maxIdleConns: 10
+
+clusterMetadata:
+  enableGlobalNamespace: false
+  failoverVersionIncrement: 10
+  masterClusterName: active
+  currentClusterName: active
+  clusterInformation:
+    active: { enabled: true, initialFailoverVersion: 1, rpcName: frontend, rpcAddress: "localhost:7236" }
+
+log: { stdout: true, level: warn }
