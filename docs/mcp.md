@@ -194,6 +194,8 @@ Descriptions and policy attributes come from the manifest. The server's own text
 digest, so pin the image yourself. Install, then `mcp-catalog inspect <id>` prints the input schemas and digests for
 `manifest.json`. Review the folder in a pull request.
 
+Writing a server of one's own, in Python first, is planned: [mcp-tools-plan.md](mcp-tools-plan.md).
+
 ## Writes
 
 A manifest may declare `"sideEffect": "write"`, and then must say how a repeat is handled:
