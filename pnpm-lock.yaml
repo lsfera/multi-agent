@@ -271,18 +271,27 @@ importers:
 
   apps/author:
     dependencies:
+      '@agent-platform/arc-config':
+        specifier: workspace:*
+        version: link:../../packages/arc-config
       '@agent-platform/arc-llm':
         specifier: workspace:*
         version: link:../../packages/arc-llm
       '@agent-platform/arc-mcp':
         specifier: workspace:*
         version: link:../../packages/arc-mcp
+      '@agent-platform/arc-runtime':
+        specifier: workspace:*
+        version: link:../../packages/arc-runtime
       '@agent-platform/control-api':
         specifier: workspace:*
         version: link:../../packages/control-api
       effect:
         specifier: 4.2.1
         version: 4.2.1
+      jose:
+        specifier: 6.3.1
+        version: 6.3.1
     devDependencies:
       '@agent-platform/testing':
         specifier: workspace:*

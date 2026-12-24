@@ -21,7 +21,8 @@ guess whether something is allowed: check.
 2. **Start a pack** in a new folder (`new_pack`). The folder's name is the pack's id. Keep it outside `packs/` until it is
    sound: the control API reads that folder at its start and stops on a bad pack.
 3. **Give it tools.** `read_api` on the API's OpenAPI document, then `add_api` with the few operations the task needs.
-   Every tool you add is something the agent can get wrong.
+   Every tool you add is something the agent can get wrong. Where there is no API to call, a tool can be written: the
+   skill `write-tool` (`docs/write-tools.md`).
 4. **Write the agent**, then the **job** that starts it. Take away what the starter had and you do not use.
 5. **Check after every change** (`check_pack`), and read what it says back. Each `changes` line must be something the
    person asked for. Settle everything under "Worth a second look".

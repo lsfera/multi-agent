@@ -62,7 +62,7 @@ pnpm --filter @agent-platform/console build
 
 - **Using the console**: [user guide](docs/user-guide.md), for approvers, operators, managers and tenant administrators
 - Agents and jobs: [agent spec](docs/agent-spec.md), [jobs](docs/jobs.md), [run record and chat](docs/run-record.md)
-- Writing agents: [with an AI assistant](docs/write-agents-with-ai.md), [agent packs](packs/README.md), [their formats, a beta](docs/author-formats.md)
+- Writing agents: [with an AI assistant](docs/write-agents-with-ai.md), [agent packs](packs/README.md), [their formats, a beta](docs/author-formats.md), [a tool of your own](docs/write-tools.md)
 - Tools: [MCP servers](docs/mcp.md), [databases](docs/database.md)
 - Operations: [keys by scope](docs/config-scopes.md), [traces and logs](docs/observability.md),
   [debugging](docs/debugging.md), [the box](docs/box.md), [access to Temporal](docs/temporal-access.md)

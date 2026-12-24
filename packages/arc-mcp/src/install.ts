@@ -176,6 +176,11 @@ export const uninstall = (id: string, tenant: string) =>
     return true
   })
 
+/** What `docker network create` is given for a network that is closed, as `requireClosed` wants it. */
+export const CLOSED_NETWORK = ["--internal", "-o", "com.docker.network.bridge.gateway_mode_ipv4=isolated"] as const
+/** And for the way out of open servers: those on it cannot reach each other. */
+export const OPEN_NETWORK = ["-o", "com.docker.network.bridge.enable_icc=false"] as const
+
 /** The engine that has the isolated networks below. An older one may take the option and ignore it. */
 const ISOLATED_SINCE = [1, 48] as const
 
@@ -188,7 +193,7 @@ const networkExists = (name: string) =>
  * A network is what its settings make it, not what it is called. The closed one must have no way out, and no address of
  * the machine on it either: a container could otherwise reach whatever that machine publishes, the database among it.
  */
-const requireClosed = (name: string) =>
+export const requireClosed = (name: string) =>
   Effect.gen(function*() {
     const fail = (reason: string) => Effect.fail(new InstallError({ step: "network", reason }))
     if (!(yield* networkExists(name))) {
@@ -216,13 +221,13 @@ const requireClosed = (name: string) =>
     }
   })
 
-/** The way out of open servers, made when it is missing. The servers on it cannot reach each other. */
+/** The way out of open servers, made when it is missing. */
 const ensureOpen = (name: string) =>
   Effect.gen(function*() {
     if (yield* networkExists(name)) return
     yield* dockerCli({
       step: "network",
-      args: ["network", "create", "--label", LABEL, "-o", "com.docker.network.bridge.enable_icc=false", name]
+      args: ["network", "create", "--label", LABEL, ...OPEN_NETWORK, name]
     }).pipe(
       // Another installer may have made it in the meantime.
       Effect.catch((e) => Effect.flatMap(networkExists(name), (made) => made ? Effect.void : Effect.fail(e)))

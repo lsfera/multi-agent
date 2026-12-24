@@ -53,9 +53,15 @@ told the same. Give it absolute paths: a relative one starts from wherever the c
 `check` is worth reading even when all is well. It says what each agent reads and changes, what a person approves and
 sees as the amount, and which secrets the tenant must have: compare that with what you meant.
 
+## A tool of your own
+
+When no API, database or catalog server gives an agent what it needs, the kit also starts and checks a tool in Python:
+[write-tools.md](write-tools.md).
+
 ## What the kit does not do
 
-It reads and writes the folders it is given. It calls no platform and no API, holds no key and installs nothing. A
+For an agent, it reads and writes the folders it is given. It calls no platform and no API, holds no key and installs
+nothing. A
 finished pack goes the usual way: a tenant administrator uploads it (or it is reviewed in git), previews and installs it
 and tries the agent, and a manager admits its job. So an assistant's mistake is caught by the check, by the preview or by
 a person, before the agent runs for anyone.

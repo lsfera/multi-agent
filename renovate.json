@@ -71,6 +71,11 @@
       "pinDigests": true
     },
     {
+      "description": "The Python packages of the tool starter and of the test server come together: another version of mcp can change the starter's manifest, which the author's tests then say",
+      "matchManagers": ["pip_requirements"],
+      "groupName": "python tools"
+    },
+    {
       "description": "Major versions come on their own, labelled, so none is merged with the routine ones",
       "matchUpdateTypes": ["major"],
       "labels": ["dependencies", "major"]
