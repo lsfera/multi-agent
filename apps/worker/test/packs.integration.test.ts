@@ -129,6 +129,7 @@ let client: Client
 let worker: Fiber.Fiber<unknown, unknown>
 let specs = ""
 let address = ""
+let healthPort = 0
 
 const call = async (who: string, method: string, path: string, body?: unknown) => {
   const response = await app.request(path, {
@@ -207,7 +208,12 @@ beforeAll(async () => {
   connection = await Connection.connect({ address: temporal.address })
   client = new Client({ connection })
   specs = await mkdtemp(join(tmpdir(), "no-specs-")) // nothing in git: every agent comes from the pack
+  // A free port: one that was just given out and given back.
+  const probe = createServer()
+  healthPort = Number(new URL(await listen(probe)).port)
+  await new Promise((done) => probe.close(done))
   const env = {
+    HEALTH_PORT: String(healthPort),
     TEMPORAL_ADDRESS: temporal.address,
     TASK_QUEUE,
     CONTROL_API_URL: apiUrl,
@@ -293,16 +299,25 @@ it("stops what was under way when its settings change, and runs with them once a
   expect(refunds.length).toBe(before + 1)
 }, 240_000)
 
-it("is taken away under a run, which then refunds nothing", async () => {
+it("is taken away under two runs, which still end: one is stopped, the other refunds nothing", async () => {
+  const stopped = (await untilApproval()).runId
   const { pending, runId } = await untilApproval()
   const before = refunds.length
   const plan = await ok("carol", "POST", "/api/packs/parcel-desk/remove/plan")
-  expect(plan).toMatchObject({ blockers: [], interrupts: { admissions: ["acme-late-parcels"], runs: 1 } })
+  expect(plan).toMatchObject({ blockers: [], interrupts: { admissions: ["acme-late-parcels"], runs: 2 } })
   await ok("carol", "POST", "/api/packs/parcel-desk/remove", { plan: plan.hash })
   expect((await ok("carol", "GET", "/api/definitions")).agents).toEqual([])
   expect((await call("bob", "POST", `${job}/run`, {})).status).toBe(404)
 
+  // They were the tenant's only agents, so its worker has none now. It must go on with the runs all the same.
+  const ready = async () => (await fetch(`http://127.0.0.1:${healthPort}/readyz`)).json()
+  await expect.poll(ready, { timeout: 60_000, interval: 200 }).toMatchObject({ ready: false, agents: 0 })
+
   await call("alice", "POST", `/api/approvals/${pending.id}/decision`, { approved: true })
-  expect((await client.workflow.getHandle(runId).result() as { status: string }).status).not.toBe("succeeded")
+  await ok("bob", "POST", `/api/runs/${stopped}/kill`)
+  const outcome = async (id: string) => (await ok("carol", "GET", `/api/runs/${id}`)).run.outcome
+  await expect.poll(() => outcome(stopped), { timeout: 30_000, interval: 200 }).toBe("cancelled")
+  // Another worker may have its agents, so it looks for one for a minute. It was about to write: that is for a person.
+  await expect.poll(() => outcome(runId), { timeout: 100_000, interval: 500 }).toBe("escalated")
   expect(refunds.length).toBe(before)
-}, 240_000)
+}, 300_000)

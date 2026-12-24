@@ -77,7 +77,8 @@ console ([jobs.md](jobs.md)): no TypeScript.
   names bound in the console (`SECRET_<NAME>` by default).
 - The spec picks its model: `"model": { "provider": "ollama" | "anthropic" | "openai", "id": "..." }`.
 - The worker serves one tenant (`TENANT`). An agent with a tool nothing offers is left out, with a warning that says
-  where it would come from; while no agent can be served, the worker waits. A catalog server is connected at its first call,
+  where it would come from. With no agent to serve, the worker still takes its tenant's work, so that a run whose agent
+  is gone ends and can be stopped; it says it is not ready. A catalog server is connected at its first call,
   so one that is down fails its calls, not the other agents. A source that cannot be served at all (a hosted server
   with no key bound) leaves out only the agents that need it; it is tried again every 30 s, and serving starts again
   only once it can be served. Of each source the worker serves only the tools its agents name.

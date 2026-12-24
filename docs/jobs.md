@@ -200,7 +200,8 @@ changed in the console:
 - **A run stays on its version.** Its steps go to a worker that has it, tried again for about a minute
   ([Versions](#versions)). Such a run may be a second or so slower at each step.
 - **A run still under way when the last worker with its version is gone is parked.** So let runs end, or start them again
-  after the update; those that wait for an approval are the likely ones.
+  after the update; those that wait for an approval are the likely ones. The same goes for a run whose agent was removed,
+  also when it was the tenant's last. It can be stopped at any time.
 
 ## Triggers
 
