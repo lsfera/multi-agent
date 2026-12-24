@@ -1,0 +1,118 @@
+# What one machine has beside the control and worker containers (docs/hosts.md): Postgres, Temporal's server and the
+# nightly backup, one of each. Nobody outside the machine reaches them: no port is published, and only the API, the workers
+# and what makes the databases are on their network. `release.sh` starts it.
+name: platform-base
+
+x-container: &container
+  restart: unless-stopped
+  read_only: true
+  user: "1000:1000"
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: { driver: local }
+  labels: { settings: "${SETTINGS_HASH:-}" }   # other settings: another container
+
+x-postgres: &postgres
+  <<: *container
+  image: ${POSTGRES_IMAGE:?}
+
+services:
+  postgres:
+    <<: *postgres
+    environment:
+      POSTGRES_PASSWORD_FILE: /settings/postgres-password
+      PGDATA: /var/lib/postgresql/data/pg
+    volumes:
+      - "database:/var/lib/postgresql/data"
+      - "socket:/var/run/postgresql"      # who has it is let in without a password: the two containers below
+      - "settings:/settings:ro"
+    tmpfs: ["/tmp"]
+    shm_size: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready --host postgres --username postgres"]   # by its name: not while it is being made
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    stop_grace_period: 60s
+    networks: [base]
+
+  databases:                     # makes the logins and databases, then stops
+    <<: *postgres
+    restart: "no"
+    entrypoint: ["/settings/databases.sh"]
+    volumes: ["socket:/var/run/postgresql", "settings:/settings:ro"]
+    network_mode: none
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  temporal-schema:               # makes Temporal's tables, or brings them to this release's version, then stops
+    <<: *container
+    restart: "no"
+    image: ${TEMPORAL_TOOLS_IMAGE:?}
+    entrypoint: ["/settings/temporal-schema.sh"]
+    volumes: ["settings:/settings:ro"]
+    tmpfs: ["/tmp"]
+    networks: [base]
+    depends_on:
+      databases: { condition: service_completed_successfully }
+
+  temporal:
+    <<: *container
+    image: ${TEMPORAL_IMAGE:?}
+    entrypoint: ["/settings/temporal.sh"]
+    volumes: ["settings:/settings:ro"]
+    tmpfs: ["/tmp"]
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "7233"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    stop_grace_period: 30s
+    networks: [base]
+    depends_on:
+      temporal-schema: { condition: service_completed_successfully }
+
+  backup:
+    <<: *postgres
+    entrypoint: ["/settings/backup.sh"]
+    command: ["nightly"]
+    environment:
+      BACKUP_AT: ${BACKUP_AT:-02:00}
+      BACKUP_DAYS: ${BACKUP_DAYS:-14}
+    volumes: ["socket:/var/run/postgresql", "backups:/var/lib/postgresql/data", "settings:/settings:ro"]
+    network_mode: none
+    # Not healthy when the newest copy is older than a day and an hour.
+    healthcheck:
+      test: ["CMD-SHELL", "find /var/lib/postgresql/data -name '2*.tar.gz' -mmin -1500 | grep -q ."]
+      interval: 60s
+      timeout: 5s
+      start_period: 120s
+      start_interval: 2s
+      retries: 1
+    depends_on:
+      databases: { condition: service_completed_successfully }
+
+  restore:                       # takes a copy on its input: deploy/hosts/backup.sh starts it, on a machine without a database
+    <<: *postgres
+    profiles: [restore]
+    restart: "no"
+    entrypoint: ["/settings/backup.sh"]
+    command: ["restore"]
+    volumes: ["database:/var/lib/postgresql/data", "settings:/settings:ro"]
+    network_mode: none
+
+networks:
+  base:
+    name: platform-base
+    internal: true               # and no way out: nothing on it needs one but by its other network
+
+volumes:
+  database:
+    name: platform-database
+  backups:
+    name: platform-backups
+  socket:
+    name: platform-database-socket
+  settings:                      # release.sh fills it
+    name: platform-base-settings
+    external: true

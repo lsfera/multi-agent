@@ -1,0 +1,22 @@
+# On top of control.yml, for one machine that runs everything (docs/hosts.md): its Postgres and Temporal are those of
+# base.yml. Nothing balances, so a container that is replaced is away for some seconds.
+x-api: &api
+  environment:
+    DRAIN_SECONDS: ${DRAIN_SECONDS:-0}   # nobody else would take the requests
+  networks: [default, base]
+
+services:
+  api: *api
+  hooks: *api
+  migrate:
+    networks: [default, base]
+  gateway:
+    # The workers ask the API directly, so what they call is on no port here.
+    ports: !override
+      - "${HTTP_PORT:-80}:8080"
+      - "${HTTPS_PORT:-443}:8443"
+
+networks:
+  base:
+    name: platform-base
+    external: true

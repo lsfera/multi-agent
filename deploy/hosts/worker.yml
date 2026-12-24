@@ -9,6 +9,7 @@ x-container: &container
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
   logging: { driver: local }
+  labels: { settings: "${SETTINGS_HASH:-}" }   # other settings: another container
 
 services:
   content:
@@ -20,11 +21,11 @@ services:
     <<: *container
     restart: unless-stopped
     image: ${WORKER_IMAGE:?}
-    env_file: ["${SETTINGS:?}"]
     environment:
       TENANT: ${TENANT:?}
       HEALTH_PORT: "8090"
-    volumes: ["content:/content:ro"]
+      NODE_EXTRA_CA_CERTS: ${EXTRA_CA:-}   # Node takes this one from its environment only
+    volumes: ["content:/content:ro", "settings:/settings:ro"]
     depends_on:
       content: { condition: service_completed_successfully }
     # It has reached the API and takes its tenant's work. Not whether it is ready: without an agent to serve it never is,
@@ -42,3 +43,6 @@ services:
 volumes:
   content:
     name: worker-${TENANT}-content-${RELEASE:?}
+  settings:                      # release.sh fills it
+    name: worker-${TENANT}-settings
+    external: true

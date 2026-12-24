@@ -7,7 +7,8 @@
 #   OWN_API, OWN_HOOKS   this machine's own API and hook port (api:8787, api:8788)
 #   CONTROL_HOSTS        none: everything goes to this machine's own, and the balancer in front of the machines balances.
 #                        The addresses of all control hosts: this gateway balances over them (own-machines.yml).
-#   TLS_CERTIFICATE, TLS_KEY    the texts of both: it also takes HTTPS, on 8443 (people) and 8444 (programs)
+#
+# With /settings/tls.crt and /settings/tls.key it also takes HTTPS, on 8443 (people) and 8444 (programs).
 set -eu
 own_api=${OWN_API:-api:8787}
 own_hooks=${OWN_HOOKS:-api:8788}
@@ -26,11 +27,10 @@ upstream() {
   printf 'upstream %s {\n  zone %s 64k;\n  least_conn;\n%s\n}\n' "$name" "$name" "$(servers "$@")"
 }
 
-tls() { [ ! -f /tmp/tls.crt ] || echo "listen $1 ssl; http2 on; ssl_certificate /tmp/tls.crt; ssl_certificate_key /tmp/tls.key;"; }
-rm -f /tmp/tls.crt /tmp/tls.key
-if [ -n "${TLS_CERTIFICATE:-}" ] && [ -n "${TLS_KEY:-}" ]; then
-  (umask 077; echo "$TLS_CERTIFICATE" > /tmp/tls.crt; echo "$TLS_KEY" > /tmp/tls.key)
-fi
+tls() {
+  [ ! -f /settings/tls.crt ] ||
+    echo "listen $1 ssl; http2 on; ssl_certificate /settings/tls.crt; ssl_certificate_key /settings/tls.key;"
+}
 
 {
   echo "resolver $(awk '$1 == "nameserver" { print ($2 ~ /:/) ? "[" $2 "]" : $2 }' /etc/resolv.conf | tr '\n' ' ') valid=2s;"

@@ -1,10 +1,10 @@
 import { configProvider } from "@agent-platform/arc-config"
-import { connectionTo, isNamespacePerTenant, temporalAccess, tenantNamespace } from "@agent-platform/arc-runtime"
-import { Connection } from "@temporalio/client"
-import { Cause, Config, Effect, Exit, Option, Redacted, Schema } from "effect"
+import { isNamespacePerTenant, tenantNamespace } from "@agent-platform/arc-runtime/queues"
+import { Cause, Config, Effect, Exit, Option, Schema } from "effect"
 import { resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { AccessError, keyIds, newKey, retireKey, signCredential, writeWhole } from "./keys"
+import { makeNamespace } from "./namespace"
 
 // Sets up who may call a Temporal server of the operator's own (docs/temporal-access.md). It is run by hand, by whoever
 // holds the signing keys: neither the control API nor a worker ever does.
@@ -79,49 +79,6 @@ const namespaceOf = (tenant: string) =>
       ? refuse(`no tenant "${tenant}" in scopes.json, which has ${[...all.keys()].join(", ")}`)
       : Effect.succeed(namespace)
   })
-
-/** gRPC's codes. */
-const ALREADY_EXISTS = 6
-const REFUSED: readonly unknown[] = [7, 16] // PERMISSION_DENIED, UNAUTHENTICATED
-
-/** Makes a namespace, as the server's administrator for the few seconds it takes. False when it is there already. */
-const makeNamespace = (keys: string, namespace: string, retentionDays: number) =>
-  Effect.scoped(Effect.gen(function*() {
-    const admin = signCredential(keys, {
-      subject: "temporal-access",
-      permissions: ["temporal-system:admin"],
-      seconds: 300
-    })
-    const access = yield* temporalAccess(Effect.map(admin, ({ token }) => Option.some(Redacted.make(token))))
-    const made = yield* connectionTo(access)
-    const connection = yield* Effect.acquireRelease(
-      Effect.tryPromise({
-        try: () => Connection.connect(made),
-        catch: (cause) => new AccessError({ reason: whyNot(made.address, cause) })
-      }),
-      (c) => Effect.promise(() => c.close().catch(() => {}))
-    )
-    return yield* Effect.tryPromise({
-      try: () =>
-        connection.workflowService.registerNamespace({
-          namespace,
-          workflowExecutionRetentionPeriod: { seconds: retentionDays * 86_400 as never }
-        }).then(() => true, (e: { code?: unknown }) => {
-          if (e.code === ALREADY_EXISTS) return false
-          throw e
-        }),
-      catch: (cause) => new AccessError({ reason: `${namespace} is not made: ${whyNot(made.address, cause)}` })
-    })
-  }))
-/** The innermost error: the client wraps the server's in words of its own. */
-const innermost = (cause: unknown): unknown =>
-  cause instanceof Error && cause.cause !== undefined ? innermost(cause.cause) : cause
-const whyNot = (address: string, cause: unknown) => {
-  const e = innermost(cause) as { code?: unknown; details?: unknown; message?: unknown }
-  return REFUSED.includes(e?.code)
-    ? `Temporal at ${address} refuses the signing key: give it jwks.json, which it reads again every minute`
-    : `Temporal at ${address} does not answer: ${e?.details || e?.message || String(cause)}`
-}
 
 const run = Effect.gen(function*() {
   const { values, positionals: [command, what, ...rest] } = yield* settings

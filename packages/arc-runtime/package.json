@@ -7,6 +7,8 @@
   "description": "Reusable agent runtime: declaration, policy-checked tool calls, approvals, idempotent writes, audit, budgets, kill. DRAFT.",
   "exports": {
     ".": "./src/index.ts",
+    "./queues": "./src/queues.ts",
+    "./temporal-access": "./src/temporal-access.ts",
     "./workflow": "./src/workflow.ts",
     "./worker": "./src/worker.ts"
   },

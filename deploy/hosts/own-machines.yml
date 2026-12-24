@@ -12,9 +12,6 @@ services:
   gateway:
     environment:
       CONTROL_HOSTS: ${CONTROL_HOSTS:?}
-      # For the shared address: people sign in over HTTPS. Without them it takes plain HTTP only.
-      TLS_CERTIFICATE: ${TLS_CERTIFICATE:-}
-      TLS_KEY: ${TLS_KEY:-}
     ports:
       - "${GATEWAY_TLS_PORT:-443}:8443"
       - "${PROGRAMS_TLS_PORT:-8444}:8444"

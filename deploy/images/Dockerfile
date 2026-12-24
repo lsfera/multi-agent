@@ -11,7 +11,10 @@
 # worker and Cedar's WebAssembly module stay packages, from the lockfile (deploy/modules/*). No source, no tsx, no compiler.
 # content: what the platform reads from disk (config, jobs, agent specs, skills, catalogs). Not baked into api or worker:
 # every one of them must hold the same copy, so each starts after an init step that copies the one content image to a
-# shared volume (`/content`), and the *_DIR settings below point there.
+# shared volume (`/content`), and api.env and worker.env point there.
+#
+# Settings, the later before the earlier: api.env or worker.env, then /settings/env if there is one (deploy/hosts/release.sh
+# puts it there, with the secrets as files), then the container's environment. The first two are read by Node as it starts.
 #
 # For another kind of processor (--platform linux/amd64,linux/arm64) only the last stage of an image is of that kind: what
 # comes before runs on the builder's own, as JavaScript is the same on both. Temporal's native part is the exception.
@@ -33,6 +36,7 @@ RUN pnpm install --frozen-lockfile --ignore-scripts \
   --filter "@agent-platform/worker..." \
   --filter "@agent-platform/control-api..." \
   --filter "@agent-platform/box..." \
+  --filter "@agent-platform/operator..." \
   --filter "@agent-platform/console..." \
   --filter "@agent-platform/api-modules..." \
   --filter "@agent-platform/worker-modules..."
@@ -43,6 +47,12 @@ RUN cd packages/control-api && node --import tsx ../../deploy/bundle/build.mjs a
 RUN cd apps/worker && node --import tsx ../../deploy/bundle/build.mjs worker /out
 RUN pnpm --filter @agent-platform/api-modules deploy --prod --legacy /modules/api \
   && pnpm --filter @agent-platform/worker-modules deploy --prod --legacy /modules/worker
+
+FROM deps AS bundle-operator
+COPY deploy/bundle ./deploy/bundle
+RUN cd apps/operator && for program in operator temporal-access platform-config; do \
+    node --import tsx ../../deploy/bundle/build.mjs $program /out || exit 1; \
+  done
 
 # Temporal's native worker comes for five kinds of machine, 30 MB each: the image keeps its own.
 FROM bundle AS worker-modules
@@ -57,18 +67,11 @@ WORKDIR /app
 COPY --from=bundle /modules/api/node_modules ./node_modules
 COPY --from=bundle /out/api.mjs ./api.mjs
 COPY policy ./policy
-ENV NODE_ENV=production \
-  POLICY_DIR=/app/policy \
-  SCOPES_FILE=/content/config/scopes.json \
-  JOBS_DIR=/content/jobs \
-  CATALOG_DIR=/content/mcp-catalog \
-  DB_CATALOG_DIR=/content/db-catalog \
-  SKILLS_DIR=/content/skills \
-  PEER_CATALOG_DIR=/content/peer-catalog \
-  PACKS_DIR=/content/packs
+COPY deploy/images/api.env ./api.env
+ENV NODE_ENV=production POLICY_DIR=/app/policy
 USER node
 EXPOSE 8787 8788
-ENTRYPOINT ["node", "/app/api.mjs"]
+ENTRYPOINT ["node", "--env-file=/app/api.env", "--env-file-if-exists=/settings/env", "/app/api.mjs"]
 
 # ---- worker: the generic worker (HEALTH_PORT for its probes) ----
 FROM ${NODE_IMAGE} AS worker
@@ -76,18 +79,23 @@ WORKDIR /app
 COPY --from=worker-modules /modules/worker/node_modules ./node_modules
 COPY --from=bundle /out/worker.mjs /out/workflow-bundle.js ./
 COPY policy ./policy
-ENV NODE_ENV=production \
-  WORKFLOW_BUNDLE=/app/workflow-bundle.js \
-  POLICY_DIR=/app/policy \
-  AGENTS_DIR=/content/agents/specs \
-  CATALOG_DIR=/content/mcp-catalog \
-  DB_CATALOG_DIR=/content/db-catalog \
-  SKILLS_DIR=/content/skills \
-  PEER_CATALOG_DIR=/content/peer-catalog
+COPY deploy/images/worker.env ./worker.env
+ENV NODE_ENV=production WORKFLOW_BUNDLE=/app/workflow-bundle.js POLICY_DIR=/app/policy
 USER node
 # A smaller space for new objects: a busy worker takes a quarter less memory for 7% more processor time, which it hardly
 # uses. The API gains nothing from it under load (docs/scaling-plan.md, "What was measured").
-ENTRYPOINT ["node", "--max-semi-space-size=2", "/app/worker.mjs"]
+ENTRYPOINT ["node", "--max-semi-space-size=2", "--env-file=/app/worker.env", "--env-file-if-exists=/settings/env", "/app/worker.mjs"]
+
+# ---- operator: what an operator runs, where neither this repository nor Node is. operator.mjs is release.sh's; the other two
+# are by hand: docker run --rm -it -v <folder>:/work <image> temporal-access.mjs key list --keys /work/keys ----
+FROM ${NODE_IMAGE} AS operator
+RUN apt-get update && apt-get install --yes --no-install-recommends openssl && rm -r /var/lib/apt/lists/*
+WORKDIR /app
+COPY --from=bundle-operator /out ./
+RUN mkdir /work /out && chown node:node /work /out
+USER node
+ENTRYPOINT ["node"]
+CMD ["operator.mjs"]
 
 # ---- console: the built site, behind a web server that runs as nobody; /api, /auth and /hooks are the gateway's ----
 FROM deps AS console-build
@@ -112,7 +120,7 @@ RUN apk add --no-cache keepalived
 COPY deploy/images/address.sh /address.sh
 ENTRYPOINT ["/address.sh"]
 
-# ---- content: copy it to a shared volume, then stop ----
+# ---- content: copy it to a shared volume, then stop. settings.sh does the same for an installation's settings. ----
 FROM ${ALPINE_IMAGE} AS content
 COPY config /content/config
 COPY jobs /content/jobs
@@ -122,6 +130,7 @@ COPY db-catalog /content/db-catalog
 COPY peer-catalog /content/peer-catalog
 COPY mcp-catalog /content/mcp-catalog
 COPY packs /content/packs
+COPY deploy/images/settings.sh /settings.sh
 # As the user of the images that read it (node, 1000).
 RUN mkdir /shared && chown 1000:1000 /shared
 USER 1000:1000
@@ -133,7 +142,8 @@ ENTRYPOINT ["cp", "-R", "/content/.", "/shared/"]
 FROM deps AS release-files
 ARG RELEASE
 ARG IMAGES
-COPY deploy/hosts/release.sh deploy/hosts/*.yml /release/
+COPY deploy/hosts/*.sh deploy/hosts/*.yml /release/
+COPY deploy/hosts/base /release/base
 RUN version=$(node -e 'import("/src/packages/control-api/src/store/migration-list.ts").then((m) => console.log(m.migrations.length))') \
   && printf 'RELEASE=%s\nDATABASE_VERSION=%s\n%s\n' "${RELEASE:?}" "${version:?}" "${IMAGES:?}" > /release/release.env
 

@@ -31,8 +31,13 @@ build() { # <target> <where to> <more arguments>
 }
 sign() { [ "${SIGN:-off}" != on ] || cosign sign --yes "$@"; }
 
+# What one machine runs beside our images: Postgres, and Temporal's server and its tool for the tables (one version).
+stock="POSTGRES_IMAGE=pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
+TEMPORAL_IMAGE=temporalio/server:1.33.0@sha256:186e82429c2c22489a82cd1ef38f22b101d3b9e06a4e1d88b662061587182518
+TEMPORAL_TOOLS_IMAGE=temporalio/admin-tools:1.33.0@sha256:6a92ffde3fd4d949204e3216b0c749bcc536b2902ec808ea665059762fcca27f"
+
 images=()
-for part in api worker console content gateway address; do
+for part in api worker console content gateway address operator; do
   echo "== $part"
   build "$part" "type=image,name=$to/$part:$name,push=true"
   images+=("$to/$part@$(docker buildx imagetools inspect "$to/$part:$name" --format '{{.Manifest.Digest}}')")
@@ -44,7 +49,8 @@ named=$(for i in "${images[@]}"; do part=${i%@*}; part=${part##*/}; echo "${part
 metadata=$(mktemp)
 trap 'rm -f "$metadata"' EXIT
 build release "type=image,name=$to/release,push-by-digest=true,push=true" --metadata-file "$metadata" \
-  --build-arg "RELEASE=$name" --build-arg "IMAGES=$named" --label "agent-platform.release.files=$files"
+  --build-arg "RELEASE=$name" --build-arg "IMAGES=$named
+$stock" --label "agent-platform.release.files=$files"
 release="$to/release@$(sed -n 's/.*"containerimage.digest": "\([^"]*\)".*/\1/p' "$metadata")"
 sign "$release"
 docker buildx imagetools create --tag "$to/release:$name" --tag "$to/release:latest" "$release" 2>/dev/null

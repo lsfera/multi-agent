@@ -10,13 +10,13 @@ Written 2026-12-24, from Luca's requests of that day:
 - "we need to accommodate our images on the cheapest services available considering the workloads are mainly i/o
   intensive".
 
-A design, of which the first half of D1 is built. The decisions at the end are open. Items marked [Unverified] are not confirmed. How
+A design, of which D1 is built, but for content by tenant. The decisions at the end are open. Items marked [Unverified] are not confirmed. How
 each part becomes a cluster, and the limits for tenants and jobs, are in [scaling-plan.md](scaling-plan.md); this plan
 says where those clusters run and for whom.
 
 | Iteration | Status |
 |---|---|
-| D1 A release that can be installed, on one machine | the release: built 2026-12-24 ([hosts.md](hosts.md#get-a-release)). Left: the stack for one machine with its own Postgres, Temporal and backup, and content by tenant |
+| D1 A release that can be installed, on one machine | built 2026-12-24: [the release](hosts.md#get-a-release) and [one machine](hosts.md#one-machine) with its own Postgres, Temporal and backup. Left: content by tenant |
 | D2 Own machines, three hosts (S3 to S5 of the scaling plan) | |
 | D3 Moving a tenant, in both directions | |
 | D4 Kubernetes: the chart, and tool servers on it | |
@@ -250,6 +250,7 @@ operator's to copy. The time from pause to switch depends on the runs still open
    *Built so far, 2026-12-24:* `deploy/release/push.sh`, which CI runs on `main` once every test has passed. The worker's
    image went from 761 to 592 MB and the content's from 381 to 14. CI installs each change from its pushed form on three
    machines, upgraded from the last release. An earlier release starts on a later one's database.
+   *The other half* is described below, in [One machine](#one-machine).
 2. **D2, own machines.** S3 to S5 of the scaling plan. Their stack file starts from D1's.
 3. **D3, moving a tenant.** Two installations in containers, real Postgres and Temporal. A tenant with an agent, a
    job, a schedule, a webhook, a tool server and an open approval goes to its own, works there, and comes back. The
@@ -268,6 +269,39 @@ without it only the form of the files can be checked.
 **One order for both plans:** S1 and S2 (limits, several workers), D1, S3 and S4 (the clusters), D3, S5, D4, D5, D6.
 S6 (telemetry) when the first cloud says what it offers. Moving a tenant comes before Kubernetes, as it needs two
 installations and no more.
+
+## One machine
+
+The second half of D1, built on 2026-12-24; how to use it is in [hosts.md](hosts.md#one-machine). It is the hosts' way
+(`deploy/hosts`) with one host, so nothing is learned or tested twice.
+
+**Settings as files.** They were environment variables, which whoever may use Docker on a host can read, and a container
+had no way to get a file: not a renewed credential without a restart, not a private authority's certificate for Temporal,
+without which sign-in through OIDC does not start on a Temporal of one's own. Now `release.sh` puts each container's settings
+on a volume of its own, on several hosts too: one file that Node reads when it starts, and one for each secret, read again
+while it runs. *Con:* they are on the host's disk, for root to read, and whoever has the folder has everything.
+
+**`base.yml`: Postgres and Temporal, one of each.** Temporal is the real server, on a database of its own in the same
+Postgres, over TLS and checking its callers, with 512 shards, as that number can never be changed. They have no port open to
+the outside, and no way out.
+
+**`operator`, one more image**, for a machine that has neither this repository nor Node. `release.sh` has it make what
+nobody should think up: passwords, the workers' credentials, the authority and Temporal's certificate, the signing key and
+the tenants' credentials. The design had a separate `init` for that, which asked questions. Made at each release instead, a
+new tenant and a credential near its end need no step of their own. *Con:* a credential lasts a year, so an installation
+that nobody touches for a year stops.
+
+**A backup each night** of both databases, kept for 14 days on a volume; `backup.sh` brings one away, and
+`release.sh --restore` starts an empty machine from it. *Con:* up to a day of the record is lost, and a write made since the
+copy is made again. Nothing raises an alarm yet when the nightly copy fails (S6).
+
+**Measured** in the test, images already pulled: from nothing in about 20 s, a release without a change in 8 s, a restore in
+26 s.
+
+**Left: content by tenant.** `agents/specs`, `jobs` and `skills` get a common part and a folder for each tenant; a release is
+built for the tenants it is for. Until then a release holds the examples of this repository, and every tenant's worker
+serves those whose APIs it has. An installation of one's own builds from a copy of the repository, as
+[hosts.md](hosts.md#get-a-release) says.
 
 ## Decisions for Luca
 
