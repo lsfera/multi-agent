@@ -1,0 +1,17 @@
+{
+  "id": "on-payment",
+  "name": "On payment",
+  "agentId": "lead",
+  "input": {},
+  "manual": false,
+  "push": {
+    "format": "stripe",
+    "eventType": "checkout.session.completed",
+    "secret": "hook-stripe",
+    "input": {
+      "id": "string"
+    },
+    "ratePerMinute": 1,
+    "maxConcurrent": 1
+  }
+}

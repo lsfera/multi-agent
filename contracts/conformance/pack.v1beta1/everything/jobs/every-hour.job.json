@@ -1,0 +1,11 @@
+{
+  "id": "every-hour",
+  "name": "Every hour",
+  "agentId": "caller",
+  "input": {},
+  "manual": false,
+  "schedule": {
+    "every": "1h",
+    "overlap": "buffer_one"
+  }
+}

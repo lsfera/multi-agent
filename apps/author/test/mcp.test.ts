@@ -77,7 +77,7 @@ describe("the command", () => {
   it("does what is asked, whole, and ends well", async () => {
     const { code, err, out } = await run(["format", "agent"])
     expect({ code, err }).toEqual({ code: 0, err: "" })
-    expect(() => JSON.parse(out.replace(/^.*\n\n/, ""))).not.toThrow()
+    expect(() => JSON.parse(out.slice(out.indexOf("\n\n")))).not.toThrow()
   }, 60_000)
   it("ends with 1 and says why on the other output", async () => {
     for (

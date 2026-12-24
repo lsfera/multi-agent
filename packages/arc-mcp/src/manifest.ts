@@ -6,7 +6,8 @@ import { Schema } from "effect"
 // descriptions and policy attributes are ours, never the server's. It says nothing about where the server runs
 // (see Connection), so the same manifest serves every tenant's installation.
 
-export const Slug = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,62}$/))
+/** The `u` is what puts a pattern in the published formats: Effect writes no other into JSON Schema. */
+export const Slug = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,62}$/u))
 const ToolName = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_.-]{1,60}$/))
 
 /** How a tool result is decoded. Anything not declared here never reaches the agent. */

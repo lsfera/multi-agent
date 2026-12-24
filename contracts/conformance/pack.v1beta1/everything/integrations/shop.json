@@ -1,0 +1,49 @@
+{
+  "id": "shop",
+  "baseUrl": "https://shop.example.com/v1",
+  "operations": [
+    {
+      "id": "listOrders",
+      "description": "The orders of one day.",
+      "classification": "internal",
+      "keep": [
+        "orders"
+      ]
+    },
+    {
+      "id": "payOrder",
+      "description": "Pay one order. A person approves it.",
+      "classification": "confidential",
+      "amountParam": "total",
+      "arguments": [
+        {
+          "field": "order[id]",
+          "name": "orderId",
+          "description": "The order",
+          "required": true
+        },
+        {
+          "field": "order[cents]",
+          "name": "total",
+          "required": true,
+          "scale": 100
+        }
+      ],
+      "fixed": [
+        {
+          "field": "currency",
+          "value": "EUR"
+        },
+        {
+          "field": "urgent",
+          "value": false
+        }
+      ]
+    }
+  ],
+  "subscription": {
+    "header": "authorization",
+    "secret": "api-shop",
+    "scheme": "bearer"
+  }
+}

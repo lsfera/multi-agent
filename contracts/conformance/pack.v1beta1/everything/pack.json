@@ -1,0 +1,64 @@
+{
+  "format": "v1beta1",
+  "id": "everything",
+  "title": "Everything",
+  "version": "1.0.0",
+  "description": "Uses every field the formats of v1beta1 have, with numbers at their limits. Made up, and never installed.",
+  "settings": [
+    {
+      "id": "address",
+      "label": "Address of the shop",
+      "kind": "address",
+      "integration": "shop",
+      "required": true
+    },
+    {
+      "id": "key",
+      "label": "Key of the shop",
+      "kind": "key",
+      "integration": "shop"
+    },
+    {
+      "id": "model",
+      "label": "Model",
+      "kind": "model"
+    },
+    {
+      "id": "when",
+      "label": "When it looks",
+      "kind": "schedule",
+      "job": "every-day"
+    },
+    {
+      "id": "hook",
+      "label": "Secret of the shop's webhook",
+      "kind": "hook_secret",
+      "job": "on-event"
+    },
+    {
+      "id": "days",
+      "label": "Days to look back",
+      "kind": "input",
+      "job": "every-day",
+      "field": "days"
+    }
+  ],
+  "requires": {
+    "servers": {
+      "a-server": [
+        "kb.search"
+      ]
+    },
+    "databases": {
+      "a-database": [
+        "books.refunds"
+      ]
+    },
+    "peers": [
+      "elsewhere"
+    ],
+    "tools": [
+      "ledger.listEntries"
+    ]
+  }
+}

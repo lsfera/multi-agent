@@ -6,7 +6,7 @@ import { join } from "node:path"
 // so a secret can be rotated without a moment where callers fail.
 
 /** No path separators and no leading dot, so a name is safe as a file name. */
-export const SecretName = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/))
+export const SecretName = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/u))
 export const isSecretName = Schema.is(SecretName)
 
 /** The store could not answer. Not the same as "not configured": callers must not treat it as absent. */

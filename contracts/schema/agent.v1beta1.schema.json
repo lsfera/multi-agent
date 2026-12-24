@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/agent-platform/v1beta1/agent.schema.json",
+  "title": "Agent, v1beta1 (BETA)",
+  "description": "agents/<id>.spec.json. Made from the platform's own schemas, never edited by hand. It gives the shape: further limits, and how the parts fit together, only `pnpm author check` knows.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "riskTier": {
+      "type": "string",
+      "enum": [
+        "standard",
+        "low_trust"
+      ]
+    },
+    "conversation": {
+      "type": "boolean"
+    },
+    "instructions": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tools": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "team": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1,
+      "maxItems": 5
+    },
+    "peers": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1,
+      "maxItems": 5
+    },
+    "skills": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1,
+      "maxItems": 10
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "enum": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "required": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "description"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "maxSteps": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "approvalTimeoutMs": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "inputTimeoutMs": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "maxTotalTokens": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "maxRepairs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "maxSteps",
+        "approvalTimeoutMs"
+      ],
+      "additionalProperties": false
+    },
+    "model": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "maxTokens": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "effort": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "description",
+    "riskTier",
+    "instructions",
+    "tools",
+    "output",
+    "limits",
+    "model"
+  ],
+  "additionalProperties": false
+}

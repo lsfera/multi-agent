@@ -12,6 +12,7 @@ import { unkeepable } from "../domain/keepable"
 import {
   defaultOf,
   type Pack,
+  PACK_FORMAT,
   type PackContent,
   type PackJob,
   PackManifestSchema,
@@ -46,6 +47,15 @@ export class InvalidPack extends Data.TaggedError("InvalidPack")<{
 }
 
 const strict = { onExcessProperty: "error" } as const
+
+/**
+ * The version a manifest names, if it is one that is not read here. Nothing else about the pack can then be judged: what
+ * is right in another version would look like a mistake in every file.
+ */
+const otherFormat = (manifest: unknown): string | undefined =>
+  manifest !== null && typeof manifest === "object" && "format" in manifest && manifest.format !== PACK_FORMAT
+    ? short(JSON.stringify(manifest.format))
+    : undefined
 
 /** What a pack's files may be called, and which part each is. */
 const FILES = {
@@ -252,8 +262,14 @@ export const parsePack = (id: string, texts: ReadonlyMap<string, string>) =>
     const named = <A extends { readonly id: string }>(part: A, name: string, path: string, of = "file") =>
       part.id === name ? Effect.succeed(part) : Effect.fail(bad(`${path}: the id differs from the ${of}'s name`))
 
-    const manifest = yield* read("pack.json").pipe(
-      Effect.flatMap((raw) => decode(PackManifestSchema, "pack.json", raw)),
+    const about = yield* noted(read("pack.json"))
+    const other = Option.isSome(about) ? otherFormat(about.value) : undefined
+    if (other !== undefined) {
+      return yield* Effect.fail(
+        bad(`pack.json: the pack is written in format ${other}, and this platform reads "${PACK_FORMAT}"`)
+      )
+    }
+    const manifest = Option.isNone(about) ? about : yield* decode(PackManifestSchema, "pack.json", about.value).pipe(
       Effect.flatMap((m) => named(m, id, "pack.json", "folder")),
       noted
     )
@@ -306,9 +322,10 @@ export const parsePack = (id: string, texts: ReadonlyMap<string, string>) =>
       }))
 
     if (wrong.length > 0 || Option.isNone(manifest)) return yield* Effect.fail(allOf(wrong))
-    const { requires, settings, ...about } = manifest.value
+    // How the files are written is not what they say: the same parts in a later format are the same pack.
+    const { format: _, requires, settings, ...rest } = manifest.value
     const content: PackContent = {
-      ...about,
+      ...rest,
       settings: settings ?? [],
       requires: {
         servers: requires?.servers ?? {},

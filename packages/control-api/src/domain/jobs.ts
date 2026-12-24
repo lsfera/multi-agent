@@ -10,10 +10,10 @@ import { roleNames } from "./types"
 // Triggers: `manual` (a human starts it from the console or API) and/or `schedule` (recurring, backed by a Temporal Schedule).
 // Every fired run is an ordinary run: same Cedar checks, same human approvals, spec hash recorded. A schedule never approves anything.
 
-const Name = JobIdSchema.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,62}$/))
+const Name = JobIdSchema.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,62}$/u))
 /** Whether this can be a job's id, for one that arrives in an address. */
 export const isJobId = Schema.is(Name)
-const Every = Schema.String.check(Schema.isPattern(/^[1-9][0-9]*(s|m|h|d)$/))
+const Every = Schema.String.check(Schema.isPattern(/^[1-9][0-9]*(s|m|h|d)$/u))
 // Five fields (minute hour day-of-month month day-of-week), checked here (cron.ts) as well as by Temporal later: a line
 // Temporal refused would only show when the schedule is made, long after it was saved.
 const Cron = Schema.String.check(Schema.makeFilter((line) => cronProblem(line)))

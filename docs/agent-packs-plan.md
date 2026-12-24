@@ -36,7 +36,7 @@ when git and the console disagree). (`pack-desk` and `management-pack` in the pa
 ### The folder
 ```
 packs/revenue/
-  pack.json                       id, title, version, description, settings, requires
+  pack.json                       format, id, title, version, description, settings, requires
   integrations/backoffice.json    as the console sends one, plus its OpenAPI document beside it
   agents/*.spec.json
   skills/<id>/SKILL.md

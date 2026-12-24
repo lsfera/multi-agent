@@ -1,0 +1,21 @@
+{
+  "id": "on-event",
+  "name": "On event",
+  "agentId": "lead",
+  "input": {},
+  "manual": false,
+  "push": {
+    "format": "cloudevents",
+    "eventType": "com.shop.order.late",
+    "secret": "hook-shop",
+    "input": {
+      "orderId": "string",
+      "total": "number",
+      "urgent": "boolean"
+    },
+    "maxStringLength": 2000,
+    "ratePerMinute": 600,
+    "maxConcurrent": 50,
+    "maxBodyBytes": 1048576
+  }
+}

@@ -35,10 +35,12 @@ console's Packs page and tries the agent there, and a manager admits its job. Un
 
 A desk that looks at the stock each morning and orders the item that runs out first. A person approves the order.
 
-`pack.json`: what it is, what may differ per tenant, and what it needs that it does not bring.
+`pack.json`: what it is, what may differ per tenant, and what it needs that it does not bring. `format` is the version of
+the formats of every file here, a beta: write it as it stands. `version` is the pack's own.
 
 ```json pack.json
 {
+  "format": "v1beta1",
   "id": "stock-desk",
   "title": "Stock desk",
   "version": "1.0.0",

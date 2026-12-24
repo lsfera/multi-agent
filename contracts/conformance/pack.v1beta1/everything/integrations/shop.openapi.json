@@ -1,0 +1,65 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Shop",
+    "version": "1"
+  },
+  "paths": {
+    "/orders": {
+      "get": {
+        "operationId": "listOrders",
+        "parameters": [
+          {
+            "name": "day",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/payments": {
+      "post": {
+        "operationId": "payOrder",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "order",
+                  "currency"
+                ],
+                "properties": {
+                  "order": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "cents"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "cents": {
+                        "type": "integer"
+                      }
+                    }
+                  },
+                  "currency": {
+                    "type": "string"
+                  },
+                  "urgent": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
