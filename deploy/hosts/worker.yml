@@ -1,0 +1,44 @@
+# One tenant's worker on a worker host (docs/hosts.md). A host runs this once for each tenant it works for, and every
+# worker host of a pool runs the same ones: they take their tenant's work from its queue, so nothing balances them.
+# `release.sh` starts it; the names in ${...} come from the files it reads.
+name: worker-${TENANT:?}
+
+x-container: &container
+  read_only: true
+  tmpfs: ["/tmp"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: { driver: local }
+
+services:
+  content:
+    image: ${CONTENT_IMAGE:?}
+    volumes: ["content:/shared"]
+    network_mode: none
+
+  worker:
+    <<: *container
+    restart: unless-stopped
+    image: ${WORKER_IMAGE:?}
+    env_file: ["${SETTINGS:?}"]
+    environment:
+      TENANT: ${TENANT:?}
+      HEALTH_PORT: "8090"
+    volumes: ["content:/content:ro"]
+    depends_on:
+      content: { condition: service_completed_successfully }
+    # It has reached the API and takes its tenant's work. Not whether it is ready: without an agent to serve it never is,
+    # and that is no fault of the release.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8090/readyz').then(r=>r.json()).then(s=>process.exit(s.polling&&s.temporal?0:1),()=>process.exit(1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    # The model and tool calls under way finish first: up to 2 minutes.
+    stop_grace_period: 150s
+    # One tenant's worker must not take the memory of the others on the host: 317 MB with 100 runs under way (measured).
+    mem_limit: ${WORKER_MEMORY:-768m}
+
+volumes:
+  content:
+    name: worker-${TENANT}-content-${RELEASE:?}

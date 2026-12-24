@@ -28,6 +28,7 @@ expect GET /no-such-page            404
 expect GET /auth/config             200   # the API, through the gateway
 expect GET /api/me                  401   # the API refuses without sign-in
 expect GET /api/events              401   # the stream route is the API's too
+expect GET /readyz                  200   # what a balancer asks: the API and the hook port are ready
 expect POST /hooks/none             404   # the hook port answers (no such job)
 expect GET /a2a/none/.well-known/agent-card.json 401   # A2A is on the hook port and refuses without a token
 

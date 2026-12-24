@@ -57,6 +57,12 @@ jobs:
         run: docker compose -f deploy/compose/stack.yml up --build --wait -d
       - name: Smoke
         run: deploy/compose/stack-smoke.sh
+      # The same images on three machines, each a Docker daemon in a container: a release while runs are under way, one
+      # that cannot start, and a machine that is lost (docs/hosts.md).
+      - name: On three machines
+        run: |
+          docker build -q -f deploy/images/Dockerfile --target address -t agent-address:dev .
+          node deploy/hosts/hosts-test.mjs
       - name: Logs on failure
         if: failure()
         run: docker compose -f deploy/compose/stack.yml logs --no-color --tail=200

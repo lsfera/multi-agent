@@ -65,7 +65,8 @@ pnpm --filter @agent-platform/console build
 - Writing agents: [with an AI assistant](docs/write-agents-with-ai.md), [agent packs](packs/README.md), [their formats, a beta](docs/author-formats.md), [a tool of your own](docs/write-tools.md)
 - Tools: [MCP servers](docs/mcp.md), [databases](docs/database.md)
 - Operations: [keys by scope](docs/config-scopes.md), [traces and logs](docs/observability.md),
-  [debugging](docs/debugging.md), [the box](docs/box.md), [access to Temporal](docs/temporal-access.md)
+  [debugging](docs/debugging.md), [the box](docs/box.md), [access to Temporal](docs/temporal-access.md),
+  [running on several hosts](docs/hosts.md)
 - Plans: [current](docs/dev-experience-plan.md), [orchestration](docs/orchestration-plan.md),
   [job input modes](docs/job-input-modes.md), [web search](docs/web-search-plan.md),
   [tools in any language](docs/mcp-tools-plan.md), [scaling out](docs/scaling-plan.md), [deployment](docs/deployment-plan.md),

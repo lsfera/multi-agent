@@ -1,0 +1,84 @@
+# What every control host runs (docs/hosts.md): the console's API, the hook port in a copy of its own, the console and the
+# gateway. All control hosts run the same, and what they share is elsewhere: Postgres, Temporal, sign-in.
+# `release.sh` starts it; the names in ${...} come from the files it reads.
+#
+# A balancer in front asks each host's gateway for /readyz (8080) and sends nobody to one that is not ready. Machines of
+# one's own have none: own-machines.yml goes on top of this file.
+name: platform-control
+
+x-container: &container
+  restart: unless-stopped        # also when the machine starts again
+  read_only: true
+  tmpfs: ["/tmp"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: { driver: local }     # rotated, unlike Docker's default
+
+x-api: &api
+  <<: *container
+  image: ${API_IMAGE:?}
+  env_file: ["${SETTINGS:?}"]
+  environment:
+    API_HOST: 0.0.0.0
+    MIGRATE: "off"               # `migrate` below does it, once for each release
+    # Not ready for this long before it closes, so that whoever balances has seen it: more than two of its questions.
+    DRAIN_SECONDS: ${DRAIN_SECONDS:-15}
+  volumes: ["content:/content:ro"]
+  depends_on:
+    content: { condition: service_completed_successfully }
+  stop_grace_period: 60s
+
+services:
+  content:                       # fills the volume, then stops
+    image: ${CONTENT_IMAGE:?}
+    volumes: ["content:/shared"]
+    network_mode: none
+
+  api:
+    <<: *api
+    healthcheck: &ready
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/readyz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  # Only /hooks and /a2a are sent here, so that a flood of events does not hold up people.
+  hooks:
+    <<: *api
+    healthcheck: *ready
+
+  console:
+    <<: *container
+    image: ${CONSOLE_IMAGE:?}
+
+  gateway:
+    <<: *container
+    image: ${GATEWAY_IMAGE:?}
+    environment:
+      OWN_API: api:8787
+      OWN_HOOKS: hooks:8788
+    ports:
+      - "${GATEWAY_PORT:-8080}:8080"      # people, webhooks and A2A: what the balancer sends on
+      - "${PROGRAMS_PORT:-8081}:8081"     # workers and the installer: for their hosts only, never the public
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "4", "-O", "/dev/null", "http://127.0.0.1:8080/readyz"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    depends_on:
+      console: { condition: service_started }
+
+  # The database's migrations, once for each release and before its first host: `docker compose run --rm migrate`.
+  migrate:
+    <<: *container
+    profiles: [migrate]
+    restart: "no"
+    image: ${API_IMAGE:?}
+    env_file: ["${SETTINGS:?}"]
+    environment: { MIGRATE: only }
+
+volumes:
+  # One for each release: a file that a release no longer has must not stay, and the containers of the one before go on
+  # reading theirs until they are replaced.
+  content:
+    name: platform-content-${RELEASE:?}
