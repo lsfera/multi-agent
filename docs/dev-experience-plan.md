@@ -29,6 +29,8 @@ use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
 | 11 | A user guide ([user-guide.md](user-guide.md)) | merged 2026-12-24 (`af9d90f`, #94) |
 | 12 | The formats an author writes, versioned as a beta ([author-formats.md](author-formats.md)) | merged 2026-12-24 (`a5f21f5`, #95) |
 | 13 | Tools in any language, Python first ([mcp-tools-plan.md](mcp-tools-plan.md)) | installed servers locked down: merged 2026-12-24 (`e0387aa`, #98); the kit for a tool: merged 2026-12-24 (`dea47d9`, #99); a first real tool, `due-date`: merged 2026-12-24 (`5134125`, #100), its image pushed and in the catalog |
+| 14 | Scaling out: a control plane and a worker plane, every component a cluster, limits per tenant and job ([scaling-plan.md](scaling-plan.md)) | designed 2026-12-24, four decisions open; S1 next |
+| 15 | Deployment: scenarios, AWS, Google Cloud and Azure with and without Kubernetes, moving a tenant between a shared and its own installation ([deployment-plan.md](deployment-plan.md)) | designed 2026-12-24, six decisions open; not started |
 
 Update this table at the end of each iteration.
 
@@ -160,6 +162,8 @@ administrators; what such an agent does is said with its job. Widening that is a
 15. Agents talking to each other over A2A: [a2a-plan.md](a2a-plan.md) (2026-12-17). Inbound (another agent calls an admitted job) and outbound (an agent asks a peer) the console for both and the supply scenario (`pnpm demo supply`) are built.
 16. Tools in any language, Python first: [mcp-tools-plan.md](mcp-tools-plan.md) (2026-12-24), decided; its
     three iterations (installed servers locked down, the kit for a Python tool, a first real tool) are built.
+17. Scaling out: [scaling-plan.md](scaling-plan.md) (2026-12-24), designed, not started. It takes in 7 and 8 above.
+18. Deployment: [deployment-plan.md](deployment-plan.md) (2026-12-24), designed, not started. One order for 17 and 18 is there.
 
 ## How to resume
 
@@ -372,7 +376,7 @@ Built (2026-12-14):
 
 ## Not in these iterations
 
-- Deployment on AWS, Azure or GCP with their own services.
+- Deployment on AWS, Azure or GCP: planned apart, in [deployment-plan.md](deployment-plan.md).
 - Each run isolated in production: the box exists ([box.md](box.md)) but is not deployed.
 - Several control API instances (live updates are in-process).
 - A signed audit trail and run record, retention, erasure.

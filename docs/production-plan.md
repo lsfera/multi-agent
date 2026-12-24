@@ -18,8 +18,8 @@ when `DATABASE_URL` goes through a pooler).
 | P2 | `/livez`, `/readyz` (API and hook port), worker `HEALTH_PORT`, shutdown that drains first (`DRAIN_SECONDS`) | done |
 | P0 | spike: bundling the API and worker | done: bundle (b) works; `deploy/bundle/build.mjs`, `WORKFLOW_BUNDLE` |
 | P3 | images, CI build, `stack.yml` | done (not pushed to a registry) |
-| P4 | the chart and NetworkPolicy | |
-| P5 | the k3d CI tier | |
+| P4 | the chart and NetworkPolicy | after Docker hosts: D4 of [deployment-plan.md](deployment-plan.md) |
+| P5 | the k3d CI tier | with it |
 
 Since this was written: delivery of domain events (`docs/domain-events.md`) added a dispatcher with a nudge (`edge/wake.ts`)
 and four timers (decisions, events, pruning, lost runs). With several instances the nudge reaches only the instance that
