@@ -1,0 +1,107 @@
+import type { JobView, Role, Run } from "@agent-platform/contracts"
+
+// What the platform holds, in the words of the person reading it. Names a program uses stay beside them where someone
+// has to match them with a file or a log.
+
+/** A count with its noun: "1 tool", "3 tools". */
+export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+
+/** The first line of a long text, to say what is in it while it is folded away. */
+export const firstLine = (text: string): string => text.trim().split("\n", 1)[0]!.slice(0, 160)
+
+/** A field's name as words: `orderId` and `order_id` are both "Order id". */
+export const fieldText = (key: string): string => {
+  const words = key.replaceAll(/([a-z0-9])([A-Z])/g, "$1 $2").replaceAll(/[_.-]+/g, " ").trim().toLowerCase()
+  return words === "" ? key : words[0]!.toUpperCase() + words.slice(1)
+}
+
+/**
+ * An amount as a person writes it: thousands apart, and cents only when there are any. Never rounded, since it is what
+ * somebody approves. The currency is the tool's.
+ */
+export const amountText = (amount: number): string =>
+  amount.toLocaleString(undefined, {
+    minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
+    maximumFractionDigits: 20
+  })
+
+/** A value of a summary: only the amount is written as one, since another number may be an id or a year. */
+export const valueText = (key: string, value: string | number): string =>
+  key === "amount" && typeof value === "number" ? amountText(value) : String(value)
+
+/** A role's name as words. */
+export const roleText = (role: Role): string => role.replaceAll("_", " ")
+
+const STATUS: Readonly<Record<string, string>> = {
+  waiting_approval: "waiting for approval",
+  waiting_input: "waiting for an answer"
+}
+/** A status or an outcome as words. */
+export const statusText = (status: string): string => STATUS[status] ?? status.replaceAll("_", " ")
+
+/** Why a run ended as it did, when its status alone does not say. */
+export const whyEnded = (run: Run): string | undefined =>
+  run.outcome === undefined || run.outcome === run.status ? undefined : statusText(run.outcome)
+
+/** What a run is about, from the ids and amounts it was started with: what tells two runs of one agent apart. */
+export const aboutRun = (run: Run): string =>
+  Object.entries(run.summary)
+    .filter(([key]) => key !== "outcome" && key !== "test")
+    .slice(0, 3)
+    .map(([key, value]) => valueText(key, value))
+    .join(" · ")
+
+const PROVIDERS: Readonly<Record<string, string>> = { anthropic: "Anthropic", openai: "OpenAI" }
+
+/** What a key setting is for. */
+export const slotText = (slot: string): string => {
+  const model = /^llm\.([^.]+)\.apiKey$/.exec(slot)?.[1]
+  if (model !== undefined) return `Model key: ${PROVIDERS[model] ?? model}`
+  const database = /^db\.(.+)\.url$/.exec(slot)?.[1]
+  if (database !== undefined) return `Database login: ${database}`
+  const server = /^mcp\.([^.]+)\.(.+)$/.exec(slot)
+  if (server !== null) return `Catalog server ${server[1]}: ${server[2]}`
+  return slot
+}
+
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const
+const whole = (field: string) => /^\d{1,2}$/.test(field) ? Number(field) : undefined
+
+/** The common cron lines as words; undefined for one that is better read as it is written. */
+export const cronText = (cron: string): string | undefined => {
+  const fields = cron.trim().split(/\s+/)
+  if (fields.length !== 5) return undefined
+  const [minute, hour, day, month, weekday] = fields as [string, string, string, string, string]
+  if (month !== "*") return undefined
+  const everyDay = day === "*" && weekday === "*"
+  const step = /^\*\/(\d{1,2})$/.exec(minute)?.[1]
+  if (step !== undefined) return everyDay && hour === "*" ? `every ${count(Number(step), "minute")}` : undefined
+  const m = whole(minute)
+  if (m === undefined) return undefined
+  const mm = String(m).padStart(2, "0")
+  if (hour === "*") return everyDay ? `every hour at ${mm} minutes past` : undefined
+  const h = whole(hour)
+  if (h === undefined) return undefined
+  const at = `at ${String(h).padStart(2, "0")}:${mm}`
+  if (everyDay) return `every day ${at}`
+  if (day === "*" && weekday === "1-5") return `Monday to Friday ${at}`
+  const one = whole(weekday)
+  if (day === "*" && one !== undefined && one <= 7) return `every ${DAYS[one % 7]} ${at}`
+  const date = whole(day)
+  return weekday === "*" && date !== undefined ? `on day ${date} of every month ${at}` : undefined
+}
+
+const EVERY: Readonly<Record<string, string>> = { s: "second", m: "minute", h: "hour", d: "day" }
+
+/** When a schedule runs, as words; a cron line beyond the common ones stays as it is written. */
+export const scheduleText = (schedule: NonNullable<JobView["schedule"]>): string => {
+  if (schedule.cron !== undefined) {
+    const said = cronText(schedule.cron)
+    const zone = schedule.timezone === undefined ? "" : ` (${schedule.timezone})`
+    return `${said ?? `cron ${schedule.cron}`}${zone}`
+  }
+  const every = /^(\d+)([smhd])$/.exec(schedule.every ?? "")
+  return every === null ? `every ${schedule.every ?? ""}` : Number(every[1]) === 1
+    ? `every ${EVERY[every[2]!]}`
+    : `every ${count(Number(every[1]), EVERY[every[2]!]!)}`
+}

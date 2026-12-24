@@ -6,8 +6,22 @@ import { Html } from "effect/ui/html"
 import { DeleteSkill, SaveSkill } from "../api/commands"
 import { GetDefinitions } from "../api/queries"
 import { DEFAULT_SKILL_TEXT } from "../forms"
+import { matches, paginate } from "../list"
 import { short } from "../short"
-import { ConfirmButton, failureText, Loading, Missing, PageHeader, PartOfPack, Problem } from "../ui"
+import {
+  Accordion,
+  ConfirmButton,
+  EmptyState,
+  failureText,
+  Loading,
+  Missing,
+  PageHeader,
+  Pager,
+  PartOfPack,
+  Problem,
+  SearchBox
+} from "../ui"
+import { firstLine } from "../words"
 
 /** Text a person wrote: the template as it stands says nothing an agent could follow. */
 const written = (text: string) => text.trim() !== "" && text.trim() !== DEFAULT_SKILL_TEXT.trim()
@@ -134,19 +148,18 @@ const SkillCard = Html.component({
       }))
     }
     const made = s.origin === "console"
-    return h.div.class("card").attr("aria-label", `skill ${s.id}`).children(
-      h.div(
-        h.strong(s.id),
-        " ",
+    return h.div.class("card", "job").attr("aria-label", `skill ${s.id}`).children(
+      h.div.class("job-head").children(
+        h.h2(s.id),
         h.span.class("badge").children(made ? "made here" : "from git")
       ),
-      h.div(s.description),
+      h.p.class("lead").children(s.description),
       h.div.class("muted").children(
         `${s.usedBy.length > 0 ? `Read by ${s.usedBy.join(", ")}` : "No agent reads it"}${
           s.createdBy ? ` · created by ${s.createdBy}` : ""
         }${s.updatedBy ? ` · changed by ${s.updatedBy}` : ""} · version ${short(s.version)}`
       ),
-      h.details(h.summary("Instructions"), h.div.class("wrap").children(s.text)),
+      Accordion(h, { title: "Instructions", hint: firstLine(s.text) }, h.div.class("wrap", "long").children(s.text)),
       s.pack !== undefined && PartOfPack(h, s.pack),
       made && canChange && s.pack === undefined && h.div.class("row").children(
         h.button.attr("type", "button").on("click", SkillCardMessage.ClickedEdit()).children("Edit"),
@@ -161,24 +174,33 @@ const SkillCard = Html.component({
   }
 })
 
-const SkillsPageMessage = UiSchema.TaggedEnum({ ClickedNew: {}, ClosedForm: {} })
+const SkillsPageMessage = UiSchema.TaggedEnum({
+  ClickedNew: {},
+  ClosedForm: {},
+  UpdatedSearch: { search: Schema.String },
+  WentToPage: { page: Schema.Number }
+})
 
 /** The tenant's skills: those from git, read here, and those written here. */
 export const SkillsPage = Html.component({
   name: "SkillsPage",
-  model: Schema.Struct({ adding: Schema.Boolean }),
+  model: Schema.Struct({ adding: Schema.Boolean, search: Schema.String, page: Schema.Number }),
   message: SkillsPageMessage,
   queries: { view: { query: GetDefinitions, args: () => ({}) } }
 }).make({
-  init: () => ({ adding: false }),
+  init: () => ({ adding: false, search: "", page: 0 }),
   update: {
     ClickedNew: ($) => $.evolve({ adding: true }),
-    ClosedForm: ($) => $.evolve({ adding: false })
+    ClosedForm: ($) => $.evolve({ adding: false }),
+    // A new search starts from its first page.
+    UpdatedSearch: ($, { search }) => $.evolve({ search, page: 0 }),
+    WentToPage: ($, { page }) => $.evolve({ page })
   },
   view: (h, m) =>
     h.section(
-      PageHeader(h, "Skills"),
-      h.p.class("muted").children(
+      PageHeader(
+        h,
+        "Skills",
         "A skill is instructions an agent reads when it needs them: it sees each skill's name and when to read it. "
           + "What a skill says is followed, so write it as you would instructions. It gives no tool and changes no "
           + "rule. Skills from git are changed in git."
@@ -186,8 +208,10 @@ export const SkillsPage = Html.component({
       AsyncResult.match(h.queries.view, {
         onInitial: () => Loading(h),
         onFailure: (f) => Problem(h, failureText(f)),
-        onSuccess: ({ value: view }) =>
-          h.div(
+        onSuccess: ({ value: view }) => {
+          const found = view.skills.filter((s) => matches(m.search, [s.id, s.description, s.text, ...s.usedBy]))
+          const paged = paginate(found, m.page)
+          return h.div(
             view.canCreate && !m.adding && h.button.class("primary").attr("type", "button")
               .on("click", SkillsPageMessage.ClickedNew()).children("New skill"),
             m.adding && SkillForm(h, {
@@ -195,9 +219,34 @@ export const SkillsPage = Html.component({
               props: { initial: null },
               onEmit: { Closed: () => SkillsPageMessage.ClosedForm() }
             }),
-            view.skills.length === 0 && h.p.class("muted").children("There are no skills yet."),
-            ...view.skills.map((skill) => SkillCard(h, { key: skill.id, props: { skill, canChange: view.canCreate } }))
+            view.skills.length === 0
+              ? EmptyState(
+                h,
+                "There are no skills yet.",
+                view.canCreate
+                  ? "Write one for a rule several agents follow, and choose it in each agent."
+                  : "A skill appears here once a tenant administrator has written one."
+              )
+              : h.div.key("find").class("row", "wrapping", "filters").children(
+                SearchBox(h, {
+                  label: "Find a skill",
+                  placeholder: "Find by name, text or agent",
+                  value: m.search,
+                  onInput: (search) => SkillsPageMessage.UpdatedSearch({ search })
+                }),
+                Pager(h, {
+                  noun: "skills",
+                  one: "skill",
+                  paged,
+                  previous: SkillsPageMessage.WentToPage({ page: paged.page - 1 }),
+                  next: SkillsPageMessage.WentToPage({ page: paged.page + 1 })
+                })
+              ),
+            view.skills.length > 0 && found.length === 0 &&
+              h.p.key("none").class("muted").children("No skill matches. Clear the search."),
+            ...paged.items.map((skill) => SkillCard(h, { key: skill.id, props: { skill, canChange: view.canCreate } }))
           )
+        }
       })
     )
 })

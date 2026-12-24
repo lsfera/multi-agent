@@ -6,7 +6,7 @@ import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Bind, GrantPlugin, RemovePlugin, TryPluginTool } from "../api/commands"
 import { GetConfig, GetPlugins } from "../api/queries"
-import { ConfirmButton, failureText, Loading, PageHeader, Problem } from "../ui"
+import { ConfirmButton, EmptyState, failureText, Loading, PageHeader, Problem } from "../ui"
 
 const statusOf = (p: PluginView): { text: string; badge: string } => {
   const g = p.grant
@@ -322,17 +322,18 @@ export const CatalogPage = Html.component({
   update: ($) => $.model,
   view: (h) =>
     h.section(
-      PageHeader(h, "Catalog"),
-      h.p.class("muted").children(
-        "MCP servers this platform can run or reach. Nothing is installed or called until a tenant administrator has "
-          + "reviewed an entry and granted it."
+      PageHeader(
+        h,
+        "Catalog",
+        "Servers of ready-made tools (MCP) this platform can run or reach. Nothing is installed or called until a "
+          + "tenant administrator has reviewed an entry and granted it."
       ),
       AsyncResult.match(h.queries.plugins, {
         onInitial: () => Loading(h),
         onFailure: (f) => Problem(h, failureText(f)),
         onSuccess: ({ value: plugins }) =>
           plugins.length === 0
-            ? h.p.class("muted").children("The catalog is empty.")
+            ? EmptyState(h, "The catalog is empty.", "Its entries are reviewed in git, in the folder mcp-catalog.")
             : h.div(...plugins.map((plugin) => PluginCard(h, { key: plugin.id, props: { plugin } })))
       })
     )

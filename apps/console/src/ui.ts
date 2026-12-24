@@ -5,6 +5,7 @@ import { Html } from "effect/ui/html"
 import { type Paged } from "./list"
 import { AppRoute, runHref } from "./routes"
 import { ago, exact } from "./time"
+import { count, statusText } from "./words"
 
 // Pieces every page uses: plain view functions for what holds no state, components for what does.
 
@@ -18,8 +19,8 @@ export const RunLink = <M>(h: Html.H<M>, id: string, text?: string) =>
 /** Shown until the first answer arrives, so an empty page is never mistaken for "nothing there". */
 export const Loading = <M>(h: Html.H<M>) => h.p.class("muted").attr("role", "status").children("Loading…")
 
-/** A failure to read or change something, in words. */
-export const Problem = <M>(h: Html.H<M>, message: string) => h.p.class("error").children(message)
+/** A failure to read or change something, in words, said to a screen reader as it appears. */
+export const Problem = <M>(h: Html.H<M>, message: string) => h.p.class("error").attr("role", "alert").children(message)
 
 /** Why a read failed, in words: the API's own message when it gave one. */
 export const failureText = <A>(result: AsyncResult.Failure<A, { readonly message: string }>) =>
@@ -34,7 +35,7 @@ export const failureText = <A>(result: AsyncResult.Failure<A, { readonly message
  */
 export const PageHeader = <M>(h: Html.H<M>, title: string, description?: string) =>
   h.div.class("page-header").children(
-    h.h2(title),
+    h.h1(title),
     description === undefined ? null : h.p.class("lead").children(description)
   )
 
@@ -50,10 +51,10 @@ export const EmptyState = <M>(h: Html.H<M>, title: string, hint?: string) =>
  * card still tells enough to know whether to open it. The browser keeps it open or shut across redraws. `open`: how it
  * starts.
  */
-export const Accordion = <M>(
+export const Accordion = <M, R = never>(
   h: Html.H<M>,
   options: { readonly title: string; readonly hint?: string; readonly open?: boolean },
-  ...body: View.Children<M, never>
+  ...body: View.Children<M, R>
 ) =>
   h.details.key(options.title).class("accordion").attr("open", options.open === true ? "" : undefined).children(
     h.summary.children(
@@ -84,13 +85,20 @@ export const SearchBox = <M>(
  */
 export const Pager = <M>(
   h: Html.H<M>,
-  options: { readonly noun: string; readonly paged: Paged<unknown>; readonly previous: M; readonly next: M }
+  options: {
+    readonly noun: string
+    /** The noun for one of them. */
+    readonly one: string
+    readonly paged: Paged<unknown>
+    readonly previous: M
+    readonly next: M
+  }
 ) => {
   const { paged } = options
   const where = paged.total === 0
     ? `No ${options.noun}`
     : paged.pageCount === 1
-    ? `${paged.total} ${options.noun}`
+    ? count(paged.total, options.one, options.noun)
     : `${paged.from}–${paged.to} of ${paged.total} ${options.noun}`
   return h.div.class("pager").attrs({ role: "group", "aria-label": `Pages of ${options.noun}` }).children(
     h.span.class("muted").attr("role", "status").children(where),
@@ -126,7 +134,13 @@ export const Icon = <M>(h: Html.H<M>, name: "view" | "edit" | "run") => {
 
 /** A status as a small coloured word. */
 export const Badge = <M>(h: Html.H<M>, text: string) =>
-  h.span.class("badge", `badge-${text}`).children(text.replaceAll("_", " "))
+  h.span.class("badge", `badge-${text}`).children(statusText(text))
+
+/**
+ * A cell of a table that turns into one block a row on a narrow screen (`table.stack`): there the column's name stands
+ * before the value, since the heading row is out of sight.
+ */
+export const Cell = <M>(h: Html.H<M>, column: string) => h.td.key(column).attr("data-column", column)
 
 /** That a definition came with a pack, which is why it has no way to change it here. */
 export const PartOfPack = <M>(h: Html.H<M>, pack: { readonly title: string; readonly origin: "git" | "file" }) =>

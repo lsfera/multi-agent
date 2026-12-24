@@ -1,0 +1,124 @@
+import type { Run } from "@agent-platform/contracts"
+import { RunIdSchema, TenantIdSchema } from "@agent-platform/contracts"
+import { describe, expect, it } from "vitest"
+import {
+  aboutRun,
+  amountText,
+  count,
+  cronText,
+  fieldText,
+  firstLine,
+  scheduleText,
+  slotText,
+  statusText,
+  valueText,
+  whyEnded
+} from "./words"
+
+const run = (over: Partial<Run> = {}): Run => ({
+  id: RunIdSchema.make("run-1"),
+  tenant: TenantIdSchema.make("acme"),
+  agentId: "refund-agent",
+  status: "running",
+  startedAt: "2026-12-23T10:00:00.000Z",
+  requester: "bob",
+  summary: {},
+  ...over
+})
+
+describe("words", () => {
+  it("counts one thing as one", () => {
+    expect([count(0, "tool"), count(1, "tool"), count(2, "tool")]).toEqual(["0 tools", "1 tool", "2 tools"])
+    expect(count(2, "reply", "replies")).toBe("2 replies")
+  })
+  it("shows a long text by its first line", () => {
+    expect(firstLine("\n  Say what is out.\nLook at every shelf.")).toBe("Say what is out.")
+    expect(firstLine("x".repeat(500))).toHaveLength(160)
+    expect(firstLine("")).toBe("")
+  })
+  it("reads field names of either style", () => {
+    expect(["orderId", "order_id", "amount", "line.unit-price"].map(fieldText)).toEqual([
+      "Order id",
+      "Order id",
+      "Amount",
+      "Line unit price"
+    ])
+    expect(fieldText("_")).toBe("_") // nothing to say it with, so as it is
+  })
+  it("shows cents only when there are any", () => {
+    expect(amountText(940)).toBe("940")
+    expect(amountText(35.5)).toMatch(/^35[.,]50$/)
+    expect(amountText(35.50519)).toMatch(/^35[.,]50519$/) // never rounded: it is what gets approved
+  })
+  it("writes only the amount as one: another number may be an id or a year", () => {
+    expect(valueText("amount", 1234.5)).toBe(amountText(1234.5))
+    expect(valueText("year", 2026)).toBe("2026")
+    expect(valueText("orderNumber", 1234567)).toBe("1234567")
+    expect(valueText("item", "I-1")).toBe("I-1")
+    expect(aboutRun(run({ summary: { year: 2026, amount: 0 } }))).toBe("2026 · 0")
+  })
+  it("says a status, and why a run ended when the status does not", () => {
+    expect(statusText("waiting_input")).toBe("waiting for an answer")
+    expect(statusText("step_limit")).toBe("step limit")
+    expect(whyEnded(run())).toBeUndefined()
+    expect(whyEnded(run({ status: "succeeded", outcome: "succeeded" }))).toBeUndefined()
+    expect(whyEnded(run({ status: "failed", outcome: "step_limit" }))).toBe("step limit")
+  })
+  it("tells runs apart by what they were started with", () => {
+    expect(aboutRun(run())).toBe("")
+    expect(aboutRun(run({ summary: { orderId: "order-1", amount: 12, outcome: "x", test: "t" } }))).toBe("order-1 · 12")
+  })
+  it("names what a key is for, and leaves a name it does not know", () => {
+    expect(slotText("llm.anthropic.apiKey")).toBe("Model key: Anthropic")
+    expect(slotText("llm.mistral.apiKey")).toBe("Model key: mistral")
+    expect(slotText("db.shop.url")).toBe("Database login: shop")
+    expect(slotText("mcp.fake-kb.password")).toBe("Catalog server fake-kb: password")
+    expect(slotText("other")).toBe("other")
+  })
+  it("reads the common cron lines", () => {
+    expect([
+      "0 2 * * *",
+      "30 9 * * 1-5",
+      "0 9 * * 1",
+      "0 9 * * 0",
+      "0 9 * * 7",
+      "15 * * * *",
+      "*/10 * * * *",
+      "0 6 1 * *"
+    ].map(cronText)).toEqual([
+      "every day at 02:00",
+      "Monday to Friday at 09:30",
+      "every Monday at 09:00",
+      "every Sunday at 09:00",
+      "every Sunday at 09:00",
+      "every hour at 15 minutes past",
+      "every 10 minutes",
+      "on day 1 of every month at 06:00"
+    ])
+  })
+  it("does not guess at the others", () => {
+    // Said wrongly, a schedule is worse than a cron line.
+    for (
+      const cron of [
+        "0 9 1 * 1",
+        "0 9 * 6 *",
+        "0 9,17 * * *",
+        "0 9-17 * * *",
+        "*/10 9 * * *",
+        "*/10 * * * 1",
+        "0 * * * 1",
+        "0 9 * * 1,3",
+        "0 0 9 * * *",
+        ""
+      ]
+    ) expect(cronText(cron), cron).toBeUndefined()
+    expect(scheduleText({ cron: "0 9 1 * 1", timezone: "Europe/Rome", overlap: "skip" })).toBe(
+      "cron 0 9 1 * 1 (Europe/Rome)"
+    )
+  })
+  it("reads an interval", () => {
+    expect(scheduleText({ every: "1d", overlap: "skip" })).toBe("every day")
+    expect(scheduleText({ every: "15m", overlap: "skip" })).toBe("every 15 minutes")
+    expect(scheduleText({ every: "PT5M", overlap: "skip" })).toBe("every PT5M")
+  })
+})

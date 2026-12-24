@@ -1,9 +1,9 @@
 import type { User } from "@agent-platform/contracts"
 import { MeSchema } from "@agent-platform/contracts"
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Head, Query, Router, UiSchema } from "effect/ui"
-import { Html, HtmlHead } from "effect/ui/html"
+import { Html, HtmlCommand, HtmlHead } from "effect/ui/html"
 import { GetApprovals, GetAuthConfig, GetDevUsers } from "./api/queries"
 import { ResumeSession, SignInAsDevUser, SignOut, StartOidcSignIn } from "./api/session"
 import { type NavGroup, pageFor, pageHref, pageOf, titleOf, visiblePages } from "./nav"
@@ -22,7 +22,14 @@ import { SkillsPage } from "./pages/SkillsPage"
 import { AppRoute } from "./routes"
 import { RunView } from "./run/RunView"
 import { ThemePicker } from "./theme"
-import { Now, Problem } from "./ui"
+import { aria, Now, Problem } from "./ui"
+
+/** Reads everything again, as the browser's own button does. */
+const ReloadPage = Command.make(
+  "console/ReloadPage",
+  {},
+  () => Effect.sync(() => window.location.reload()).pipe(Effect.as(Component.noop))
+)
 
 // ---- Signing in ----
 
@@ -31,7 +38,8 @@ const LoginMessage = UiSchema.TaggedEnum({
   ClickedOrganizationSignIn: {},
   SucceededSignIn: { me: MeSchema },
   FailedSignIn: { reason: Schema.String },
-  LeftForSignIn: {}
+  LeftForSignIn: {},
+  ClickedRetry: {}
 })
 const LoginEvents = UiSchema.TaggedEnum({ SignedIn: { me: MeSchema } })
 
@@ -74,20 +82,23 @@ const Login = Html.component({
     },
     SucceededSignIn: ($, { me }) => $.emit(LoginEvents.SignedIn({ me })),
     FailedSignIn: ($, { reason }) => $.evolve({ error: reason }),
-    LeftForSignIn: ($) => $.model
+    LeftForSignIn: ($) => $.model,
+    ClickedRetry: ($) => $.run(ReloadPage.make())
   },
   view: (h, model) =>
     AsyncResult.match(h.queries.config, {
       onInitial: () => h.p.class("muted", "pad").attr("role", "status").children("Loading…"),
-      onFailure: (f) =>
-        h.div.class("login", "card").children(
-          h.h2("Sign in"),
-          Problem(h, AsyncResult.isFailure(f) ? "The control API cannot be reached." : "")
+      onFailure: () =>
+        h.main.class("login", "card").children(
+          h.h1("Sign in"),
+          Problem(h, "The platform cannot be reached. It may be starting, or your connection may be down."),
+          h.button.class("primary").attr("type", "button").on("click", LoginMessage.ClickedRetry())
+            .children("Try again")
         ),
       onSuccess: ({ value: config }) =>
         config.mode === "oidc"
-          ? h.div.class("login", "card").children(
-            h.h2("Sign in"),
+          ? h.main.class("login", "card").children(
+            h.h1("Sign in"),
             model.error !== null && Problem(h, model.error),
             h.button.class("primary")
               .disabled(h.isRunning(StartOidcSignIn))
@@ -95,8 +106,8 @@ const Login = Html.component({
               .children("Sign in with your organization account"),
             ThemePicker(h, { key: "theme" })
           )
-          : h.div.class("login", "card").children(
-            h.h2("Sign in (dev only)"),
+          : h.main.class("login", "card").children(
+            h.h1("Sign in (dev only)"),
             h.p.class("muted").children("Demo accounts. Real sign-in (OpenID Connect) replaces this."),
             model.error !== null && Problem(h, model.error),
             AsyncResult.isSuccess(h.queries.users)
@@ -114,7 +125,14 @@ const Login = Html.component({
 
 // ---- Signed in ----
 
-const ShellMessage = UiSchema.TaggedEnum({ ClickedSignOut: {} })
+const ShellMessage = UiSchema.TaggedEnum({
+  ClickedSignOut: {},
+  ClickedMenu: {},
+  WentToPage: {},
+  ClickedSkip: {},
+  FocusedMain: {}
+})
+const Main = Html.ref("Main", "main")
 const ShellEvents = UiSchema.TaggedEnum({ SignedOut: {} })
 
 const canApprove = (user: User) => visiblePages(user).some((p) => p.id === "Approvals")
@@ -123,7 +141,8 @@ const canApprove = (user: User) => visiblePages(user).some((p) => p.id === "Appr
 const Shell = Html.component({
   name: "Shell",
   props: Schema.Struct({ me: MeSchema, route: AppRoute }),
-  model: Schema.Null,
+  /** Whether the menu is open on a narrow screen; a wide one always shows it. */
+  model: Schema.Struct({ menu: Schema.Boolean }),
   message: ShellMessage,
   events: ShellEvents,
   queries: {
@@ -134,10 +153,16 @@ const Shell = Html.component({
     }
   }
 }).make({
-  init: () => null,
-  update: { ClickedSignOut: ($) => $.emit(ShellEvents.SignedOut()) },
+  init: () => ({ menu: false }),
+  update: {
+    ClickedSignOut: ($) => $.emit(ShellEvents.SignedOut()),
+    ClickedMenu: ($) => $.evolve({ menu: (open) => !open }),
+    WentToPage: ($) => $.evolve({ menu: false }),
+    ClickedSkip: ($) => $.run(HtmlCommand.focus(Main, () => ShellMessage.FocusedMain())),
+    FocusedMain: ($) => $.model
+  },
   head: ({ props }) => [Head.title(titleOf(pageFor(props.me.user, props.route)))],
-  view: (h) => {
+  view: (h, model) => {
     const { user } = h.props.me
     const route = pageFor(user, h.props.route)
     const tabs = visiblePages(user)
@@ -149,9 +174,24 @@ const Shell = Html.component({
       .map((g) => ({ group: g, items: tabs.filter((t) => t.group === g) }))
       .filter((g) => g.items.length > 0)
     return h.div.class("shell").children(
-      h.aside.class("sidebar").children(
-        h.strong.class("brand").children("Agent platform"),
-        h.nav.attr("aria-label", "Pages").children(
+      // For a keyboard: past the menu, straight to the page. A button, since a link to an anchor would be a route here.
+      h.button.class("skip").attr("type", "button").on("click", ShellMessage.ClickedSkip()).children("Skip the menu"),
+      h.aside.class("sidebar", model.menu && "open").children(
+        h.div.class("brand-row").children(
+          h.strong.class("brand").children("Agent platform"),
+          h.button.class("menu-button").attrs({
+            type: "button",
+            "aria-expanded": aria(model.menu),
+            "aria-controls": "menu"
+          }).on("click", ShellMessage.ClickedMenu()).children(
+            "Menu",
+            waiting > 0 && h.span.class("count").children(
+              String(waiting),
+              h.span.class("sr-only").children(waiting === 1 ? " approval waiting" : " approvals waiting")
+            )
+          )
+        ),
+        h.nav.attrs({ id: "menu", "aria-label": "Pages" }).children(
           groups.map((g) =>
             h.div.key(g.group).class("nav-group").children(
               h.span.class("nav-title").children(groupTitle[g.group]),
@@ -160,6 +200,7 @@ const Shell = Html.component({
                   .attr("href", pageHref(t.id))
                   .class("tab", t.id === current && "active")
                   .attr("aria-current", t.id === current ? "page" : undefined)
+                  .on("click", ShellMessage.WentToPage())
                   .children(
                     t.label,
                     t.id === "Approvals" && waiting > 0 &&
@@ -177,13 +218,13 @@ const Shell = Html.component({
           )
         )
       ),
-      h.main.class(wide && "wide").children(
+      h.main.ref(Main).attr("tabindex", "-1").class(wide && "wide").children(
         tabs.length === 0 && h.p("Your account has no console role."),
         route === undefined ? null : AppRoute.match(route, {
           Root: () => null,
           NotFound: () => null,
           Home: () => HomePage(h, { key: "home", props: { user } }),
-          Approvals: () => ApprovalsPage(h, { key: "approvals" }),
+          Approvals: () => ApprovalsPage(h, { key: "approvals", props: { user } }),
           Runs: () => RunsPage(h, { key: "runs" }),
           Run: (r) => RunView(h, { key: `run:${r.params.id}`, props: { id: r.params.id } }),
           Chat: (r) =>
@@ -193,7 +234,8 @@ const Shell = Html.component({
             IntegrationsPage(h, { key: `apis?${r.search.find ?? ""}`, props: { user, find: r.search.find ?? "" } }),
           Packs: () => PacksPage(h, { key: "packs", props: { user } }),
           Catalog: () => CatalogPage(h, { key: "catalog" }),
-          Agents: () => AgentsPage(h, { key: "agents", props: { user } }),
+          Agents: (r) =>
+            AgentsPage(h, { key: `agents?${r.search.find ?? ""}`, props: { user, find: r.search.find ?? "" } }),
           Skills: () => SkillsPage(h, { key: "skills" }),
           Jobs: (r) => JobsPage(h, { key: `jobs?${r.search.find ?? ""}`, props: { user, find: r.search.find ?? "" } }),
           Keys: () => KeysPage(h, { key: "keys" }),
