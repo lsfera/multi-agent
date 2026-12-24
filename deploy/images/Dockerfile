@@ -125,8 +125,8 @@ COPY packs /content/packs
 # As the user of the images that read it (node, 1000).
 RUN mkdir /shared && chown 1000:1000 /shared
 USER 1000:1000
-# `cp -a /content/. /shared/` is the whole job: the volume is the init container's to fill.
-ENTRYPOINT ["cp", "-a", "/content/.", "/shared/"]
+# The whole job: the volume is the init container's to fill. The copies are this user's (-R, not -a).
+ENTRYPOINT ["cp", "-R", "/content/.", "/shared/"]
 
 # ---- release: what an operator installs from (deploy/release/push.sh). It names the images above by their digest, and the
 # version of the database that its API wants:   docker run --rm <release> | tar -x -C <folder> ----

@@ -175,8 +175,10 @@ const main = async () => {
   let earlier
   if (process.env.FROM) {
     earlier = await got(process.env.FROM, "earlier").catch((e) => {
-      if (!e.message.includes("not found")) throw e
-      console.log(`     there is no ${process.env.FROM} yet: both releases are this one`)
+      // GitHub's registry says "denied" for what does not exist, as for what is private: so it is said aloud.
+      if (!/not found|denied/.test(e.message)) throw e
+      const warning = process.env.GITHUB_ACTIONS ? "::warning::" : "     "
+      console.log(`${warning}${process.env.FROM} cannot be pulled, so no upgrade is tried: both releases are this one`)
     })
   }
   if (!earlier) {
