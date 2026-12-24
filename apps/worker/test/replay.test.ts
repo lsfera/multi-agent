@@ -47,9 +47,12 @@ const EXPECTED = [
   "stopped-while-waiting-for-its-turn",
   // The same scenario under the workflow of before "stop-before-acting", which still made the call. Not recordable again.
   "earlier-stopped-while-thinking",
+  // Parked at once at a step that found another version, as before "other-version". Not recordable again either.
+  "earlier-parked-at-another-version",
   "team-approved",
   "team-one-rejected",
   "team-stopped",
   "team-trial-stops-at-a-write",
-  "waited-for-its-turn"
+  "waited-for-its-turn",
+  "waited-for-its-version"
 ]

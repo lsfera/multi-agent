@@ -21,6 +21,7 @@ import {
   turnGranted
 } from "../domain/events"
 import { runId } from "../domain/ids"
+import { announced, type OnRecord, type Served } from "../domain/registrations"
 import { applyReport, isEnded } from "../domain/run"
 import { jobOfRun } from "../domain/run-ids"
 import { isAtWork, nextTurns, type TurnLimits } from "../domain/turns"
@@ -570,9 +571,21 @@ export class MemoryStore implements Store {
     Effect.sync(() => [...this.undelivered].slice(0, 100).flatMap((id) => this.approvals.get(id) ?? []))
   markDelivered = (id: ApprovalId) => Effect.sync(() => void this.undelivered.delete(id))
   listAgents = (tenant: TenantId) => Effect.sync(() => this.agents.filter((a) => a.tenant === tenant))
-  upsertAgent = (a: Agent) => Effect.sync(() => {
+  /** Of an agent that workers announced: since when, and since when another version is announced. */
+  private readonly announcements = new Map<string, Omit<OnRecord, "agent">>()
+  private putAgent(a: Agent, times: Omit<OnRecord, "agent"> = {}) {
     this.agents = [...this.agents.filter((x) => !(x.id === a.id && x.tenant === a.tenant)), a]
-  })
+    this.announcements.set(`${a.tenant}/${a.id}`, times)
+  }
+  upsertAgent = (a: Agent) => Effect.sync(() => this.putAgent(a))
+  announceAgent = (a: Agent, served: Served) =>
+    Effect.sync(() => {
+      const agent = this.agents.find((x) => x.id === a.id && x.tenant === a.tenant)
+      const known = agent && { agent, ...this.announcements.get(`${a.tenant}/${a.id}`) }
+      const { keep, standing } = announced(known, a, served, Date.now())
+      if (keep) this.putAgent(keep.agent, { since: keep.since, by: keep.by, contestedAt: keep.contestedAt })
+      return standing
+    })
   listAdmissions = (tenant: TenantId) =>
     Effect.sync(() => [...this.admissions.values()].filter((a) => a.tenant === tenant))
   putAdmission = (a: JobAdmission) =>

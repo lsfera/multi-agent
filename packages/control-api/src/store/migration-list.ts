@@ -280,5 +280,15 @@ export const migrations: readonly Migration[] = [
        CREATE INDEX IF NOT EXISTS runs_unended_tenant ON runs (tenant, status, started_at)
          WHERE status NOT IN ('succeeded', 'failed', 'cancelled')`
     ]
+  },
+  {
+    version: 26,
+    name: "several workers of one tenant",
+    statements: [
+      // Since when a worker serves the version on record, which one, and since when only another version is announced.
+      `ALTER TABLE agents ADD COLUMN IF NOT EXISTS served_since timestamptz,
+         ADD COLUMN IF NOT EXISTS served_by text,
+         ADD COLUMN IF NOT EXISTS contested_at timestamptz`
+    ]
   }
 ]

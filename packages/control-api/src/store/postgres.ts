@@ -11,6 +11,7 @@ import {
   type StoredEvent,
   turnGranted
 } from "../domain/events"
+import { announced, type Served } from "../domain/registrations"
 import { isEnded } from "../domain/run"
 import { jobOfRun } from "../domain/run-ids"
 import { nextTurns, type TurnLimits } from "../domain/turns"
@@ -257,6 +258,16 @@ const runValues = (r: Run) => [
   jobOfRun(r.id) ?? null
 ]
 /** Taken in the transaction that counts a tenant's runs at work and gives out places. */
+const LOCK_AGENT = "SELECT pg_advisory_xact_lock(hashtextextended('agent|' || $1::text || '|' || $2::text, 0))"
+/** Times as milliseconds, all on the database's clock. */
+const READ_AGENT = `SELECT a.doc, extract(epoch FROM clock_timestamp())::float8 * 1000 AS now,
+    extract(epoch FROM a.served_since)::float8 * 1000 AS since, a.served_by AS by,
+    extract(epoch FROM a.contested_at)::float8 * 1000 AS contested
+  FROM (VALUES (1)) one LEFT JOIN agents a ON a.tenant = $1 AND a.id = $2`
+const PUT_AGENT = `INSERT INTO agents (tenant, id, doc, served_since, contested_at, served_by)
+  VALUES ($1, $2, $3::jsonb, to_timestamp($4::float8 / 1000), to_timestamp($5::float8 / 1000), $6)
+  ON CONFLICT (tenant, id) DO UPDATE SET doc = EXCLUDED.doc, served_since = EXCLUDED.served_since,
+    contested_at = EXCLUDED.contested_at, served_by = EXCLUDED.served_by`
 const LOCK_TURNS = "SELECT pg_advisory_xact_lock(hashtextextended('turns|' || $1::text, 0))"
 const StandingRow = Schema.Struct({ status: RunStatusSchema, tenant: TenantIdSchema })
 const WorkingRows = Schema.Array(Schema.Struct({ job_id: Schema.NullOr(Schema.String), n: Schema.Number }))
@@ -328,6 +339,13 @@ const versionMetaRows = decodeRows(VersionMetaRow)
 const versionRows = decodeRows(VersionRow)
 /** The documents of a table that keeps each thing as one jsonb column. */
 const docs = <T>(rows: ReadonlyArray<{ readonly doc: T }>) => rows.map((r) => r.doc)
+const AnnouncedRow = Schema.Struct({
+  doc: Schema.NullOr(AgentSchema),
+  now: Schema.Number,
+  since: Schema.NullOr(Schema.Number),
+  by: Schema.NullOr(Schema.String),
+  contested: Schema.NullOr(Schema.Number)
+})
 const agentDocs = (rows: readonly unknown[]) => Effect.map(decodeRows(Schema.Struct({ doc: AgentSchema }))(rows), docs)
 const grantDocs = (rows: readonly unknown[]) => Effect.map(decodeRows(Schema.Struct({ doc: GrantSchema }))(rows), docs)
 const integrationDocs = (rows: readonly unknown[]) =>
@@ -853,11 +871,26 @@ export class PostgresStore implements Store {
     this.q("SELECT doc FROM agents WHERE tenant = $1 ORDER BY id", [tenant]).pipe(
       Effect.flatMap(agentDocs)
     )
-  upsertAgent = (a: Agent) =>
-    this.q(
-      "INSERT INTO agents (tenant, id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, id) DO UPDATE SET doc = EXCLUDED.doc",
-      [a.tenant, a.id, json(a)]
-    ).pipe(Effect.asVoid)
+  upsertAgent = (a: Agent) => this.q(PUT_AGENT, [a.tenant, a.id, json(a), null, null, null]).pipe(Effect.asVoid)
+  announceAgent = (a: Agent, served: Served) =>
+    this.atomically(async (query) => {
+      // One announcement of an agent after the other, a first one included: it has no row to lock yet.
+      await query(LOCK_AGENT, [a.tenant, a.id])
+      const { rows } = await query(READ_AGENT, [a.tenant, a.id])
+      const { by, contested, doc, now, since } = Schema.decodeUnknownSync(AnnouncedRow)(rows[0])
+      const known = doc === null ? undefined : {
+        agent: doc,
+        since: since ?? undefined,
+        by: by ?? undefined,
+        contestedAt: contested ?? undefined
+      }
+      const { keep, standing } = announced(known, a, served, now)
+      if (keep) {
+        const { agent, by, contestedAt, since } = keep
+        await query(PUT_AGENT, [a.tenant, a.id, json(agent), since ?? null, contestedAt ?? null, by ?? null])
+      }
+      return standing
+    })
 
   listAdmissions = (tenant: TenantId) =>
     this.q(

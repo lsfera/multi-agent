@@ -1,13 +1,15 @@
-import { Effect, Fiber } from "effect"
+import { Effect, Fiber, Logger } from "effect"
 import { TestClock } from "effect/testing"
 import { describe, expect, it } from "vitest"
 import {
   controlApiLedger,
   ControlApiUnavailable,
+  elapsedMs,
   fetchBinding,
   fetchGrants,
   fetchLimits,
   httpReporter,
+  keepAgentRegistered,
   postAgentRegistration
 } from "../src/index"
 
@@ -44,7 +46,59 @@ describe("what a worker reports", () => {
       .toThrow()
   })
 
-  it("registers an agent, and says when it is refused", async () => {
+  it("registers an agent, saying how long it has served it, and hears whether that version counts", async () => {
+    const api = answering(200, { current: false })
+    expect(await postAgentRegistration("http://api", "tok", { id: "a", servedForMs: 5 } as never, api.fetchImpl))
+      .toEqual({ current: false })
+    expect(JSON.parse(api.calls[0]!.init.body as string)).toEqual({ id: "a", servedForMs: 5 })
+    // An API from before answers without it: it counts whatever was said last.
+    expect(await postAgentRegistration("http://api", "tok", {} as never, answering(200, { ok: true }).fetchImpl))
+      .toEqual({ current: true })
+  })
+
+  it("repeats a registration with the time gone by since its version is served, through refusals", async () => {
+    const said: number[] = []
+    const reported: boolean[] = []
+    const logged: string[] = []
+    const answers = [
+      () => Promise.reject(new Error("down")),
+      () => Promise.reject(new Error("down")),
+      () => Promise.resolve({ current: true }),
+      () => Promise.resolve({ current: false }),
+      () => Promise.resolve({ current: false }),
+      () => Promise.resolve({ current: true })
+    ]
+    await Effect.runPromise(
+      Effect.gen(function*() {
+        const since = yield* elapsedMs
+        yield* TestClock.adjust("1 minute") // served for a minute before its first word
+        const kept = yield* Effect.forkChild(keepAgentRegistered(
+          (_signal, servedForMs) => {
+            said.push(servedForMs)
+            return answers[said.length - 1]?.() ?? new Promise(() => {})
+          },
+          { since, retryMs: 1000, refreshMs: 10_000, report: (ok) => reported.push(ok) }
+        ))
+        for (let i = 0; i < 45; i++) {
+          yield* TestClock.adjust("1 second")
+          yield* Effect.promise(() => new Promise((r) => setImmediate(r)))
+        }
+        yield* Fiber.interrupt(kept)
+      }).pipe(
+        Effect.provide(TestClock.layer()),
+        Effect.provide(Logger.layer([Logger.make(({ message }) => void logged.push(String(message)))]))
+      )
+    )
+    expect(said.slice(0, 6)).toEqual([60_000, 61_000, 62_000, 72_000, 82_000, 92_000])
+    expect(reported.slice(0, 6)).toEqual([false, false, true, true, true, true])
+    expect(logged).toEqual([
+      "Error: down; retrying",
+      "another worker has a newer version of an agent",
+      "this worker's version of an agent counts"
+    ])
+  })
+
+  it("says when a registration is refused", async () => {
     const refused = answering(500)
     await expect(postAgentRegistration("http://api", "tok", {} as never, refused.fetchImpl)).rejects.toThrow(
       "agent registration failed: 500"

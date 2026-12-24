@@ -568,6 +568,50 @@ describe("a run held to its versions", () => {
   })
 })
 
+describe("starting a run only with the agent it was started for", () => {
+  const input = { agentId: "a", tenant: "t", requester: "dave", input: {} }
+  const spec = "sha256:spec"
+  const start = async (over: Record<string, unknown>, options?: { onlyIfExpected: boolean }) => {
+    const h = harness()
+    const registry = new AgentRegistry().register(
+      { ...agent, specHash: spec, integrations: { stock: "sha256:one" } },
+      { "t.get": () => Effect.succeed({}), "t.put": () => Effect.succeed({}) }
+    )
+    return Effect.runPromise(
+      Effect.result(core.startRun({ ...input, ...over }, options)).pipe(
+        Effect.provide(Layer.merge(h.layer, Layer.succeed(Registry, registry)))
+      )
+    )
+  }
+  const release = (agent: string, one = "sha256:one") => ({ release: { id: "r", agent, integrations: { stock: one } } })
+  const parent = (agent: string) => ({
+    parent: { runId: "lead", step: 1, depth: 2, expect: { agent, integrations: { stock: "sha256:one" } } }
+  })
+
+  it.each([
+    ["what a manager admitted", release(spec)],
+    ["what its builder saw", { trial: { agent: spec } }],
+    ["what its lead holds it to", parent(spec)],
+    ["nothing in particular", {}]
+  ])("starts it with %s", async (_, over) => {
+    expect(await start(over, { onlyIfExpected: true })).toMatchObject({ _tag: "Success" })
+  })
+
+  it.each([
+    ["another version than the admitted one", release("sha256:other")],
+    ["another version of an API", release(spec, "sha256:two")],
+    ["a team the agent does not have", { release: { ...release(spec).release, team: { helper: { agent: "x" } } } }],
+    ["another version than its builder saw", { trial: { agent: "sha256:other" } }],
+    ["another version than its lead saw", parent("sha256:other")],
+    ["an agent this worker does not know", { agentId: "unknown" }]
+  ])("leaves it to another worker for %s", async (_, over) => {
+    expect(await start(over, { onlyIfExpected: true })).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "DefinitionChanged" }
+    })
+  })
+})
+
 describe("the run record", () => {
   const at = { runId: "run-1", activityId: "7", attempt: 2 }
 

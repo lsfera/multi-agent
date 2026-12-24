@@ -106,8 +106,14 @@ export const program = Effect.scoped(Effect.gen(function*() {
   })
   // Announce the agent to the control API, in the background for as long as the worker runs.
   yield* Effect.forkScoped(
-    keepAgentRegistered((signal) =>
-      postAgentRegistration(apiUrl, Redacted.value(ingestToken), { ...declaration, spec, tenant }, fetch, signal)
+    keepAgentRegistered((signal, servedForMs) =>
+      postAgentRegistration(
+        apiUrl,
+        Redacted.value(ingestToken),
+        { ...declaration, spec, tenant, servedForMs },
+        fetch,
+        signal
+      )
     )
   )
   return yield* runWorker({

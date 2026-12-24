@@ -15,10 +15,17 @@ import {
 import { anthropicGateway } from "@agent-platform/arc-llm/anthropic"
 import { loadSkills, skillsRoot } from "@agent-platform/arc-llm/skills"
 import { catalogRoot, entryIds, loadEntry, mergeCatalogs } from "@agent-platform/arc-mcp"
-import { AgentRegistry, CedarPolicyLive, reporterLayerFromPromises, runtimeLayer } from "@agent-platform/arc-runtime"
+import {
+  AgentRegistry,
+  canonicalHash,
+  CedarPolicyLive,
+  reporterLayerFromPromises,
+  runtimeLayer
+} from "@agent-platform/arc-runtime"
 import { runWorker, workOf } from "@agent-platform/arc-runtime/worker"
 import {
   controlApiLimits,
+  elapsedMs,
   fetchAgentDefinitions,
   httpReporter,
   keepAgentRegistered,
@@ -26,6 +33,7 @@ import {
 } from "@agent-platform/control-client"
 import { TelemetryLive } from "@agent-platform/telemetry"
 import { Config, Data, Effect, Layer, Option, Redacted, Ref } from "effect"
+import { randomUUID } from "node:crypto"
 import { serveHealth, WorkerHealth } from "./health"
 import type { ControlApi } from "./integrations"
 import { a2aPeers } from "./peers"
@@ -135,6 +143,11 @@ export const program = Effect.scoped(Effect.gen(function*() {
   const allowPlaintext = (yield* Config.Literals(["on", "off"], "DB_ALLOW_PLAINTEXT").pipe(
     Config.withDefault("off")
   )) === "on"
+  // WORKER_STEPS (100): how many model and tool calls this worker makes at once, for all its runs together.
+  const steps = yield* Config.Number("WORKER_STEPS").pipe(Config.withDefault(100))
+  if (!Number.isInteger(steps) || steps < 1) {
+    return yield* Effect.fail(new BadSetting({ message: "WORKER_STEPS must be a whole number, 1 or more" }))
+  }
   const local = yield* localCatalogs
 
   const folder = yield* configProvider({ documents: {}, folders: { agents: agentsDir } })
@@ -211,6 +224,19 @@ export const program = Effect.scoped(Effect.gen(function*() {
       }
     })
 
+  /** What this worker calls itself when it announces its agents. */
+  const worker = randomUUID()
+  /** Since when this worker serves each agent as it is now. Kept while it starts again for a change of another. */
+  const versions = new Map<string, { readonly version: string; readonly since: number }>()
+  const servedSince = (id: string, registration: unknown) =>
+    Effect.map(elapsedMs, (now) => {
+      const version = canonicalHash(registration)
+      const known = versions.get(id)
+      if (known?.version === version) return known.since
+      versions.set(id, { version, since: now })
+      return now
+    })
+
   const serve = (now: Look) =>
     Effect.scoped(Effect.gen(function*() {
       yield* Effect.addFinalizer(() => Effect.sync(() => health.reset()))
@@ -283,10 +309,19 @@ export const program = Effect.scoped(Effect.gen(function*() {
       for (const registration of registrations) {
         yield* Effect.forkScoped(
           keepAgentRegistered(
-            (signal) => postAgentRegistration(api.apiUrl, api.ingestToken, registration, fetch, signal),
-            undefined,
-            (ok) => health.isRegistered(registration.id, ok)
-          )
+            (signal, servedForMs) =>
+              postAgentRegistration(
+                api.apiUrl,
+                api.ingestToken,
+                { ...registration, servedForMs, worker },
+                fetch,
+                signal
+              ),
+            {
+              since: yield* servedSince(registration.id, registration),
+              report: (ok) => health.isRegistered(registration.id, ok)
+            }
+          ).pipe(Effect.annotateLogs({ agent: registration.id }))
         )
       }
       const where = Option.isSome(boxUrl) ? `, model steps in the box at ${boxUrl.value.origin}` : ""
@@ -295,6 +330,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
         runWorker({
           layer: Layer.merge(services, TelemetryLive("agent-worker")),
           ...work,
+          steps,
           onPolling: health.isPolling,
           onAccess: health.isAnswered,
           ...(Option.isSome(workflowBundle) ? { workflowBundle: workflowBundle.value } : {}),

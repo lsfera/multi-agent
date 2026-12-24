@@ -86,7 +86,7 @@ const setup = async (gitJobs: Job[] = [], given?: Store) => {
     return Object.fromEntries(view.integrations.map((i) => [i.id, i.version]))
   }
   /** What a worker sends once it serves a console agent. */
-  const register = async (over: Record<string, unknown> = {}) => {
+  const register = async (over: Record<string, unknown> = {}, servedForMs?: number) => {
     const spec = await Effect.runPromise(decodeSpec(agent(over)))
     return app.request("/internal/agents", {
       method: "POST",
@@ -107,7 +107,8 @@ const setup = async (gitJobs: Job[] = [], given?: Store) => {
           classification: "internal",
           capability: "stock.read"
         }],
-        limits: spec.limits
+        limits: spec.limits,
+        servedForMs
       })
     })
   }
@@ -570,6 +571,37 @@ describe("editing what was made in the console", () => {
     expect([(await t.jobs())[0]!.admission.status, await t.scheduled()]).toEqual(["stale", []])
     expect((await put(changed)).status).toBe(200) // the same again: no new version
     expect(await versions(t, "agent", "stock-helper")).toBe(2)
+  })
+
+  it("is not undone by a worker that still serves the version before", async () => {
+    const t = await made()
+    const changed = { instructions: "Answer from the tools, briefly." }
+    expect((await t.call("PUT", "/api/definitions/agents/stock-helper", "carol", agent(changed))).status).toBe(200)
+    const says = async (over: Record<string, unknown>, servedForMs: number) => {
+      const response = await t.register(over, servedForMs)
+      expect(response.status).toBe(200)
+      return ((await response.json()) as { current: boolean }).current
+    }
+    const registered = async () =>
+      (await Effect.runPromise(t.store.listAudit(runId("-")))).filter((a) =>
+        a.step === "agent.registered" && a.outcome.startsWith("stock-helper")
+      ).length
+    expect(await says(changed, 10_000)).toBe(true)
+    expect((await t.admit()).status).toBe(200)
+    const was = await registered()
+    for (let i = 0; i < 3; i++) {
+      expect(await says({}, 600_000)).toBe(false)
+      expect([(await t.jobs())[0]!.admission.status, await t.scheduled()]).toEqual(["admitted", ["stock-daily"]])
+      expect(await says(changed, 10_000)).toBe(true)
+    }
+    expect(await registered()).toBe(was)
+    // The version before is put back on purpose: a worker begins to serve it now. What was admitted counts again as soon
+    // as a worker begins to serve that.
+    expect(await says({}, 0)).toBe(true)
+    expect([(await t.jobs())[0]!.admission.status, await t.scheduled()]).toEqual(["stale", []])
+    await new Promise((r) => setTimeout(r, 1_100)) // two that begin within 1 s of each other began at once
+    expect(await says(changed, 0)).toBe(true)
+    expect([(await t.jobs())[0]!.admission.status, await t.scheduled()]).toEqual(["admitted", ["stock-daily"]])
   })
 
   it("saves a job again: another release, so its admission is stale and its schedule gone at once", async () => {

@@ -35,22 +35,29 @@ const asks = {
   brain: Layer.succeed(Brain, { next: () => Effect.succeed({ type: "ask", message: "Which order?" }) })
 }
 
+/** The refund agent with a version, as a worker that reads specs gives each. */
+const VERSIONED = "versioned-agent"
+
 async function withRun<T>(
   overrides: Partial<Faults>,
   body: (t: {
     mocks: ReturnType<typeof createMocks>
-    start: () => Promise<
+    start: (over?: Record<string, unknown>) => Promise<
       { workflowId: string; result(): Promise<unknown>; signal(name: string, arg: unknown): Promise<void> }
     >
     waitUntilWaiting: () => Promise<void>
+    /** From now on the worker has another version of every agent. */
+    change: () => void
   }) => Promise<T>,
   agent?: typeof asks
 ): Promise<T> {
   const mocks = createMocks(env.client, { ...defaultFaults(), approval: "never", ...overrides })
+  const registry = buildRegistry(mocks.services)
+    .register({ ...refundAgent, id: asks.agentId, conversation: true }, refundTools(mocks.services))
+    .register({ ...refundAgent, id: VERSIONED, specHash: "sha256:one" }, refundTools(mocks.services))
   const { activities, dispose, ready } = createRuntimeActivities(runtimeLayer({
     tenant: "acme",
-    registry: buildRegistry(mocks.services)
-      .register({ ...refundAgent, id: asks.agentId, conversation: true }, refundTools(mocks.services)),
+    registry,
     policy: mocks.policy,
     limits: fixedLimits(1000),
     brain: agent?.brain ?? mocks.brain,
@@ -62,16 +69,21 @@ async function withRun<T>(
   try {
     return await worker.runUntil(body({
       mocks,
-      start: () => env.client.workflow.start("agentRun", {
+      start: (over = {}) => env.client.workflow.start("agentRun", {
         taskQueue,
         workflowId: `run-${randomUUID()}`,
         args: [{
           agentId: agent?.agentId ?? refundAgent.id,
           tenant: "acme",
           requester: "dave",
-          input: { orderId: "order-123" }
+          input: { orderId: "order-123" },
+          ...over
         }]
       }),
+      change: () => {
+        const was = registry.agent.bind(registry)
+        registry.agent = (id) => Effect.map(was(id), (a) => ({ ...a, specHash: "sha256:two" }))
+      },
       // Real activities take real milliseconds, so wait (in real time) until the run is parked on the approval timer.
       waitUntilWaiting: async () => {
         for (let i = 0; i < 200 && !mocks.state.runs.some((r) => r.status === "waiting_approval"); i++) {
@@ -121,6 +133,70 @@ describe("a control API that is away", () => {
       // It got as far as asking a person, whom nobody plays here.
       expect(((await h.result()) as RunResult).status).toBe("approval_timeout")
       expect(t.mocks.state.runs[0]).toMatchObject({ runId: h.workflowId, status: "queued" })
+    })
+  }, 60_000)
+})
+
+describe("a run whose version of the agent no worker has", () => {
+  const MINUTE = 60_000
+  it("is parked after a minute, when no worker came that has it", async () => {
+    await withRun({}, async (t) => {
+      const before = await env.currentTimeMs()
+      const h = await t.start({ release: { id: "sha256:release", agent: "sha256:of-another-worker" } })
+      expect(((await h.result()) as RunResult).status).toBe("parked")
+      const took = (await env.currentTimeMs()) - before
+      expect(took).toBeGreaterThanOrEqual(MINUTE)
+      expect(took).toBeLessThan(1.5 * MINUTE)
+      expect(t.mocks.state.refunds.size).toBe(0)
+      expect(t.mocks.state.audit.map((a) => `${a.step} ${a.outcome}`)).toContain("release parked")
+    })
+  }, 60_000)
+})
+
+describe("a run that is stopped while it looks for a worker with its version", () => {
+  const ends = (t: { mocks: ReturnType<typeof createMocks> }) =>
+    t.mocks.state.audit.map((a) => `${a.step} ${a.outcome}`).slice(-1)
+
+  it("ends as stopped, at once, when it has not begun", async () => {
+    await withRun({}, async (t) => {
+      const before = await env.currentTimeMs()
+      const h = await t.start({ release: { id: "sha256:release", agent: "sha256:of-another-worker" } })
+      await env.sleep("20 seconds")
+      await h.signal("kill", undefined)
+      expect(((await h.result()) as RunResult).status).toBe("cancelled")
+      expect((await env.currentTimeMs()) - before).toBeLessThan(40_000)
+      expect(ends(t)).toEqual(["finish cancelled"])
+    })
+  }, 60_000)
+
+  it("ends as stopped, at once, when its worker went on to another version", async () => {
+    let change = () => {}
+    await withRun({ whileAsking: async () => change() }, async (t) => {
+      change = t.change // it has begun, and has asked its model nothing yet
+      const h = await t.start({ agentId: VERSIONED })
+      await env.sleep("20 seconds")
+      await h.signal("kill", undefined)
+      expect(((await h.result()) as RunResult).status).toBe("cancelled")
+      expect(ends(t)).toEqual(["definitions_changed cancelled"])
+      // Six tries at once, one every 2 s for 20 s, and none once it is stopped.
+      const { events } = await env.client.workflow.getHandle(h.workflowId).fetchHistory()
+      const tries = events!.filter((e) => e.activityTaskScheduledEventAttributes?.activityType?.name === "nextStep")
+      expect(tries.length).toBeGreaterThan(6)
+      expect(tries.length).toBeLessThan(25)
+    })
+  }, 60_000)
+
+  it("leaves a write to a person all the same: a try before may have made it", async () => {
+    await withRun({}, async (t) => {
+      const h = await t.start({ agentId: VERSIONED })
+      await t.waitUntilWaiting()
+      t.change()
+      await h.signal("approval", { approvalId: `appr-${h.workflowId}-1`, approved: true, approver: "alice" })
+      await env.sleep("20 seconds")
+      await h.signal("kill", undefined)
+      expect(((await h.result()) as RunResult).status).toBe("escalated")
+      expect(ends(t)).toEqual(["definitions_changed escalated"])
+      expect(t.mocks.state.refunds.size).toBe(0)
     })
   }, 60_000)
 })

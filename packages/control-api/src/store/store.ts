@@ -12,6 +12,7 @@ import { Unavailable } from "../domain/errors"
 import type { StoredEvent } from "../domain/events"
 import { runId } from "../domain/ids"
 import type { Job } from "../domain/jobs"
+import type { Served, Standing } from "../domain/registrations"
 import type { TurnLimits } from "../domain/turns"
 import type {
   Agent,
@@ -286,7 +287,13 @@ export interface VersionStore {
 /** What a platform is told to run: agents, admissions, integrations, skills, console agents and jobs, and the tests kept of them. */
 export interface DefinitionStore {
   listAgents(tenant: TenantId): Effect.Effect<ReadonlyArray<Agent>, Unavailable>
+  /** Puts an agent on record as it is, whatever is there. */
   upsertAgent(a: Agent): Effect.Effect<void, Unavailable>
+  /**
+   * What a worker announces, by the rule of `domain/registrations.ts`: of several versions, the one a worker began to
+   * serve last. Of any number that announce a new one at once, one is told that it `changed`.
+   */
+  announceAgent(a: Agent, served: Served): Effect.Effect<Standing, Unavailable>
   listAdmissions(tenant: TenantId): Effect.Effect<ReadonlyArray<JobAdmission>, Unavailable>
   /** Records a manager's admission of a job, replacing an earlier one for the same job. */
   putAdmission(a: JobAdmission): Effect.Effect<void, Unavailable>

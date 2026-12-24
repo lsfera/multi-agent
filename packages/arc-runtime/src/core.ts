@@ -1,5 +1,5 @@
 import type { RecordedCall } from "@agent-platform/contracts"
-import { Clock, Effect, Match, Ref, Schema } from "effect"
+import { Clock, Effect, Match, Option, Ref, Schema } from "effect"
 import { captureContent } from "./content"
 import {
   BrainFailed,
@@ -48,6 +48,7 @@ import type {
   RunUpdate,
   ToolDescriptor
 } from "./types"
+import { isExpected } from "./versions"
 
 // Pure Effect programs: no I/O of their own, no runtime. Entrypoints (activities, tests) run them.
 //
@@ -142,16 +143,35 @@ const policyRequest = (
     } satisfies PolicyRequest
   })
 
+/** The agents of its team, as this worker has them. */
+const teamOf = (agent: AgentDeclaration) =>
+  Effect.flatMap(Registry, (registry) =>
+    Effect.forEach(
+      agent.team ?? [],
+      (id) => registry.agent(id).pipe(Effect.mapError(() => new InvalidRun({ reason: `unknown team member ${id}` })))
+    ))
+
+/** A lead with the version of each member: read once, so every member run of a run is held to one version of each. */
+const withMembers = (agent: AgentDeclaration): Effect.Effect<AgentDeclaration, InvalidRun, Registry> =>
+  agent.team === undefined ? Effect.succeed(agent) : Effect.map(teamOf(agent), (team) => ({
+    ...agent,
+    members: Object.fromEntries(
+      team.map((m) => [m.id, { agent: m.specHash, integrations: m.integrations }] as const)
+    )
+  }))
+
 /**
  * Validates the run input and returns the agent declaration the workflow will follow. The run is reported before
  * anything is recorded, so every entry of its record belongs to a run the control API knows, of the worker's tenant.
  */
 export const startRun = Effect.fn("arc.startRun")(
   function*(
-    raw: unknown
+    raw: unknown,
+    /** Only with the agent the run was started for: without it nothing is reported, and another worker is asked. */
+    options: { readonly onlyIfExpected?: boolean } = {}
   ): Effect.fn.Return<
     AgentDeclaration,
-    InvalidRun | WrongTenant | ReportFailed | RecordFailed,
+    InvalidRun | WrongTenant | DefinitionChanged | ReportFailed | RecordFailed,
     Registry | Reporter | ServedTenant | Recorder | Peers
   > {
     const input = yield* Schema.decodeUnknownEffect(RunInputSchema)(raw).pipe(
@@ -159,9 +179,16 @@ export const startRun = Effect.fn("arc.startRun")(
     )
     yield* ownTenant(input.tenant)
     const registry = yield* Registry
-    const agent = yield* registry.agent(input.agentId).pipe(
+    const found = registry.agent(input.agentId).pipe(
       Effect.mapError(() => new InvalidRun({ reason: `unknown agent ${input.agentId}` }))
     )
+    if (options.onlyIfExpected) {
+      const served = yield* Effect.option(Effect.flatMap(found, withMembers))
+      if (Option.isNone(served) || !isExpected(served.value, input)) {
+        return yield* Effect.fail(new DefinitionChanged({ agentId: input.agentId }))
+      }
+    }
+    const agent = yield* found
     const current = yield* CurrentRun
     if (current) {
       yield* (yield* Reporter).run({
@@ -191,11 +218,7 @@ export const startRun = Effect.fn("arc.startRun")(
       requester: input.requester,
       input: recordedObject(input.input)
     })
-    // Read once, here, so every member run of this run is held to one version of each member.
-    const team = yield* Effect.forEach(
-      agent.team ?? [],
-      (id) => registry.agent(id).pipe(Effect.mapError(() => new InvalidRun({ reason: `unknown team member ${id}` })))
-    )
+    const team = yield* teamOf(agent)
     // What a member reads reaches the lead, and through its tasks the others.
     const everyone = [agent, ...team]
     const holder = everyone.find((a) => a.tools.some((t) => t.classification === "restricted"))
@@ -218,24 +241,19 @@ export const startRun = Effect.fn("arc.startRun")(
         })
       )
     }
-    const members = team.map((m) => [m.id, { agent: m.specHash, integrations: m.integrations }] as const)
-    return { ...agent, members: Object.fromEntries(members) }
+    return yield* withMembers(agent)
   }
 )
 
 /** Why a step has no proposal, in our own words: the text of an error can quote a credential. */
-const noProposal = (calls: readonly ModelCall[], e: BrainFailed | DefinitionChanged) =>
-  Match.valueTags(e, {
-    DefinitionChanged: () => "the agent's definition changed",
-    BrainFailed: () => {
-      const last = calls.at(-1)
-      if (!last) return "no model was called"
-      if (!last.response) return "the model could not be called"
-      if (last.response.stop === "refusal") return "the model refused"
-      if (last.response.stop === "max_tokens") return "the model ran out of tokens before answering"
-      return "the answer could not be used"
-    }
-  })
+const noProposal = (calls: readonly ModelCall[]) => {
+  const last = calls.at(-1)
+  if (!last) return "no model was called"
+  if (!last.response) return "the model could not be called"
+  if (last.response.stop === "refusal") return "the model refused"
+  if (last.response.stop === "max_tokens") return "the model ran out of tokens before answering"
+  return "the answer could not be used"
+}
 
 /** Asks the brain and validates what it proposed: a brain cannot hand the runtime a malformed step. */
 export const nextStep = Effect.fn("arc.nextStep")(
@@ -257,8 +275,9 @@ export const nextStep = Effect.fn("arc.nextStep")(
           ...outcome
         })
       })
+    // Not recorded: nothing was asked, and a worker with the run's versions may do so at the next try.
+    yield* holdTo(ctx.agentId, ctx.pinned)
     const proposal = yield* Effect.gen(function*() {
-      yield* holdTo(ctx.agentId, ctx.pinned)
       const brain = yield* Brain
       const raw = yield* brain.next(ctx)
       return yield* Schema.decodeUnknownEffect(ProposalSchema)(raw).pipe(
@@ -266,7 +285,7 @@ export const nextStep = Effect.fn("arc.nextStep")(
       )
     }).pipe(
       Effect.provideService(ModelCalls, { add: (call) => Ref.update(calls, (made) => [...made, call]) }),
-      Effect.tapError((e) => Effect.flatMap(Ref.get(calls), (made) => recordStep({ problem: noProposal(made, e) })))
+      Effect.tapError(() => Effect.flatMap(Ref.get(calls), (made) => recordStep({ problem: noProposal(made) })))
     )
     yield* Effect.annotateCurrentSpan({
       "arc.proposal": proposal.type,
@@ -279,13 +298,12 @@ export const nextStep = Effect.fn("arc.nextStep")(
 )
 
 /** Why policy gave no answer, in our own words apart from what our own argument check says. */
-const noDecision = (e: InvalidArgs | PolicyUnavailable | RegistryError | DefinitionChanged | WrongTenant) =>
+const noDecision = (e: InvalidArgs | PolicyUnavailable | RegistryError | WrongTenant) =>
   Match.valueTags(e, {
     WrongTenant: () => "the run is not this worker's tenant's",
     InvalidArgs: (e) => e.message,
     PolicyUnavailable: () => "policy could not be evaluated",
-    RegistryError: () => "policy could not be checked",
-    DefinitionChanged: () => "the agent's definition changed"
+    RegistryError: () => "policy could not be checked"
   })
 
 export const checkPolicy = Effect.fn("arc.checkPolicy")(
@@ -309,8 +327,8 @@ export const checkPolicy = Effect.fn("arc.checkPolicy")(
       tool: r.tool,
       args: recordedObject(r.args)
     }
+    yield* holdTo(r.agentId, r.pinned)
     const { decision, req } = yield* Effect.gen(function*() {
-      yield* holdTo(r.agentId, r.pinned)
       // Here as well as at the call: a denied call never gets that far.
       yield* captureContent({ "arc.content.tool.arguments": r.args })
       const policy = yield* Policy
