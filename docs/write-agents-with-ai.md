@@ -66,9 +66,10 @@ right: instructions, rules and amounts are yours to judge.
 ## Why it is built this way
 
 **Are the formats stable enough to build on?** Enough for this, not enough to freeze. An author writes five: pack, agent,
-job, skill and API. From 2026-12-16 to 2026-12-24 they only gained optional fields, except that two limits were tightened
-(`riskTier` takes two words, and an agent 40 steps at most). They are still drafts with no version of their own, and no
-schema of them is published. The wire contracts (`envelope.v1`, `box.v1`) are not something an author touches.
+job, skill and API. From 2026-12-16 to 2026-12-24 those of agents, jobs and APIs only gained optional fields, except that
+two limits of an agent were tightened (`riskTier` takes two words, and 40 steps are the most). The pack itself is new, of
+2026-12-23. All are drafts with no version of their own, and no schema of them is published. The wire contracts
+(`envelope.v1`, `box.v1`) are not something an author touches.
 
 So the kit keeps no rule of its own. It checks with the code the control API reads packs with
 (`@agent-platform/control-api/authoring`), makes the formats from the same schemas, and its tests build the skill's
