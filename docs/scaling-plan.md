@@ -10,8 +10,8 @@ Written 2026-12-24, from Luca's requests of that day:
 - Kubernetes is deferred for now, and what runs without it is to be "without swarm or k8s". Where else it runs, on
   which cloud and for whom, is [deployment-plan.md](deployment-plan.md).
 
-A design: nothing here is built. The decisions at the end are open. Items marked [Unverified] are not confirmed. Each
-iteration is its own branch from `main`, merged when CI is green.
+A design: nothing here is built. The decisions at the end are open unless they say otherwise. Items marked
+[Unverified] are not confirmed. Each iteration is its own branch from `main`, merged when CI is green.
 
 | Iteration | Plane | Status |
 |---|---|---|
@@ -312,12 +312,13 @@ machines.
 2. **Do a tenant's jobs share its workers?** Recommended: yes, as today, with `maxRuns` for each job. *Con:* a job
    that uses up a worker's memory slows its neighbours, and one worker holds the keys of all jobs of its tenant.
    Another tenant has workers of its own, with a memory limit each.
-3. **Over the limit: wait or refuse?** Recommended: wait. A refused schedule or click is work somebody has to do
-   again. *Con:* a new status, and a run may start later than its time.
-4. **Do runs that wait for a person count?** Recommended: no. They use nothing, and with one approval forgotten a job
-   with a limit of one would stand still. *Con:* the limit can be passed for a moment when people answer.
-5. **Who sets a tenant's limits?** Recommended: the operator, in `scopes.json`, as they protect the other tenants.
-   *Con:* a change is a reviewed change in git, not a click.
+3. **Over the limit: wait or refuse?** Decided (Luca, 2026-12-24): wait. A refused schedule or click is work somebody
+   has to do again. *Con:* a new status, and a run may start later than its time.
+4. **Do runs that wait for a person count?** Decided (Luca, 2026-12-24): no. They use nothing, and with one approval
+   forgotten a job with a limit of one would stand still. *Con:* the limit can be passed for a moment when people
+   answer.
+5. **Who sets a tenant's limits?** Decided (Luca, 2026-12-24): the operator, in `scopes.json`, as they protect the
+   other tenants. *Con:* a change is a reviewed change in git, not a click.
 6. **Rate limits** (events a minute) are counted by each instance, so N instances let through up to N times as many.
    Recommended: leave it, and limit at the gateway; the limits on runs are exact. *Con:* the number in a job is not
    the real one. A shared count costs one more write for each event.
