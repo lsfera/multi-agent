@@ -88,7 +88,10 @@ const lookNow = (api: ControlApi, files: ReadonlyArray<AgentSpec>, local: LocalC
   })
 type Look = Effect.Success<ReturnType<typeof lookNow>>
 
-const notServed = (l: Look) => [...l.notes, ...l.skipped.map((s) => `not serving ${s.agent}: ${s.reason}`)].join("; ")
+const notServed = (l: Look) => {
+  const why = [...l.notes, ...l.skipped.map((s) => `not serving ${s.agent}: ${s.reason}`)].join("; ")
+  return l.ready.length > 0 ? why : `${why || "no agents yet: add a file or make one in the console"}; waiting`
+}
 
 /** The repository's data sources and catalog entries: a bad one stops the worker at startup, as a bad spec file does. */
 const localCatalogs = Effect.gen(function*() {
@@ -197,17 +200,12 @@ export const program = Effect.scoped(Effect.gen(function*() {
   )
   const look = Effect.flatMap(files, (now) => lookNow(api, now, local)).pipe(Effect.option)
 
-  /** Waits until at least one agent can be served: the worker may start before the API or its integrations exist. */
-  const untilServable = Effect.gen(function*() {
+  /** Waits until the control API says what there is to serve, if only nothing: the worker may start before it. */
+  const untilKnown = Effect.gen(function*() {
     while (true) {
       const now = yield* look
-      if (Option.isNone(now)) yield* tell("cannot reach the control API; waiting")
-      else if (now.value.ready.length > 0) return now.value
-      else {
-        yield* tell(
-          `${notServed(now.value) || "no agents yet: add a file or make one in the console"}; waiting`
-        )
-      }
+      if (Option.isSome(now)) return now.value
+      yield* tell("cannot reach the control API; waiting")
       yield* Effect.sleep("5 seconds")
     }
   })
@@ -237,6 +235,10 @@ export const program = Effect.scoped(Effect.gen(function*() {
       return now
     })
 
+  /**
+   * Serves these agents until one that was left out can be served. With none at all it still takes its tenant's work: a
+   * run whose agent is gone has to end, and a person has to be able to stop it, and only a worker does either.
+   */
   const serve = (now: Look) =>
     Effect.scoped(Effect.gen(function*() {
       yield* Effect.addFinalizer(() => Effect.sync(() => health.reset()))
@@ -279,7 +281,6 @@ export const program = Effect.scoped(Effect.gen(function*() {
         }
       })
       const retry = unreachable.length > 0 ? reachable : Effect.never
-      if (ready.length === 0) return yield* retry
       const registry = new AgentRegistry()
       const registrations = []
       for (const spec of ready) {
@@ -325,7 +326,9 @@ export const program = Effect.scoped(Effect.gen(function*() {
         )
       }
       const where = Option.isSome(boxUrl) ? `, model steps in the box at ${boxUrl.value.origin}` : ""
-      yield* Effect.logInfo(`serving ${registrations.map((r) => r.id).join(", ")} for ${api.tenant}${where}`)
+      yield* Effect.logInfo(
+        `serving ${registrations.map((r) => r.id).join(", ") || "no agent"} for ${api.tenant}${where}`
+      )
       return yield* Effect.raceFirst(
         runWorker({
           layer: Layer.merge(services, TelemetryLive("agent-worker")),
@@ -343,7 +346,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
     }))
 
   while (true) {
-    const now = yield* untilServable
+    const now = yield* untilKnown
     yield* tell(notServed(now))
     yield* Effect.raceFirst(serve(now), untilChanged(now.version))
     yield* Effect.logInfo("agents or the sources of their tools changed, or one is tried again: starting again")
