@@ -1,0 +1,40 @@
+# On top of control.yml, for machines of one's own, which have no balancer in front (docs/hosts.md): the control hosts
+# share one address, and the gateway that has it balances over the API and the hook port of all of them.
+#
+# Ports 8787 and 8788 carry tokens without TLS: they are for the control hosts' own network, and no one else's.
+services:
+  api:
+    ports: ["${HOST_ADDRESS:?}:8787:8787"]
+
+  hooks:
+    ports: ["${HOST_ADDRESS:?}:8788:8788"]
+
+  gateway:
+    environment:
+      CONTROL_HOSTS: ${CONTROL_HOSTS:?}
+      # For the shared address: people sign in over HTTPS. Without them it takes plain HTTP only.
+      TLS_CERTIFICATE: ${TLS_CERTIFICATE:-}
+      TLS_KEY: ${TLS_KEY:-}
+    ports:
+      - "${GATEWAY_TLS_PORT:-443}:8443"
+      - "${PROGRAMS_TLS_PORT:-8444}:8444"
+
+  address:
+    image: ${ADDRESS_IMAGE:?}
+    restart: unless-stopped
+    network_mode: host           # the address is the machine's, not a container's
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    # To put an address on the machine, to speak VRRP, and to ask the gateway as nobody.
+    cap_add: [NET_ADMIN, NET_RAW, SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    logging: { driver: local }
+    environment:
+      SHARED_ADDRESS: ${SHARED_ADDRESS:?}
+      HOST_ADDRESS: ${HOST_ADDRESS:?}
+      CONTROL_HOSTS: ${CONTROL_HOSTS:?}
+      GATEWAY_PORT: ${GATEWAY_PORT:-8080}
+      ADDRESS_ID: ${ADDRESS_ID:-51}
+    depends_on:
+      gateway: { condition: service_healthy }

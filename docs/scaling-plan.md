@@ -10,14 +10,14 @@ Written 2026-12-24, from Luca's requests of that day:
 - Kubernetes is deferred for now, and what runs without it is to be "without swarm or k8s". Where else it runs, on
   which cloud and for whom, is [deployment-plan.md](deployment-plan.md).
 
-A design: only S1 and S2 are built. The decisions at the end are open unless they say otherwise. Items marked
+A design: only S1 to S3 are built. The decisions at the end are open unless they say otherwise. Items marked
 [Unverified] are not confirmed. Each iteration is its own branch from `main`, merged when CI is green.
 
 | Iteration | Plane | Status |
 |---|---|---|
 | S1 Limits on runs, per tenant and per job | worker | done 2026-12-24 (#104; [jobs.md](jobs.md#how-many-runs-at-once)) |
 | S2 Several workers of one tenant, safely | worker | done 2026-12-24 (#105; [jobs.md](jobs.md#several-workers-of-one-tenant)) |
-| S3 Our own services on hosts that are all alike, behind a balancer | both | |
+| S3 Our own services on hosts that are all alike, behind a balancer | both | built 2026-12-24 ([hosts.md](hosts.md)) |
 | S4 Postgres, Temporal and sign-in as clusters | control | |
 | S5 Worker hosts: tool servers on each, and more hosts for more work | worker | |
 | S6 Telemetry as a cluster | control | |
@@ -87,10 +87,10 @@ hosts, so three.
 
 | Component | Kind | Least | Today | What is missing |
 |---|---|---|---|---|
-| Gateway (nginx) | balanced | 2 | one | its own host's API first, another's when that is not ready |
-| Console | balanced | 2 | one | nothing in it: static files |
-| Console API | balanced, by `/readyz` | 2 | one; ready for more (P1 and P2 of the production plan) | running it so |
-| Webhooks and A2A | balanced, by `/readyz` | 2 | inside the console's API | copies of their own (below) |
+| Gateway (nginx) | balanced | 2 | one on each control host (S3) | nothing. In a cloud it sends to its own host's API only, as the balancer chooses the host; on own machines the one with the shared address sends to all |
+| Console | balanced | 2 | one on each control host (S3) | nothing in it: static files |
+| Console API | balanced, by `/readyz` | 2 | one on each control host (S3) | nothing |
+| Webhooks and A2A | balanced, by `/readyz` | 2 | a copy of their own on each control host (S3) | nothing |
 | Postgres, the platform's | elected | 3 | one | the cloud's; on own machines a cluster (below) |
 | The election for Postgres (etcd) | elected | 3 | none | on own machines only, one for both |
 | The address of Postgres (HAProxy) | balanced | 2 | none | on own machines only, one for both |
@@ -318,6 +318,9 @@ way to make both databases carry more. S4 looks at it once the clusters are meas
 3. **S3, our services on hosts that are all alike**: a Compose file for each group, the gateway, the shared address
    for own machines, content in the images. In CI with three throwaway Docker daemons as hosts: one is killed while
    runs are under way. No request fails after its first retry, no run is lost, and S1's limits hold.
+   *Built 2026-12-24:* [hosts.md](hosts.md), `deploy/hosts`. The three machines were released in 40 s and the address moved
+   in 3 s. Left for S5: a model call on a lost worker is made again only when its 2 minutes are over. A sign of life from
+   the worker during the call would show the loss within seconds.
 4. **S4, Postgres, Temporal and sign-in.** The same test now kills the host with the elected Postgres: nothing
    confirmed is lost, and every run goes on. Temporal measured again with 512 shards.
 5. **S5, worker hosts.** The installer on every host, with a status for each; pools; the number that a group of

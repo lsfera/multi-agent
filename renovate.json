@@ -31,6 +31,13 @@
       "extractVersionTemplate": "^cedar-policy-cli-v(?<version>.+)$"
     },
     {
+      "description": "The images that tests and the author's kit start, named in code with their digest",
+      "customType": "regex",
+      "managerFilePatterns": ["/^packages/testing/src/.+\\.ts$/", "/^apps/author/src/bench\\.ts$/", "/^deploy/hosts/hosts-test\\.mjs$/"],
+      "matchStrings": ["\"(?<depName>[^\"\\s:@]+):(?<currentValue>[^\"\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""],
+      "datasourceTemplate": "docker"
+    },
+    {
       "description": "The pnpm the images install, which must stay at the version in mise.toml",
       "customType": "regex",
       "managerFilePatterns": ["/^deploy/images/Dockerfile$/", "/^apps/box/Dockerfile$/"],

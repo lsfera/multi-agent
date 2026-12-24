@@ -3,7 +3,8 @@
 #   docker build -f deploy/images/Dockerfile --target worker  -t agent-worker .
 #   docker build -f deploy/images/Dockerfile --target console -t agent-console .
 #   docker build -f deploy/images/Dockerfile --target content -t agent-content .
-#   docker build -f deploy/images/Dockerfile --target gateway -t agent-gateway .   (dev stack only)
+#   docker build -f deploy/images/Dockerfile --target gateway -t agent-gateway .
+#   docker build -f deploy/images/Dockerfile --target address -t agent-address .   (machines of one's own only)
 # (The box has its own: apps/box/Dockerfile.)
 #
 # api and worker: our code and its third-party code are one bundled file (deploy/bundle/build.mjs). Only Temporal's native
@@ -15,6 +16,7 @@
 # Bases are pinned by digest: move them on purpose. Not root; nothing writes to the image.
 ARG NODE_IMAGE=node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 ARG NGINX_IMAGE=nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+ARG ALPINE_IMAGE=alpine:3.23@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 FROM ${NODE_IMAGE} AS deps
 WORKDIR /src
@@ -86,10 +88,19 @@ COPY --from=console-build /src/apps/console/dist /usr/share/nginx/html
 COPY deploy/images/console.nginx.conf /etc/nginx/conf.d/default.conf
 EXPOSE 8080
 
-# ---- gateway: the routes an ingress would give, for the dev stack (deploy/compose/stack.yml) ----
+# ---- gateway: one address for the API, the hook port and the console, on every control host (deploy/hosts) and in the dev
+# stack; a cluster uses the chart's Ingress for the same routes. Its settings are at the top of gateway.sh. ----
 FROM ${NGINX_IMAGE} AS gateway
-COPY deploy/compose/stack-gateway.conf /etc/nginx/conf.d/default.conf
-EXPOSE 8080
+COPY deploy/images/gateway.sh /docker-entrypoint.d/40-gateway.sh
+RUN echo 'include /tmp/gateway.conf;' > /etc/nginx/conf.d/default.conf
+EXPOSE 8080 8081 8443 8444
+
+# ---- address: the address that machines of one's own share (deploy/hosts/own-machines.yml). keepalived starts as root, to
+# put the address on the machine; Compose takes every other right away from it. ----
+FROM ${ALPINE_IMAGE} AS address
+RUN apk add --no-cache keepalived
+COPY deploy/images/address.sh /address.sh
+ENTRYPOINT ["/address.sh"]
 
 # ---- content: copy it to a shared volume, then stop ----
 FROM ${NODE_IMAGE} AS content

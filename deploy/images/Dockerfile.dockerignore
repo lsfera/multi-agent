@@ -8,7 +8,6 @@
 !deploy/modules
 !deploy/bundle
 !deploy/images
-!deploy/compose/stack-gateway.conf
 !policy
 !config
 !jobs
