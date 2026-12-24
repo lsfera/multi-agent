@@ -181,5 +181,7 @@ To check it, the secret is given as the platform reads it: `SECRET_INVOICE_MAIL_
 | … failed (bad_result) | an answer that is too large, or not the fields of the manifest |
 | the server stopped during the call | it crashed or took more than its memory: `"limits": { "memoryMb": 512 }` in `entry.json` |
 
-A finished tool runs for nobody yet: its image has to be pinned in the catalog, a tenant administrator grants it, and a
-manager admits the job that uses it (`docs/write-tools.md`).
+A finished tool runs for nobody yet. Its image is pushed to a registry, `pnpm author pin-tool <folder> <image>` tries that
+image and writes it into the catalog, a tenant administrator grants it, and a manager admits the job that uses it
+(`docs/write-tools.md`). Pushing an image publishes the code in it: never do that without being asked to. A changed tool
+needs another `version`, in `entry.json` and `manifest.json`.

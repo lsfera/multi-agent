@@ -9,7 +9,7 @@ is its own branch from `main`, merged when CI is green.
 |---|---|
 | M1 Lock installed servers down | done; what was learned is under Iterations. How it works: [mcp.md](mcp.md#what-a-server-may-reach) |
 | M2 A Python starter and a check | done; what differs from the design is under Iterations. How to use it: [write-tools.md](write-tools.md) |
-| M3 From source to a pinned image, with a first real tool | not started |
+| M3 From source to a pinned image, with a first real tool | built; the image is not pushed yet, so `due-date` is not in the catalog. What was learned is under Iterations |
 
 ## Context
 
@@ -165,8 +165,22 @@ Built (2026-12-24), with these differences:
 **M3. From source to a pinned image, with a first real tool.** CI builds each `tools/<id>` for amd64 and arm64, checks it
 and, on `main`, pushes it. `pin-tool` writes `mcp-catalog/<id>/` with the digest, as a change to review. The first tool is
 **`due-date`**: an invoice date, a number of days and a country give the day a payment is due, skipping weekends and public
-holidays, with Python's `holidays` package [Unverified: its licence and the countries it covers]. It needs no key and no
-internet. An agent uses it in a test on real Postgres and Temporal, with a scripted model.
+holidays, with Python's `holidays` package. It needs no key and no internet. An agent uses it in a test on real Postgres
+and Temporal, with a scripted model.
+
+Built (2026-12-24), and learned while building it:
+- The package is MIT and covers 250 countries, each for the years it knows. Asked about a year it does not know, it sees
+  no holiday at all, so the tool says that it does not know.
+- Holidays differ inside a country (Easter Monday is one in England and not in Scotland), so the tool also takes a region.
+- **It counts all days and moves only the last one**, to the next working day. A contract that counts working days would
+  need another tool.
+- `pin-tool` tries the pushed image itself before it writes the entry, and refuses another image under a version that the
+  catalog has.
+- CI pushes a version once. It compares the files with those the image was built from, and asks for another version when
+  they have changed.
+- Both kinds of processor are checked on machines of their own. The pushed image is built for the other kind by emulation.
+- Still to come: the first push, which publishes the image, then the entry in `mcp-catalog/` and a client for it in
+  `deploy/compose/dex-mcp.yaml`.
 
 **Later, when someone asks:** a starter for Go or TypeScript, and a list of hosts an `open` server may reach.
 
@@ -213,4 +227,5 @@ All accepted as recommended (Luca, 2026-12-24): the first option of each.
    folders today, and this one would build and run code.
 7. **Which registry.** GitHub's, beside the code: CI needs the right to write packages, which it does not have today. Or
    the operator's own. This repository is public, and a pushed image is published to whoever can read that registry, so
-   nothing is pushed before M3.
+   nothing is pushed before M3. GitHub does not give a new package the repository's visibility, so it may be private at
+   first [Unverified until the first push].

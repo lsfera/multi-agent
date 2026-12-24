@@ -14,7 +14,7 @@ import { Effect, Schema } from "effect"
 import { cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
-import { type Bench, buildImage, type Claims, startBench } from "./bench"
+import { type Bench, buildImage, type Claims, fetchImage, startBench } from "./bench"
 import { AuthorError, files, refuse } from "./errors"
 import { exists, free, titleOf, TODO } from "./pack"
 import { draftManifest } from "./tool-draft"
@@ -296,20 +296,29 @@ const describeTool = (tool: Tool, bench: Bench, tried: readonly Tried[], hints: 
   ].join("\n")
 }
 
-const sound = (folder: string, entry: ToolEntry, say: Say) =>
+/** Starts the folder's own image, built now, or one that a registry has already. */
+const sound = (folder: string, entry: ToolEntry, say: Say, image?: string) =>
   Effect.gen(function*() {
-    yield* say(`building the image of ${entry.id}`)
-    const image = yield* buildImage(folder, entry.id)
+    yield* say(image === undefined ? `building the image of ${entry.id}` : `fetching ${image}`)
+    const ready = yield* image === undefined ? buildImage(folder, entry.id) : fetchImage(image)
     yield* say("starting it as the installer would")
-    return yield* startBench(entry, image)
+    return yield* startBench(entry, ready)
   })
 
+export interface CheckOptions {
+  readonly say: Say
+  /** Tries the examples that change something too. */
+  readonly writes?: boolean
+  /** Tries this image, by its digest, instead of building the folder's. */
+  readonly image?: string
+}
+
 /** Builds a tool, starts it as the platform would, and tries it. Its writes are tried only when that is asked for. */
-export const checkTool = (folder: string, { say, writes = false }: { say: Say; writes?: boolean }) =>
+export const checkTool = (folder: string, { image, say, writes = false }: CheckOptions) =>
   Effect.scoped(Effect.gen(function*() {
     const tool = yield* readTool(folder)
     const { entry, examples, manifest } = tool
-    const bench = yield* sound(folder, entry, say)
+    const bench = yield* sound(folder, entry, say, image)
     yield* say("calling it as a worker would")
     const problems = [...yield* guarded(bench)]
     // A stranger's call may have stopped it, which is said above: the rest is tried all the same.

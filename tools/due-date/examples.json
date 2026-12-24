@@ -1,0 +1,47 @@
+[
+  {
+    "tool": "due-date.payment_due",
+    "arguments": { "invoice_date": "2026-12-07", "days": 10, "country": "IT" },
+    "answer": { "rows": [{ "known": true, "due": "2026-12-17", "weekday": "Thursday" }] }
+  },
+  {
+    "tool": "due-date.payment_due",
+    "arguments": { "invoice_date": "2026-11-25", "days": 30, "country": "IT" },
+    "answer": { "rows": [{
+      "known": true,
+      "due": "2026-12-28",
+      "weekday": "Monday",
+      "moved": "2026-12-25 is Christmas Day; 2026-12-26 is Saint Stephen's Day; 2026-12-27 is a Sunday"
+    }] }
+  },
+  {
+    "tool": "due-date.payment_due",
+    "arguments": { "invoice_date": "2027-02-27", "days": 30, "country": "GB" },
+    "answer": { "rows": [{ "known": true, "due": "2027-03-29", "weekday": "Monday" }] }
+  },
+  {
+    "tool": "due-date.payment_due",
+    "arguments": { "invoice_date": "2027-02-27", "days": 30, "country": "GB", "region": "ENG" },
+    "answer": { "rows": [{ "known": true, "due": "2027-03-30", "weekday": "Tuesday", "moved": "2027-03-29 is Easter Monday" }] }
+  },
+  {
+    "tool": "due-date.payment_due",
+    "arguments": { "invoice_date": "2026-12-01", "days": 31, "country": "SA" },
+    "answer": { "rows": [{
+      "known": true,
+      "due": "2027-01-03",
+      "weekday": "Sunday",
+      "moved": "2027-01-01 is a Friday; 2027-01-02 is a Saturday"
+    }] }
+  },
+  {
+    "tool": "due-date.payment_due",
+    "arguments": { "invoice_date": "2026-12-07", "days": 10, "country": "XX" },
+    "answer": { "rows": [{ "known": false, "problem": "That country is not known: give its two letter code, such as IT" }] }
+  },
+  {
+    "tool": "due-date.payment_due",
+    "arguments": { "invoice_date": "2100-12-20", "days": 30, "country": "IT" },
+    "answer": { "rows": [{ "known": false, "problem": "Holidays of IT are known from 1870 to 2100 only" }] }
+  }
+]

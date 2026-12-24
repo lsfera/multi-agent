@@ -36,28 +36,40 @@ const relay = async (host: string, port: number, network: { closed: string } | {
   }
 }
 
+/** A registry to push images to and take them from, by digest, as the installer does. What was pushed goes with it. */
+export const startRegistry = async () => {
+  const registry = await new GenericContainer(REGISTRY_IMAGE).withExposedPorts(5000).start()
+  const pushed: string[] = []
+  // Docker itself does the pushing and pulling, on the machine it runs on: there, the port is on `localhost`.
+  const address = `localhost:${registry.getMappedPort(5000)}`
+  return {
+    address,
+    /** Pushes an image of this machine under a name, and gives what to pull it by. */
+    push: async (image: string, name: string) => {
+      const repository = `${address}/${name}`
+      await docker("tag", image, `${repository}:test`)
+      const said = await docker("push", `${repository}:test`)
+      const digest = /sha256:[a-f0-9]{64}/.exec(said)?.[0]
+      if (digest === undefined) throw new Error(`the registry gave no digest: ${said}`)
+      await docker("rmi", `${repository}:test`)
+      pushed.push(`${repository}@${digest}`)
+      return `${repository}@${digest}`
+    },
+    stop: async () => {
+      await Promise.all(pushed.map((image) => docker("rmi", "-f", image).catch(() => "")))
+      await soon(() => registry.stop())
+    }
+  }
+}
+
 /** The image of `probe-server/`, a server that says what it can do from inside, as pulled from a registry by digest. */
 export const startProbeImage = async () => {
   const folder = fileURLToPath(new URL("../probe-server", import.meta.url))
   const [registry] = await Promise.all([
-    new GenericContainer(REGISTRY_IMAGE).withExposedPorts(5000).start(),
+    startRegistry(),
     GenericContainer.fromDockerfile(folder).build("arc-probe-server:test", { deleteOnExit: false })
   ])
-  // Docker itself does the pushing and pulling, on the machine it runs on: there, the port is on `localhost`.
-  const repository = `localhost:${registry.getMappedPort(5000)}/probe`
-  await docker("tag", "arc-probe-server:test", `${repository}:test`)
-  const pushed = await docker("push", `${repository}:test`)
-  const digest = /sha256:[a-f0-9]{64}/.exec(pushed)?.[0]
-  if (digest === undefined) throw new Error(`the registry gave no digest: ${pushed}`)
-  await docker("rmi", `${repository}:test`)
-  const image = `${repository}@${digest}`
-  return {
-    image,
-    stop: async () => {
-      await docker("rmi", "-f", image).catch(() => "")
-      await soon(() => registry.stop())
-    }
-  }
+  return { image: await registry.push("arc-probe-server:test", "probe"), stop: registry.stop }
 }
 
 /** A Docker network with no way out and no address of the machine on it, as Compose makes `mcp`. */
@@ -121,6 +133,8 @@ export const startPlatformNetwork = async (config: (issuer: string, port: number
   return {
     name: network.getName(),
     issuer,
+    /** Puts the issuer on another network too, as Compose does with the closed one. Stop this before that network. */
+    issuerOn: (other: string) => docker("network", "connect", "--alias", "dex-mcp", other, dex.getId()),
     postgres: {
       container: bare(postgres),
       /** Its address on the network, and the port it is published at on the machine. */

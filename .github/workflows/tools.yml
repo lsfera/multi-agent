@@ -1,0 +1,69 @@
+# The tools of our own (tools/): each is built and tried as the platform would run it, on both kinds of processor. From
+# main its image is then pushed, once for each version. It reaches no one by that: `pnpm author pin-tool` puts it into the
+# catalog, as a change to review (docs/write-tools.md).
+name: tools
+
+on:
+  push:
+    branches: [main]
+    paths: [tools/**, deploy/tools/**, apps/author/**, packages/arc-mcp/**, .github/workflows/tools.yml]
+  pull_request:
+    paths: [tools/**, deploy/tools/**, apps/author/**, packages/arc-mcp/**, .github/workflows/tools.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tools-${{ github.ref }}
+  # A push of images is not cut short.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Tools pass the check (${{ matrix.processor }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - processor: amd64
+            runner: ubuntu-latest
+          - processor: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
+      - run: pnpm install --frozen-lockfile
+      - name: Build each tool and try it
+        run: |
+          for tool in tools/*/; do pnpm -s author check-tool "$tool"; done
+
+  push:
+    name: Push the images of new versions
+    needs: check
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The only job here that may write anything, and only packages.
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Push what is new
+        env:
+          REPOSITORY: ghcr.io/${{ github.repository }}
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          for tool in tools/*/; do deploy/tools/push.sh "$tool" "$REPOSITORY"; done
