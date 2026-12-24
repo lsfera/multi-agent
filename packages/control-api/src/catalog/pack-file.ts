@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import { ZipEntry } from "node:zlib"
-import { InvalidPack, parsePack } from "./packs"
+import { addedByMacOs, InvalidPack, parsePack } from "./packs"
 
 // A pack as one file: a zip of its folder, uploaded by a tenant admin. The folder is what is written and reviewed, the
 // zip is how it travels, so the same folder is the same pack, whichever way it came. The file is input from outside:
@@ -10,9 +10,6 @@ import { InvalidPack, parsePack } from "./packs"
 /** The most a file may hold once unpacked. How large the file itself may be is the edge's (edge/app.ts). */
 const MAX_UNPACKED = 4 * 1024 * 1024
 const MAX_FILES = 200
-
-/** What macOS adds to every zip it makes. It is not the author's, so it is neither a part nor a mistake. */
-const addedByMacOs = (name: string) => name.startsWith("__MACOSX/") || /(^|\/)\.DS_Store$/.test(name)
 
 /** Zipping the folder rather than what is in it puts all of it under the folder's name. */
 const enclosingFolder = (names: readonly string[]): string => {

@@ -269,6 +269,37 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))
 
+  apps/author:
+    dependencies:
+      '@agent-platform/arc-llm':
+        specifier: workspace:*
+        version: link:../../packages/arc-llm
+      '@agent-platform/arc-mcp':
+        specifier: workspace:*
+        version: link:../../packages/arc-mcp
+      '@agent-platform/control-api':
+        specifier: workspace:*
+        version: link:../../packages/control-api
+      effect:
+        specifier: 4.2.1
+        version: 4.2.1
+    devDependencies:
+      '@agent-platform/testing':
+        specifier: workspace:*
+        version: link:../../packages/testing
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      tsx:
+        specifier: ^4.23.16
+        version: 4.23.16
+      typescript:
+        specifier: ^7.0.2
+        version: 7.1.2
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))
+
   apps/box:
     dependencies:
       '@agent-platform/arc-llm':

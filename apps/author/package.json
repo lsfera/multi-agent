@@ -1,0 +1,24 @@
+{
+  "name": "@agent-platform/author",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "The author's kit: starts, checks and zips an agent pack with the platform's own checks, as a command and as an MCP server for AI assistants.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@agent-platform/arc-llm": "workspace:*",
+    "@agent-platform/arc-mcp": "workspace:*",
+    "@agent-platform/control-api": "workspace:*",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@agent-platform/testing": "workspace:*",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

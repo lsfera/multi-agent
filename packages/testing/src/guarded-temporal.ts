@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { promisify } from "node:util"
 import { GenericContainer, Wait } from "testcontainers"
 import { onLoopback } from "./loopback"
+import { soon } from "./soon"
 
 // A Temporal server that checks who calls, over TLS: what a deployment with several tenants runs. The development server
 // (`startTemporal`) accepts everything from anyone, so it cannot show that one tenant's credential stops at its own runs.
@@ -92,10 +93,11 @@ export const startGuardedTemporal = async (others: KeySet = { keys: [] }) => {
     /** Puts other keys in place of `others`, as an operator who replaces the server's file. It is seen in a second. */
     setKeys: (set: KeySet) =>
       container.copyContentToContainer([{ content: withOwn(set), target: "/etc/temporal/access/jwks.json" }]),
-    stop: async () => {
-      await local.close()
-      await container.stop()
-    }
+    stop: () =>
+      soon(async () => {
+        await local.close()
+        await container.stop()
+      })
   }
 }
 export type GuardedTemporal = Awaited<ReturnType<typeof startGuardedTemporal>>

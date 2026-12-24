@@ -29,7 +29,7 @@
     ]
   },
   "overrides": [
-    { "files": ["packages/arc-llm/src/anthropic.ts", "packages/arc-mcp/src/catalog.ts", "packages/arc-mcp/src/rest/server.ts", "packages/arc-mcp/test/fake-server.*", "packages/arc-a2a/src/index.ts"], "rules": { "eslint/no-restricted-imports": "off" } },
+    { "files": ["packages/arc-llm/src/anthropic.ts", "packages/arc-mcp/src/catalog.ts", "packages/arc-mcp/src/rest/server.ts", "packages/arc-mcp/src/local.ts", "packages/arc-mcp/test/{fake-server.*,local-client.ts}", "packages/arc-a2a/src/index.ts"], "rules": { "eslint/no-restricted-imports": "off" } },
     {
       // What a worker runs does not import the API's server: it speaks to the API through packages/control-client.
       "files": ["apps/worker/src/**", "agents/examples/*/src/**"],

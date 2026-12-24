@@ -42,14 +42,14 @@ export const ApprovalsPage = Html.component({
         h,
         "Approvals waiting for you",
         "An agent stops here before it changes something. Nothing happens until you approve; if you reject it, or "
-          + "nobody answers in time, it is not done."
+          + "nobody answers in time, it is not done and the run ends."
       ),
       model.decided !== null && h.p.class("notice").attr("role", "status").children(
         `You ${model.decided.approved ? "approved" : "rejected"} ${
           model.decided.approval.tool ?? "the action"
         } for run `,
         RunLink(h, model.decided.approval.runId),
-        `. ${model.decided.approved ? "The run goes on." : "Nothing was done; the run goes on without it."}`
+        `. ${model.decided.approved ? "The run goes on." : "Nothing was done, and the run ended there."}`
       ),
       AsyncResult.match(h.queries.pending, {
         onInitial: () => Loading(h),

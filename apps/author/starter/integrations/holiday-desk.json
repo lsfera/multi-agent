@@ -1,0 +1,11 @@
+{
+  "id": "holiday-desk",
+  "baseUrl": "https://nagerholidays.com",
+  "operations": [
+    {
+      "id": "publicHolidays",
+      "description": "Public holidays of one country in one year. countryCode is ISO 3166-1 alpha-2, for example IT.",
+      "classification": "public"
+    }
+  ]
+}

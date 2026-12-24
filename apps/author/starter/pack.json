@@ -1,0 +1,10 @@
+{
+  "id": "holiday-desk",
+  "title": "Holiday desk",
+  "version": "0.1.0",
+  "description": "Answers questions about public holidays from a public API. It needs no key and changes nothing.",
+  "settings": [
+    { "id": "model", "label": "Model", "kind": "model" },
+    { "id": "question", "label": "What it is asked", "kind": "input", "job": "holiday-desk", "field": "question" }
+  ]
+}

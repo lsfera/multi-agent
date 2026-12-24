@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { GenericContainer, Network, type StartedTestContainer, Wait } from "testcontainers"
 import { onLoopback } from "./loopback"
+import { soon } from "./soon"
 
 export { type GuardedTemporal, startGuardedTemporal } from "./guarded-temporal"
 
@@ -51,7 +52,7 @@ export const startPostgres = async () => {
     await psql(`CREATE DATABASE ${name}`)
     return url(name)
   }
-  return { url, database, psql, stop: async () => void await container.stop() }
+  return { url, database, psql, stop: () => soon(() => container.stop()) }
 }
 export type Postgres = Awaited<ReturnType<typeof startPostgres>>
 
@@ -65,7 +66,7 @@ export const startTemporal = async ({ namespaces = [] }: { namespaces?: readonly
     .withExposedPorts(7233)
     .withWaitStrategy(Wait.forLogMessage(/Server:\s+\S+:7233/))
     .start()
-  return { address: address(container, 7233), stop: async () => void await container.stop() }
+  return { address: address(container, 7233), stop: () => soon(() => container.stop()) }
 }
 export type Temporal = Awaited<ReturnType<typeof startTemporal>>
 
@@ -92,7 +93,7 @@ export const startDex = async (config: (issuer: string) => string) => {
     if (attempt === 300) throw new Error("Dex did not start")
     await new Promise((resolve) => setTimeout(resolve, 100))
   }
-  return { issuer, stop: async () => void await container.stop() }
+  return { issuer, stop: () => soon(() => container.stop()) }
 }
 
 /** A catalog with the servers the team trip scenario reads and writes: `trip-directory`. */
@@ -115,10 +116,11 @@ export const startTimeServer = async () => {
   return {
     url: `${near.url}/mcp`,
     cut: near.cut,
-    stop: async () => {
-      await near.close()
-      await server.stop()
-    }
+    stop: () =>
+      soon(async () => {
+        await near.close()
+        await server.stop()
+      })
   }
 }
 
@@ -172,11 +174,12 @@ export const startTripDirectory = async () => {
     trips: async () =>
       (await psql(["-t", "-A", "-c", "SELECT traveller, flight_id, price FROM trips ORDER BY traveller"]))
         .split("\n").map((l) => l.trim()).filter(Boolean),
-    stop: async () => {
-      await near.close()
-      await toolbox.stop()
-      await db.stop()
-      await network.stop()
-    }
+    stop: () =>
+      soon(async () => {
+        await near.close()
+        await toolbox.stop()
+        await db.stop()
+        await network.stop()
+      })
   }
 }
