@@ -15,6 +15,14 @@ const Variable = Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9_]*$/))
 const FileName = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]*$/))
 const Port = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0), Schema.isLessThan(65536))
 
+/**
+ * What an installed server may reach. `closed`: what is put on that network, which is its callers, the token
+ * issuer and the other installed servers. `open`: also the internet, and with it whatever else the machine it runs on
+ * can reach. `platform`: the platform's own network, where the database is.
+ */
+export const NetworkKindSchema = Schema.Literals(["closed", "open", "platform"])
+export type NetworkKind = typeof NetworkKindSchema.Type
+
 const common = {
   id: Slug,
   title: Schema.NonEmptyString,
@@ -76,7 +84,17 @@ export const InstalledEntrySchema = Schema.Struct({
   /** `{{host}}` becomes `<container name>:<port>`. */
   args: Schema.Array(Schema.String),
   env: Schema.Record(Variable, Schema.String),
-  config: Schema.Struct({ file: FileName, path: Schema.NonEmptyString }),
+  /** A file of the entry put into the image. Without one the image runs as it is. */
+  config: Schema.optional(Schema.Struct({ file: FileName, path: Schema.NonEmptyString })),
+  /** `closed` when the entry does not say. */
+  network: Schema.optional(NetworkKindSchema),
+  /** For a server that needs more than the usual (`confinementOf`). */
+  limits: Schema.optional(Schema.Struct({
+    memoryMb: Schema.optional(
+      Schema.Int.check(Schema.isGreaterThanOrEqualTo(32), Schema.isLessThanOrEqualTo(4096))
+    ),
+    cpus: Schema.optional(Schema.Finite.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(4)))
+  })),
   /** Secrets the server needs, by environment variable. Values never appear in the catalog. */
   secrets: Schema.Record(
     Variable,
@@ -86,6 +104,13 @@ export const InstalledEntrySchema = Schema.Struct({
   seed: Schema.optional(Schema.Struct({ file: FileName, variables: Schema.Record(Variable, Schema.NonEmptyString) }))
 })
 export type InstalledEntry = typeof InstalledEntrySchema.Type
+
+/** What an installed server is held to: said in the entry, or the usual. Shown to whoever grants it. */
+export const confinementOf = (entry: InstalledEntry) => ({
+  network: entry.network ?? "closed" as const,
+  memoryMb: entry.limits?.memoryMb ?? 256,
+  cpus: entry.limits?.cpus ?? 0.5
+})
 
 export const EntrySchema = Schema.Union([InstalledEntrySchema, HostedEntrySchema])
 export type Entry = typeof EntrySchema.Type
@@ -147,10 +172,10 @@ export const loadEntry = (root: string, id: string) =>
       const content: CatalogContent = { entry, manifest, config: null, seed: null }
       return { kind: "hosted", entry, manifest, content, hash: canonicalHash(content) } satisfies LoadedEntry
     }
-    const config = yield* read(entry.config.file)
+    const config = entry.config ? yield* read(entry.config.file) : undefined
     const seed = entry.seed ? yield* read(entry.seed.file) : undefined
     /** Everything a review covers. A grant is bound to it. */
-    const content: CatalogContent = { entry, manifest, config, seed: seed ?? null }
+    const content: CatalogContent = { entry, manifest, config: config ?? null, seed: seed ?? null }
     return {
       kind: "installed",
       entry,
@@ -181,7 +206,7 @@ export type LoadedEntry =
     kind: "installed"
     entry: InstalledEntry
     manifest: Manifest
-    config: string
+    config: string | undefined
     seed: string | undefined
     content: CatalogContent
     hash: string

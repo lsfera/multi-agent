@@ -8,7 +8,9 @@ import {
   cronText,
   fieldText,
   firstLine,
+  reachText,
   scheduleText,
+  shareText,
   slotText,
   statusText,
   valueText,
@@ -74,6 +76,16 @@ describe("words", () => {
     expect(slotText("db.shop.url")).toBe("Database login: shop")
     expect(slotText("mcp.fake-kb.password")).toBe("Catalog server fake-kb: password")
     expect(slotText("other")).toBe("other")
+  })
+
+  it("say what an installed server can get to and use", () => {
+    const usual = { network: "closed", memoryMb: 256, cpus: 0.5 } as const
+    expect(reachText(usual)).toBe("the platform's workers and the other installed servers: no internet and no database")
+    expect(reachText({ ...usual, network: "open" })).toMatch(/^the internet, and any other system/)
+    expect(reachText({ ...usual, network: "platform" })).toMatch(/with its database, and the internet$/)
+    expect(shareText(usual)).toBe("256 MB of memory and 50% of a processor. It cannot write to its disk.")
+    expect(shareText({ ...usual, memoryMb: 1024, cpus: 1 })).toMatch(/^1024 MB of memory and one processor\./)
+    expect(shareText({ ...usual, cpus: 1.5 })).toMatch(/ and 1\.5 processors\./)
   })
   it("reads the common cron lines", () => {
     expect([

@@ -1,5 +1,14 @@
 import type { SecretStore } from "@agent-platform/arc-config"
-import { catalogRoot, connectionFor, install, loadInstalledEntry, mcpCatalog, uninstall } from "@agent-platform/arc-mcp"
+import {
+  catalogRoot,
+  connectionFor,
+  install,
+  loadInstalledEntry,
+  mcpCatalog,
+  type Networks,
+  unconfined,
+  uninstall
+} from "@agent-platform/arc-mcp"
 import { Data, Effect, Schema } from "effect"
 
 // Turns grants into running servers. It takes no instructions about WHAT to run from the API: an image, its arguments and
@@ -30,7 +39,7 @@ export interface DaemonOptions {
   apiUrl: string
   token: string
   secrets: SecretStore
-  network: string
+  networks: Networks
   database: { container: string; user: string }
   publish?: number
   root?: string
@@ -80,7 +89,7 @@ const installGrant = (o: DaemonOptions, g: Grant) => {
       tenant: g.tenant,
       secretNames,
       secrets: o.secrets,
-      network: o.network,
+      networks: o.networks,
       database: o.database,
       ...(o.publish ? { publish: o.publish } : {}),
       onStep: (step) =>
@@ -132,9 +141,23 @@ export const tick = (o: DaemonOptions) =>
     }
   })
 
-export const serve = (o: DaemonOptions) =>
+/** Installed before servers were confined, so with the run of the network they were put on. Said once, at the start. */
+const tellUnconfined = unconfined.pipe(
+  Effect.flatMap((names) =>
+    names.length === 0
+      ? Effect.void
+      : Effect.logWarning(
+        `not confined, as installed by an earlier version: ${names.join(", ")}; grant them again, or uninstall them`
+      )
+  ),
+  Effect.catch((e) => Effect.logWarning(e.message))
+)
+
+const rounds = (o: DaemonOptions) =>
   tick(o).pipe(
     Effect.catch((e) => Effect.logWarning(e.message)),
     Effect.andThen(Effect.sleep("3 seconds")),
     Effect.forever
   )
+
+export const serve = (o: DaemonOptions) => Effect.andThen(tellUnconfined, rounds(o))

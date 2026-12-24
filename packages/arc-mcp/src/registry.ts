@@ -1,4 +1,5 @@
 import { Data, Effect, Schema } from "effect"
+import type { NetworkKind } from "./entry"
 
 // Drafts a catalog entry from the official MCP Registry (preview API). The answer is untrusted: it is decoded, and the
 // draft cannot be installed until a person has pinned the image and reviewed the rest.
@@ -38,6 +39,8 @@ export const template = (id: string) => ({
   args: [] as string[],
   env: {},
   config: { file: "config.yaml", path: "/etc/server/config.yaml" },
+  // The default, written out so that whoever reviews the entry sees there is a choice.
+  network: "closed" as NetworkKind,
   secrets: {},
   assessment: [] as string[]
 })

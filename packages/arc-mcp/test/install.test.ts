@@ -27,7 +27,12 @@ const docker = (args: string[]) => Effect.runPromise(dockerCli({ step: "test", a
 const name = "mcp-fake-kb-acme"
 const exists = async () => (await docker(["ps", "-a", "--filter", `name=^/${name}$`, "--format", "{{.Names}}"])) !== ""
 const gone = () => docker(["rm", "-f", name]).catch(() => "")
-const options = { tenant: "acme", network: "net", database: { container: "db", user: "platform" } }
+// None of these networks exists: nothing here may get as far as asking for one.
+const options = {
+  tenant: "acme",
+  networks: { closed: "no-closed", open: "no-open", platform: "no-platform" },
+  database: { container: "db", user: "platform" }
+}
 
 describe("a catalog entry", () => {
   it("loads, pinned by digest", async () => {

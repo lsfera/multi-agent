@@ -7,7 +7,7 @@ is its own branch from `main`, merged when CI is green.
 
 | Iteration | Status |
 |---|---|
-| M1 Lock installed servers down | not started |
+| M1 Lock installed servers down | done; what was learned is under Iterations. How it works: [mcp.md](mcp.md#what-a-server-may-reach) |
 | M2 A Python starter and a check | not started |
 | M3 From source to a pinned image, with a first real tool | not started |
 
@@ -113,7 +113,7 @@ say `platform`.
 - `config` becomes optional. Without it nothing is built on top of the image: it runs by its digest, so a tool can be
   tried from the author's machine with no registry.
 - The issuer has to be reachable, because the server fetches its keys. Locally `dex-mcp` joins the `closed` network. How a
-  closed server gets the keys of an issuer elsewhere is open [Unverified].
+  closed server gets the keys of an issuer elsewhere is open.
 
 ### Writes
 The rules of [mcp.md](mcp.md#writes) hold: every write waits for a person, and says how a repeat is handled. The starter's
@@ -133,10 +133,18 @@ a key can change that, once a repeat has been seen to act once.
 container. Useful by itself, and it comes before anyone's code runs. Tests, on real Docker:
 - a closed server reaches neither Postgres, Temporal nor the internet, and the worker still calls it;
 - it cannot write to its disk, is not root, and one that eats memory is stopped without harm to the others;
-- `fake-kb` still installs, and its image (Google's Toolbox) runs under the same limits [Unverified] or says what it needs.
+- `fake-kb` still installs, and its image (Google's Toolbox) runs under the same limits.
 
-CI installs no real server today ([mcp.md](mcp.md#entries)), so these are also the first tests of the
-installer's Docker path.
+These are also the first tests of the installer's Docker path: until then CI installed no real server.
+
+Learned while building it (2026-12-24, Docker 29):
+- An internal network is not closed by itself: Docker keeps an address of the host on it, and with it the ports the host
+  publishes. An isolated gateway takes that address away, from Docker 28 on. So the installer looks at the network's
+  settings and Docker's version instead of trusting its name.
+- A closed server cannot look up outside names either, which would be a way to carry data out.
+- The Toolbox needs nothing beyond the usual limits.
+- Closed servers can still reach each other, across tenants. What guards them is the token each asks for
+  ([mcp.md](mcp.md#gaps)).
 
 **M2. A Python starter and a check.** `new-tool` and `check-tool` in the author's kit, a skill for writing a good tool
 (small answers, clear failures, nothing kept between calls), and the guide. Tests: the starter passes as it stands, and

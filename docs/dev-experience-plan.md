@@ -157,7 +157,8 @@ administrators; what such an agent does is said with its job. Widening that is a
 13. Orchestration (a lead agent and its team), with writes through MCP servers first: [orchestration-plan.md](orchestration-plan.md) (2026-12-16), under way.
 14. Agents with skills (`SKILL.md`): [skills-plan.md](skills-plan.md) (2026-12-17). S1, the runtime for skills in git, and S2, the console, are built. S3 (moving the existing agents' instructions into skills) is left out: they are short.
 15. Agents talking to each other over A2A: [a2a-plan.md](a2a-plan.md) (2026-12-17). Inbound (another agent calls an admitted job) and outbound (an agent asks a peer) the console for both and the supply scenario (`pnpm demo supply`) are built.
-16. Tools in any language, Python first: [mcp-tools-plan.md](mcp-tools-plan.md) (2026-12-24), decided, not started.
+16. Tools in any language, Python first: [mcp-tools-plan.md](mcp-tools-plan.md) (2026-12-24), decided; its first
+    iteration (installed servers locked down) is built.
 
 ## How to resume
 

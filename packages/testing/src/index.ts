@@ -1,10 +1,12 @@
 import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { GenericContainer, Network, type StartedTestContainer, Wait } from "testcontainers"
+import { DEX_IMAGE, POSTGRES_IMAGE } from "./images"
 import { onLoopback } from "./loopback"
 import { soon } from "./soon"
 
 export { type GuardedTemporal, startGuardedTemporal } from "./guarded-temporal"
+export { startClosedNetwork, startPlatformNetwork, startProbeImage } from "./installed-servers"
 
 // Real services for tests, one container each, on ports Docker picks. A test starts what it needs and stops it; if the
 // test process dies, Testcontainers' reaper removes what is left. Needs Docker. Images are the ones the Compose
@@ -16,7 +18,6 @@ export const testCatalogRoot = new URL("../catalog", import.meta.url).pathname
 /** Two agent packs for tests: `parcel-desk` brings all it uses, `parcel-audit` requires one thing of every kind. */
 export const testPacksRoot = new URL("../packs", import.meta.url).pathname
 
-const POSTGRES_IMAGE = "pgvector/pgvector:pg16"
 const TEMPORAL_IMAGE = "temporalio/temporal:1.10.2"
 const PASSWORD = "platform"
 
@@ -69,8 +70,6 @@ export const startTemporal = async ({ namespaces = [] }: { namespaces?: readonly
   return { address: address(container, 7233), stop: () => soon(() => container.stop()) }
 }
 export type Temporal = Awaited<ReturnType<typeof startTemporal>>
-
-const DEX_IMAGE = "ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab"
 
 /**
  * A Dex identity provider. Its issuer is the address it is reached at, which is only known once Docker has picked the

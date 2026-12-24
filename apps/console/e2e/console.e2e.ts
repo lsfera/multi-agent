@@ -280,6 +280,7 @@ test("tenant admin reviews, connects and grants a catalog server, and can remove
   await expect(card).toContainText("not installed")
   await card.getByRole("button", { name: "Review and install" }).click()
   await expect(card).toContainText("@sha256:")
+  await expect(card).toContainText("the platform's own network, with its database, and the internet")
   await card.getByRole("button", { name: "Next" }).click()
   await card.getByLabel("mcp.fake-kb.password").selectOption({ index: 1 }) // the first of the tenant's secret names
   await card.getByRole("button", { name: "Next" }).click()

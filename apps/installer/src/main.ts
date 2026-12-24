@@ -21,11 +21,13 @@ import { serve } from "./daemon"
 const USAGE = `mcp-catalog <command>
   list                                what the catalog holds
   add <id> [--registry <server-name>] draft a new entry (review and pin it before installing)
-  install <id> [--tenant acme] [--secret slot=name ...] [--publish port] [--network n] [--database container]
+  install <id> [--tenant acme] [--secret slot=name ...] [--publish port] [--database container]
   inspect <id> [--tenant acme]        what the installed server says about itself
   uninstall <id> [--tenant acme]      stop and remove the server (data is kept)
   serve                               install what the console has granted, until stopped
-                                      (CONTROL_API_URL, INSTALLER_TOKEN)`
+                                      (CONTROL_API_URL, INSTALLER_TOKEN)
+What an installed server may reach is in its entry: --closed-network, --open-network and --network name the Docker
+networks behind "closed", "open" and "platform".`
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -35,11 +37,18 @@ const { values, positionals } = parseArgs({
     publish: { type: "string" },
     secret: { type: "string", multiple: true, default: [] },
     network: { type: "string", default: "agent-platform_default" },
+    "closed-network": { type: "string", default: "agent-platform_mcp" },
+    "open-network": { type: "string", default: "agent-platform-mcp-open" },
     database: { type: "string", default: "agent-platform-postgres-1" },
     "database-user": { type: "string", default: "platform" }
   }
 })
 const [command, id] = positionals
+const networks = {
+  closed: values["closed-network"],
+  open: values["open-network"],
+  platform: values.network
+}
 const say = (line: string) => Effect.sync(() => console.log(line))
 
 const run = Effect.gen(function*() {
@@ -55,7 +64,7 @@ const run = Effect.gen(function*() {
       apiUrl: process.env.CONTROL_API_URL ?? "http://localhost:8787",
       token: process.env.INSTALLER_TOKEN ?? "dev-installer",
       secrets: yield* secretsProvider(),
-      network: values.network,
+      networks,
       database: { container: values.database, user: values["database-user"] },
       ...(values.publish ? { publish: Number(values.publish) } : {})
     })
@@ -80,7 +89,7 @@ const run = Effect.gen(function*() {
         secretNames,
         ...(values.publish ? { publish: Number(values.publish) } : {}),
         secrets: yield* secretsProvider(),
-        network: values.network,
+        networks,
         database: { container: values.database, user: values["database-user"] },
         onStep: (s) => say(`  ok  ${s}`)
       })

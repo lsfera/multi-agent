@@ -78,7 +78,7 @@ const run = async (over: Partial<Grant>, secrets = { "kb-reader": ["pw"] }) => {
     token: "installer-token",
     root: testCatalogRoot,
     secrets: staticSecrets(secrets),
-    network: "net",
+    networks: { closed: "no-closed", open: "no-open", platform: "no-platform" },
     database: { container: "db", user: "platform" }
   }))
   const grant = (await Effect.runPromise(store.listGrants())).find((g) => g.tenant === tenant)

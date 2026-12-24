@@ -1,4 +1,4 @@
-import type { JobView, Role, Run } from "@agent-platform/contracts"
+import type { JobView, PluginView, Role, Run } from "@agent-platform/contracts"
 
 // What the platform holds, in the words of the person reading it. Names a program uses stay beside them where someone
 // has to match them with a file or a log.
@@ -63,6 +63,20 @@ export const slotText = (slot: string): string => {
   if (server !== null) return `Catalog server ${server[1]}: ${server[2]}`
   return slot
 }
+
+type Confinement = NonNullable<PluginView["confinement"]>
+const REACH: Readonly<Record<Confinement["network"], string>> = {
+  closed: "the platform's workers and the other installed servers: no internet and no database",
+  open: "the internet, and any other system the machine it runs on can reach",
+  platform: "the platform's own network, with its database, and the internet"
+}
+/** What an installed server can get to by itself, whatever its tools say they do. */
+export const reachText = (c: Confinement): string => REACH[c.network]
+const processors = (n: number): string =>
+  n === 1 ? "one processor" : n < 1 ? `${Math.round(n * 100)}% of a processor` : `${n} processors`
+/** Its share of the machine it runs on. */
+export const shareText = (c: Confinement): string =>
+  `${c.memoryMb} MB of memory and ${processors(c.cpus)}. It cannot write to its disk.`
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const
 const whole = (field: string) => /^\d{1,2}$/.test(field) ? Number(field) : undefined
