@@ -1,4 +1,4 @@
-// What an agent that asks peers may be, and what policy decides about asking one.
+// What an agent that asks peers may be, what policy decides about asking one, and who may work in one team.
 import { Effect, Layer } from "effect"
 import { describe, expect, it } from "vitest"
 import {
@@ -91,6 +91,33 @@ const decide = (
       budgetRemainingPct: 100
     }).pipe(Effect.provide(layer(over, classification)))
   )
+
+describe("a team", () => {
+  const restricted = { ...note, classification: "restricted" as const }
+  const member = (over: Partial<AgentDeclaration>) => ({ ...agent, id: "hr", peers: undefined, ...over })
+  /** The start of a run of a lead over one member: why it is refused, or the member's id. */
+  const led = (lead: Partial<AgentDeclaration>, one: AgentDeclaration) =>
+    run(
+      core.startRun(input).pipe(
+        Effect.map((a) => Object.keys(a.members ?? {}).join()),
+        Effect.catchTag("InvalidRun", (e) => Effect.succeed(e.reason)),
+        Effect.orDie,
+        Effect.provide(layer({ peers: undefined, team: ["hr"], ...lead }, "internal", [one]))
+      )
+    )
+
+  it("never has a restricted tool beside one of low trust, whoever of them holds it", async () => {
+    const reason = (holder: string, low: string) =>
+      `${holder} holds a restricted tool and ${low} is low_trust: they cannot work in one team`
+    expect(await led({ riskTier: "low_trust" }, member({ tools: [restricted] }))).toBe(reason("hr", "orders"))
+    expect(await led({ tools: [restricted] }, member({ riskTier: "low_trust" }))).toBe(reason("orders", "hr"))
+  })
+
+  it("may have either alone", async () => {
+    expect(await led({}, member({ tools: [restricted] }))).toBe("hr")
+    expect(await led({ riskTier: "low_trust" }, member({ riskTier: "low_trust" }))).toBe("hr")
+  })
+})
 
 describe("an agent with peers", () => {
   it("is carried out only with peers this worker has and nothing restricted to tell them", async () => {
