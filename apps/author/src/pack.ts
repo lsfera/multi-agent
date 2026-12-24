@@ -165,13 +165,16 @@ export const describePack = (pack: Pack) =>
 export const checkPack = (folder: string) => Effect.flatMap(readPack(folder), describePack)
 
 /** A folder nothing is in yet, or a refusal: what an author wrote is never written over. */
-const free = (folder: string) =>
+export const free = (folder: string) =>
   Effect.gen(function*() {
     const inside = yield* Effect.promise(() => readdir(folder).catch(() => []))
     if (inside.length > 0 || (yield* Effect.promise(() => stat(folder).then((s) => !s.isDirectory(), () => false)))) {
       return yield* refuse(`${folder} is not empty: choose another folder`)
     }
   })
+
+/** A name for people out of an id. */
+export const titleOf = (id: string) => id.replaceAll("-", " ").replace(/^./, (c) => c.toUpperCase())
 
 /** A new pack: a small one that is sound and really runs, to change into what is wanted. */
 export const newPack = (folder: string) =>
@@ -181,7 +184,6 @@ export const newPack = (folder: string) =>
       return yield* refuse(`"${id}" cannot be a pack's id: lower case letters, digits and dashes`)
     }
     yield* free(folder)
-    const title = id.replaceAll("-", " ").replace(/^./, (c) => c.toUpperCase())
     yield* files(`cannot write ${folder}`, async () => {
       await mkdir(folder, { recursive: true })
       await cp(starter, folder, { recursive: true })
@@ -189,7 +191,7 @@ export const newPack = (folder: string) =>
         if (!e.isFile()) continue
         const path = join(e.parentPath, e.name)
         const text = await readFile(path, "utf8")
-        await writeFile(path, text.replaceAll(STARTER_ID, id).replaceAll("Holiday desk", title))
+        await writeFile(path, text.replaceAll(STARTER_ID, id).replaceAll("Holiday desk", titleOf(id)))
         if (e.name.includes(STARTER_ID)) await rename(path, join(e.parentPath, e.name.replaceAll(STARTER_ID, id)))
       }
     })

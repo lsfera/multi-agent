@@ -1,0 +1,5 @@
+# What the tool needs, by exact version where it matters. requirements.txt is made from it (see the Dockerfile).
+# Another version of mcp can change the tool's format: draft and review the manifest again after it.
+mcp==2.4.1
+pydantic
+pyjwt[crypto]

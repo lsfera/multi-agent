@@ -1,0 +1,19 @@
+{
+  "id": "vat-split",
+  "title": "VAT split",
+  "publisher": "TODO: your company",
+  "description": "Splits an amount that has VAT in it into the net amount and the VAT.",
+  "license": "TODO",
+  "source": { "kind": "manual" },
+  "version": "1.0.0",
+  "port": 8000,
+  "auth": "oidc",
+  "args": [],
+  "env": {},
+  "network": "closed",
+  "secrets": {},
+  "assessment": [
+    "Only calculates: no system is asked and nothing is kept.",
+    "Takes only tokens of the deployment's OIDC issuer, with this installation as audience."
+  ]
+}

@@ -31,5 +31,5 @@ export const change = async (path: string, over: (old: any) => unknown) =>
 /** The files of the guide's example: each block says after its language which file it is. */
 export const guideExample = (guide: string): Record<string, string> =>
   Object.fromEntries(
-    [...guide.matchAll(/^```(?:json|markdown) (\S+)\n([\s\S]*?)^```$/gm)].map((m) => [m[1]!, m[2]!])
+    [...guide.matchAll(/^```(?:json|markdown|python) (\S+)\n([\s\S]*?)^```$/gm)].map((m) => [m[1]!, m[2]!])
   )

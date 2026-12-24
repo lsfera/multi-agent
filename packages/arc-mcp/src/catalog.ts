@@ -20,7 +20,7 @@ import { IDEMPOTENCY_HEADER, KEY_HEADER } from "./rest/definition"
 // failure can end up in Temporal history and logs.
 
 /** Activities allow a tool call 5 seconds (workflow.ts), so a call, including a reconnect, gets less. */
-const CALL_TIMEOUT_MS = 4000
+export const CALL_TIMEOUT_MS = 4000
 const CONNECT_TIMEOUT_MS = 10_000
 const MAX_RESULT_BYTES = 32 * 1024
 
@@ -214,26 +214,42 @@ export const inspectServer = (server: string, connection: Connection, secrets: S
         server: client.getServerVersion(),
         tools: tools.map((t) => ({
           name: t.name,
+          description: t.description,
           inputSchema: t.inputSchema,
-          inputSchemaDigest: canonicalHash(t.inputSchema)
+          inputSchemaDigest: canonicalHash(t.inputSchema),
+          outputSchema: t.outputSchema
         }))
       })),
     close
   )
 
-export const decodeResult = (
+/** What a server answered to one call, as it came. */
+export interface RawAnswer {
+  readonly isError?: boolean | undefined
+  readonly content?: ReadonlyArray<{ readonly type: string; readonly text?: string }> | undefined
+}
+
+/** The code is for a run, the reason for whoever writes the server: it may quote the server, so no run is given it. */
+const readAnswer = (
   shape: ResultShape,
-  result: { isError?: boolean | undefined; content?: ReadonlyArray<{ type: string; text?: string }> | undefined }
-): Effect.Effect<Record<string, unknown>, CallFailure> => {
-  if (result.isError) return Effect.fail("server_error")
+  result: RawAnswer
+): Effect.Effect<Record<string, unknown>, { readonly code: CallFailure; readonly why: string }> => {
+  const bad = (why: string) => Effect.fail({ code: "bad_result" as const, why })
   const texts: string[] = []
   let bytes = 0
   for (const block of result.content ?? []) {
-    if (block.type !== "text" || typeof block.text !== "string") return Effect.fail("bad_result")
+    if (block.type !== "text" || typeof block.text !== "string") {
+      return result.isError
+        ? Effect.fail({ code: "server_error", why: "the call failed" })
+        : bad(`it answered with a block of type ${block.type}, and only text is read`)
+    }
     bytes += Buffer.byteLength(block.text)
     texts.push(block.text)
   }
-  if (bytes > MAX_RESULT_BYTES) return Effect.fail("bad_result")
+  if (result.isError) return Effect.fail({ code: "server_error", why: texts.join("\n") || "the call failed" })
+  if (bytes > MAX_RESULT_BYTES) {
+    return bad(`the answer is ${Math.ceil(bytes / 1024)} KB, and at most ${MAX_RESULT_BYTES / 1024} KB is taken`)
+  }
   if (shape.kind === "text") return Effect.succeed({ text: texts.join("\n") })
 
   const decodeRow = rowDecoder(shape.fields)
@@ -242,18 +258,31 @@ export const decodeResult = (
     for (const text of texts) {
       const value = yield* Effect.try({
         try: () => JSON.parse(text) as unknown,
-        catch: (): CallFailure => "bad_result"
+        catch: () => ({ code: "bad_result" as const, why: "the answer is not JSON, and rows were declared" })
       })
       for (const row of Array.isArray(value) ? value : [value]) {
         if (row === null || typeof row !== "object" || Array.isArray(row)) {
-          return yield* Effect.fail<CallFailure>("bad_result")
+          return yield* bad("a row of the answer is not an object with named fields")
         }
-        rows.push(yield* decodeRow(row).pipe(Effect.mapError((): CallFailure => "bad_result")))
+        rows.push(
+          yield* decodeRow(row).pipe(
+            Effect.mapError((e) => ({ code: "bad_result" as const, why: `not the declared fields: ${e.message}` }))
+          )
+        )
       }
     }
     return { [shape.key]: rows }
   })
 }
+
+export const decodeResult = (
+  shape: ResultShape,
+  result: RawAnswer
+): Effect.Effect<Record<string, unknown>, CallFailure> => Effect.mapError(readAnswer(shape, result), (e) => e.code)
+
+/** Why an answer is refused, or nothing when it is taken. It may quote the server: for its author, never for a run. */
+export const answerProblem = (shape: ResultShape, result: RawAnswer): Effect.Effect<string | undefined> =>
+  Effect.match(readAnswer(shape, result), { onFailure: (e) => e.why, onSuccess: () => undefined })
 
 /**
  * One tenant's connection. A dropped one is opened and verified again on the next call. Opened at once unless `lazy`:
@@ -309,6 +338,8 @@ export const mcpCatalog = (options: {
   lazy?: boolean
   /** For writes declared `ledger`. Without one they are not made. */
   ledger?: WriteLedger
+  /** Told what the server said to each call, as it came. For whoever checks a server they write: no worker sets it. */
+  onAnswer?: (answer: RawAnswer) => void
 }) =>
   Effect.gen(function*() {
     const { manifest, secrets } = options
@@ -371,6 +402,7 @@ export const mcpCatalog = (options: {
               ? "timeout"
               : "disconnected"
         }).pipe(Effect.tapError((e) => e === "disconnected" ? s.drop(client) : Effect.void))
+        options.onAnswer?.(result)
         const decoded = yield* decodeResult(tool.result, result)
         // Made, whether or not this is heard: a write left unrecorded is in doubt for a repeat, never sent again.
         if (ledger) yield* ledger.done({ tenant, key: request.writeKey, result: decoded }).pipe(Effect.ignore)

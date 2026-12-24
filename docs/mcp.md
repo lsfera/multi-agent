@@ -232,7 +232,7 @@ Descriptions and policy attributes come from the manifest. The server's own text
 digest, so pin the image yourself. Leave `network` at `closed` unless the server cannot work so. Install, then `mcp-catalog inspect <id>` prints the input schemas and digests for
 `manifest.json`. Review the folder in a pull request.
 
-Writing a server of one's own, in Python first, is planned: [mcp-tools-plan.md](mcp-tools-plan.md).
+To write a server of your own, start from the kit's: [write-tools.md](write-tools.md).
 
 ## Writes
 

@@ -18,7 +18,8 @@ import { type AgentSpec, FINISH_TOOL, NOTE_PARAM, type OutputField, type Skill, 
 /** Model APIs restrict tool names; the catalog uses dots (`orders.get`). */
 export const wireName = (tool: string): string => tool.replaceAll(".", "__")
 
-const MAX_RESULT_CHARS = 6000
+/** How much of one tool result a model is shown. */
+export const MAX_RESULT_CHARS = 6000
 
 /** JSON for the data block. `<` is escaped so data can never close the tag it sits in. Long values are cut. */
 export const dataJson = (v: unknown): string => {

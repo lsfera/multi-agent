@@ -1,0 +1,53 @@
+{
+  "server": {
+    "id": "vat-split",
+    "name": "vat-split",
+    "version": "1.0.0"
+  },
+  "tools": [
+    {
+      "name": "vat-split.split_vat",
+      "remoteName": "split_vat",
+      "inputSchemaDigest": "sha256:26d656acc5bd1dec18fbf9abf80a4a60f28b7b110eee483b355733a1a1412e25",
+      "description": "Splits an amount that has VAT in it into the net amount and the VAT, at the country's standard rate.",
+      "sideEffect": "read",
+      "classification": "public",
+      "capability": "vat.calculate",
+      "parameters": {
+        "gross": {
+          "type": "number",
+          "description": "The amount with VAT in it"
+        },
+        "country": {
+          "type": "string",
+          "description": "Two letter country code, such as IT"
+        }
+      },
+      "result": {
+        "kind": "rows",
+        "key": "rows",
+        "fields": {
+          "known": {
+            "type": "boolean"
+          },
+          "net": {
+            "type": "number",
+            "required": false
+          },
+          "vat": {
+            "type": "number",
+            "required": false
+          },
+          "rate": {
+            "type": "number",
+            "required": false
+          },
+          "problem": {
+            "type": "string",
+            "required": false
+          }
+        }
+      }
+    }
+  ]
+}

@@ -42,7 +42,8 @@ export const ALLOWED: Record<string, readonly string[]> = {
   installer: ["arc-config", "arc-mcp"],
   "temporal-access": ["arc-config", "arc-runtime"],
   // Reads a pack with the API's own code (its ./authoring), so what it accepts the platform accepts.
-  author: ["arc-llm", "arc-mcp", "control-api"],
+  // The same for a tool: it starts one with the installer's arguments and calls it with the workers' client.
+  author: ["arc-config", "arc-llm", "arc-mcp", "arc-runtime", "control-api"],
   worker: [
     "arc-a2a",
     "arc-config",

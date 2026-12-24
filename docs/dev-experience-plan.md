@@ -28,6 +28,7 @@ use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
 | 10 | Help for writing agents with an AI assistant ([write-agents-with-ai.md](write-agents-with-ai.md)) | merged 2026-12-24 (`0ec76e4`, #93) |
 | 11 | A user guide ([user-guide.md](user-guide.md)) | merged 2026-12-24 (`af9d90f`, #94) |
 | 12 | The formats an author writes, versioned as a beta ([author-formats.md](author-formats.md)) | merged 2026-12-24 (`a5f21f5`, #95) |
+| 13 | Tools in any language, Python first ([mcp-tools-plan.md](mcp-tools-plan.md)) | installed servers locked down: merged 2026-12-24 (`e0387aa`, #98); the kit for a tool: built; a first real tool: not started |
 
 Update this table at the end of each iteration.
 
@@ -157,8 +158,8 @@ administrators; what such an agent does is said with its job. Widening that is a
 13. Orchestration (a lead agent and its team), with writes through MCP servers first: [orchestration-plan.md](orchestration-plan.md) (2026-12-16), under way.
 14. Agents with skills (`SKILL.md`): [skills-plan.md](skills-plan.md) (2026-12-17). S1, the runtime for skills in git, and S2, the console, are built. S3 (moving the existing agents' instructions into skills) is left out: they are short.
 15. Agents talking to each other over A2A: [a2a-plan.md](a2a-plan.md) (2026-12-17). Inbound (another agent calls an admitted job) and outbound (an agent asks a peer) the console for both and the supply scenario (`pnpm demo supply`) are built.
-16. Tools in any language, Python first: [mcp-tools-plan.md](mcp-tools-plan.md) (2026-12-24), decided; its first
-    iteration (installed servers locked down) is built.
+16. Tools in any language, Python first: [mcp-tools-plan.md](mcp-tools-plan.md) (2026-12-24), decided; the first
+    two iterations (installed servers locked down, the kit for a Python tool) are built.
 
 ## How to resume
 

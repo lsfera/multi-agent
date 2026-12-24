@@ -1,0 +1,12 @@
+[
+  {
+    "tool": "vat-split.split_vat",
+    "arguments": { "gross": 122, "country": "IT" },
+    "answer": { "rows": [{ "known": true, "net": 100, "vat": 22, "rate": 22 }] }
+  },
+  {
+    "tool": "vat-split.split_vat",
+    "arguments": { "gross": 50, "country": "XX" },
+    "answer": { "rows": [{ "known": false, "problem": "No rate for XX. Known: DE, ES, FR, IT" }] }
+  }
+]

@@ -8,7 +8,7 @@ is its own branch from `main`, merged when CI is green.
 | Iteration | Status |
 |---|---|
 | M1 Lock installed servers down | done; what was learned is under Iterations. How it works: [mcp.md](mcp.md#what-a-server-may-reach) |
-| M2 A Python starter and a check | not started |
+| M2 A Python starter and a check | done; what differs from the design is under Iterations. How to use it: [write-tools.md](write-tools.md) |
 | M3 From source to a pinned image, with a first real tool | not started |
 
 ## Context
@@ -150,6 +150,17 @@ Learned while building it (2026-12-24, Docker 29):
 (small answers, clear failures, nothing kept between calls), and the guide. Tests: the starter passes as it stands, and
 each of these fails with a message that says why: any token accepted, a schema that changed, a slow call, an answer that is
 too big, a write to disk, an example with another answer.
+
+Built (2026-12-24), with these differences:
+- A third command, `draft-manifest`, writes the manifest from the running server, so that `check-tool` changes no file. It
+  keeps what a person decided, and reports a new optional parameter or field instead of showing it to agents.
+- The starter has no write, because it would have nothing to write to. The skill's example is one, with `ledger`, and the
+  tests build and check it.
+- `requirements.in` names what the tool needs, and a stage of the Dockerfile makes `requirements.txt` from it with every
+  hash, leaving out versions younger than a day.
+- The check has its own token issuer, so it can offer tokens that have run out, or are for somebody else.
+- A tool of one's own cannot ask for the `platform` network.
+- "Any language" is tested with a server in plain Node that uses no MCP library.
 
 **M3. From source to a pinned image, with a first real tool.** CI builds each `tools/<id>` for amd64 and arm64, checks it
 and, on `main`, pushes it. `pin-tool` writes `mcp-catalog/<id>/` with the digest, as a change to review. The first tool is
