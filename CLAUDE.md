@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Portable multi-agent platform (TypeScript only: no Python binding or uv tooling) with enterprise governance (AWS/Azure/GCP via native primitives). Design docs live outside the repo (architecture doc "Multi agent platform: architecture and decisions" is the source of truth). Items marked [Unverified] or "lean" are not decisions.
+Portable multi-agent platform (the platform is TypeScript only: no Python binding or uv tooling; a tool an agent calls may be in any language, as an MCP server in an image: `docs/mcp-tools-plan.md`) with enterprise governance (AWS/Azure/GCP via native primitives). Design docs live outside the repo (architecture doc "Multi agent platform: architecture and decisions" is the source of truth). Items marked [Unverified] or "lean" are not decisions.
 
 ## Versions
 - Everything is on latest as of 2026-12-17 (TypeScript 7, Vite 8, Vitest 5, Hono 5, Temporal SDK 1.28, Effect 4.2.1). `pnpm -r update --latest` respects the release-age gate.
