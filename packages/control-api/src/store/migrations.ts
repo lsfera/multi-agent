@@ -24,8 +24,14 @@ const LOCK_TIMEOUT = "5s"
 /**
  * Applies pending migrations in order, each in its own transaction under an advisory lock. Fails (and applies nothing further) if an
  * already-applied migration's checksum changed, or if the database is ahead of this code (a newer instance already migrated).
+ * `newer: "leave"` takes such a database as it is: for going back to an earlier release, whose instances run on the later
+ * schema as they do during a rolling update (`checkMigrated`). Returns the version the database is at.
  */
-export async function migrate(db: Queryable, list: readonly Migration[] = migrations): Promise<void> {
+export async function migrate(
+  db: Queryable,
+  list: readonly Migration[] = migrations,
+  newer: "refuse" | "leave" = "refuse"
+): Promise<number> {
   const sorted = [...list].sort((a, b) => a.version - b.version)
   if (sorted.some((m, i) => m.version !== i + 1)) throw new Error("migration versions must be 1, 2, 3 ... without gaps")
   await db.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -51,9 +57,11 @@ export async function migrate(db: Queryable, list: readonly Migration[] = migrat
     })
   }
   const { rows } = await db.query("SELECT max(version) AS v FROM schema_migrations")
-  if (rows[0] && Number(rows[0].v) > sorted.length) {
+  const version = Number(rows[0]?.v ?? 0)
+  if (version > sorted.length && newer === "refuse") {
     throw new Error("database schema is newer than this version of the API")
   }
+  return version
 }
 
 /**

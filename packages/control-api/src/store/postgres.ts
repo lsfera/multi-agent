@@ -444,7 +444,19 @@ export class PostgresStore implements Store {
 
   /** Applies pending migrations (see migrations.ts). Run once at startup, before serving. */
   ensureSchema(): Effect.Effect<void, Unavailable> {
-    return Effect.tryPromise({ try: () => migrate(this.db, migrations), catch: (cause) => new Unavailable({ cause }) })
+    return Effect.asVoid(this.migrated("refuse"))
+  }
+
+  /** The migration job of a release, which may be an earlier one than the last. Says at which version the database is. */
+  migrateOnce(): Effect.Effect<{ readonly database: number; readonly release: number }, Unavailable> {
+    return Effect.map(this.migrated("leave"), (database) => ({ database, release: migrations.length }))
+  }
+
+  private migrated(newer: "refuse" | "leave"): Effect.Effect<number, Unavailable> {
+    return Effect.tryPromise({
+      try: () => migrate(this.db, migrations, newer),
+      catch: (cause) => new Unavailable({ cause })
+    })
   }
 
   /** For an instance that leaves the migrating to a job of its own: fails unless every migration is already applied. */

@@ -8,6 +8,7 @@
 !deploy/modules
 !deploy/bundle
 !deploy/images
+!deploy/hosts
 !policy
 !config
 !jobs

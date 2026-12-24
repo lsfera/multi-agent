@@ -5,7 +5,7 @@
 #   docker build -f deploy/images/Dockerfile --target content -t agent-content .
 #   docker build -f deploy/images/Dockerfile --target gateway -t agent-gateway .
 #   docker build -f deploy/images/Dockerfile --target address -t agent-address .   (machines of one's own only)
-# (The box has its own: apps/box/Dockerfile.)
+# (The box has its own: apps/box/Dockerfile.) deploy/release/push.sh builds them all, and `release`, which names them.
 #
 # api and worker: our code and its third-party code are one bundled file (deploy/bundle/build.mjs). Only Temporal's native
 # worker and Cedar's WebAssembly module stay packages, from the lockfile (deploy/modules/*). No source, no tsx, no compiler.
@@ -13,12 +13,15 @@
 # every one of them must hold the same copy, so each starts after an init step that copies the one content image to a
 # shared volume (`/content`), and the *_DIR settings below point there.
 #
+# For another kind of processor (--platform linux/amd64,linux/arm64) only the last stage of an image is of that kind: what
+# comes before runs on the builder's own, as JavaScript is the same on both. Temporal's native part is the exception.
+#
 # Bases are pinned by digest: move them on purpose. Not root; nothing writes to the image.
 ARG NODE_IMAGE=node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 ARG NGINX_IMAGE=nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
 ARG ALPINE_IMAGE=alpine:3.23@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
-FROM ${NODE_IMAGE} AS deps
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS deps
 WORKDIR /src
 RUN npm install --global pnpm@12.30.1
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -40,6 +43,13 @@ RUN cd packages/control-api && node --import tsx ../../deploy/bundle/build.mjs a
 RUN cd apps/worker && node --import tsx ../../deploy/bundle/build.mjs worker /out
 RUN pnpm --filter @agent-platform/api-modules deploy --prod --legacy /modules/api \
   && pnpm --filter @agent-platform/worker-modules deploy --prod --legacy /modules/worker
+
+# Temporal's native worker comes for five kinds of machine, 30 MB each: the image keeps its own.
+FROM bundle AS worker-modules
+ARG TARGETARCH
+RUN case "$TARGETARCH" in amd64) keep=x86_64-unknown-linux-gnu ;; arm64) keep=aarch64-unknown-linux-gnu ;; *) exit 1 ;; esac \
+  && cd /modules/worker/node_modules/.pnpm/@temporalio+core-bridge@*/node_modules/@temporalio/core-bridge/releases \
+  && test -d "$keep" && find . -mindepth 1 -maxdepth 1 ! -name "$keep" -exec rm -r {} +
 
 # ---- api: the control API (8787) and the hook port (8788) ----
 FROM ${NODE_IMAGE} AS api
@@ -63,7 +73,7 @@ ENTRYPOINT ["node", "/app/api.mjs"]
 # ---- worker: the generic worker (HEALTH_PORT for its probes) ----
 FROM ${NODE_IMAGE} AS worker
 WORKDIR /app
-COPY --from=bundle /modules/worker/node_modules ./node_modules
+COPY --from=worker-modules /modules/worker/node_modules ./node_modules
 COPY --from=bundle /out/worker.mjs /out/workflow-bundle.js ./
 COPY policy ./policy
 ENV NODE_ENV=production \
@@ -103,7 +113,7 @@ COPY deploy/images/address.sh /address.sh
 ENTRYPOINT ["/address.sh"]
 
 # ---- content: copy it to a shared volume, then stop ----
-FROM ${NODE_IMAGE} AS content
+FROM ${ALPINE_IMAGE} AS content
 COPY config /content/config
 COPY jobs /content/jobs
 COPY agents/specs /content/agents/specs
@@ -112,7 +122,22 @@ COPY db-catalog /content/db-catalog
 COPY peer-catalog /content/peer-catalog
 COPY mcp-catalog /content/mcp-catalog
 COPY packs /content/packs
-RUN mkdir /shared && chown node:node /shared
-USER node
+# As the user of the images that read it (node, 1000).
+RUN mkdir /shared && chown 1000:1000 /shared
+USER 1000:1000
 # `cp -a /content/. /shared/` is the whole job: the volume is the init container's to fill.
 ENTRYPOINT ["cp", "-a", "/content/.", "/shared/"]
+
+# ---- release: what an operator installs from (deploy/release/push.sh). It names the images above by their digest, and the
+# version of the database that its API wants:   docker run --rm <release> | tar -x -C <folder> ----
+FROM deps AS release-files
+ARG RELEASE
+ARG IMAGES
+COPY deploy/hosts/release.sh deploy/hosts/*.yml /release/
+RUN version=$(node -e 'import("/src/packages/control-api/src/store/migration-list.ts").then((m) => console.log(m.migrations.length))') \
+  && printf 'RELEASE=%s\nDATABASE_VERSION=%s\n%s\n' "${RELEASE:?}" "${version:?}" "${IMAGES:?}" > /release/release.env
+
+FROM ${ALPINE_IMAGE} AS release
+COPY --from=release-files /release /release
+USER 1000:1000
+ENTRYPOINT ["tar", "-c", "-C", "/release", "."]

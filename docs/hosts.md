@@ -19,13 +19,39 @@ Every host of a group runs the same containers, so nothing has to decide what ru
 
 One machine may be in both groups. Adding a host is adding a file and running the release again.
 
+## Get a release
+
+Every change that reaches `main` and passes its tests becomes a release, named after its day and commit. It is one small
+image that holds `release.sh`, the hosts' Compose files and `release.env`, which names the platform's images by digest:
+
+```bash
+from=ghcr.io/lsfera/multi-agent/platform/release:2026-12-24-a2f5afb     # or latest
+mkdir release && docker run --rm $from | tar -x -C release
+cat release/release.env                                      # its name, the version of its database, its images
+```
+
+The images are for AMD and ARM processors and are signed by this repository's CI. To check that with
+[cosign](https://docs.sigstore.dev/cosign/) before you use a release:
+
+```bash
+cosign verify $from --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/lsfera/multi-agent/.github/workflows/ci.yml@refs/heads/main
+```
+
+The release names its images by digest, so this one check covers them all.
+
+**Content of your own.** The content image holds the agents, skills, jobs, catalogs and `scopes.json` of this repository.
+For yours, build from a copy of the repository and push to a registry of your own; it prints how to install the result:
+
+```bash
+deploy/release/push.sh registry.example.com/platform
+```
+
 ## The folder of an installation
 
 You describe an installation in a folder, on the machine you release from:
 
 ```
-release.env            RELEASE=2026-12-24 and the images: API_IMAGE, WORKER_IMAGE, CONSOLE_IMAGE, CONTENT_IMAGE,
-                       GATEWAY_IMAGE, ADDRESS_IMAGE
 platform.env           the API's settings: DATABASE_URL, TEMPORAL_ADDRESS, OIDC_ISSUER, INGEST_TOKENS, ...
 own-machines.env       only without a balancer: SHARED_ADDRESS, TLS_CERTIFICATE_FILE, TLS_KEY_FILE
 control/<host>.env     DOCKER_HOST=ssh://ops@10.0.0.11, and HOST_ADDRESS=10.0.0.11 without a balancer
@@ -35,20 +61,10 @@ tenants/<id>.env       that tenant's worker: CONTROL_API_URL, INGEST_TOKEN, TEMP
 
 It holds secrets, so keep it out of git, or encrypted.
 
-The project does not publish its images yet (D1 of [deployment-plan.md](deployment-plan.md)). Build them from the
-repository's root and push them to a registry that the hosts can read:
-
-```bash
-for part in api worker console content gateway address; do
-  docker build -f deploy/images/Dockerfile --target $part -t registry.example.com/agent-$part:2026-12-24 . &&
-    docker push registry.example.com/agent-$part:2026-12-24
-done
-```
-
 ## Release
 
 ```bash
-deploy/hosts/release.sh <folder>
+release/release.sh <folder>
 ```
 
 The same command does the first installation, a new version, a changed setting, one more host and one more tenant. It
@@ -65,11 +81,11 @@ reaches the hosts through Docker (`DOCKER_HOST`), so they need nothing but Docke
 If a host does not get ready, it stops there, shows what that host's API or worker said, and leaves the others as they
 were. Correct the folder and run it again.
 
-**Going back** is releasing the earlier `release.env`. *Con:* the database is not changed back, so the earlier version
-has to work with the later one's tables.
+**Going back** is running the earlier release's `release.sh`. The database is left as the later one made it, and
+`DATABASE_VERSION` in both `release.env` files says whether that differs. *Con:* one release back is what every update
+tries, as the old API works on the new tables until it is replaced. Further back nothing is tried.
 
-**Give every release its own `RELEASE` name.** Its agents, skills and policies are copied to each host under that name.
-Copies of earlier releases stay until you delete them: `docker volume ls --filter name=content`.
+**Copies of earlier releases' content stay on the hosts** until you delete them: `docker volume ls --filter name=content`.
 
 ## With a balancer in front (a cloud)
 
@@ -83,7 +99,7 @@ the host:
 
 - Health check: `GET /readyz` on 8080, for both ports. It fails when the host's API cannot reach Postgres or Temporal,
   and at once when the host is being updated.
-- Set `DRAIN_SECONDS` in `release.env` (15 by default) to more than two of the balancer's checks, so that it has seen the
+- Set `DRAIN_SECONDS` in each `control/<host>.env` (15 by default) to more than two of the balancer's checks, so that it has seen the
   host go before it does.
 - The balancer must let a request stay open for minutes: the console's live updates are one long answer.
 
@@ -138,7 +154,7 @@ deleted, or the next release stops at it.
   a firewall. On machines of your own, workers can use `https://…:8444` instead, if a public authority issued the
   certificate: there is no setting yet for one of your own.
 - **A worker host holds the credentials of all its tenants.** Give a tenant hosts of its own by naming it only there.
-- **Each worker may use 768 MB** (`WORKER_MEMORY` in `release.env`). A tenant has a worker on each of its hosts, busy or not:
+- **Each worker may use 768 MB** (`WORKER_MEMORY` in `workers/<host>.env`). A tenant has a worker on each of its hosts, busy or not:
   about 100 MB at rest and 320 MB with 100 runs under way (measured).
 - **Limits per minute are counted by each API instance**, so three hosts let through up to three times as many. The limits on
   runs at work are exact.

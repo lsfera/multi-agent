@@ -144,7 +144,7 @@ Four images and a content layer:
     lockfile's. They run as `node` (uid 1000), start with `node` as process 1 (SIGTERM reaches it: both exited 0 on
     `docker compose stop`), and have no source, `tsx` or compiler. `policy/` is in the image (it must match the
     code); everything else is `/content`, through the `*_DIR` and `SCOPES_FILE` settings the image sets.
-  - Not done: no registry push (nothing here says where, and publishing is yours to decide), no SBOM, no shell removal
+  - Not done: no registry push (since built: a signed release from `main`, [hosts.md](hosts.md#get-a-release)), no SBOM, no shell removal
     (the base has one; the box's `FROM scratch` recipe does not fit a native module), no read-only root file system
     (that is the chart's `securityContext`, and then P4 shows what needs a `tmp` volume). The base has fixed
     packages that lag Debian's, as the box's does; the scan below says by how much.

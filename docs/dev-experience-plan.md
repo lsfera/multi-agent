@@ -30,7 +30,7 @@ use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
 | 12 | The formats an author writes, versioned as a beta ([author-formats.md](author-formats.md)) | merged 2026-12-24 (`a5f21f5`, #95) |
 | 13 | Tools in any language, Python first ([mcp-tools-plan.md](mcp-tools-plan.md)) | installed servers locked down: merged 2026-12-24 (`e0387aa`, #98); the kit for a tool: merged 2026-12-24 (`dea47d9`, #99); a first real tool, `due-date`: merged 2026-12-24 (`5134125`, #100), its image pushed and in the catalog |
 | 14 | Scaling out: a control plane and a worker plane, every component a cluster, limits per tenant and job ([scaling-plan.md](scaling-plan.md)) | designed 2026-12-24 (#103), four decisions open; S1, limits on the runs at work, done 2026-12-24 (#104); S2, several workers of one tenant, done 2026-12-24 (#105); S3, our services on hosts that are all alike, built 2026-12-24 ([hosts.md](hosts.md)) |
-| 15 | Deployment: scenarios, AWS, Google Cloud and Azure with and without Kubernetes, moving a tenant between a shared and its own installation ([deployment-plan.md](deployment-plan.md)) | designed 2026-12-24, six decisions open; not started |
+| 15 | Deployment: scenarios, AWS, Google Cloud and Azure with and without Kubernetes, moving a tenant between a shared and its own installation ([deployment-plan.md](deployment-plan.md)) | designed 2026-12-24, six decisions open; the release of D1 built 2026-12-24, its stack for one machine next |
 
 Update this table at the end of each iteration.
 
@@ -163,7 +163,7 @@ administrators; what such an agent does is said with its job. Widening that is a
 16. Tools in any language, Python first: [mcp-tools-plan.md](mcp-tools-plan.md) (2026-12-24), decided; its
     three iterations (installed servers locked down, the kit for a Python tool, a first real tool) are built.
 17. Scaling out: [scaling-plan.md](scaling-plan.md) (2026-12-24), designed, not started. It takes in 7 and 8 above.
-18. Deployment: [deployment-plan.md](deployment-plan.md) (2026-12-24), designed, not started. One order for 17 and 18 is there.
+18. Deployment: [deployment-plan.md](deployment-plan.md) (2026-12-24), begun with D1. One order for 17 and 18 is there.
 
 ## How to resume
 

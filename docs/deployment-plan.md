@@ -10,13 +10,13 @@ Written 2026-12-24, from Luca's requests of that day:
 - "we need to accommodate our images on the cheapest services available considering the workloads are mainly i/o
   intensive".
 
-A design: nothing here is built. The decisions at the end are open. Items marked [Unverified] are not confirmed. How
+A design, of which the first half of D1 is built. The decisions at the end are open. Items marked [Unverified] are not confirmed. How
 each part becomes a cluster, and the limits for tenants and jobs, are in [scaling-plan.md](scaling-plan.md); this plan
 says where those clusters run and for whom.
 
 | Iteration | Status |
 |---|---|
-| D1 A release that can be installed, on one machine | |
+| D1 A release that can be installed, on one machine | the release: built 2026-12-24 ([hosts.md](hosts.md#get-a-release)). Left: the stack for one machine with its own Postgres, Temporal and backup, and content by tenant |
 | D2 Own machines, three hosts (S3 to S5 of the scaling plan) | |
 | D3 Moving a tenant, in both directions | |
 | D4 Kubernetes: the chart, and tool servers on it | |
@@ -28,7 +28,7 @@ says where those clusters run and for whom.
 Only development runs today. Ready for more: sign-in with OIDC, a credential and a Temporal namespace for each tenant,
 secrets from files, readiness and draining, the migration as a job, and images of every part. Missing:
 
-- The platform's images are built in CI and pushed nowhere. Nothing names what makes up a release.
+- The platform's images are built in CI and pushed nowhere. Nothing names what makes up a release. *(Built since: D1.)*
 - `stack.yml` runs them with development sign-in, development tokens and a development Temporal.
 - There is nothing for any cloud, no chart, no backup, and no way to move a tenant.
 
@@ -247,6 +247,9 @@ operator's to copy. The time from pause to switch depends on the runs still open
    all of Node to copy a few files. A production stack file: OIDC, a real Temporal that checks its callers, secrets as
    files, content by tenant, a nightly backup. In CI: installed from the pushed form, upgraded from the release
    before, and restored from its backup.
+   *Built so far, 2026-12-24:* `deploy/release/push.sh`, which CI runs on `main` once every test has passed. The worker's
+   image went from 761 to 592 MB and the content's from 381 to 14. CI installs each change from its pushed form on three
+   machines, upgraded from the last release. An earlier release starts on a later one's database.
 2. **D2, own machines.** S3 to S5 of the scaling plan. Their stack file starts from D1's.
 3. **D3, moving a tenant.** Two installations in containers, real Postgres and Temporal. A tenant with an agent, a
    job, a schedule, a webhook, a tool server and an open approval goes to its own, works there, and comes back. The

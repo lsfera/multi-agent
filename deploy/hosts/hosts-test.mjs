@@ -4,14 +4,16 @@
 // machine that has the shared address is lost. No request may fail after its first retry, no run may be lost, and no more
 // runs may be at work than the job allows.
 //
-//   docker compose -f deploy/compose/stack.yml build     the images it runs (agent-*:dev), and
-//   docker build -f deploy/images/Dockerfile --target address -t agent-address:dev .
-//   node deploy/hosts/hosts-test.mjs                     KEEP=1 leaves everything running, to look at
+//   node deploy/hosts/hosts-test.mjs
+//
+// It makes a release from this folder (deploy/release/push.sh), pushes it to a registry of its own, and installs it from
+// there. FROM=<registry>/<path>/release:latest installs that release first, so that the new one is an upgrade; without it
+// both are the same. PLATFORMS=linux/arm64 builds for one kind of processor only. KEEP=1 leaves everything running.
 //
 // Postgres and Temporal are single stand-ins next to the machines (S4 of docs/scaling-plan.md makes them clusters).
 import { execFile, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import https from "node:https"
 import { hostname, tmpdir } from "node:os"
 import { join } from "node:path"
@@ -81,27 +83,33 @@ const spare = (subnet) => {
 }
 
 const folder = await mkdtemp(join(tmpdir(), "hosts-test-"))
+const releases = join(folder, "releases")
 let joined = false
 const hosts = HOSTS.map((name) => ({ name, address: "" }))
 
 const say = (what) => console.log(`== ${what}`)
 const env = (settings) => Object.entries(settings).map(([k, v]) => `${k}=${v}`).join("\n") + "\n"
 
-/** Runs release.sh, and gives how long it took. */
-const release = async (name, images) => {
-  await writeFile(join(folder, "release.env"), env({ RELEASE: name, ...images }))
-  const started = Date.now()
-  await new Promise((resolve, reject) => {
-    const child = spawn(new URL("release.sh", import.meta.url).pathname, [folder], {
-      env: { ...process.env, DRAIN_SECONDS: "3" },
-      stdio: ["ignore", "pipe", "pipe"]
-    })
+/** Runs a command, and gives what it said; a failure carries that too. */
+const ran = (command, args, settings = {}) =>
+  new Promise((resolve, reject) => {
+    const child = spawn(command, args, { env: { ...process.env, ...settings }, stdio: ["ignore", "pipe", "pipe"] })
     let said = ""
     for (const stream of [child.stdout, child.stderr]) stream.on("data", (d) => (said += d))
-    child.on("exit", (code) => code === 0 ? resolve() : reject(new Error(`release.sh ended with ${code}:\n${said}`)))
+    child.on("error", reject)
+    child.on(
+      "close",
+      (code) => code === 0 ? resolve(said) : reject(new Error(`${command} ended with ${code}:\n${said}`))
+    )
   })
+
+/** Runs a release's release.sh, and gives how long it took. */
+const release = async (from) => {
+  const started = Date.now()
+  await ran(join(from, "release.sh"), [folder], { DRAIN_SECONDS: "3" })
   return Math.round((Date.now() - started) / 1000)
 }
+const nameOf = async (from) => /^RELEASE=(.+)$/m.exec(await readFile(join(from, "release.env"), "utf8"))[1]
 
 const main = async () => {
   say("three machines, a registry, Postgres and Temporal")
@@ -110,11 +118,13 @@ const main = async () => {
   joined = await docker(["network", "connect", named("net"), hostname()]).then(() => true, () => false)
   const stack = await readFile(new URL("../compose/stack.yml", import.meta.url), "utf8")
   const image = (service) => new RegExp(`\\n  ${service}:\\n    image: (\\S+)`).exec(stack)[1]
+  const node =
+    /^ARG NODE_IMAGE=(\S+)$/m.exec(await readFile(new URL("../images/Dockerfile", import.meta.url), "utf8"))[1]
   await Promise.all([
     beside("registry", REGISTRY, []),
     beside("postgres", image("postgres"), ["--env", "POSTGRES_USER=platform", "--env", "POSTGRES_PASSWORD=platform"]),
     beside("temporal", image("temporal"), [], ["server", "start-dev", "--ip", "0.0.0.0"]),
-    beside("stub", "agent-api:dev", ["--entrypoint", "node"], ["-e", stub])
+    beside("stub", node, [], ["node", "-e", stub])
   ])
   const [registry, postgres, temporal, upstream] = await Promise.all(
     ["registry", "postgres", "temporal", "stub"].map((n) => addressOf(named(n)))
@@ -135,19 +145,48 @@ const main = async () => {
     h.address = await addressOf(named(h.name))
     await until(`Docker on ${h.name}`, 60, () => on(h, "info"))
   }))
-  // The machines get the images from a registry, as they would. The first one puts them there: only the machines know it.
-  const whats = ["api", "worker", "console", "content", "gateway", "address"]
-  await promisify(execFile)("sh", [
-    "-c",
-    `docker save ${whats.map((w) => `agent-${w}:dev`).join(" ")} | docker --host tcp://${hosts[0].address}:2375 load`
+  // ---- The release, pushed as deploy/release/push.sh pushes one, and got as an operator gets it ----
+
+  /** The files of a release, in a folder of their own. */
+  const got = async (what, name) => {
+    const to = join(releases, name)
+    await mkdir(to, { recursive: true })
+    await ran("bash", [
+      "-o",
+      "pipefail",
+      "-c",
+      `docker --host tcp://${hosts[0].address}:2375 run --rm --quiet ${what} | tar -x -C ${to}`
+    ])
+    return to
+  }
+  say("a release made from this folder")
+  await writeFile(join(folder, "buildkitd.toml"), `[registry."${registry}:5000"]\n  http = true\n`)
+  await docker([
+    ...["buildx", "create", "--name", named("builder"), "--driver", "docker-container"],
+    ...["--driver-opt", `network=${named("net")}`, "--buildkitd-config", join(folder, "buildkitd.toml")]
   ])
-  const images = {}
-  await Promise.all(whats.map(async (what) => {
-    const there = images[`${what.toUpperCase()}_IMAGE`] = `${registry}:5000/${what}:${id}`
-    await on(hosts[0], "tag", `agent-${what}:dev`, there)
-    await on(hosts[0], "push", "--quiet", there)
-    await on(hosts[0], "rmi", there, `agent-${what}:dev`)
-  }))
+  const began = Date.now()
+  await ran(new URL("../release/push.sh", import.meta.url).pathname, [`${registry}:5000/platform`, "next"], {
+    BUILDX_BUILDER: named("builder"),
+    SIGN: "off"
+  })
+  const next = await got(`${registry}:5000/platform/release:next`, "next")
+  check((await nameOf(next)) === "next", `push.sh built and pushed it in ${Math.round((Date.now() - began) / 1000)} s`)
+  let earlier
+  if (process.env.FROM) {
+    earlier = await got(process.env.FROM, "earlier").catch((e) => {
+      if (!e.message.includes("not found")) throw e
+      console.log(`     there is no ${process.env.FROM} yet: both releases are this one`)
+    })
+  }
+  if (!earlier) {
+    earlier = join(releases, "same")
+    await cp(next, earlier, { recursive: true })
+    await writeFile(
+      join(earlier, "release.env"),
+      (await readFile(join(next, "release.env"), "utf8")).replace("=next", "=earlier")
+    )
+  }
 
   // ---- The operator's folder ----
 
@@ -200,8 +239,8 @@ const main = async () => {
 
   // ---- The installation, from nothing ----
 
-  say("the first release")
-  check(true, `release.sh brought up three machines in ${await release("first", images)} s`)
+  say(`the first release: ${await nameOf(earlier)}`)
+  check(true, `release.sh brought up three machines in ${await release(earlier)} s`)
   const holders = async () => {
     const has = await Promise.all(
       hosts.map((h) =>
@@ -241,7 +280,7 @@ const main = async () => {
 
   say("a release that cannot start")
   await platform({ AUTH_MODE: "" }) // no way to sign in: the API refuses to start
-  const refused = await release("broken", images).then(() => "", (e) => e.message)
+  const refused = await release(earlier).then(() => "", (e) => e.message)
   check(
     refused.includes("control host one is not ready") && refused.includes("AUTH_MODE"),
     "release.sh stops at the first machine, and shows what its API says"
@@ -409,14 +448,12 @@ const main = async () => {
 
   await worksFor(hosts[2], "acme")
   await during("another release, one machine at a time", async () => {
-    check(true, `release.sh replaced everything in ${await release("second", images)} s`)
+    check(true, `release.sh replaced everything in ${await release(next)} s`)
     const left = await Promise.all(
       hosts.map((h) => on(h, "ps", "--format", "{{.Label \"com.docker.compose.project\"}} {{.Mounts}}", "--no-trunc"))
     )
-    check(
-      left.every((l) => !l.includes("content-first") && l.includes("content-second")),
-      "no container reads the old release"
-    )
+    const old = `content-${await nameOf(earlier)}`
+    check(left.every((l) => !l.includes(old) && l.includes("content-next")), "no container reads the old release")
     check(!left[2].includes("worker-globex"), "a tenant that a machine no longer works for has no worker there")
   })
 
@@ -462,6 +499,7 @@ if (process.env.KEEP) console.log(`left running: docker ps --filter name=${named
 else {
   const all = [...HOSTS, "registry", "postgres", "temporal", "stub"].map(named)
   await docker(["rm", "--force", "--volumes", ...all]).catch(() => "")
+  await docker(["buildx", "rm", "--force", named("builder")]).catch(() => "")
   if (joined) await docker(["network", "disconnect", named("net"), hostname()]).catch(() => "")
   await docker(["network", "rm", named("net")]).catch(() => "")
   await rm(folder, { recursive: true, force: true })
