@@ -262,10 +262,7 @@ const handle = (
           }
           // Parallelisation cap: runs of this hook that are still going (including waiting for a human). A member of a
           // team is part of its lead's run.
-          const running =
-            (yield* d.store.listUnendedRuns(job.tenant)).filter((r) =>
-              r.requester === requester && r.parent === undefined
-            ).length
+          const running = yield* d.store.countUnendedRuns(job.tenant, requester)
           if (running >= push.maxConcurrent) return reject(429, "too many runs of this hook are in progress", 30)
 
           const { started } = yield* d.controller.start(runId, {

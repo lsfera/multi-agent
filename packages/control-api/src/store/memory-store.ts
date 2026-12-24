@@ -432,6 +432,12 @@ export class MemoryStore implements Store {
     Effect.sync(() =>
       [...this.runs.values()].filter((r) => !isEnded(r.status) && (tenant === undefined || r.tenant === tenant))
     )
+  countUnendedRuns = (tenant: TenantId, requester: string) =>
+    Effect.sync(() =>
+      [...this.runs.values()].filter((r) =>
+        !isEnded(r.status) && r.tenant === tenant && r.requester === requester && r.parent === undefined
+      ).length
+    )
   insertRunIfAbsent = (run: Run) =>
     Effect.sync(() => {
       if (this.runs.has(run.id)) return false

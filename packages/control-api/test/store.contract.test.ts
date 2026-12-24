@@ -260,6 +260,27 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       await run(store.upsertRun({ ...run1, status: "failed", outcome: "escalated" }))
       expect([await unended(), await unended(a.tenant)]).toEqual([[], []])
     })
+
+    it("counts what one requester has going: a team as one, nobody else's, and no run that has ended", async () => {
+      const { store } = await make()
+      const [t, other] = [tenantOf(), tenantOf()]
+      const hook = "hook:tickets"
+      const count = () => run(store.countUnendedRuns(t, hook))
+      expect(await count()).toBe(0)
+      const lead = mkRun(t, { requester: hook })
+      const waiting = mkRun(t, { requester: hook, status: "waiting_approval" })
+      await run(store.upsertRun(lead))
+      await run(store.insertRunIfAbsent(waiting))
+      await run(store.upsertRun(mkRun(t, { requester: hook, parent: lead.id })))
+      await run(store.upsertRun(mkRun(t, { requester: `${hook}-2` })))
+      await run(store.upsertRun(mkRun(other, { requester: hook })))
+      for (const status of ["succeeded", "failed", "cancelled"] as const) {
+        await run(store.upsertRun(mkRun(t, { requester: hook, status, outcome: "succeeded" })))
+      }
+      expect(await count()).toBe(2)
+      await run(store.upsertRun({ ...waiting, status: "succeeded", outcome: "succeeded" }))
+      expect(await count()).toBe(1)
+    })
   })
 
   describe("ApprovalStore", () => {
