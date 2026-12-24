@@ -135,6 +135,7 @@ export function withChangeEvents(inner: Store, hub: ChangeBus): Store {
         }
       }),
     listUnendedRuns: (t) => inner.listUnendedRuns(t),
+    countUnendedRuns: (t, requester) => inner.countUnendedRuns(t, requester),
     listUndelivered: () => inner.listUndelivered(),
     markDelivered: (id) => inner.markDelivered(id),
     listAgents: (t) => inner.listAgents(t),

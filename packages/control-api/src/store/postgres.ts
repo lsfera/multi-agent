@@ -273,6 +273,7 @@ const decodeRows = <S extends Schema.Decoder<unknown>>(schema: S) => {
     decode(rows).pipe(Effect.mapError((cause) => new Unavailable({ cause })))
 }
 const runRows = decodeRows(RunRow)
+const countRows = decodeRows(Schema.Struct({ n: Schema.Number }))
 const releaseTestRows = decodeRows(ReleaseTestRow)
 const agentTestRows = decodeRows(AgentTestRow)
 const testRunRows = decodeRows(TestRunRow)
@@ -536,6 +537,16 @@ export class PostgresStore implements Store {
     ).pipe(
       Effect.flatMap(runRows),
       Effect.map((rows) => rows.map(runFrom))
+    )
+  countUnendedRuns = (tenant: TenantId, requester: string) =>
+    this.q(
+      `SELECT count(*)::int AS n FROM runs WHERE status NOT IN ('succeeded', 'failed', 'cancelled')
+        AND tenant = $1 AND requester = $2 AND parent IS NULL`,
+      [tenant, requester]
+    ).pipe(
+      Effect.flatMap(countRows),
+      // An answer without a row is a fault: taken as 0 it would lift the limit it is asked for.
+      Effect.flatMap(([row]) => row ? Effect.succeed(row.n) : Effect.fail(new Unavailable({ cause: "no count" })))
     )
   getRun = (id: RunId) =>
     this.q("SELECT * FROM runs WHERE id = $1", [id]).pipe(

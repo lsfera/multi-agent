@@ -186,6 +186,8 @@ export interface RunStore {
   listRuns(tenant: TenantId, page: RunsPage): Effect.Effect<ReadonlyArray<Run>, Unavailable>
   /** The runs that have not ended: a tenant's, or every tenant's. */
   listUnendedRuns(tenant?: TenantId): Effect.Effect<ReadonlyArray<Run>, Unavailable>
+  /** How many of the tenant's runs that `requester` asked for have not ended. A team counts once, as its lead's run. */
+  countUnendedRuns(tenant: TenantId, requester: string): Effect.Effect<number, Unavailable>
   getRun(id: RunId): Effect.Effect<Run | undefined, Unavailable>
   /** Keeps a run nothing has reported yet. False, and nothing changes, when there is one under this id. */
   insertRunIfAbsent(run: Run): Effect.Effect<boolean, Unavailable>
