@@ -11,6 +11,8 @@ import { describe, expect, it } from "vitest"
 import { formatOf, JSON_PARTS, type JsonPart, PARTS, schemaOf } from "../src/format"
 
 const contracts = new URL("../../../contracts", import.meta.url).pathname
+/** Those of the console's browser tests, which only CI runs on every change. */
+const browserPacks = new URL("../../console/e2e/packs", import.meta.url).pathname
 /** Packs written in this version and never changed since. */
 const frozen = join(contracts, "conformance", `pack.${PACK_FORMAT}`)
 const starter = new URL("../starter", import.meta.url).pathname
@@ -48,6 +50,7 @@ describe("the formats", () => {
         starter,
         ...await folders(packsRoot),
         ...await folders(testPacksRoot),
+        ...await folders(browserPacks),
         ...await folders(frozen)
       ]
     ) {
