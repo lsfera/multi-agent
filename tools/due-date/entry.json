@@ -1,0 +1,21 @@
+{
+  "id": "due-date",
+  "title": "Payment due date",
+  "publisher": "agent-platform",
+  "description": "Works out the day an invoice must be paid, skipping weekends and the public holidays of a country or region.",
+  "license": "Own code; the holidays package it uses is MIT",
+  "source": { "kind": "manual" },
+  "version": "1.0.0",
+  "port": 8000,
+  "auth": "oidc",
+  "args": [],
+  "env": {},
+  "network": "closed",
+  "secrets": {},
+  "assessment": [
+    "Only calculates: no system is asked, nothing is kept, and it needs no key and no internet.",
+    "Holidays are those of the Python package holidays, at the version in requirements.txt: one declared later is not known until the tool is updated.",
+    "Counts all days and moves only the last one. A contract that counts working days needs another tool.",
+    "Takes only tokens of the deployment's OIDC issuer, with this installation as audience."
+  ]
+}

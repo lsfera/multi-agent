@@ -1,3 +1,4 @@
+import { catalogRoot } from "@agent-platform/arc-mcp"
 import { serveLocal } from "@agent-platform/arc-mcp/local"
 import { Cause, Effect, Exit, Schema } from "effect"
 import { parseArgs } from "node:util"
@@ -6,6 +7,7 @@ import { AuthorError, messageOf, refuse } from "./errors"
 import { formatOf, type Part, PARTS } from "./format"
 import { checkPack, newPack, zipPack } from "./pack"
 import { checkTool, newTool, type Say, writeDraft } from "./tool"
+import { pinTool } from "./tool-pin"
 import { authorServer, pathOf, readGuide } from "./tools"
 
 // The author's kit, as a command and as an MCP server (docs/write-agents-with-ai.md).
@@ -25,7 +27,9 @@ const USAGE = `author, to write an agent for this platform as a folder (an agent
 A tool of your own, in any language, as a server in an image (needs Docker; docs/write-tools.md)
   new-tool <folder>                 start one in Python that already passes the check
   draft-manifest <folder>           write manifest.json from what the server says about itself
-  check-tool <folder> [--writes]    build it, start it as the platform would, and try its examples`
+  check-tool <folder> [--writes]    build it, start it as the platform would, and try its examples
+  pin-tool <folder> <image>         try an image from a registry the same way, by its digest, and write it
+      [--catalog <dir>] [--writes]  into the catalog (mcp-catalog), from which the platform installs it`
 
 const settings = Effect.try({
   try: () =>
@@ -36,7 +40,8 @@ const settings = Effect.try({
         operation: { type: "string", multiple: true },
         address: { type: "string" },
         out: { type: "string" },
-        writes: { type: "boolean" }
+        writes: { type: "boolean" },
+        catalog: { type: "string" }
       }
     }),
   catch: (e) => new AuthorError({ reason: messageOf(e) })
@@ -57,7 +62,8 @@ const TAKEN: Readonly<Record<string, number>> = {
   guide: 0,
   "new-tool": 1,
   "draft-manifest": 1,
-  "check-tool": 1
+  "check-tool": 1,
+  "pin-tool": 2
 }
 
 const program = Effect.gen(function*() {
@@ -94,6 +100,12 @@ const program = Effect.gen(function*() {
       return yield* writeDraft(pathOf(first!), { say })
     case "check-tool":
       return yield* checkTool(pathOf(first!), { say, writes: values.writes ?? false })
+    case "pin-tool":
+      return yield* pinTool(pathOf(first!), second!, {
+        say,
+        writes: values.writes ?? false,
+        catalog: values.catalog === undefined ? catalogRoot : pathOf(values.catalog)
+      })
     default:
       return yield* zipPack(pathOf(first!), values.out === undefined ? undefined : pathOf(values.out))
   }

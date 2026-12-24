@@ -6,7 +6,7 @@ import { onLoopback } from "./loopback"
 import { soon } from "./soon"
 
 export { type GuardedTemporal, startGuardedTemporal } from "./guarded-temporal"
-export { startClosedNetwork, startPlatformNetwork, startProbeImage } from "./installed-servers"
+export { startClosedNetwork, startPlatformNetwork, startProbeImage, startRegistry } from "./installed-servers"
 
 // Real services for tests, one container each, on ports Docker picks. A test starts what it needs and stops it; if the
 // test process dies, Testcontainers' reaper removes what is left. Needs Docker. Images are the ones the Compose

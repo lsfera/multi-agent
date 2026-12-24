@@ -65,6 +65,13 @@ export const buildImage = (folder: string, id: string) => {
   })
 }
 
+/** Fetches an image that is named by its digest from its registry. */
+export const fetchImage = (image: string) =>
+  dockerCli({ step: "docker", args: ["pull", "--quiet", image] }).pipe(
+    Effect.as(image),
+    Effect.mapError((e) => new AuthorError({ reason: `cannot fetch ${image}: ${e.reason}` }))
+  )
+
 export interface Claims {
   readonly issuer?: string
   readonly audience?: string

@@ -71,13 +71,37 @@ The check is the same. One of its tests is a server in plain Node with no MCP li
 
 ## From a checked tool to one an agent uses
 
-Not automatic yet (iteration M3 of the plan). By hand, for a Docker host:
+On a Docker host, which is where the installer runs:
 
-1. push the image to a registry the installer can read, and note its digest;
-2. make `mcp-catalog/<id>/` with `manifest.json` and `entry.json`, adding `"image": "<registry>/<name>@sha256:..."`, and
-   have the folder reviewed together with the code;
-3. give the tenant's client a secret at the token issuer ([mcp.md](mcp.md#authentication)), then grant the server in the
-   console and name its tools in an agent.
+1. **Push the image** to a registry the installer can read, and note its digest. For a tool in this repository's `tools/`,
+   CI does it ([below](#a-tool-in-this-repository)).
+2. **Pin it.** This fetches that very image, tries it as `check-tool` does, and only then writes `mcp-catalog/<id>/`:
+
+   ```sh
+   pnpm author pin-tool tools/due-date ghcr.io/<owner>/<repository>/due-date@sha256:...
+   ```
+
+   Have the change reviewed together with the tool's code: whoever is granted the tool gets what is in this entry.
+   `--catalog <folder>` writes to a catalog elsewhere, and `--writes` tries the examples that change something.
+3. **Give the installation a client** at the token issuer ([mcp.md](mcp.md#authentication)).
+4. **Grant it** in the console, name its tools in an agent, and have the job admitted.
+
+A version is one image. A changed tool needs another version, in `entry.json` and `manifest.json`, then steps 1, 2 and 4
+again: `pin-tool` refuses another image under a version the catalog has.
+
+### A tool in this repository
+
+`tools/<id>` is for tools that are reviewed here. The first is [`due-date`](../tools/due-date/tool.py): it works out the
+day an invoice must be paid, skipping weekends and the public holidays of a country or region.
+
+The workflow [`tools`](../.github/workflows/tools.yml) checks every tool on amd64 and on arm64. From `main` it pushes the
+image of each new version to GitHub's registry, for both, and its summary gives the `pin-tool` line to run. A version is
+pushed once. If the files have changed since, it pushes nothing and says so.
+
+- **A new image may be private at first**: GitHub does not give it the repository's visibility. Make the package public in
+  its settings, or log the installer's Docker in to the registry.
+- **An image is published** to whoever can read that registry, with the tool's code in it. No secret may be in the folder.
+- **A dependency update** changes the files and not the version. It ships when someone gives the tool another one.
 
 ## Limits
 
