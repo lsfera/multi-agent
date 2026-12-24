@@ -29,6 +29,16 @@ afterAll(async () => {
 
 const HOUR = 3_600_000 // the declared approval window of the refund agent
 
+/**
+ * How long an ended run took on the test server's clock, by the run's own start and end. Not by reading the clock after
+ * `result()`: the client locks the clock only once it has the result, and until then the server may skip to the next
+ * timer there is, which is a run's ten-year limit.
+ */
+async function lasted(h: { readonly workflowId: string }) {
+  const { startTime, closeTime } = await env.client.workflow.getHandle(h.workflowId).describe()
+  return closeTime!.getTime() - startTime.getTime()
+}
+
 /** An agent that asks a person, and nothing else. */
 const asks = {
   agentId: "asking-agent",
@@ -111,10 +121,10 @@ describe("a control API that is away", () => {
 
   it("5 policy that never answers is a no (fail closed), after some minutes", async () => {
     await withRun({ policyLost: Infinity }, async (t) => {
-      const before = await env.currentTimeMs()
-      expect(((await (await t.start()).result()) as RunResult).status).toBe("denied")
+      const h = await t.start()
+      expect(((await h.result()) as RunResult).status).toBe("denied")
       expect(t.mocks.state.refunds.size).toBe(0)
-      expect((await env.currentTimeMs()) - before).toBeGreaterThan(120_000)
+      expect(await lasted(h)).toBeGreaterThan(120_000)
     })
   }, 60_000)
 
@@ -141,10 +151,9 @@ describe("a run whose version of the agent no worker has", () => {
   const MINUTE = 60_000
   it("is parked after a minute, when no worker came that has it", async () => {
     await withRun({}, async (t) => {
-      const before = await env.currentTimeMs()
       const h = await t.start({ release: { id: "sha256:release", agent: "sha256:of-another-worker" } })
       expect(((await h.result()) as RunResult).status).toBe("parked")
-      const took = (await env.currentTimeMs()) - before
+      const took = await lasted(h)
       expect(took).toBeGreaterThanOrEqual(MINUTE)
       expect(took).toBeLessThan(1.5 * MINUTE)
       expect(t.mocks.state.refunds.size).toBe(0)
@@ -159,12 +168,11 @@ describe("a run that is stopped while it looks for a worker with its version", (
 
   it("ends as stopped, at once, when it has not begun", async () => {
     await withRun({}, async (t) => {
-      const before = await env.currentTimeMs()
       const h = await t.start({ release: { id: "sha256:release", agent: "sha256:of-another-worker" } })
       await env.sleep("20 seconds")
       await h.signal("kill", undefined)
       expect(((await h.result()) as RunResult).status).toBe("cancelled")
-      expect((await env.currentTimeMs()) - before).toBeLessThan(40_000)
+      expect(await lasted(h)).toBeLessThan(40_000)
       expect(ends(t)).toEqual(["finish cancelled"])
     })
   }, 60_000)
@@ -205,11 +213,11 @@ describe("a run that waits for its turn", () => {
   const MINUTE = 60_000
   it("asks again by itself, less and less often, when nobody tells it that a place is free", async () => {
     await withRun({ turnsRefused: 5 }, async (t) => {
-      const before = await env.currentTimeMs()
+      const h = await t.start()
       // It got as far as asking a person, whom nobody plays here.
-      expect(((await (await t.start()).result()) as RunResult).status).toBe("approval_timeout")
+      expect(((await h.result()) as RunResult).status).toBe("approval_timeout")
       // 30 s, 1, 2, 4 and 8 minutes before its turn, then the approval's hour
-      expect((await env.currentTimeMs()) - before).toBeGreaterThanOrEqual(HOUR + 15.5 * MINUTE)
+      expect(await lasted(h)).toBeGreaterThanOrEqual(HOUR + 15.5 * MINUTE)
       expect(t.mocks.state.audit.map((a) => `${a.step} ${a.outcome}`)).toContain("turn granted after a wait")
     })
   }, 60_000)
@@ -252,10 +260,10 @@ describe("a run that waits for its turn", () => {
 
   it("does not start when its first question is never answered", async () => {
     await withRun({ turnsLost: Infinity }, async (t) => {
-      const before = await env.currentTimeMs()
+      const h = await t.start()
       // The run fails as one whose first report is never taken; the API closes its record when it is back.
-      await expect((await t.start()).result()).rejects.toThrow()
-      expect((await env.currentTimeMs()) - before).toBeGreaterThan(2 * MINUTE)
+      await expect(h.result()).rejects.toThrow()
+      expect(await lasted(h)).toBeGreaterThan(2 * MINUTE)
       expect(t.mocks.state.runs.map((r) => r.status)).toEqual(["queued"])
     })
   }, 60_000)
@@ -275,12 +283,11 @@ describe("a run that waits for its turn", () => {
 describe("approval windows on virtual time", () => {
   it("nobody answers for the whole hour: the run times out and nothing is refunded", async () => {
     await withRun({}, async (t) => {
-      const before = await env.currentTimeMs()
       const h = await t.start()
       const r = (await h.result()) as RunResult // blocks on the timer; the test server skips ahead
       expect(r.status).toBe("approval_timeout")
       expect(t.mocks.state.refunds.size).toBe(0)
-      expect((await env.currentTimeMs()) - before).toBeGreaterThanOrEqual(HOUR)
+      expect(await lasted(h)).toBeGreaterThanOrEqual(HOUR)
     })
   }, 60_000)
 
