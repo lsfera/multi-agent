@@ -1,7 +1,7 @@
 // DRAFT acceptance scenarios for docs/use-case-01.md, now running on the generic runtime.
 // Against a real Temporal server, started by the harness.
 import { reporterLayerFromPromises } from "@agent-platform/arc-runtime"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { createMocks, defaultFaults, type Faults } from "../src/mocks"
 import { result, startRuntime } from "./harness"
 
@@ -18,7 +18,14 @@ async function setup(overrides: Partial<Faults> = {}, atMostOnce = false) {
     return { ...mocks, atMostOnce, reporter: reporterLayerFromPromises(mocks.reporter) }
   })
   cleanups.push(rt.close)
-  return { faults, mocks, start: rt.start, restartWorker: rt.restartWorker }
+  // A decision sent before the run asks for it is ignored, as a stale one is, so a test that answers must see it ask. How
+  // long that takes depends on the machine.
+  const waiting = (h: { workflowId: string }) =>
+    vi.waitFor(
+      () => expect(mocks.state.runs.filter((r) => r.runId === h.workflowId).at(-1)?.status).toBe("waiting_approval"),
+      { timeout: 20_000, interval: 25 }
+    )
+  return { faults, mocks, start: rt.start, restartWorker: rt.restartWorker, waiting }
 }
 
 describe("use case 01: refund agent", () => {
@@ -53,7 +60,7 @@ describe("use case 01: refund agent", () => {
   it("6 worker killed during the approval wait: resumes and completes once", async () => {
     const t = await setup({ approval: "never" })
     const h = await t.start()
-    await new Promise((r) => setTimeout(r, 1500)) // let the run reach the approval wait
+    await t.waiting(h)
     await t.restartWorker()
     await h.signal("approval", { approvalId: `appr-${h.workflowId}-1`, approved: true, approver: "mock-approver" })
     expect((await result(h)).status).toBe("succeeded")
@@ -92,7 +99,7 @@ describe("use case 01: refund agent", () => {
   it("13 late or duplicate approval for another request is ignored: no refund, the run times out", async () => {
     const t = await setup({ approval: "never" })
     const h = await t.start({ approvalTimeoutMs: 2000 })
-    await new Promise((r) => setTimeout(r, 1000)) // the run is waiting on appr-<run>-1
+    await t.waiting(h) // on appr-<run>-1
     await h.signal("approval", { approvalId: `appr-${h.workflowId}-0`, approved: true, approver: "late-duplicate" })
     await h.signal("approval", { approvalId: "appr-other-run-1", approved: true, approver: "wrong-run" })
     expect((await result(h)).status).toBe("approval_timeout")
@@ -102,7 +109,7 @@ describe("use case 01: refund agent", () => {
   it("12 kill switch during the wait: cancelled, no refund", async () => {
     const t = await setup({ approval: "never" })
     const h = await t.start()
-    await new Promise((r) => setTimeout(r, 1500))
+    await t.waiting(h)
     await h.signal("kill")
     expect((await result(h)).status).toBe("cancelled")
     expect(t.mocks.state.refunds.size).toBe(0)

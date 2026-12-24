@@ -39,7 +39,7 @@ const [probe, closed, platform] = await Promise.all([
     issuerSettings
       .replace(/^issuer: .*$/m, `issuer: ${issuer}`)
       .replace("0.0.0.0:5557", `0.0.0.0:${port}`)
-      .replace("staticClients: []", `staticClients: [{ id: ${CLIENT}, name: kb for acme, secret: s }]`)
+      .replace(/^staticClients:[\s\S]*/m, `staticClients: [{ id: ${CLIENT}, name: kb for acme, secret: s }]`)
   )
 ])
 const suffix = randomBytes(3).toString("hex")

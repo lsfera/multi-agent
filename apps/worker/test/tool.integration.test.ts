@@ -92,7 +92,7 @@ const [registry, closed, platform, postgres, temporal, catalog] = await Promise.
     issuerSettings
       .replace(/^issuer: .*$/m, `issuer: ${issuer}`)
       .replace("0.0.0.0:5557", `0.0.0.0:${port}`)
-      .replace("staticClients: []", `staticClients: [{ id: ${CLIENT}, name: due dates, secret: s }]`)
+      .replace(/^staticClients:[\s\S]*/m, `staticClients: [{ id: ${CLIENT}, name: due dates, secret: s }]`)
   ),
   startPostgres(),
   startTemporal(),

@@ -12,7 +12,7 @@ export { startClosedNetwork, startPlatformNetwork, startProbeImage, startRegistr
 // test process dies, Testcontainers' reaper removes what is left. Needs Docker. Images are the ones the Compose
 // stand-ins use, so a test and a developer's machine run the same server.
 
-/** A catalog with one MCP server entry, `fake-kb`, for tests: the repository's own `mcp-catalog/` ships only a hosted one, with nothing to install. */
+/** A catalog with one MCP server entry, `fake-kb`, for tests: unlike those of the repository's own `mcp-catalog/`, it has a configuration, a database to read and a seed. */
 export const testCatalogRoot = new URL("../catalog", import.meta.url).pathname
 
 /** Two agent packs for tests: `parcel-desk` brings all it uses, `parcel-audit` requires one thing of every kind. */

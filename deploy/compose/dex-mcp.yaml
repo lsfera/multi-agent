@@ -10,8 +10,8 @@ oauth2:
 enablePasswordDB: true   # Dex will not start without a connector; there are no passwords here
 expiry:
   idTokens: "15m"        # also the access token lifetime
-# No catalog server ships, so no client yet. Add one per tenant and server, for example:
-#   - id: mcp-<server>-acme
-#     name: <server> for acme
-#     secret: dev-mcp-<server>-acme
-staticClients: []
+# One per tenant and server. Whoever installs or calls the server needs its secret as SECRET_MCP_<SERVER>_<TENANT>.
+staticClients:
+  - id: mcp-due-date-acme
+    name: due-date for acme
+    secret: dev-mcp-due-date-acme

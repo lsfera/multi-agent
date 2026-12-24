@@ -30,7 +30,11 @@ publisher runs, at an address the entry gives, so nothing is installed.
 
 ## Entries
 
-`mcp-catalog/` ships one entry, `deepwiki`: a server hosted by its publisher (Cognition's DeepWiki, no key) that answers
+`mcp-catalog/` ships two entries. `due-date` is a tool of our own, installed: it works out the day an invoice must be paid,
+and reaches nothing ([write-tools.md](write-tools.md#a-tool-in-this-repository)). To install it for `acme` on a
+development machine, set `SECRET_MCP_DUE_DATE_ACME=dev-mcp-due-date-acme` for the installer and the worker.
+
+`deepwiki` is a server hosted by its publisher (Cognition's DeepWiki, no key) that answers
 questions about a public GitHub repository. It is a hosted entry, so nothing is installed and Docker is not needed.
 The dependency advisor uses it ([use case 08](../agents/examples/dependencies/README.md)). Of the server's three read
 tools two are offered, because the third returns a repository's whole wiki, and its terms of service have not been
