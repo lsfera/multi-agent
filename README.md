@@ -68,5 +68,5 @@ pnpm --filter @agent-platform/console build
   [debugging](docs/debugging.md), [the box](docs/box.md), [access to Temporal](docs/temporal-access.md)
 - Plans: [current](docs/dev-experience-plan.md), [orchestration](docs/orchestration-plan.md),
   [job input modes](docs/job-input-modes.md), [web search](docs/web-search-plan.md),
-  [tools in any language](docs/mcp-tools-plan.md),
+  [tools in any language](docs/mcp-tools-plan.md), [scaling out](docs/scaling-plan.md), [deployment](docs/deployment-plan.md),
   [WhatsApp](docs/whatsapp-channel-plan.md), [use case 01](docs/use-case-01.md)
