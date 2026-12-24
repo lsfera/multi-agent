@@ -1,0 +1,7 @@
+{
+  "id": "by-hand",
+  "name": "By hand",
+  "agentId": "talker",
+  "input": {},
+  "manual": true
+}

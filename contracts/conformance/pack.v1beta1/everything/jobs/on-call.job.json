@@ -1,0 +1,20 @@
+{
+  "id": "on-call",
+  "name": "On call",
+  "agentId": "lead",
+  "input": {},
+  "manual": false,
+  "a2a": {
+    "clients": [
+      "auditors"
+    ],
+    "input": {
+      "month": "string",
+      "total": "number",
+      "all": "boolean"
+    },
+    "maxStringLength": 2000,
+    "ratePerMinute": 600,
+    "maxConcurrent": 50
+  }
+}

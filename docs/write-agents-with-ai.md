@@ -65,11 +65,10 @@ right: instructions, rules and amounts are yours to judge.
 
 ## Why it is built this way
 
-**Are the formats stable enough to build on?** Enough for this, not enough to freeze. An author writes five: pack, agent,
-job, skill and API. From 2026-12-16 to 2026-12-24 those of agents, jobs and APIs only gained optional fields, except that
-two limits of an agent were tightened (`riskTier` takes two words, and 40 steps are the most). The pack itself is new, of
-2026-12-23. All are drafts with no version of their own, and no schema of them is published. The wire contracts
-(`envelope.v1`, `box.v1`) are not something an author touches.
+**Are the formats stable enough to build on?** Yes, as a beta. The five an author writes (pack, agent, job, skill and API)
+are `v1beta1` since 2026-12-24: their schemas are published, what is right in that version stays right in it, and a later
+version may ask for changes ([author-formats.md](author-formats.md)). They are not `v1`: the pack is new, of 2026-12-23, and
+we know of no pack from outside this repository that has used them.
 
 So the kit keeps no rule of its own. It checks with the code the control API reads packs with
 (`@agent-platform/control-api/authoring`), makes the formats from the same schemas, and its tests build the skill's
@@ -87,7 +86,7 @@ example and check it. A format that changes changes the kit with it, or fails it
 
 **Not done, on purpose:**
 
-- **No published package.** The kit runs from a clone, as the formats are drafts. For authors outside this repository, give
-  the formats a version first.
+- **No published package.** The kit runs from a clone. The formats now have a version, so a package for authors outside this
+  repository is possible; it is not built.
 - **No trial run.** The kit cannot say whether an agent is any good. A command that uploads a pack to a development
   platform and tries its agent there would; it needs a sign-in and a running model.

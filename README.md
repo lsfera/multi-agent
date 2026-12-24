@@ -46,7 +46,7 @@ Specs are in [`agents/specs`](agents/specs), jobs in [`jobs`](jobs).
 | `apps/worker`, `apps/installer`, `apps/box` | the generic worker, the MCP installer, one isolated LLM step |
 | `apps/author` | the author's kit: starts, checks and zips an agent pack, by hand or through an AI assistant |
 | `apps/temporal-access` | keys, namespaces and credentials for a Temporal server that checks its callers |
-| `policy`, `contracts`, `deploy` | Cedar schema and policies, wire contracts, local stand-ins |
+| `policy`, `contracts`, `deploy` | Cedar schema and policies, wire contracts and author formats, local stand-ins |
 
 ## Checks
 
@@ -62,7 +62,7 @@ pnpm --filter @agent-platform/console build
 
 - **Using the console**: [user guide](docs/user-guide.md), for approvers, operators, managers and tenant administrators
 - Agents and jobs: [agent spec](docs/agent-spec.md), [jobs](docs/jobs.md), [run record and chat](docs/run-record.md)
-- Writing agents: [with an AI assistant](docs/write-agents-with-ai.md), [agent packs](packs/README.md)
+- Writing agents: [with an AI assistant](docs/write-agents-with-ai.md), [agent packs](packs/README.md), [their formats, a beta](docs/author-formats.md)
 - Tools: [MCP servers](docs/mcp.md), [databases](docs/database.md)
 - Operations: [keys by scope](docs/config-scopes.md), [traces and logs](docs/observability.md),
   [debugging](docs/debugging.md), [the box](docs/box.md), [access to Temporal](docs/temporal-access.md)

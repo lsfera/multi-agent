@@ -164,6 +164,28 @@ describe("a pack in git", () => {
     expect(await refusal(root)).toContain(said)
   })
 
+  it("does not load without the version of its format, and says which to write", async () => {
+    const { change, root } = await copied()
+    await change("pack.json", ({ format: _, ...p }) => p)
+    await change(agent, (a) => ({ ...a, tools: 1 }))
+    const { problems } = await Effect.runPromise(Effect.flip(packFromFolder(root, "parcel-desk")))
+    expect(problems).toHaveLength(2)
+    expect(problems?.[0]).toContain(`"format": "v1beta1"`)
+    expect(problems?.[1]).toContain(agent)
+  })
+
+  it.each([["v1beta2", `"v1beta2"`], ["v1", `"v1"`], ["", `""`], [1, "1"], [null, "null"]])(
+    "in another version (%s) is told so, and nothing about files that may be right in it",
+    async (format, said) => {
+      const { at, change, root } = await copied()
+      await change("pack.json", (p) => ({ ...p, format, colour: "red" }))
+      await change(agent, (a) => ({ ...a, mood: "calm" }))
+      await writeFile(at("agents/notes.txt"), "")
+      const e = await Effect.runPromise(Effect.flip(packFromFolder(root, "parcel-desk")))
+      expect(e.reason).toBe(`pack.json: the pack is written in format ${said}, and this platform reads "v1beta1"`)
+    }
+  )
+
   it("does not load with a file that is not a part, or with a part's file missing", async () => {
     for (
       const file of ["notes.txt", "agents/notes.txt", "integrations/other.openapi.json", "skills/postage-rules/run.sh"]

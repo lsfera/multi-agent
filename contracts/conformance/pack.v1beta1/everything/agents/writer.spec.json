@@ -1,0 +1,33 @@
+{
+  "id": "writer",
+  "name": "Writer",
+  "description": "Made up",
+  "riskTier": "standard",
+  "instructions": "Do what the task says, from your tools only.",
+  "tools": [
+    "shop.payOrder",
+    "books.refunds",
+    "ledger.listEntries"
+  ],
+  "output": {
+    "answer": {
+      "type": "string",
+      "description": "The answer"
+    }
+  },
+  "limits": {
+    "maxSteps": 25,
+    "approvalTimeoutMs": 604800000,
+    "maxTotalTokens": 100000,
+    "maxRepairs": 5
+  },
+  "model": {
+    "provider": "ollama",
+    "id": "stand-in",
+    "maxTokens": 32000,
+    "effort": "max"
+  },
+  "skills": [
+    "paying"
+  ]
+}

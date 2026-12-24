@@ -26,7 +26,8 @@ use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
 | 8 | Tenant isolation (below) | merged 2026-12-15 (`cb12b75`, CI green, run 49546216729) |
 | 9 | Console UX, second pass (below) | merged 2026-12-24 (`e8c8518`, #92) |
 | 10 | Help for writing agents with an AI assistant ([write-agents-with-ai.md](write-agents-with-ai.md)) | merged 2026-12-24 (`0ec76e4`, #93) |
-| 11 | A user guide ([user-guide.md](user-guide.md)) | 2026-12-24, on `feat/user-guide` |
+| 11 | A user guide ([user-guide.md](user-guide.md)) | merged 2026-12-24 (`af9d90f`, #94) |
+| 12 | The formats an author writes, versioned as a beta ([author-formats.md](author-formats.md)) | 2026-12-24, on `feat/beta-formats` |
 
 Update this table at the end of each iteration.
 

@@ -14,6 +14,13 @@ import { unkeepable } from "./keepable"
 // (docs/agent-packs-plan.md). It names no tenant, no secret's value and no approval. What may differ per tenant is a
 // closed list of settings, and each ends up in the part it belongs to, so it is in that part's version.
 
+/**
+ * The version of the formats an author writes: pack, agent, job, skill and API, all five as one, since a pack is read
+ * whole. A beta: within it a format only gains what may be left out, and anything else is a new version
+ * (docs/author-formats.md).
+ */
+export const PACK_FORMAT = "v1beta1"
+
 const setting = {
   id: Slug,
   label: Schema.NonEmptyString.check(Schema.isMaxLength(100)),
@@ -38,6 +45,10 @@ const Names = Schema.Array(Name).check(Schema.isMinLength(1), Schema.isMaxLength
 const NamesById = Schema.Record(Schema.String, Names).check(Schema.isPropertyNames(Name), Schema.isMaxProperties(20))
 /** `pack.json`. The parts are the files beside it. */
 export const PackManifestSchema = Schema.Struct({
+  /** Of every file in the folder. It says how they are written, not what the pack is: it is not in the pack's hash. */
+  format: Schema.Literal(PACK_FORMAT).pipe(Schema.annotateKey({
+    messageMissingKey: `say which version of the formats it is written in: "format": "${PACK_FORMAT}"`
+  })),
   id: Slug,
   title: Schema.NonEmptyString.check(Schema.isMaxLength(100)),
   /** For people. A pack is identified by the hash of everything in it. */

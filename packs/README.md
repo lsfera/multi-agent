@@ -8,7 +8,7 @@ page, or through the API. An upgrade, other settings and a removal are previewed
 
 ```
 packs/<id>/
-  pack.json                        id (the folder's name), title, version, description, settings, requires
+  pack.json                        format, id (the folder's name), title, version, description, settings, requires
   integrations/<id>.json           an API integration as the console sends one, without its document
   integrations/<id>.openapi.json   its OpenAPI document
   agents/<id>.spec.json            docs/agent-spec.md
@@ -19,6 +19,8 @@ packs/<id>/
 - **Read strictly when the API starts.** A field or file it does not know, or an agent that names something the pack
   neither brings nor requires, stops the API. Every problem is listed at once. [`revenue`](revenue) is a
   complete example, and `packages/testing/packs` holds two that use everything a pack can say.
+- **`format`** is the version of all these files' formats, `v1beta1`: a beta, whose rules are in
+  [docs/author-formats.md](../docs/author-formats.md). A pack without it, or with another, is refused.
 - **No secrets.** A pack names a secret; its value is never here. Every tenant sees every pack, so nothing in one may be
   private to a customer.
 - **`requires`** is what its agents use and it does not bring: `servers` and `databases` (each with the tools used),
