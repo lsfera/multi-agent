@@ -2,9 +2,10 @@ import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { ForgetAgent, SaveSettings } from "../api/commands"
-import { GetAgents, GetSettings } from "../api/queries"
-import { ConfirmButton, failureText, Loading, PageHeader, Problem } from "../ui"
+import { SaveSettings } from "../api/commands"
+import { GetSettings } from "../api/queries"
+import { AppRoute } from "../routes"
+import { failureText, Loading, PageHeader, Problem } from "../ui"
 
 const SettingsPageMessage = UiSchema.TaggedEnum({
   ToggledSeparation: { on: Schema.Boolean },
@@ -12,13 +13,10 @@ const SettingsPageMessage = UiSchema.TaggedEnum({
   UpdatedCap: { cap: Schema.String },
   ClickedSave: {},
   SucceededSaveSettings: {},
-  FailedSaveSettings: { reason: Schema.String },
-  ConfirmedForget: { agentId: Schema.String },
-  SucceededForget: { agentId: Schema.String },
-  FailedForget: { reason: Schema.String }
+  FailedSaveSettings: { reason: Schema.String }
 })
 
-/** The tenant's settings and the agents its workers serve. */
+/** The rules every agent of the tenant is held to. */
 export const SettingsPage = Html.component({
   name: "SettingsPage",
   // What the person changed; `null`: as the tenant has it.
@@ -26,30 +24,26 @@ export const SettingsPage = Html.component({
     separation: Schema.NullOr(Schema.Boolean),
     capped: Schema.NullOr(Schema.Boolean),
     cap: Schema.NullOr(Schema.String),
-    message: Schema.NullOr(Schema.String),
-    /** What came of forgetting an agent. */
-    forgot: Schema.NullOr(Schema.String)
+    /** What came of the last save, until something changes again. */
+    outcome: Schema.NullOr(Schema.Struct({ text: Schema.String, failed: Schema.Boolean }))
   }),
   message: SettingsPageMessage,
-  queries: {
-    settings: { query: GetSettings, args: () => ({}) },
-    agents: { query: GetAgents, args: () => ({}) }
-  }
+  queries: { settings: { query: GetSettings, args: () => ({}) } }
 }).make({
-  init: () => ({ separation: null, capped: null, cap: null, message: null, forgot: null }),
+  init: () => ({ separation: null, capped: null, cap: null, outcome: null }),
   update: {
-    ToggledSeparation: ($, { on }) => $.evolve({ separation: on }),
-    ToggledCap: ($, { on }) => $.evolve({ capped: on }),
-    UpdatedCap: ($, { cap }) => $.evolve({ cap }),
+    ToggledSeparation: ($, { on }) => $.evolve({ separation: on, outcome: null }),
+    ToggledCap: ($, { on }) => $.evolve({ capped: on, outcome: null }),
+    UpdatedCap: ($, { cap }) => $.evolve({ cap, outcome: null }),
     ClickedSave: ($) => {
       const settings = $.queries.settings
       if (!AsyncResult.isSuccess(settings)) return $.model
       const cap = $.model.cap ?? String(settings.value.amountCap)
       const amountCap = Number(cap)
       if (cap.trim() === "" || !Number.isSafeInteger(amountCap) || amountCap < 0) {
-        return $.evolve({ message: "The limit must be a whole number, 0 or more." })
+        return $.evolve({ outcome: { text: "The limit must be a whole number, 0 or more.", failed: true } })
       }
-      return $.evolve({ message: null }).run(
+      return $.evolve({ outcome: null }).run(
         SaveSettings.make({
           separationOfDuties: $.model.separation ?? settings.value.separationOfDuties,
           amountCapped: $.model.capped ?? settings.value.amountCapped,
@@ -60,25 +54,16 @@ export const SettingsPage = Html.component({
         }))
       )
     },
-    SucceededSaveSettings: ($) => $.evolve({ message: "Saved." }),
-    FailedSaveSettings: ($, { reason }) => $.evolve({ message: reason }),
-    ConfirmedForget: ($, { agentId }) =>
-      $.evolve({ forgot: null }).run(
-        ForgetAgent.make({ agentId }).pipe(Command.match({
-          onSuccess: () => SettingsPageMessage.SucceededForget({ agentId }),
-          onFailure: (e) => SettingsPageMessage.FailedForget({ reason: e.message })
-        }))
-      ),
-    SucceededForget: ($, { agentId }) =>
-      $.evolve({
-        forgot:
-          `Forgot ${agentId}. If a worker still serves it, it is back within seconds: look again before you use its id.`
-      }),
-    FailedForget: ($, { reason }) => $.evolve({ forgot: reason })
+    SucceededSaveSettings: ($) => $.evolve({ outcome: { text: "Saved.", failed: false } }),
+    FailedSaveSettings: ($, { reason }) => $.evolve({ outcome: { text: reason, failed: true } })
   },
   view: (h, model) =>
     h.section(
-      PageHeader(h, "Tenant settings"),
+      PageHeader(
+        h,
+        "Tenant settings",
+        "Rules every agent of this tenant is held to, whoever runs it. Each change is kept in the audit trail."
+      ),
       AsyncResult.match(h.queries.settings, {
         onInitial: () => Loading(h),
         onFailure: (f) => Problem(h, failureText(f)),
@@ -86,6 +71,7 @@ export const SettingsPage = Html.component({
           const separation = model.separation ?? settings.separationOfDuties
           const capped = model.capped ?? settings.amountCapped
           return h.div.class("card").children(
+            h.h2("Who may approve"),
             h.label(
               h.input.attr("type", "checkbox").checked(separation)
                 .on("change", ({ checked }) => SettingsPageMessage.ToggledSeparation({ on: checked })),
@@ -94,14 +80,14 @@ export const SettingsPage = Html.component({
             h.p.class("muted").children(
               "Turning this off lets a requester who is also an approver decide their own requests."
             ),
+            h.h2.class("next-section").children("How much one call may move"),
             h.label(
               h.input.attr("type", "checkbox").checked(capped)
                 .on("change", ({ checked }) => SettingsPageMessage.ToggledCap({ on: checked })),
               " Cap what one tool call may move"
             ),
-            " ",
             h.label(
-              "at most ",
+              "At most",
               h.input
                 .attrs({ type: "number", min: "0", step: "1", "aria-label": "Most one tool call may move" })
                 .value(model.cap ?? String(settings.amountCap))
@@ -112,61 +98,23 @@ export const SettingsPage = Html.component({
               "In the tool's currency. No approval lifts it, and a fraction counts as the next whole number, so "
                 + "1000.40 is over a limit of 1000. A change holds for runs already under way, from their next call."
             ),
-            !capped && h.p.class("muted").children(
+            !capped && h.p.class("notice").children(
               h.strong("Off:"),
               " any amount can be paid once someone approves it. The approver is the only check on the amount."
             ),
-            h.p.class("muted").children("Changes are recorded in the audit trail."),
-            h.button.class("primary").disabled(h.isRunning(SaveSettings))
-              .on("click", SettingsPageMessage.ClickedSave()).children("Save"),
-            model.message !== null && h.span.class("muted").children(` ${model.message}`)
+            h.div.class("row", "wrapping").children(
+              h.button.class("primary").attr("type", "button").disabled(h.isRunning(SaveSettings))
+                .on("click", SettingsPageMessage.ClickedSave()).children("Save"),
+              model.outcome !== null && h.span.class(model.outcome.failed ? "error" : "muted")
+                .attr("role", model.outcome.failed ? "alert" : "status").children(model.outcome.text)
+            )
           )
         }
       }),
-      h.h3("Agents"),
-      model.forgot !== null && h.p.class("notice").attr("role", "status").children(model.forgot),
-      AsyncResult.isSuccess(h.queries.agents) &&
-        h.queries.agents.value.map((a) =>
-          h.div.key(a.id).class("card").attr("aria-label", `registered agent ${a.id}`).children(
-            h.div(
-              h.strong(a.name),
-              " ",
-              h.span.class("muted").children(`${a.id} · risk tier ${a.riskTier} · up to ${a.limits.maxSteps} steps`)
-            ),
-            h.div.class("muted").children(a.description),
-            h.table(
-              h.thead(
-                h.tr(["Tool", "Effect", "Data", "Capability", "Description"].map((c) => h.th.key(c).children(c)))
-              ),
-              h.tbody(a.tools.map((t) =>
-                h.tr.key(t.name).children(
-                  h.td(h.code(t.name)),
-                  h.td(
-                    h.span.class("badge", `badge-${t.sideEffect === "write" ? "pending" : "approved"}`)
-                      .children(t.sideEffect)
-                  ),
-                  h.td(t.classification),
-                  h.td(t.capability),
-                  h.td(t.description)
-                )
-              ))
-            ),
-            h.div.class("muted").children("Which calls need approval is decided by policy, not by the agent."),
-            a.source !== "console" && h.div.class("row", "wrapping").children(
-              ConfirmButton(h, {
-                key: `forget ${a.id}`,
-                props: {
-                  label: "Forget",
-                  confirm: "Click again to forget this agent",
-                  busy: h.isRunning(ForgetAgent)
-                },
-                onEmit: { Confirmed: () => SettingsPageMessage.ConfirmedForget({ agentId: a.id }) }
-              }),
-              h.span.class("muted").children(
-                "It comes from git. If its file is gone and no worker serves it any more, forget it: its id is then free."
-              )
-            )
-          )
-        )
+      h.p.class("muted").children(
+        "The agents this tenant has, and what each may call, are under ",
+        h.a.attr("href", AppRoute.Agents.href()).children("Agents"),
+        "."
+      )
     )
 })

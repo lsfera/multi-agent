@@ -24,6 +24,7 @@ use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
 | 6 | Console UX (below) | merged 2026-12-15 (`1ab32f3`, CI green) |
 | 7 | Console on `effect/ui` (below) | merged 2026-12-15 (`3ef0285`, CI green, run 49506274647) |
 | 8 | Tenant isolation (below) | merged 2026-12-15 (`cb12b75`, CI green, run 49546216729) |
+| 9 | Console UX, second pass (below) | 2026-12-24, on `feat/console-ux-2` |
 
 Update this table at the end of each iteration.
 
@@ -111,6 +112,29 @@ From the assessment of 2026-12-15 (items 2 and 3 of its ten; the rest are listed
   every record entry has a run to belong to.
 - *Not done:* the tenant of a run is still taken from its input at start; a caller that can start runs for any tenant
   (the control API itself) is trusted.
+
+## 9. Console UX, second pass (2026-12-24)
+
+Asked by Luca: "When done review and improve the UX". Every page was read as each role, with a full tenant (28 agents,
+18 jobs, 31 runs), on a wide screen, a narrow one and in the dark theme. What was wrong, and what is there now:
+
+- **Deciding an approval.** The card names what would be done and for how much, says who asked and since when, and links
+  to what the run did so far. With separation of duties on, one's own request says that somebody else has to decide it;
+  before, the button was there and the API refused it. On a run's page the card comes first.
+- **Agents are in one place.** The Agents page lists those made here and those from git, with a search, and says what
+  each may use. Those from git were under Tenant settings, which now holds settings only. Forgetting one is on its card.
+- **Keys.** The tenant's and the teams' come first; each job's are folded, with what the job has of its own. Slots are
+  said in words beside their names. Choosing "as set above" takes a key away, so there is no separate button.
+- **Runs** say what they are about and how they ended, can be narrowed to those that wait for a person, and one older
+  than the list opens by its id.
+- **Words.** Statuses, roles, amounts and cron lines read as words (`src/words.ts`), the exact value beside them where
+  somebody has to match it.
+- **Phones and keyboards.** No page scrolls sideways (seven did on a phone, and settings on a desktop); tables become one
+  block per row, and the menu folds. A button skips the menu, each page has one main heading, and a problem is announced.
+- **When the API is down** at sign-in, the page says so and offers to try again.
+
+A manager still sees only the names of agents from git, as policy gives reading them to operators and tenant
+administrators; what such an agent does is said with its job. Widening that is a policy decision.
 
 ## Next (from the assessment of 2026-12-15, in order)
 

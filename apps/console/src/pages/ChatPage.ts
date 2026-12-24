@@ -11,7 +11,7 @@ import { AppRoute, openRun, runHref } from "../routes"
 import { isActive, type Item, linked, transcriptOf } from "../run/model"
 import { RunRecord } from "../run/RunRecord"
 import { notFoundYet } from "../run/RunView"
-import { Badge, failureText, Loading, PageHeader, Problem, when } from "../ui"
+import { Badge, EmptyState, failureText, Loading, PageHeader, Problem, when } from "../ui"
 
 // ---- Starting a chat ----
 
@@ -101,13 +101,18 @@ const ChatStart = Html.component({
       .filter((r) => r.requester === user.id && agents.has(r.agentId))
       .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
     return h.section(
-      PageHeader(h, "Chat"),
-      mayStart.length === 0 && h.p.class("muted").children(
-        "There is no agent you may talk to yet. A job whose agent holds a conversation appears here once a manager has "
-          + "admitted it and let your role run it."
+      PageHeader(
+        h,
+        "Chat",
+        "Talk with an agent. It may ask you questions, and it still stops for an approval before it changes something."
+      ),
+      mayStart.length === 0 && EmptyState(
+        h,
+        "There is no agent you may talk to yet.",
+        "A job whose agent holds a conversation appears here once a manager has admitted it and let your role run it."
       ),
       ...mayStart.map((job, i) => Opening(h, { key: job.id, props: { job, focus: i === 0 } })),
-      mine.length > 0 && h.h3("Your chats"),
+      mine.length > 0 && h.h2("Your chats"),
       mine.length > 0 && h.table.class("clickable").children(
         h.tbody(mine.map((r) =>
           h.tr.key(r.id).children(

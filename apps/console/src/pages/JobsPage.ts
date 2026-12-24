@@ -15,6 +15,7 @@ import {
   Accordion,
   Badge,
   ConfirmButton,
+  EmptyState,
   failureText,
   Icon,
   Loading,
@@ -25,15 +26,25 @@ import {
   RunLink,
   SearchBox
 } from "../ui"
+import { count, roleText, scheduleText } from "../words"
 import { beyondTheForm } from "./jobFacts"
 import { NewJobForm } from "./NewJobForm"
 
 const at = (iso: string | undefined) => iso ? exact(iso) : "none"
 
-/** How a job starts, in words. */
+/** How a job starts, in a few words for the closed card. */
+const starts = (j: JobView) =>
+  [
+    j.manual ? (j.chat ? "in a chat" : "by hand") : undefined,
+    j.push ? (j.push.format === "stripe" ? "a Stripe webhook" : "a webhook") : undefined,
+    j.a2a ? "another platform's agents" : undefined,
+    j.schedule ? scheduleText(j.schedule) : undefined
+  ].filter(Boolean).join(", ")
+
+/** How a job starts, in full. */
 const trigger = (j: JobView) =>
   [
-    j.manual ? "manual" : undefined,
+    j.manual ? (j.chat ? "started by a person, in a chat" : "started by hand") : undefined,
     j.push
       ? `${
         j.push.format === "stripe" ? "Stripe webhook" : "webhook"
@@ -130,10 +141,11 @@ const AdmitForm = Html.component({
         )),
         h.tbody(ASSIGNABLE.map((r) =>
           h.tr.key(r).children(
-            h.td(r),
+            h.th.attr("scope", "row").children(roleText(r)),
             ...KINDS.map((k) =>
               h.td.key(k).children(
-                h.input.attrs({ type: "checkbox", "aria-label": `${k} ${r}` }).checked(m.grants[k].includes(r))
+                h.input.attrs({ type: "checkbox", "aria-label": `${k} ${roleText(r)}` })
+                  .checked(m.grants[k].includes(r))
                   .on("change", ({ checked }) => AdmitFormMessage.ToggledGrant({ kind: k, role: r, on: checked }))
               )
             )
@@ -291,11 +303,13 @@ const JobCard = Html.component({
     return h.div.class("card", "job").attr("aria-label", `job ${job.id}`).children(
       h.div.class("job-head").children(
         h.div.class("job-title").children(
-          h.h3(job.name),
+          h.h2(job.name),
           h.span.class("muted").children(
             `${job.id} · agent `,
             // The agent's page, for whoever has one.
-            canOpen(user, "Agents") ? h.a.attr("href", AppRoute.Agents.href()).children(job.agentId) : job.agentId
+            canOpen(user, "Agents")
+              ? h.a.attr("href", AppRoute.Agents.href({ search: { find: job.agentId } })).children(job.agentId)
+              : job.agentId
           )
         ),
         h.span.class("badge", `badge-${admitted ? "approved" : "pending"}`).children(STATUS_TEXT[status])
@@ -304,7 +318,7 @@ const JobCard = Html.component({
       job.pack !== undefined && PartOfPack(h, job.pack),
       facts(
         "When it runs",
-        trigger(job),
+        starts(job),
         entry("Trigger", trigger(job)),
         h.div.key("Input").children(h.dt("Input"), h.dd.class("wrap").children(lines(job.input) || "none")),
         s && admitted && entry(
@@ -326,7 +340,7 @@ const JobCard = Html.component({
       facts(
         "What the agent does",
         job.agent
-          ? `${job.agent.tools.length} tools${job.agent.team ? `, a team of ${job.agent.team.length}` : ""}`
+          ? `${count(job.agent.tools.length, "tool")}${job.agent.team ? `, a team of ${job.agent.team.length}` : ""}`
           : "",
         job.agent && entry("Agent may call", job.agent.tools.join(", ")),
         job.agent?.team && h.div.key("Team").children(
@@ -404,7 +418,7 @@ const JobCard = Html.component({
               h.span.class("grant-kind").children(k),
               grants[k].length === 0
                 ? h.span.class("muted").children("nobody")
-                : grants[k].map((r) => h.span.key(r).class("chip").children(r))
+                : grants[k].map((r) => h.span.key(r).class("chip").children(roleText(r)))
             )
           ),
           h.div.key("by").class("muted").children(`admitted by ${job.admission.approvedBy ?? ""}`)
@@ -519,6 +533,7 @@ const JobsPageMessage = UiSchema.TaggedEnum({
 
 /** What a search looks in, for a job. */
 const searchable = (j: JobView) => [
+  starts(j),
   j.id,
   j.name,
   j.agentId,
@@ -551,9 +566,8 @@ export const JobsPage = Html.component({
       PageHeader(
         h,
         "Jobs",
-        "A job is a workflow defined in git or made here by a tenant administrator. It enters the catalog when a "
-          + "manager admits it and assigns who may view, edit and run it. Runs are then authorized by those "
-          + "assignments; writes inside a run still need a human approval wherever policy says so."
+        "A job says when an agent runs and what it is asked. It runs for nobody until a manager admits it and says "
+          + "who may view, edit and run it. What a run would change still waits for an approval wherever policy says so."
       ),
       // The way to make one, and its form, come before the list: a long list would hide them below it.
       admin && !m.adding && h.button.class("primary").attr("type", "button")
@@ -568,8 +582,9 @@ export const JobsPage = Html.component({
         onFailure: (f) => Problem(h, failureText(f)),
         onSuccess: ({ value: jobs }) => {
           if (jobs.length === 0) {
-            return h.p.class("muted").children(
-              "No jobs are visible to you. ",
+            return EmptyState(
+              h,
+              "No jobs are visible to you.",
               admin
                 ? "Make one for an agent with New job."
                 : "A job appears here once a manager has admitted it and let one of your roles view it."
@@ -587,6 +602,7 @@ export const JobsPage = Html.component({
               }),
               Pager(h, {
                 noun: "jobs",
+                one: "job",
                 paged,
                 previous: JobsPageMessage.WentToPage({ page: paged.page - 1 }),
                 next: JobsPageMessage.WentToPage({ page: paged.page + 1 })

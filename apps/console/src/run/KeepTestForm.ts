@@ -98,7 +98,7 @@ export const KeepTestForm = Html.component({
     return h.form.class("card").attr("aria-label", "keep as a test")
       .on("submit", KeepTestMessage.SubmittedTest())
       .children(
-        h.h4(`Keep as a test of ${detail.run.agentId}`),
+        h.h3(`Keep as a test of ${detail.run.agentId}`),
         h.p.class("muted").children(
           "The test keeps this run's input, what each tool answered and what the person said. When it runs, the model "
             + "is live and tools are answered from that recording: a call the recording does not have fails the test, "

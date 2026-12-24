@@ -1,10 +1,11 @@
-import { ApprovalSchema } from "@agent-platform/contracts"
+import { ApprovalSchema, UserSchema } from "@agent-platform/contracts"
 import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { GetApprovals } from "../api/queries"
-import { Badge, EmptyState, failureText, Loading, PageHeader, Problem, RunLink, when } from "../ui"
+import { GetApprovals, GetSettings } from "../api/queries"
+import { Badge, Cell, EmptyState, failureText, Loading, PageHeader, Problem, RunLink, when } from "../ui"
+import { amountText } from "../words"
 import { ApprovalCard } from "./ApprovalCard"
 
 const ApprovalsPageMessage = UiSchema.TaggedEnum({
@@ -14,13 +15,15 @@ const ApprovalsPageMessage = UiSchema.TaggedEnum({
 /** What waits for this approver, and what was decided lately. */
 export const ApprovalsPage = Html.component({
   name: "ApprovalsPage",
+  props: Schema.Struct({ user: UserSchema }),
   model: Schema.Struct({
     decided: Schema.NullOr(Schema.Struct({ approval: ApprovalSchema, approved: Schema.Boolean }))
   }),
   message: ApprovalsPageMessage,
   queries: {
     pending: { query: GetApprovals, args: () => ({ status: "pending" as const }) },
-    all: { query: GetApprovals, args: () => ({}) }
+    all: { query: GetApprovals, args: () => ({}) },
+    settings: { query: GetSettings, args: () => ({}) }
   }
 }).make({
   init: () => ({ decided: null }),
@@ -33,8 +36,14 @@ export const ApprovalsPage = Html.component({
         .filter((a) => a.status !== "pending")
         .sort((a, b) => (b.decidedAt ?? "").localeCompare(a.decidedAt ?? ""))
       : []
+    const separated = AsyncResult.isSuccess(h.queries.settings) && h.queries.settings.value.separationOfDuties
     return h.section(
-      PageHeader(h, "Approvals waiting for you"),
+      PageHeader(
+        h,
+        "Approvals waiting for you",
+        "An agent stops here before it changes something. Nothing happens until you approve; if you reject it, or "
+          + "nobody answers in time, it is not done."
+      ),
       model.decided !== null && h.p.class("notice").attr("role", "status").children(
         `You ${model.decided.approved ? "approved" : "rejected"} ${
           model.decided.approval.tool ?? "the action"
@@ -55,28 +64,31 @@ export const ApprovalsPage = Html.component({
             : value.map((approval) =>
               ApprovalCard(h, {
                 key: approval.id,
-                props: { approval },
+                props: { approval, own: separated && approval.requester === h.props.user.id },
                 onEmit: { Decided: ({ approved }) => ApprovalsPageMessage.DecidedApproval({ approval, approved }) }
               })
             )
       }),
-      h.h3("Recently decided"),
+      h.h2("Recently decided"),
+      AsyncResult.isFailure(h.queries.all) && Problem(h, failureText(h.queries.all)),
       AsyncResult.isSuccess(h.queries.all) && history.length === 0 &&
         h.p.class("muted").children("Nothing has been decided yet."),
-      history.length > 0 && h.table(
+      history.length > 0 && h.table.class("stack").children(
         h.thead(h.tr(
-          ["Run", "Tool", "Amount", "Requester", "Decision", "By", "When", "Reason"].map((c) => h.th.key(c).children(c))
+          ["Run", "Asked to", "Amount", "For", "Decision", "By", "When", "Reason"].map((c) =>
+            h.th.key(c).attr("scope", "col").children(c)
+          )
         )),
         h.tbody(history.map((a) =>
           h.tr.key(a.id).children(
-            h.td(RunLink(h, a.runId)),
-            h.td(a.tool ?? ""),
-            h.td(String(a.amount)),
-            h.td(a.requester),
-            h.td(Badge(h, a.status)),
-            h.td(a.decidedBy ?? ""),
-            h.td(a.decidedAt === undefined ? null : when(h, a.decidedAt)),
-            h.td(a.reason ?? "")
+            Cell(h, "Run").children(RunLink(h, a.runId)),
+            Cell(h, "Asked to").children(a.toolDescription ?? a.tool ?? ""),
+            Cell(h, "Amount").children(a.amount !== 0 ? amountText(a.amount) : ""),
+            Cell(h, "For").children(a.requester),
+            Cell(h, "Decision").children(Badge(h, a.status)),
+            Cell(h, "By").children(a.decidedBy ?? ""),
+            Cell(h, "When").children(a.decidedAt === undefined ? null : when(h, a.decidedAt)),
+            Cell(h, "Reason").children(a.reason ?? "")
           )
         ))
       )

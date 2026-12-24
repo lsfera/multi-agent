@@ -5,17 +5,21 @@ import { Html } from "effect/ui/html"
 import { GetAgentTests, GetDefinitions, GetJobs, GetRuns } from "../api/queries"
 import { pageHref } from "../nav"
 import { AppRoute } from "../routes"
-import { Badge, failureText, Loading, PageHeader, Problem, RunLink, when } from "../ui"
+import { Badge, Cell, failureText, Loading, PageHeader, Problem, RunLink, when } from "../ui"
+import { aboutRun } from "../words"
 import { type BuildFacts, buildSteps, needsManager } from "./home"
 
 type H = Html.H<never>
+
+/** How many waiting jobs are named here; Jobs has them all. */
+const SHOWN = 8
 
 /** The way from no tools to an agent that runs for others, with the next step marked. */
 const Checklist = (h: H, facts: BuildFacts) => {
   const steps = buildSteps(facts)
   const next = steps.find((s) => !s.done)
   return h.div.class("card").attr("aria-label", "build an agent").children(
-    h.h3("Build an agent"),
+    h.h2("Build an agent"),
     h.p.class("muted").children(
       next !== undefined
         ? "From tools to an agent that runs for others. Each step is checked from what the platform holds."
@@ -101,39 +105,51 @@ export const HomePage = Html.component({
     return h.section(
       PageHeader(h, "Start"),
       manager && h.div.class("card").attr("aria-label", "waiting for a manager").children(
-        h.h3("Waiting for a manager"),
-        waiting.length === 0
-          ? h.p.class("muted").children("No job waits for you: every job is admitted at its current release.")
-          : h.ul.class("plain").children(waiting.map((j) =>
+        h.h2("Waiting for a manager"),
+        h.p.class("muted").children(
+          waiting.length === 0
+            ? "No job waits for you: every job is admitted at its current release."
+            : "These jobs run for nobody until you admit them. One that changed after it was admitted comes first."
+        ),
+        waiting.length > 0 && h.ul.class("plain").children(
+          waiting.slice(0, SHOWN).map((j) =>
             h.li.key(j.id).children(
-              h.strong(j.name),
+              h.a.attr("href", AppRoute.Jobs.href({ search: { find: j.id } })).children(j.name),
               " ",
-              h.span.class("muted").children(j.id),
-              ` · ${
-                j.admission.status === "stale"
-                  ? "changed since it was admitted: admit it again to put it back in the catalog"
-                  : "not admitted yet"
-              }`,
+              h.span.class("muted").children(
+                `${j.id} · ${j.admission.status === "stale" ? "changed since it was admitted" : "not admitted yet"}`
+              ),
               j.releaseTest !== undefined && [" · test of this release ", Badge(h, j.releaseTest.result)]
             )
-          )),
-        waiting.length > 0 && h.p(h.a.attr("href", AppRoute.Jobs.href()).children("Review them under Jobs"))
+          )
+        ),
+        waiting.length > 0 && h.div.children(
+          h.a.attr("href", AppRoute.Jobs.href()).children(
+            waiting.length > SHOWN ? `See all ${waiting.length} under Jobs` : "Open Jobs"
+          )
+        )
       ),
       admin && Checklist(h, facts),
-      admin && h.h3("Latest runs"),
+      admin && h.h2("Latest runs"),
       admin && (recent.length === 0
         ? h.p.class("muted").children("No runs yet. A trial of an agent is the first.")
-        : h.table(h.tbody(recent.map((r) =>
-          h.tr.key(r.id).children(
-            h.td(
-              RunLink(h, r.id),
-              r.trial === true && [" ", Badge(h, r.summary.test === undefined ? "trial" : "test")]
-            ),
-            h.td(r.agentId),
-            h.td(Badge(h, r.status)),
-            h.td(when(h, r.startedAt))
-          )
-        ))))
+        : h.table.class("stack").children(
+          h.thead(h.tr(
+            ["Run", "About", "Agent", "Status", "Started"].map((c) => h.th.key(c).attr("scope", "col").children(c))
+          )),
+          h.tbody(recent.map((r) =>
+            h.tr.key(r.id).children(
+              Cell(h, "Run").children(
+                RunLink(h, r.id),
+                r.trial === true && [" ", Badge(h, r.summary.test === undefined ? "trial" : "test")]
+              ),
+              Cell(h, "About").children(aboutRun(r)),
+              Cell(h, "Agent").children(r.agentId),
+              Cell(h, "Status").children(Badge(h, r.status)),
+              Cell(h, "Started").children(when(h, r.startedAt))
+            )
+          ))
+        ))
     )
   }
 })

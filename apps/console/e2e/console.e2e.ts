@@ -22,9 +22,33 @@ test("sign-in lists the demo accounts and shows only the tabs the roles allow", 
 
 test("separation of duties: a requester cannot approve their own request", async ({ page }) => {
   await signIn(page, "Dave (approver and operator, also a requester)")
+  // It is said before anything is pressed, and there is nothing to press. (The API refuses it too: its own tests.)
   await expect(page.getByText("payments.refund").first()).toBeVisible()
-  await page.getByRole("button", { name: "Approve" }).click()
-  await expect(page.getByText(/cannot approve your own request/)).toBeVisible()
+  await expect(page.getByText("You asked for this yourself, and separation of duties is on")).toBeVisible()
+  await expect(page.getByRole("button", { name: "Approve" })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Reject" })).toHaveCount(0)
+  // The run is a click away from what is asked.
+  await page.getByRole("link", { name: "See what the run did so far" }).click()
+  await expect(page).toHaveURL(/#\/runs\/run-1$/)
+})
+
+test("with a keyboard and on a phone: the menu is skipped, opened and closed", async ({ page }) => {
+  await signIn(page, "Alice (approver)")
+  const skip = page.getByRole("button", { name: "Skip the menu" })
+  await skip.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("main")).toBeFocused()
+  await page.setViewportSize({ width: 390, height: 800 })
+  const nav = page.getByRole("navigation")
+  const menu = page.getByRole("button", { name: /^Menu/ })
+  await expect(nav).toBeHidden()
+  await expect(menu).toHaveAttribute("aria-expanded", "false")
+  await menu.click()
+  await nav.getByRole("link", { name: "Runs" }).click()
+  await expect(page.getByRole("heading", { level: 1, name: "Runs" })).toBeVisible()
+  await expect(nav).toBeHidden() // the page that was asked for is what is seen
+  // Nothing is wider than the screen.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 
 test("approver approves a pending request and it moves to history", async ({ page }) => {
@@ -58,6 +82,9 @@ test("operator inspects a run and kills it with two clicks", async ({ page }) =>
   await page.getByRole("button", { name: /^All/ }).click()
   await page.getByLabel("Find a run").fill("erin")
   await expect(page.getByRole("row", { name: /run-1/ })).toHaveCount(0)
+  // A run that is not in the list, by its whole id: the list holds the newest only.
+  await page.getByLabel("Find a run").fill("run-refund-check-1700000000000-abcd")
+  await expect(page.getByRole("link", { name: /run-refund-check-1700000000000-abcd/ })).toBeVisible()
   await page.getByLabel("Find a run").fill("")
   await page.getByRole("row", { name: /run-1/ }).click()
   await expect(page.getByRole("button", { name: /approval\.requested/ })).toBeVisible()
@@ -68,7 +95,7 @@ test("operator inspects a run and kills it with two clicks", async ({ page }) =>
   await expect(page.getByText("Kill requested.")).toBeVisible()
 })
 
-test("tenant admin changes separation of duties and the amount cap, and sees the agent registry", async ({ page }) => {
+test("tenant admin changes separation of duties and the amount cap", async ({ page }) => {
   await signIn(page, "Carol (tenant admin)")
   // A tenant administrator starts on the way to an agent, each step checked from what the platform holds.
   await expect(page.getByRole("heading", { name: "Build an agent" })).toBeVisible()
@@ -76,8 +103,6 @@ test("tenant admin changes separation of duties and the amount cap, and sees the
   await expect(page.getByLabel("build an agent")).toContainText("next")
   await page.getByRole("navigation").getByRole("link", { name: "Tenant settings" }).click()
   await expect(page.getByRole("heading", { name: "Tenant settings" })).toBeVisible()
-  await expect(page.getByText("Refund agent")).toBeVisible()
-  await expect(page.getByText("payments.refund").first()).toBeVisible()
   const box = page.getByRole("checkbox", { name: "Separation of duties: nobody can approve their own request" })
   await expect(box).toBeChecked()
   await box.uncheck()
@@ -131,8 +156,13 @@ test("a tenant admin forgets an agent that git no longer has, but not one a job 
     })
   expect((await register("left-behind")).ok()).toBe(true)
   await signIn(page, "Carol (tenant admin)")
-  await page.getByRole("navigation").getByRole("link", { name: "Tenant settings" }).click()
-  const card = page.getByLabel("registered agent left-behind")
+  await page.getByRole("navigation").getByRole("link", { name: "Agents" }).click()
+  // What an agent from git may call is read here, on a click.
+  const used = page.getByLabel("agent refund-agent")
+  await used.getByText("What it may use").click()
+  await expect(used.getByRole("row", { name: /payments\.refund/ })).toContainText("changes something")
+  const card = page.getByLabel("agent left-behind")
+  await card.getByText("Where it comes from").click()
   await card.getByRole("button", { name: "Forget" }).click()
   await card.getByRole("button", { name: "Click again to forget this agent" }).click()
   await expect(card).toHaveCount(0)
@@ -140,11 +170,10 @@ test("a tenant admin forgets an agent that git no longer has, but not one a job 
   // A worker that still serves it brings it back.
   expect((await register("left-behind")).ok()).toBe(true)
   await expect(card).toBeVisible()
-  const used = page.getByLabel("registered agent refund-agent")
+  await used.getByText("Where it comes from").click()
   await used.getByRole("button", { name: "Forget" }).click()
   await used.getByRole("button", { name: "Click again to forget this agent" }).click()
-  await expect(page.getByRole("status").filter({ hasText: "job refund-check uses this agent" })).toBeVisible()
-  await expect(used).toBeVisible()
+  await expect(used.getByRole("alert")).toContainText("job refund-check uses this agent")
 })
 
 test("catalog: a manager admits a job with role assignments, then each role can do only what it was given", async ({ page }) => {
@@ -169,8 +198,8 @@ test("catalog: a manager admits a job with role assignments, then each role can 
   await expect(card).toContainText(/You are admitting release [0-9a-f]{12}/)
   await card.getByLabel("view operator").check()
   await card.getByLabel("run operator").check()
-  await card.getByLabel("edit tenant_admin").check()
-  await card.getByLabel("view tenant_admin").check()
+  await card.getByLabel("edit tenant admin").check()
+  await card.getByLabel("view tenant admin").check()
   await card.getByLabel("waive approval payments.refund").check()
   await card.getByRole("button", { name: "Save assignments" }).click()
   await expect(card).toContainText("admitted by mia")
@@ -285,6 +314,9 @@ test("a manager binds a key for one job and sees where each key comes from", asy
   const tenant = page.getByLabel("Tenant", { exact: true }).getByRole("row", { name: "llm.anthropic.apiKey" })
   await expect(tenant).toContainText("llm-default from organization")
   await expect(tenant).toContainText("not yours to set")
+  // The jobs are folded: most use what is set above them.
+  await page.getByLabel("Find a job").fill("refund-check")
+  await page.getByText("nothing of its own: it uses what is set above").click()
   const job = page.getByLabel(/^Job /).first().getByRole("row", { name: "llm.anthropic.apiKey" })
   await job.getByLabel("secret for llm.anthropic.apiKey").selectOption("llm-acme")
   await expect(job).toContainText("llm-acme from job")
@@ -709,7 +741,7 @@ test("skills: a tenant admin writes one, an agent reads it, and a manager sees w
   await agent.getByLabel("Model", { exact: true }).fill("stand-in")
   await agent.getByRole("button", { name: "Save agent" }).click()
   const made = page.getByLabel("agent signer")
-  await expect(made).toContainText("Skills: desk-tone")
+  await expect(made).toContainText(/Skills\s*desk-tone/)
 
   await nav.getByRole("link", { name: "Skills" }).click()
   await expect(skill).toContainText("Read by signer")
@@ -834,7 +866,7 @@ test("jobs and APIs: a search narrows the list and a part of a card opens on a c
   const nav = page.getByRole("navigation")
   await nav.getByRole("link", { name: "Jobs" }).click()
   const card = page.getByLabel("job refund-check")
-  await expect(page.getByRole("group", { name: "Pages of jobs" })).toContainText(/\d+ jobs/)
+  await expect(page.getByRole("group", { name: "Pages of jobs" })).toContainText(/\d+ jobs?/)
   // Closed, a part says what is inside; opened, it shows it.
   const when = card.getByText("When it runs")
   await expect(card.getByText("Trigger", { exact: true })).toBeHidden()

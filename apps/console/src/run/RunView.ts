@@ -41,12 +41,12 @@ export const RunView = Html.component({
       AsyncResult.match(h.queries.run, {
         onInitial: () =>
           h.div(
-            h.h3.class("run-title").children(h.props.id),
+            h.h2.class("run-title").children(h.props.id),
             h.p.class("muted").attr("role", "status").children("Loading…")
           ),
         onFailure: (failure) =>
           h.div(
-            h.h3.class("run-title").children(h.props.id),
+            h.h2.class("run-title").children(h.props.id),
             notFoundYet(failure) && !model.late
               ? h.p.class("muted").attr("role", "status").children("Waiting for the run to start…")
               : h.p.class("error").children(failureText(failure))

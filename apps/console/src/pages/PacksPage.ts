@@ -284,7 +284,7 @@ const PackForm = Html.component({
     )
     const installing = h.isRunning(InstallPack)
     return h.div.class("card").attr("aria-label", `${has === null ? "install" : "change"} ${pack.id}`).children(
-      h.h3(title),
+      h.h2(title),
       pack.origin === "file" && h.p.class("error").children(
         "This pack came from a file: nobody reviewed it in git. Read what its agents and skills are told before you "
           + "install it."
@@ -481,7 +481,7 @@ const InstalledCard = Html.component({
         }
       }),
       removal !== null && h.div.key("removal").class("card").attr("aria-label", `remove ${p.packId}`).children(
-        h.h3(`Remove ${p.title}`),
+        h.h2(`Remove ${p.title}`),
         Blockers(h, removal.blockers),
         Interrupts(h, removal.interrupts, true),
         Parts(h, removal),
@@ -651,7 +651,7 @@ export const PacksPage = Html.component({
           const { user } = h.props
           return h.div(
             view.installed.length > 0 && h.div.key("installed").children(
-              h.h3("Installed"),
+              h.h2("Installed"),
               ...view.installed.map((pack) =>
                 InstalledCard(h, {
                   key: `installed:${pack.packId}`,
@@ -666,7 +666,7 @@ export const PacksPage = Html.component({
               )
             ),
             h.div.key("available").children(
-              h.h3("Available"),
+              h.h2("Available"),
               view.packs.length === 0 && h.p.class("muted").children(
                 "No pack is available.",
                 canInstall ? " Upload one, or have one reviewed into the platform's packs folder." : ""

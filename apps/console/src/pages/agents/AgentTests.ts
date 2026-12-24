@@ -134,7 +134,7 @@ export const AgentTests = Html.component({
     const result = h.queries.view
     const v = AsyncResult.isSuccess(result) ? result.value : undefined
     return h.div.class("card").attr("aria-label", `tests of ${agentId}`).children(
-      h.h4("Tests"),
+      h.h3("Tests"),
       AsyncResult.isFailure(result) && Problem(h, failureText(result)),
       AsyncResult.isInitial(result) && Loading(h),
       v !== undefined && v.tests.length === 0 && h.p.class("muted").children(

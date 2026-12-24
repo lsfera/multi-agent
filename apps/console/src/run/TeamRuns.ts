@@ -47,7 +47,7 @@ export const TeamRuns = Html.component({
     const runs = h.queries.members.flatMap(({ result }) => AsyncResult.isSuccess(result) ? [result.value.run] : [])
     return h.div(
       elsewhere.length > 0 && h.div.key("peers").children(
-        h.h4("Asked of peers"),
+        h.h3("Asked of peers"),
         elsewhere.map((task) => {
           const answer = answers.find((e) => e.call === task.runId) ??
             answers.find((e) => e.call === undefined && e.peer === task.agent)
@@ -57,7 +57,7 @@ export const TeamRuns = Html.component({
           )
         })
       ),
-      tasks.length > 0 && h.h4.key("team").children("Team"),
+      tasks.length > 0 && h.h3.key("team").children("Team"),
       tasks.map((task) => {
         const run = runs.find((r) => r.id === task.runId)
         return h.div.key(task.runId).class("card").attr("aria-label", `member run ${task.runId}`).children(

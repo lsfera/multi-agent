@@ -5,7 +5,8 @@ import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Decide } from "../api/commands"
 import { GetRuns } from "../api/queries"
-import { RunLink } from "../ui"
+import { RunLink, when } from "../ui"
+import { amountText, fieldText, valueText } from "../words"
 
 const ApprovalCardMessage = UiSchema.TaggedEnum({
   UpdatedReason: { reason: Schema.String },
@@ -18,7 +19,13 @@ export const ApprovalCardEvents = UiSchema.TaggedEnum({ Decided: { approved: Sch
 /** A request waiting for a decision: what it would do, who asked, and the reason given with the decision. */
 export const ApprovalCard = Html.component({
   name: "ApprovalCard",
-  props: Schema.Struct({ approval: ApprovalSchema }),
+  props: Schema.Struct({
+    approval: ApprovalSchema,
+    /** The card stands on the page of its run, so it does not lead there. */
+    onRun: Schema.optional(Schema.Boolean),
+    /** The reader asked for this and may not decide it. The API refuses it all the same; this says so before a click. */
+    own: Schema.optional(Schema.Boolean)
+  }),
   model: Schema.Struct({ reason: Schema.String, error: Schema.NullOr(Schema.String) }),
   message: ApprovalCardMessage,
   events: ApprovalCardEvents,
@@ -52,27 +59,58 @@ export const ApprovalCard = Html.component({
     const sending = h.isRunning(Decide)
     // A member's run asks on behalf of a team: say whose.
     const runs = AsyncResult.isSuccess(h.queries.runs) ? h.queries.runs.value : []
-    const lead = runs.find((r) => r.id === runs.find((m) => m.id === approval.runId)?.parent)
+    const run = runs.find((r) => r.id === approval.runId)
+    const lead = runs.find((r) => r.id === run?.parent)
+    // The amount stands at the top, so it is not repeated among the rest; none is shown for a tool that moves none.
+    const atStake = approval.amount !== 0
+    const facts = Object.entries(approval.summary ?? {})
+      .filter(([k, v]) => !(atStake && k === "amount" && v === approval.amount))
     return h.div.class("card").attr("aria-label", `approval for ${approval.runId}`).children(
-      h.div(h.strong(approval.tool ?? "Action"), " for run ", RunLink(h, approval.runId)),
-      lead !== undefined && h.div("Part of the work of ", h.strong(lead.agentId), "'s team, run ", RunLink(h, lead.id)),
-      approval.toolDescription !== undefined && h.div.class("muted").children(approval.toolDescription),
-      h.dl(
-        Object.entries(approval.summary ?? { amount: approval.amount }).map(([k, v]) =>
-          h.div.key(k).children(h.dt(k), h.dd(String(v)))
+      // What it would do comes first, in the tool's own words, and how much is at stake.
+      h.div.class("ask-head").children(
+        h.h2(approval.toolDescription ?? approval.tool ?? "An action"),
+        atStake && h.span.class("ask-amount").children(
+          h.span.class("sr-only").children("Amount "),
+          amountText(approval.amount)
         )
       ),
-      h.div.class("muted").children(`Requested by ${approval.requester}`),
-      h.input
-        .attrs({ placeholder: "Reason (optional)", "aria-label": "Reason (optional)" })
-        .value(model.reason)
-        .on("input", ({ value }) => ApprovalCardMessage.UpdatedReason({ reason: value })),
-      h.div.class("row").children(
-        h.button.class("primary").disabled(sending)
-          .on("click", ApprovalCardMessage.ClickedDecide({ approved: true })).children("Approve"),
-        h.button.disabled(sending)
-          .on("click", ApprovalCardMessage.ClickedDecide({ approved: false })).children("Reject")
+      h.div.class("muted").children(
+        run === undefined ? "An agent" : h.strong(run.agentId),
+        " wants to call ",
+        h.code(approval.tool ?? "a tool"),
+        `, for ${approval.requester}.`,
+        ...(run === undefined ? [] : [" The run started ", when(h, run.startedAt), "."])
       ),
+      lead !== undefined && h.div.class("muted").children(
+        "Part of the work of ",
+        h.strong(lead.agentId),
+        "'s team, run ",
+        RunLink(h, lead.id),
+        "."
+      ),
+      facts.length > 0 && h.dl(
+        facts.map(([k, v]) => h.div.key(k).children(h.dt(fieldText(k)), h.dd(valueText(k, v))))
+      ),
+      h.props.onRun !== true && h.div.children(
+        RunLink(h, approval.runId, "See what the run did so far"),
+        h.span.class("muted").children(` ${approval.runId}`)
+      ),
+      h.props.own === true
+        ? h.p.class("notice").children(
+          "You asked for this yourself, and separation of duties is on: somebody else has to decide it."
+        )
+        : h.div.class("decide").children(
+          h.input
+            .attrs({ placeholder: "Reason (optional)", "aria-label": "Reason (optional)" })
+            .value(model.reason)
+            .on("input", ({ value }) => ApprovalCardMessage.UpdatedReason({ reason: value })),
+          h.div.class("row").children(
+            h.button.class("primary").disabled(sending)
+              .on("click", ApprovalCardMessage.ClickedDecide({ approved: true })).children("Approve"),
+            h.button.disabled(sending)
+              .on("click", ApprovalCardMessage.ClickedDecide({ approved: false })).children("Reject")
+          )
+        ),
       model.error !== null && h.p.class("error").attr("role", "alert").children(model.error)
     )
   }

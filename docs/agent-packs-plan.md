@@ -226,8 +226,8 @@ office's address (required), the model, when the digest is written, and the webh
 - **The pattern examples have copies of the two agents they borrowed**, and an API of their own (`office`). Had they used the
   pack's, an agent in git would have kept the pack from ever being removed.
 - **An agent that git had can be forgotten.** A worker's registration is kept when the file goes, so whoever ran revenue from
-  git could not have installed the pack: its ids stayed taken. A tenant admin now forgets such an agent in the tenant
-  settings (`DELETE /api/agents/:id`), unless a job there runs it, alone or in a team. Only the registration goes, never an
+  git could not have installed the pack: its ids stayed taken. A tenant admin now forgets such an agent on the
+  Agents page (`DELETE /api/agents/:id`), unless a job there runs it, alone or in a team. Only the registration goes, never an
   agent saved in the console under that id. **Known limit:** nothing records when a worker last announced an agent, so for
   up to 15 seconds after it is forgotten the id looks free although a worker may still serve it. Look again before
   installing a pack that uses the id; closing this needs a last-seen time on the registration.

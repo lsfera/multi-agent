@@ -21,6 +21,7 @@ import { short } from "../short"
 import {
   Accordion,
   ConfirmButton,
+  EmptyState,
   failureText,
   Loading,
   PageHeader,
@@ -759,12 +760,15 @@ export const IntegrationsPage = Html.component({
           const found = view.integrations.filter((i) => matches(m.search, searchable(i)))
           const paged = paginate(found, m.page)
           return h.div(
-            view.integrations.length === 0 && h.p.class("muted").children(
-              "No API integrations yet.",
-              view.canCreate ? " Start with its OpenAPI 3 document in JSON: paste it or choose the file." : ""
-            ),
             view.canCreate && !m.adding && h.button.class("primary").attr("type", "button")
               .on("click", IntegrationsPageMessage.ClickedNew()).children("New API integration"),
+            view.integrations.length === 0 && !m.adding && EmptyState(
+              h,
+              "No API integrations yet.",
+              view.canCreate
+                ? "Start with its OpenAPI 3 document in JSON: paste it or choose the file."
+                : "An API appears here once a tenant administrator has added one."
+            ),
             m.adding && IntegrationWizard(h, {
               key: "form:wizard",
               props: { keys: view.keys, taken: view.integrations.map((i) => i.id) },
@@ -779,6 +783,7 @@ export const IntegrationsPage = Html.component({
               }),
               Pager(h, {
                 noun: "APIs",
+                one: "API",
                 paged,
                 previous: IntegrationsPageMessage.WentToPage({ page: paged.page - 1 }),
                 next: IntegrationsPageMessage.WentToPage({ page: paged.page + 1 })

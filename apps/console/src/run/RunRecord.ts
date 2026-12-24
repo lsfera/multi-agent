@@ -7,6 +7,7 @@ import { KillRun } from "../api/commands"
 import { ApprovalCard } from "../pages/ApprovalCard"
 import { short } from "../short"
 import { aria, Badge, ConfirmButton, Json, RunLink } from "../ui"
+import { amountText, fieldText, statusText, valueText } from "../words"
 import { KeepTestForm } from "./KeepTestForm"
 import {
   duration,
@@ -107,7 +108,12 @@ const timeline = RunRecordDef.fragment((h, shown: RunDetail, now: number, over: 
   const start = Date.parse(shown.run.startedAt)
   const end = endOf(shown, now)
   const spans = spansOf(shown, now)
-  if (spans.length === 0) return h.p.class("muted").children("Nothing has happened yet.")
+  if (spans.length === 0) {
+    return h.p.class("muted").children(
+      "Nothing has happened yet. A run starts once a worker that serves its agent takes it up; if this stays empty, "
+        + "that worker is not running."
+    )
+  }
   // A record written by another machine may start a little before the run says it did.
   const from = Math.min(start, ...spans.map((s) => s.start))
   const total = Math.max(1, end - from, ...spans.map((s) => s.end - from))
@@ -184,7 +190,7 @@ const call = (h: H, c: ModelCall, key: string) =>
       h.summary(`Tools offered: ${c.tools.map((t) => t.name).join(", ") || "none"}`),
       Json(h, c.tools)
     ),
-    h.h5("Answer"),
+    h.h4("Answer"),
     c.response === undefined && h.p.class("error").children("The call gave no answer."),
     c.response?.text !== undefined && c.response.text !== "" && h.p.class("wrap").children(c.response.text),
     c.response?.call !== undefined && h.p("Called ", h.code(c.response.call.name)),
@@ -201,7 +207,7 @@ const eventContent = (h: H, e: RunEvent) => {
         retry,
         e.calls.length === 0 && h.p.class("muted").children("No model was called for this step."),
         ...e.calls.map((c, i) => call(h, c, String(i))),
-        ...("proposal" in e ? [h.h5("Read as"), Json(h, e.proposal)] : [h.p.class("error").children(e.problem)])
+        ...("proposal" in e ? [h.h4("Read as"), Json(h, e.proposal)] : [h.p.class("error").children(e.problem)])
       ]
     case "policy":
       return [
@@ -391,7 +397,7 @@ export const RunRecord = RunRecordDef.make({
     const waiting = shown.approvals.filter((a) => a.status === "pending" && a.canDecide !== true)
     return h.div(
       h.div.class("row", "wrapping").children(
-        h.h3.class("grow", "run-title").children(
+        h.h2.class("grow", "run-title").children(
           `${run.id} `,
           Badge(h, run.status),
           run.trial === true && [" ", Badge(h, run.summary.test === undefined ? "trial" : "test")]
@@ -412,9 +418,16 @@ export const RunRecord = RunRecordDef.make({
         h.p.key(a.id).class("notice").children(
           "Waiting for an approver to decide ",
           h.strong(a.tool ?? "an action"),
-          `${a.amount > 0 ? ` (amount ${a.amount})` : ""}, asked for by ${a.requester}. `,
+          `${a.amount !== 0 ? ` (amount ${amountText(a.amount)})` : ""}, asked for by ${a.requester}. `,
           "An approver decides it under Approvals."
         )
+      ),
+      shown.approvals.filter((a) => a.status === "pending" && a.canDecide === true).map((approval) =>
+        ApprovalCard(h, {
+          key: approval.id,
+          props: { approval, onRun: true },
+          onEmit: { Decided: () => RunRecordMessage.DecidedApproval() }
+        })
       ),
       run.trial === true && h.p.class("muted").children(
         run.summary.test !== undefined
@@ -433,7 +446,7 @@ export const RunRecord = RunRecordDef.make({
           skillsRead(shown).length > 0 && h.div(h.dt("Skills read"), h.dd(skillsRead(shown).join(", "))),
           run.parent !== undefined && h.div(h.dt("Part of"), h.dd(RunLink(h, run.parent))),
           h.div(h.dt("Requested by"), h.dd(run.requester)),
-          h.div(h.dt("Outcome"), h.dd(run.outcome?.replaceAll("_", " ") ?? "not yet")),
+          h.div(h.dt("Outcome"), h.dd(run.outcome === undefined ? "not yet" : statusText(run.outcome))),
           h.div(h.dt("Started"), h.dd(new Date(start).toLocaleString())),
           h.div(h.dt("Ended"), h.dd(isActive(run) ? "still going" : new Date(end).toLocaleString())),
           h.div(
@@ -446,21 +459,14 @@ export const RunRecord = RunRecordDef.make({
             )
           ),
           Object.entries(run.summary).filter(([k]) => k !== "outcome").map(([k, v]) =>
-            h.div.key(k).children(h.dt(k), h.dd(short(String(v))))
+            h.div.key(k).children(h.dt(fieldText(k)), h.dd(short(valueText(k, v))))
           )
         )
       ),
-      shown.approvals.filter((a) => a.status === "pending" && a.canDecide === true).map((approval) =>
-        ApprovalCard(h, {
-          key: approval.id,
-          props: { approval },
-          onEmit: { Decided: () => RunRecordMessage.DecidedApproval() }
-        })
-      ),
       h.div.class("boxes").children(
-        h.div(h.h4("Input"), Json(h, inputOf(shown) ?? null)),
+        h.div(h.h3("Input"), Json(h, inputOf(shown) ?? null)),
         h.div(
-          h.h4("Result"),
+          h.h3("Result"),
           output !== undefined
             ? Json(h, output)
             : h.p.class("muted").children(isActive(run) ? "Not finished yet." : "It finished without an answer.")
@@ -475,9 +481,9 @@ export const RunRecord = RunRecordDef.make({
           trial: run.trial === true
         }
       }),
-      h.h4("Timeline"),
+      h.h3("Timeline"),
       timeline(h, shown, Math.max(model.now, start), model.over),
-      h.h4("Event history"),
+      h.h3("Event history"),
       history(h, shown, model)
     )
   }

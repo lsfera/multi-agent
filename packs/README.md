@@ -45,7 +45,7 @@ packs/<id>/
    call (each with a description and a sensitivity, and `amountParam` for one that moves money) and its OpenAPI document.
 3. **Choose ids that will not clash.** An API, a skill or an agent has the same id in every tenant that installs the pack,
    and an id already in use blocks the install. An agent that leaves `agents/specs` for a pack stays on the list of those
-   workers registered: once no worker serves it, a tenant admin forgets it in the tenant settings (and looks again 15
+   workers registered: once no worker serves it, a tenant admin forgets it on the Agents page (and looks again 15
    seconds later, as a worker that still serves it brings it back).
 4. **Declare as settings only what must differ per tenant**, and make those with no sensible default `required`: an
    address nearly always is. What is not a setting cannot be changed without detaching the pack.
