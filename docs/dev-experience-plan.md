@@ -24,7 +24,9 @@ use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
 | 6 | Console UX (below) | merged 2026-12-15 (`1ab32f3`, CI green) |
 | 7 | Console on `effect/ui` (below) | merged 2026-12-15 (`3ef0285`, CI green, run 49506274647) |
 | 8 | Tenant isolation (below) | merged 2026-12-15 (`cb12b75`, CI green, run 49546216729) |
-| 9 | Console UX, second pass (below) | 2026-12-24, on `feat/console-ux-2` |
+| 9 | Console UX, second pass (below) | merged 2026-12-24 (`e8c8518`, #92) |
+| 10 | Help for writing agents with an AI assistant ([write-agents-with-ai.md](write-agents-with-ai.md)) | 2026-12-24, on `feat/author-kit` |
+| 11 | A user guide | next |
 
 Update this table at the end of each iteration.
 

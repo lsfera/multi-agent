@@ -8,6 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
 import { decodeJob, type Job, loadPackCatalog, packsRoot, ScopesSchema } from "../src"
+import { packFromFolder } from "../src/authoring"
 import { address, everything, kinds, none, packs, plugins, setupWith, shop } from "./support/packs"
 import { freshTemporal } from "./support/temporal"
 
@@ -83,6 +84,7 @@ describe("a pack in git", () => {
   const setting = (over: object) => (p: any) => ({ ...p, settings: [...p.settings, { label: "x", ...over }] })
   it.each<[string, string, (old: any) => unknown, string]>([
     ["a field it does not know", "pack.json", (p) => ({ ...p, secrets: [] }), "pack.json"],
+    ["a requirement with no name", "pack.json", (p) => ({ ...p, requires: { servers: { "": ["a.b"] } } }), "pack.json"],
     ["the id of another folder", "pack.json", (p) => ({ ...p, id: "other" }), "differs from the folder's name"],
     ["an agent not named as its file", agent, (a) => ({ ...a, id: "other" }), "differs from the file's name"],
     ["a misspelt field in an agent", agent, (a) => ({ ...a, tool: [] }), "agents/parcel-reader.spec.json"],
@@ -188,6 +190,15 @@ describe("a pack in git", () => {
     expect(said).toContain("parcel-desk: ")
     expect(said).toContain("parcel-reader uses x.y")
     expect(said).toContain("refunds is not a skill of the pack")
+    // One by one too, for whoever lists them.
+    const alone = await Effect.runPromise(Effect.flip(packFromFolder(root, "parcel-desk")))
+    expect(alone.problems).toHaveLength(2)
+  })
+
+  it("does not mind what macOS leaves in a folder", async () => {
+    const { at, root } = await copied()
+    for (const file of [".DS_Store", "skills/.DS_Store"]) await writeFile(at(file), "\0")
+    expect((await Effect.runPromise(packFromFolder(root, "parcel-desk"))).hash).toBe(packs.list()[1]!.hash)
   })
 })
 

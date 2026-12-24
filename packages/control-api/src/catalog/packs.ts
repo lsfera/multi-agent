@@ -34,7 +34,12 @@ export const noPacks: PackCatalog = { list: () => [] }
 /** The repository's own packs. */
 export const packsRoot = new URL("../../../../packs", import.meta.url).pathname
 
-export class InvalidPack extends Data.TaggedError("InvalidPack")<{ readonly pack: string; readonly reason: string }> {
+export class InvalidPack extends Data.TaggedError("InvalidPack")<{
+  readonly pack: string
+  readonly reason: string
+  /** Each thing that is wrong, when several were found in one reading: `reason` is all of them in one line. */
+  readonly problems?: readonly string[]
+}> {
   override get message() {
     return `${this.pack}: ${this.reason}`
   }
@@ -67,6 +72,9 @@ const said = (problems: readonly string[]) => [
   ...problems.slice(0, MAX_SAID).map(short),
   ...(problems.length > MAX_SAID ? [`and ${problems.length - MAX_SAID} more`] : [])
 ]
+
+/** What macOS adds to a folder that was looked at, and to every zip. It is not the author's: no part, and no mistake. */
+export const addedByMacOs = (name: string) => name.startsWith("__MACOSX/") || /(^|\/)\.DS_Store$/.test(name)
 
 /** A tool as the rules look at it: what the pack brings is known, what it requires is only a name. */
 interface KnownTool {
@@ -193,6 +201,10 @@ export const packProblems = Effect.fnUntraced(function*(pack: PackContent) {
 export const parsePack = (id: string, texts: ReadonlyMap<string, string>) =>
   Effect.gen(function*() {
     const bad = (reason: string) => new InvalidPack({ pack: id, reason })
+    const allOf = (found: readonly string[]) => {
+      const problems = said(found)
+      return new InvalidPack({ pack: id, reason: problems.join("; "), problems })
+    }
     const wrong: string[] = []
     /** Notes what is wrong with one file, so that the others are read too. */
     const noted = <A>(e: Effect.Effect<A, InvalidPack>): Effect.Effect<Option.Option<A>> =>
@@ -293,7 +305,7 @@ export const parsePack = (id: string, texts: ReadonlyMap<string, string>) =>
         return yield* named(job satisfies PackJob, name, path)
       }))
 
-    if (wrong.length > 0 || Option.isNone(manifest)) return yield* Effect.fail(bad(said(wrong).join("; ")))
+    if (wrong.length > 0 || Option.isNone(manifest)) return yield* Effect.fail(allOf(wrong))
     const { requires, settings, ...about } = manifest.value
     const content: PackContent = {
       ...about,
@@ -311,7 +323,7 @@ export const parsePack = (id: string, texts: ReadonlyMap<string, string>) =>
     }
     // All of them, so that one reading is enough to put a pack right.
     const problems = fitProblems(content, knownTools(integrations))
-    if (problems.length > 0) return yield* Effect.fail(bad(said(problems).join("; ")))
+    if (problems.length > 0) return yield* Effect.fail(allOf(problems))
     return { ...content, hash: canonicalHash(content) } satisfies Pack
   })
 
@@ -324,6 +336,7 @@ const readFolder = (root: string, id: string) =>
       const texts = new Map<string, string>()
       for (const e of entries.filter((x) => !x.isDirectory())) {
         const path = relative(folder, join(e.parentPath, e.name))
+        if (addedByMacOs(path)) continue
         // A link could lead out of what was reviewed.
         if (!e.isFile()) throw new Error(`${path} is not a plain file`)
         texts.set(path, await readFile(join(folder, path), "utf8"))
@@ -333,6 +346,10 @@ const readFolder = (root: string, id: string) =>
     catch: (e) => new InvalidPack({ pack: id, reason: e instanceof Error ? e.message : String(e) })
   })
 
+/** One pack from its folder: what the API reads at startup, and what an author checks before it gets there. */
+export const packFromFolder = (root: string, id: string) =>
+  Effect.flatMap(readFolder(root, id), (texts) => parsePack(id, texts))
+
 /** Reads the folder once, at startup: a bad pack stops the API, as a bad skill does. A file beside the packs is not one. */
 export const loadPackCatalog = (root: string) =>
   Effect.gen(function*() {
@@ -341,9 +358,6 @@ export const loadPackCatalog = (root: string) =>
         (await readdir(root, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name).sort(),
       catch: () => new InvalidPack({ pack: root, reason: "cannot read the folder of packs (PACKS_DIR)" })
     })
-    const packs = yield* Effect.forEach(
-      ids,
-      (id) => Effect.flatMap(readFolder(root, id), (texts) => parsePack(id, texts))
-    )
+    const packs = yield* Effect.forEach(ids, (id) => packFromFolder(root, id))
     return { list: () => packs } satisfies PackCatalog
   }).pipe(Effect.mapError((e) => new Unavailable({ cause: e.message })))

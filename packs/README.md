@@ -38,6 +38,10 @@ packs/<id>/
 
 ## Writing one
 
+The author's kit does the mechanical part, by hand or through an AI assistant: `pnpm author new <folder>` starts one
+that runs, `pnpm author check <folder>` reads it as the API will
+([docs/write-agents-with-ai.md](../docs/write-agents-with-ai.md)).
+
 1. **Make it work by hand first**, in the console of a development platform: the API, the skills, the agents, the job. Try
    the agents there, and run the job.
 2. **Write the folder.** Each part is what the console or a file in git already says: an agent as in `agents/specs`, a
@@ -51,9 +55,8 @@ packs/<id>/
    address nearly always is. What is not a setting cannot be changed without detaching the pack.
 5. **Say what it needs under `requires`.** What only `config/scopes.json` can give (the host a key may go to, a webhook's
    secret, an A2A client) is not declared: the preview works it out and shows the line to add.
-6. **Check it.** `pnpm --filter @agent-platform/control-api exec vitest run test/packs.test.ts` reads every folder here as
-   the API will, and lists every problem at once.
-7. **Try it as a file before it is reviewed:** zip the folder and upload it on the Packs page of a development platform.
-   Preview, install, admit its jobs, run them, then remove it. The same folder is the same pack once it is in git, and
-   the one in git is then the one offered.
+6. **Check it.** `pnpm author check packs/<id>` lists every problem at once, or says what the pack does and needs.
+7. **Try it as a file before it is reviewed:** zip the folder (`pnpm author zip <folder>`) and upload it on the Packs
+   page of a development platform. Preview, install, admit its jobs, run them, then remove it. The same folder is the
+   same pack once it is in git, and the one in git is then the one offered.
 8. **Keep it small.** A pack is installed whole. If a tenant could want one job without the others, make two packs.

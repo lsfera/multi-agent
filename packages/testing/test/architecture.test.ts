@@ -41,6 +41,8 @@ export const ALLOWED: Record<string, readonly string[]> = {
   box: ["arc-llm", "arc-runtime"],
   installer: ["arc-config", "arc-mcp"],
   "temporal-access": ["arc-config", "arc-runtime"],
+  // Reads a pack with the API's own code (its ./authoring), so what it accepts the platform accepts.
+  author: ["arc-llm", "arc-mcp", "control-api"],
   worker: [
     "arc-a2a",
     "arc-config",

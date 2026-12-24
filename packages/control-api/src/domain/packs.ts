@@ -35,7 +35,7 @@ export type PackSetting = typeof PackSettingSchema.Type
 const MAX_NAMES = 100
 const Name = Schema.NonEmptyString.check(Schema.isMaxLength(200))
 const Names = Schema.Array(Name).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_NAMES))
-const NamesById = Schema.Record(Name, Names).check(Schema.isMaxProperties(20))
+const NamesById = Schema.Record(Schema.String, Names).check(Schema.isPropertyNames(Name), Schema.isMaxProperties(20))
 /** `pack.json`. The parts are the files beside it. */
 export const PackManifestSchema = Schema.Struct({
   id: Slug,

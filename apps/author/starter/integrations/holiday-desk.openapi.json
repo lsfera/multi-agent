@@ -1,0 +1,29 @@
+{
+  "openapi": "3.1.1",
+  "info": { "title": "Public holidays", "version": "v4" },
+  "servers": [{ "url": "https://nagerholidays.com" }],
+  "paths": {
+    "/api/v4/Holidays/{countryCode}/{year}": {
+      "get": {
+        "operationId": "publicHolidays",
+        "summary": "Public holidays of one country in one year",
+        "parameters": [
+          {
+            "name": "countryCode",
+            "in": "path",
+            "required": true,
+            "description": "ISO 3166-1 alpha-2 country code",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "year",
+            "in": "path",
+            "required": true,
+            "description": "The year",
+            "schema": { "type": "integer" }
+          }
+        ]
+      }
+    }
+  }
+}
