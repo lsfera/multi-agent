@@ -238,7 +238,11 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
     (await ok("alice", "GET", "/api/approvals?status=pending")).find((a) => a.runId === runId)
   const start = async (who) => {
     const { runId } = await ok("bob", "POST", `/api/jobs/order-${who}/run`, {})
-    await until(`the run for ${who} waits for its approval`, 60, () => waiting(runId))
+    // It asks first and says so in its record after that: only then does it write nothing more until it is answered.
+    await until(`the run for ${who} waits for its approval`, 60, async () => {
+      const { run } = await ok("bob", "GET", `/api/runs/${runId}`)
+      return run.status === "waiting_approval" && waiting(runId)
+    })
     return runId
   }
   const approve = async (runId, who) => {
@@ -360,10 +364,11 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
   check(true, `release.sh brought up another machine from the copy in ${restored.seconds} s`)
   for (const who of ["alice", "bob", "carol", "mia"]) await signIn(who)
   const after = await seen()
-  check(
-    JSON.stringify(after) === JSON.stringify(before),
-    "the runs, their records and the admitted jobs are as they were"
+  const [was, is] = [before, after].map((all) =>
+    Object.entries(all).map(([what, o]) => `${what}: ${JSON.stringify(o)}`)
   )
+  const other = was.flatMap((line, i) => line === is[i] ? [] : [`\n  before ${line}\n  after  ${is[i]}`])
+  check(other.length === 0, `the runs, their records and the admitted jobs are as they were${other.join("")}`)
   await approve(four, "four")
   const three = await start("three")
   await approve(three, "three")
