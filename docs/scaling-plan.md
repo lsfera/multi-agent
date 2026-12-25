@@ -10,7 +10,7 @@ Written 2026-12-24, from Luca's requests of that day:
 - Kubernetes is deferred for now, and what runs without it is to be "without swarm or k8s". Where else it runs, on
   which cloud and for whom, is [deployment-plan.md](deployment-plan.md).
 
-A design: only S1 to S3 are built. The decisions at the end are open unless they say otherwise. Items marked
+A design: only S1 to S4 are built. The decisions at the end are open unless they say otherwise. Items marked
 [Unverified] are not confirmed. Each iteration is its own branch from `main`, merged when CI is green.
 
 | Iteration | Plane | Status |
@@ -18,7 +18,7 @@ A design: only S1 to S3 are built. The decisions at the end are open unless they
 | S1 Limits on runs, per tenant and per job | worker | done 2026-12-24 (#104; [jobs.md](jobs.md#how-many-runs-at-once)) |
 | S2 Several workers of one tenant, safely | worker | done 2026-12-24 (#105; [jobs.md](jobs.md#several-workers-of-one-tenant)) |
 | S3 Our own services on hosts that are all alike, behind a balancer | both | built 2026-12-24 ([hosts.md](hosts.md)) |
-| S4 Postgres, Temporal and sign-in as clusters | control | |
+| S4 Postgres and Temporal as clusters | control | built 2026-12-25 ([hosts.md](hosts.md#postgres-and-temporal-on-the-control-hosts)) |
 | S5 Worker hosts: tool servers on each, and more hosts for more work | worker | |
 | S6 Telemetry as a cluster | control | |
 | The Kubernetes chart and its test in CI | both | deferred; D4 of [deployment-plan.md](deployment-plan.md) |
@@ -58,7 +58,7 @@ When a host is lost its work goes to the others, and nothing has to be started s
 
 | Group | What each host runs | Least |
 |---|---|---|
-| control | gateway, console, API, webhooks and A2A, Temporal, sign-in, collector; on own machines also Postgres (two), etcd and HAProxy | 3 |
+| control | gateway, console, API, webhooks and A2A, Temporal, sign-in, collector; on own machines also Postgres, etcd and HAProxy | 3 |
 | worker (a **pool**; there may be several) | installer, box, the issuer of tokens for tool servers, one worker for each tenant of the pool that is at work, the tool servers granted to them | 2 |
 
 - **The balancer** asks each host whether it is ready (`/readyz`) and sends nobody to one that is not. In a cloud it
@@ -91,12 +91,11 @@ hosts, so three.
 | Console | balanced | 2 | one on each control host (S3) | nothing in it: static files |
 | Console API | balanced, by `/readyz` | 2 | one on each control host (S3) | nothing |
 | Webhooks and A2A | balanced, by `/readyz` | 2 | a copy of their own on each control host (S3) | nothing |
-| Postgres, the platform's | elected | 3 | one | the cloud's; on own machines a cluster (below) |
-| The election for Postgres (etcd) | elected | 3 | none | on own machines only, one for both |
-| The address of Postgres (HAProxy) | balanced | 2 | none | on own machines only, one for both |
-| Temporal | balanced; its copies share the runs out | 3 | one, the development server | a real server (below) |
-| Postgres, Temporal's | elected | 3 | none | the same, apart from the platform's |
-| Sign-in (Dex) | balanced | 2 | one, its state in memory | its state in Postgres; or the operator's own provider |
+| Postgres, the platform's and Temporal's | elected | 3 | on own machines a copy on each control host (S4) | nothing; in a cloud, the cloud's |
+| The election for Postgres (etcd) | elected | 3 | on own machines, one on each control host (S4) | nothing |
+| The address of Postgres (HAProxy) | on each host | 3 | on own machines, one on each control host (S4), for Temporal too | nothing |
+| Temporal | balanced; its copies share the runs out | 3 | on own machines, one on each control host (S4) | nothing there; in a cloud to be tried (D5) |
+| Sign-in | balanced | 2 | the operator's own provider; Dex only in development | nothing of ours: no installation runs a sign-in of ours |
 | Telemetry collector | balanced | 2 | one | nothing: it keeps no state |
 | Trace store (Jaeger) | balanced, on a store that is a cluster | 3 | one, in memory: a restart loses the traces | a store (S6) |
 | Object store (Garage) | a cluster of its own | 3 | one, and no code uses it | leave it out until something does |
@@ -111,17 +110,21 @@ images of a release, not onto a volume that hosts would share. Commands that a p
   serves both ports already.
 - **Postgres**: in a cloud, the cloud's own, with a standby in another zone. On own machines three copies with
   Patroni, which elects the one that writes. It needs two small clusters of its own: etcd (three copies), where the
-  election is held, and HAProxy (two), the one address that leads to the elected copy.
+  election is held, and HAProxy, the one address that leads to the elected copy. *As built:* one on each control host, for the
+  containers beside it, so that no address of its own has to move.
   - A write is confirmed once a second copy has it (`synchronous_mode`), as the audit and the run record must not lose
     a line. *Con:* every write waits for the network between two hosts.
-  - A takeover takes some 10 to 30 s [Unverified]. Meanwhile the API says it is not ready, and runs keep asking for
-    about three minutes, as they do today when it restarts.
+  - A takeover takes 18 to 25 s (measured, three times). Meanwhile the API says it is not ready, and runs keep asking for
+    about three minutes, as they do when it restarts.
   - No pooler in transaction mode in between: the locks and the live updates need a connection of their own.
-  - A lock ends with its connection, but the work under it goes on (read in the code). After a takeover a second
-    instance could do the same work at the same time. S4 makes the work stop with its lock, or shows that it is
-    harmless.
-- **Temporal**: three copies of the real server on a Postgres cluster of its own, so that its load does not slow
-  approvals. The number of history shards is chosen once and can never be changed: 512, the usual start.
+  - A lock ends with its connection, and since S4 the work under it stops with it. Before, it went on, and after a takeover a
+    second instance could have done the same work at the same time.
+- **Temporal**: three copies of the real server. The number of history shards is chosen once and can never be changed:
+  512, the usual start.
+  - *As built, against the first design:* its tables are in the platform's Postgres cluster, not in one of its own. A
+    second one is three more copies to watch, to back up and to restore, and a copy of both would never be of one moment: a
+    restored run could be known to one and not to the other. *Con:* Temporal's load is on the same disk as approvals. An
+    operator for whom that is too much gives Temporal a Postgres of its own, elsewhere.
 - **The operator's own.** Each of these may be a service the operator already has (a managed Postgres, Temporal Cloud,
   a company's sign-in): the platform knows an address and a credential, not what is behind them.
 
@@ -275,6 +278,10 @@ no workflow task failed.
 - One server is the limit whatever the workers do, and does worse when pressed harder. Two carry about twice as much.
 - The third adds little here, and by then Postgres uses two and a half processors: it is the next limit. Not waiting
   for the disk at each commit changed nothing.
+- **As installed by S4** (2026-12-25; three machines in containers on that one machine, 512 shards, each commit on a second copy's
+  disk, 10 s for each row): 22 runs a second with 2 workers (80 under way) and 23 with 4 (160 under way). Postgres used two
+  and a half processors again, each Temporal about one and a half, each HAProxy half of one. One Temporal held up to 47
+  connections to Postgres.
 
 **Accepting webhooks**, 40 jobs, 80 events at a time, each API process with its own connections, Postgres not flushing
 to disk, and Temporal its development server:
@@ -321,8 +328,19 @@ way to make both databases carry more. S4 looks at it once the clusters are meas
    *Built 2026-12-24:* [hosts.md](hosts.md), `deploy/hosts`. The three machines were released in 40 s and the address moved
    in 3 s. A model call on a lost worker was made again only when its 2 minutes were over; since 2026-12-25 the worker
    gives a sign of life during the call, and it is made again after 30 s.
-4. **S4, Postgres, Temporal and sign-in.** The same test now kills the host with the elected Postgres: nothing
+4. **S4, Postgres and Temporal.** The same test now kills the host with the elected Postgres: nothing
    confirmed is lost, and every run goes on. Temporal measured again with 512 shards.
+   *Built 2026-12-25:* [hosts.md](hosts.md#postgres-and-temporal-on-the-control-hosts), `CLUSTERS=on`.
+   - After a kill another copy of Postgres wrote within 18 to 25 s, and the API was ready again some seconds later. Every
+     request succeeded when tried again, and every run ended well.
+   - Found on the way: when Postgres restarted while the API held a lock or a transaction, the API's process ended. And a
+     tool call or a model call used up its three tries within a second when the API could not record it, which parked the
+     run. Both would have shown with one Postgres too. Now the API stays, and a step waits for it
+     ([run-record.md](run-record.md)).
+   - Temporal hands steps to the workers of a lost machine until it notices, each lost for up to 30 s. It now asks every
+     10 s who is still there, not every minute.
+   - Bookkeeping steps stay as they are: three hosts carry 23 runs a second (above), some 80,000 an hour, and what limits
+     them by then is Postgres. Writing them together is for whoever comes near that.
 5. **S5, worker hosts.** The installer on every host, with a status for each; pools; the number that a group of
    machines follows; workers started when there is work. The checks of confined servers run on each host. Two hosts
    become four and two again under a burst, with no run lost; a tool server is stopped on one host only.

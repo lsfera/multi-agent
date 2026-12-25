@@ -1,0 +1,5 @@
+# On top of worker.yml, for an installation whose control hosts keep Temporal (clusters.yml): it is at the address they share.
+# By a name, as that is what its certificate is checked for.
+services:
+  worker:
+    extra_hosts: ["temporal:${TEMPORAL_HOST:?}"]

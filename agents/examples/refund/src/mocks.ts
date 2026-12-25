@@ -36,6 +36,8 @@ export interface Faults {
   turnsLost: number
   /** And of what the agent and the person say to each other, in the run's record. */
   wordsLost: number
+  /** The same of the entries of one kind in the run's record: the model's answer, a call before it is made, its result. */
+  recordsLost?: { kind: "model" | "tool_call" | "tool_result"; times: number }
   /** Awaited while the model, or policy, decides on the refund: what happens to the run meanwhile. */
   whileDeciding?: { by: "model" | "policy"; run: () => Promise<void> }
   /** Awaited each time a run asks for its turn, before it is answered. */
@@ -62,11 +64,15 @@ export function createMocks(client: Client, faults: Faults) {
   const refunds = new Map<string, string>() // idempotencyKey -> refundId (the payment system's own memory)
   const audit: AuditRecord[] = []
   const runs: RunUpdate[] = []
+  const record: RunEvent[] = []
+  /** How often each was asked, whatever came of it. */
+  const asked = { model: 0, payments: 0 }
 
   const services: RefundServices = {
     orders: { get: async (orderId) => ({ orderId, amount: faults.orderAmount, currency: "EUR" }) },
     payments: {
       refund: async ({ idempotencyKey }) => {
+        asked.payments++
         if (faults.paymentsDown) throw new Error("payments API down")
         let refundId = refunds.get(idempotencyKey)
         if (!refundId) {
@@ -89,6 +95,7 @@ export function createMocks(client: Client, faults: Faults) {
 
   const brain = Layer.succeed(Brain, {
     next: (ctx) => Effect.suspend((): Effect.Effect<unknown, BrainFailed> => {
+      asked.model++
       if (faults.modelDown) return Effect.fail(new BrainFailed({ cause: "model unavailable" }))
       if (faults.runawayModel) {
         return Effect.succeed({ type: "tool", tool: "orders.get", args: { orderId: String(ctx.input.orderId) } })
@@ -148,6 +155,8 @@ export function createMocks(client: Client, faults: Faults) {
     approval: async () => undefined,
     event: async (e: RunEvent) => {
       if (e.kind === "message" && faults.wordsLost-- > 0) throw new Error("the record refuses it")
+      if (e.kind === faults.recordsLost?.kind && faults.recordsLost.times-- > 0) throw new Error("control API down")
+      record.push(e)
     }
   }
 
@@ -164,5 +173,5 @@ export function createMocks(client: Client, faults: Faults) {
     })
   })
 
-  return { services, brain, policy, reporter, notifier, state: { refunds, audit, runs } }
+  return { services, brain, policy, reporter, notifier, state: { refunds, audit, runs, record, asked } }
 }

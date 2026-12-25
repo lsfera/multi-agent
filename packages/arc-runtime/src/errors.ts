@@ -27,6 +27,18 @@ export class InvalidRun extends Data.TaggedError("InvalidRun")<{ readonly reason
     return this.reason
   }
 }
+/**
+ * Why a tool failed, when the control API could not be asked what the call needs first: whether it may be made, with
+ * which key, whether it was made before. Nothing was sent.
+ */
+const NOT_ASKED = new Set<unknown>(["control_api_unavailable", "login_unavailable", "no_ledger"])
+/**
+ * What failed is not the model or the tool: the control API could not be asked, or told. The same step is worth making
+ * again for as long as that API may take to come back.
+ */
+export const apiAway = (e: RuntimeError) =>
+  e._tag === "RecordFailed" || e._tag === "PolicyUnavailable" || (e._tag === "ToolFailed" && NOT_ASKED.has(e.cause))
+
 /** The worker no longer has the agent, or an API it reads, in the version this run started with. */
 export class DefinitionChanged extends Data.TaggedError("DefinitionChanged")<{ readonly agentId: string }> {
   override get message() {

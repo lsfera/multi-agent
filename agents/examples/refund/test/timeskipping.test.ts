@@ -137,6 +137,16 @@ describe("a control API that is away", () => {
     }, asks)
   }, 60_000)
 
+  it("parks a run, and says why, when a call cannot be recorded for some minutes: it is not made", async () => {
+    await withRun({ recordsLost: { kind: "tool_call", times: Infinity } }, async (t) => {
+      const h = await t.start()
+      expect(((await h.result()) as RunResult).status).toBe("parked")
+      expect(await lasted(h)).toBeGreaterThan(100_000)
+      expect(t.mocks.state.audit.map((a) => `${a.step} ${a.outcome}`)).toContain("record parked")
+      expect(t.mocks.state.record.map((e) => e.kind)).not.toContain("tool_result")
+    })
+  }, 60_000)
+
   it("costs a run that starts then some seconds: it is reported when the API is back", async () => {
     await withRun({ reportsLost: 6 }, async (t) => {
       const h = await t.start()

@@ -38,15 +38,25 @@ build() { # <target> <where to> <more arguments>
 }
 sign() { [ "${SIGN:-off}" != on ] || cosign sign --yes "$@"; }
 
-# What one machine runs beside our images: Postgres, and Temporal's server and its tool for the tables (one version).
+# What machines of one's own run beside our images: Postgres, Temporal's server and its tool for the tables (one version), and
+# HAProxy, on control hosts that keep copies of the first two.
 stock="POSTGRES_IMAGE=pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
 TEMPORAL_IMAGE=temporalio/server:1.33.0@sha256:186e82429c2c22489a82cd1ef38f22b101d3b9e06a4e1d88b662061587182518
-TEMPORAL_TOOLS_IMAGE=temporalio/admin-tools:1.33.0@sha256:6a92ffde3fd4d949204e3216b0c749bcc536b2902ec808ea665059762fcca27f"
+TEMPORAL_TOOLS_IMAGE=temporalio/admin-tools:1.33.0@sha256:6a92ffde3fd4d949204e3216b0c749bcc536b2902ec808ea665059762fcca27f
+BALANCER_IMAGE=haproxy:3.4-alpine@sha256:eb760ad68bff4bef110822057c299adf13919dcf21bcd4883e16516e8c7f9388"
 
+parts=(api worker console content gateway address database operator)
+echo "== ${parts[*]}"
+# All at once: they share their first steps, which the builder does once.
+builds=()
+trap 'kill "${builds[@]}" 2>/dev/null || true' EXIT
+for part in "${parts[@]}"; do
+  build "$part" "type=image,name=$to/$part:$name,push=true" --build-arg "TENANTS=$tenants" &
+  builds+=($!)
+done
+for b in "${builds[@]}"; do wait "$b"; done
 images=()
-for part in api worker console content gateway address operator; do
-  echo "== $part"
-  build "$part" "type=image,name=$to/$part:$name,push=true" --build-arg "TENANTS=$tenants"
+for part in "${parts[@]}"; do
   images+=("$to/$part@$(docker buildx imagetools inspect "$to/$part:$name" --format '{{.Manifest.Digest}}')")
 done
 sign "${images[@]}"

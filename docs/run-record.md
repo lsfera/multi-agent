@@ -47,7 +47,9 @@ workflow tells apart from a failure to report the run's status (`ReportFailed`).
 - **Nothing runs unrecorded.** The step that does a thing writes its record. When that fails, the step is retried and
   then the run stops, with `record` in the audit log: `parked`, or `escalated` when a write may have happened. What needs
   only the control API (the record, the audit log, the policy check, an approval's request) is tried for about three
-  minutes, so a restart or a deployment of the API ends no run; a tool call keeps its few quick tries.
+  minutes, so a restart or a deployment of the API, or of its database, ends no run. A tool call waits for the API some
+  two minutes, and a model's answer is kept until it is recorded, so that it is not paid for twice. A tool that fails by
+  itself is asked three times. A write that may be sent only once (`idempotency: "none"`) waits for nobody: it is escalated.
 - **A run started by a person is on record at once** (a job's run, a trial, a test), as `running`, or `queued` where a
   limit may make it wait ([jobs.md](jobs.md#how-many-runs-at-once)), before a worker has reported it: it can be opened
   and killed also when no worker is there to take it up.

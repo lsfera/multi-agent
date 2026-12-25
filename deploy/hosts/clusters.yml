@@ -1,0 +1,122 @@
+# On top of base.yml, for three control hosts of one's own that also keep the database and Temporal (docs/hosts.md, "Postgres
+# and Temporal on the control hosts"). Every one of them runs all of this, so any one can be lost:
+#
+#   etcd        where they agree which copy of Postgres writes
+#   postgres    a copy of the database, run by Patroni. A write is confirmed once a second machine has it
+#   temporal    a Temporal that shares the runs out with the others
+#   balancer    `postgres` and `temporal` for the containers beside it: leads to the copy that writes, and to any Temporal
+#   backup      a nightly copy of its own, and its alarm: the copies are lost with a machine, so each keeps some
+#
+# Between the machines everything goes over TLS, with a certificate that only they have (`nodes`, made by release.sh), but for
+# what the Temporals tell each other of which of them there are (6933 to 6939). Temporal's port for the workers (7233) takes
+# calls without that certificate, and asks for a credential.
+x-node: &node
+  HOST_ADDRESS: ${HOST_ADDRESS:?}
+  CONTROL_HOSTS: ${CONTROL_HOSTS:?}
+
+services:
+  etcd:
+    image: &database "${DATABASE_IMAGE:?}"
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: { driver: local }
+    labels: { settings: "${BASE_SETTINGS_HASH:-}" }
+    entrypoint: ["/settings/etcd.sh"]
+    command: ["run"]
+    environment: *node
+    volumes: ["etcd:/var/lib/etcd", "settings:/settings:ro"]
+    healthcheck:                 # it answers, so more than half of them agree
+      test: ["CMD", "etcdctl", "--endpoints", "https://127.0.0.1:2379", "--cacert", "/settings/nodes.pem", "--cert", "/settings/node.pem", "--key", "/settings/node.key", "endpoint", "health"]
+      interval: 3s
+      timeout: 6s
+      retries: 40
+    networks: [nodes]
+    ports: ["${HOST_ADDRESS}:2379:2379", "${HOST_ADDRESS}:2380:2380"]
+
+  postgres:
+    image: *database
+    entrypoint: ["/settings/postgres.sh"]
+    environment: !override
+      <<: *node
+    # This copy writes, or follows the one that does and has all of it: only then may the next machine be touched. A new copy
+    # of a large database takes its time.
+    healthcheck: !override
+      test: ["CMD", "python3", "-c", "import ssl, urllib.request as u; u.urlopen('https://127.0.0.1:8008/readiness?lag=16MB', context=ssl.create_default_context(cafile='/settings/nodes.pem'), timeout=4)"]
+      interval: 3s
+      timeout: 5s
+      retries: 10
+      start_period: 6h
+      start_interval: 2s
+    networks: !override [nodes]
+    ports: ["${HOST_ADDRESS}:5432:5432", "${HOST_ADDRESS}:8008:8008"]
+    depends_on:
+      etcd: { condition: service_started }
+
+  databases:                     # release.sh runs it on the machine whose copy writes
+    image: *database
+    profiles: [databases]
+    depends_on: !reset []
+
+  balancer:
+    image: ${BALANCER_IMAGE:?}
+    restart: unless-stopped
+    read_only: true
+    user: "1000:1000"
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: { driver: local }
+    labels: { settings: "${BASE_SETTINGS_HASH:-}" }
+    entrypoint: ["/settings/balancer.sh"]
+    environment: *node
+    volumes: ["settings:/settings:ro"]
+    healthcheck:                 # it knows which copy writes
+      test: ["CMD", "wget", "-q", "-T", "4", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 2s
+      timeout: 5s
+      retries: 40
+    networks:
+      nodes: {}
+      base: { aliases: [postgres, temporal] }
+    ports: ["7233:7233"]         # for the workers
+
+  temporal-schema:
+    depends_on: !override
+      balancer: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+    environment: *node
+
+  temporal:
+    environment: *node
+    healthcheck: !override
+      test: ["CMD", "nc", "-z", "127.0.0.1", "7243"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    # Not `base`, where `temporal` is the balancer. Here `postgres` is this machine's copy, so it asks for `balancer`.
+    networks: !override [nodes]
+    # What the Temporals tell each other, and 7243, where the balancers find them.
+    ports:
+      - "${HOST_ADDRESS}:7243:7243"
+      - "${HOST_ADDRESS}:7234-7236:7234-7236"
+      - "${HOST_ADDRESS}:7239:7239"
+      - "${HOST_ADDRESS}:6933-6936:6933-6936"
+      - "${HOST_ADDRESS}:6939:6939"
+
+  backup:
+    image: *database
+    depends_on: !override
+      postgres: { condition: service_healthy }
+
+  restore:
+    image: *database
+
+networks:
+  nodes: {}
+
+volumes:
+  etcd:
+    name: platform-etcd

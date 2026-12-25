@@ -1,6 +1,7 @@
-// The folder of an installation on one machine, made from its scopes.json alone, with this machine's openssl.
+// The folder of an installation with its own Postgres and Temporal, made from its scopes.json alone, with this machine's openssl.
 import { newKey } from "@agent-platform/temporal-access"
 import { Effect } from "effect"
+import { X509Certificate } from "node:crypto"
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -151,6 +152,55 @@ describe("again", () => {
     const third = await files()
     await runAfter(3300)
     expect(changed(third, await files())).toEqual(expect.arrayContaining([...server, ...authority, ...known]))
+  })
+})
+
+describe("several control hosts", () => {
+  const hosts = ["10.0.0.11", "10.0.0.12", "10.0.0.13"]
+  const several = (...of: string[]) => Effect.runPromise(prepare(folder, { hosts: of, shared: "10.0.0.10" }))
+  const own = ["base/copies-password", ...["key", "pem"].map((e) => `base/node.${e}`), "base/nodes.pem"]
+
+  it("get a certificate of their own to know each other by, and the API what it knows Postgres by", async () => {
+    await run()
+    const one = Object.keys(await files())
+    await several(...hosts)
+    const all = await files()
+    expect(Object.keys(all).filter((p) => !one.includes(p)))
+      .toEqual([...own, "keys/nodes.key", "keys/nodes.pem", "platform/postgres-ca.pem"])
+    const node = new X509Certificate(all["base/node.pem"]!)
+    for (const h of [...hosts, "127.0.0.1"]) expect(node.checkIP(h), h).toBe(h)
+    expect(node.checkHost("postgres")).toBe("postgres")
+    // Another authority than Temporal's, which every worker's folder has: a certificate signed by that one is not theirs.
+    const authority = new X509Certificate(all["keys/nodes.pem"]!)
+    expect(node.verify(authority.publicKey)).toBe(true)
+    expect(new X509Certificate(all["base/server.pem"]!).verify(authority.publicKey)).toBe(false)
+    expect(all["platform/postgres-ca.pem"]).toBe(all["base/nodes.pem"])
+    expect(Object.keys(all).filter((p) => p.startsWith("tenants/") && /node|postgres/.test(all[p]!))).toEqual([])
+  })
+
+  it("the API asks for Postgres's certificate, and workers find all at the shared address", async () => {
+    await several(...hosts)
+    expect(await setting("platform/generated.env", "DATABASE_URL"))
+      .toMatch(/@postgres:5432\/platform\?sslmode=verify-full&sslrootcert=\/settings\/postgres-ca\.pem$/)
+    expect(await setting("tenants/acme/generated.env", "CONTROL_API_URL")).toBe("http://10.0.0.10:8081")
+    expect(await setting("tenants/acme/generated.env", "TEMPORAL_ADDRESS")).toBe("temporal:7233")
+  })
+
+  it("change nothing when they are the same, and only their certificate for another host", async () => {
+    await several(...hosts)
+    const before = await files()
+    await several(...hosts)
+    expect(await files()).toEqual(before)
+    await several("10.0.0.11", "10.0.0.14", "10.0.0.13")
+    expect(changed(before, await files())).toEqual(["base/node.key", "base/node.pem"])
+  })
+
+  it("do not get another authority by themselves: those that have the old one could not talk to them", async () => {
+    await several(...hosts)
+    const before = await files()
+    await rm(at("keys/nodes.key"))
+    await expect(several(...hosts)).rejects.toThrow(/keys\/nodes\.pem has less than a year left, or its key/)
+    expect(await files()).toEqual(Object.fromEntries(Object.entries(before).filter(([p]) => p !== "keys/nodes.key")))
   })
 })
 

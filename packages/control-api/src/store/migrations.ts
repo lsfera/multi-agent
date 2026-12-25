@@ -8,8 +8,11 @@ import pg from "pg"
 export interface Queryable {
   query(text: string, params?: unknown[]): Promise<{ rows: any[] }> // eslint-disable-line @typescript-eslint/no-explicit-any
   transaction<T>(fn: (tx: { query: Queryable["query"] }) => Promise<T>): Promise<T>
-  /** A connection kept for as long as it is wanted (a session lock needs one). `release(true)` throws it away. */
-  lease(): Promise<{ query: Queryable["query"]; release(discard?: boolean): void }>
+  /**
+   * A connection kept for as long as it is wanted (a session lock needs one). `release(true)` throws it away; `lost`
+   * settles when it ends before that, as when Postgres starts again or another copy of it takes over.
+   */
+  lease(): Promise<{ query: Queryable["query"]; release(discard?: boolean): void; lost: Promise<void> }>
 }
 
 import { type Migration, migrations } from "./migration-list"
@@ -101,14 +104,40 @@ export function storePool(connectionString: string, max = 10): pg.Pool {
 
 /** Adapts a node-postgres pool: one dedicated client per transaction. */
 export function poolQueryable(pool: pg.Pool): Queryable {
+  /**
+   * A client of one's own. The pool listens for the end of idle connections only: without a listener here, one that ends
+   * between two queries would end the process. The next query says what happened.
+   */
+  const own = async () => {
+    const client = await pool.connect()
+    const ignore = () => {}
+    client.on("error", ignore)
+    return {
+      client,
+      release: (discard?: boolean) => {
+        client.off("error", ignore)
+        client.release(discard)
+      }
+    }
+  }
   return {
     query: (text, params) => pool.query(text, params as unknown[]),
     lease: async () => {
-      const client = await pool.connect()
-      return { query: (t, p) => client.query(t, p as unknown[]), release: (discard) => client.release(discard) }
+      const { client, release } = await own()
+      let ended = () => {}
+      const lost = new Promise<void>((resolve) => (ended = resolve))
+      client.once("end", ended)
+      return {
+        query: (t, p) => client.query(t, p as unknown[]),
+        lost,
+        release: (discard) => {
+          client.off("end", ended)
+          release(discard)
+        }
+      }
     },
     transaction: async (fn) => {
-      const client = await pool.connect()
+      const { client, release } = await own()
       try {
         await client.query("BEGIN")
         const out = await fn({ query: (t, p) => client.query(t, p as unknown[]) })
@@ -118,7 +147,7 @@ export function poolQueryable(pool: pg.Pool): Queryable {
         await client.query("ROLLBACK").catch(() => undefined)
         throw e
       } finally {
-        client.release()
+        release()
       }
     }
   }

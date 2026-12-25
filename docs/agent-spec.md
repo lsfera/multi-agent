@@ -211,7 +211,8 @@ it nor its own team may hold a restricted tool.
    | Policy deny, unknown tool, rejected or timed-out approval | no | as before |
    | Model refusal or `max_tokens` | no | parked |
 
-   Rate limits, overload and network errors are retried by Temporal (3 attempts, 1s doubling, 2 minute timeout).
+   Rate limits, overload and network errors are retried by Temporal (3 attempts, 1s doubling, 2 minute timeout). A call
+   that was lost with its worker is made again besides, up to 6 attempts in all.
 7. **Model default** `claude-sonnet-5-5` in the shipped specs (routine tool choice, lower cost). Opus 5.5 is a one-line spec
    change. The port is provider-neutral; the spec's model id is passed through.
 

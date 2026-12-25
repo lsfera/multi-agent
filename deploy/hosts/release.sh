@@ -3,7 +3,7 @@
 # changed setting, one more machine or tenant. Run it again after a failure: what is as it should be is left alone.
 #
 #   release.sh <folder>
-#   release.sh <folder> --restore <copy>     one machine without a database: starts from a copy that backup.sh fetched
+#   release.sh <folder> --restore <copy>     machines without a database: starts from a copy that backup.sh fetched
 #
 # What is installed is beside this script, in release.env (deploy/release/push.sh writes it): RELEASE, the release's name,
 # and the images. The folder is the operator's (docs/hosts.md):
@@ -13,7 +13,8 @@
 #                        base/, keys/ and the generated.env files
 #   control/<host>.env   or several: for each control host DOCKER_HOST (ssh://...), and HOST_ADDRESS on machines of one's own
 #   workers/<host>.env   and for each worker host DOCKER_HOST, and TENANTS, those it works for
-#   own-machines.env     several machines of one's own: SHARED_ADDRESS
+#   own-machines.env     several machines of one's own: SHARED_ADDRESS. With CLUSTERS=on the control hosts keep the database and
+#                        Temporal too, each a copy: then also ALERT_URL, and the same is made as for one machine
 #   platform/            the control API's: settings.env (OIDC_ISSUER, ...), secrets/<name>, scopes.json, ca.pem (an
 #                        authority of one's own, to trust beside the public ones), any other file
 #   tenants/<id>/        the same for a tenant's worker
@@ -35,50 +36,53 @@ case ${2:-} in
 esac
 # shellcheck source=deploy/hosts/common.sh
 . "$here/common.sh"
-shopt -s nullglob
 
 # ---- What the folder says. Everything is checked before the first machine is touched. ----
 
 [ -d "$folder/platform" ] || fail "no platform/ in $folder (what was platform.env is platform/settings.env now: docs/hosts.md)"
-control=("$folder"/control/*.env)
 workers=("$folder"/workers/*.env)
-machine=$folder/machine.env
-own=$folder/own-machines.env
-one=no
-[ ! -f "$machine" ] || one=yes
 
 files=(-f "$here/control.yml")
 worker_files=(-f "$here/worker.yml")
 settings=(--env-file "$images")
-if [ $one = yes ]; then
+if [ "$one" = yes ]; then
   [ "${#control[@]}" = 0 ] && [ "${#workers[@]}" = 0 ] && [ ! -f "$own" ] ||
     fail "machine.env is for one machine that runs everything: it does not go with control/, workers/ or own-machines.env"
   control=("$machine")
   workers=("$machine")
-  # It goes into a file of curl's, and must be nothing but an address there.
-  address=$(value ALERT_URL "$machine")
-  [ -z "$address" ] || [[ $address =~ ^https?://[^[:space:]\"\\]+$ ]] || fail "ALERT_URL in machine.env is no http address"
   files+=(-f "$here/one-machine.yml")
   worker_files+=(-f "$here/one-machine-worker.yml")
 else
   [ "${#control[@]}" -gt 0 ] || fail "neither machine.env nor a control host (control/<host>.env) in $folder"
-  [ -z "$copy" ] || fail "--restore is for one machine that runs everything (machine.env)"
+  [ -z "$copy" ] || [ "$clusters" = yes ] || fail "--restore is for machines that keep the database (machine.env, or CLUSTERS=on)"
   for h in "${control[@]}" ${workers[@]+"${workers[@]}"}; do needed DOCKER_HOST "$h" >/dev/null; done
   if [ -f "$own" ]; then
     files+=(-f "$here/own-machines.yml")
     settings+=(--env-file "$own")
-    CONTROL_HOSTS=$(for h in "${control[@]}"; do needed HOST_ADDRESS "$h"; done | tr '\n' ' ')
-    export CONTROL_HOSTS
+  fi
+  if [ "$clusters" = yes ]; then
+    # With two, the loss of either would leave one that cannot know whether it is the lost one.
+    [ "${#control[@]}" -ge 3 ] || fail "CLUSTERS=on needs three control hosts, so that two are left when one is lost"
+    files+=(-f "$here/control-clusters.yml")
+    worker_files+=(-f "$here/worker-clusters.yml")
+    TEMPORAL_HOST=$(needed SHARED_ADDRESS "$own")
+    export TEMPORAL_HOST=${TEMPORAL_HOST%/*}
   fi
 fi
+# It goes into a file of curl's, and must be nothing but an address there.
+for f in "$machine" "$own"; do
+  [ -f "$f" ] || continue
+  address=$(value ALERT_URL "$f")
+  [ -z "$address" ] || [[ $address =~ ^https?://[^[:space:]\"\\]+$ ]] || fail "ALERT_URL in $(basename "$f") is no http address"
+done
 [ -z "$copy" ] || [ -f "$copy" ] || fail "no such copy: $copy"
 [ ! -f "$folder/gateway/tls.crt" ] || [ -f "$folder/gateway/tls.key" ] || fail "gateway/tls.crt is there without tls.key"
 
 tenants_of() { # <host file>
-  if [ $one = yes ]; then (cd "$folder/tenants" && for t in */; do echo "${t%/}"; done) | tr '\n' ' '
+  if [ "$one" = yes ]; then (cd "$folder/tenants" && for t in */; do echo "${t%/}"; done) | tr '\n' ' '
   else value TENANTS "$1"; fi
 }
-if [ $one = no ]; then
+if [ "$one" = no ]; then
   for h in ${workers[@]+"${workers[@]}"}; do
     for tenant in $(tenants_of "$h"); do
       [ -d "$folder/tenants/$tenant" ] || fail "$(basename "$h") works for $tenant, and there is no tenants/$tenant/"
@@ -128,70 +132,191 @@ put_control() {
 up=(up --detach --wait --wait-timeout 180 --remove-orphans)
 release=$(needed RELEASE "$images")
 
-# ---- One machine: what it needs is made, then Postgres and Temporal ----
+# ---- Machines that keep the database and Temporal: what these need is made ----
 
 pack_folder() {
   local parts=(platform) part
   for part in tenants base keys; do [ ! -d "$folder/$part" ] || parts+=("$part"); done
   pack -C "$folder" "${parts[@]}"
 }
-if [ $one = yes ]; then
-  use "$machine"
+prepare() { # on the machine in use, which only lends its Docker
   operator=$(needed OPERATOR_IMAGE "$images")
   say "$release: keys, passwords and credentials"
   # It works on a copy, and gives back what it wrote.
   pack_folder
-  run --network none --entrypoint sh "$operator" -c '
+  local several=()
+  [ "$clusters" = no ] || several=(--env "CONTROL_HOSTS=$CONTROL_HOSTS" --env "SHARED_ADDRESS=$TEMPORAL_HOST")
+  run --network none ${several[@]+"${several[@]}"} --entrypoint sh "$operator" -c '
     umask 077 && tar -x -C /work && touch /tmp/then && node operator.mjs prepare /work &&
       cd /work && find . -type f -newer /tmp/then | tar -c -T - | tar -x -C /out' <"$work/in" || fail "nothing was changed"
   docker cp --quiet "$container:/out" - | tar -x -C "$folder" --strip-components 1
   finish
-
-  put_base
-  # Before anything of a new release touches it. The volume is there from the first installation on.
-  if [ -n "$(docker ps --quiet --filter name='^platform-base-postgres-1$')" ]; then
-    [ -z "$copy" ] || fail "there is a database on this machine, which --restore would replace: remove it first (docs/hosts.md)"
-    # The volume it reads its content from has the name of its release.
-    was=$(docker inspect platform-control-api-1 --format '{{range .Mounts}}{{.Name}} {{end}}' 2>/dev/null || true)
-    case " $was" in *" platform-content-$release "*) ;; *)
-      say "$release: a copy of the database first"
-      copy_now || fail "no copy could be made, so nothing was changed"
-    esac
-  fi
-  if [ -n "$copy" ]; then
-    say "$release: the database, from $(basename "$copy")"
-    base run --no-TTY --no-deps --name platform-base-restore restore <"$copy" >"$work/said" 2>&1 || true
-    container=platform-base-restore
-    ended || fail "the database was not restored"
-    finish
-  fi
-  say "$release: Postgres and Temporal"
+}
+copy_first() { # before anything of a new release touches the database
+  # The volume the API reads its content from has the name of its release.
+  local was; was=$(docker inspect platform-control-api-1 --format '{{range .Mounts}}{{.Name}} {{end}}' 2>/dev/null || true)
+  # Without an API nothing was ever kept: the first installation stopped halfway, and this is to mend it.
+  case " $was" in " " | *" platform-content-$release "*) return ;; esac
+  say "$release: a copy of the database first"
+  copy_now || fail "no copy could be made, so nothing was changed"
+}
+has_database() { [ -n "$(docker ps --all --quiet --filter name='^platform-base-postgres-1$')" ]; }
+restore() {
+  say "$release: the database, from $(basename "$copy")"
+  base run --no-TTY --no-deps --name platform-base-restore restore <"$copy" >"$work/said" 2>&1 || true
+  container=platform-base-restore
+  ended || fail "the database was not restored"
+  finish
+}
+base_up() { # everything the machine in use has of base
   base "${up[@]}" || {
-    base logs --tail 12 databases temporal-schema temporal backup >&2 || true
+    local said=(temporal-schema temporal backup)
+    [ "$one" = no ] || said+=(databases)
+    base logs --tail 12 "${said[@]}" >&2 || true
     fail "Postgres and Temporal are not ready, or the database cannot be copied"
   }
+}
+namespaces() {
   pack_folder
   run --network platform-base --env TEMPORAL_ADDRESS=temporal:7233 --env TEMPORAL_TLS_CA=/work/platform/temporal-ca.pem \
     --entrypoint sh "$operator" -c 'tar -x -C /work && node operator.mjs namespaces /work' <"$work/in" ||
     fail "the tenants have no place in Temporal"
   finish
+}
+
+if [ "$one" = yes ]; then
+  use "$machine"
+  prepare
+  put_base
+  if [ -n "$copy" ]; then
+    if has_database; then fail "there is a database on this machine, which --restore would replace: remove it first (docs/hosts.md)"; fi
+    restore
+  elif [ -n "$(docker ps --quiet --filter name='^platform-base-postgres-1$')" ]; then copy_first; fi
+  say "$release: Postgres and Temporal"
+  base_up
+  namespaces
 fi
 
-# ---- The database, then the control hosts, then the worker hosts ----
+# ---- Several: the copies of Postgres and where they agree are brought to work together, where they are not. A copy that is
+# well is not touched here: that is done one machine at a time, with everything else on it. ----
 
-say "$release: the platform's tables"
-use "${control[0]}"
-put_control
-container=$(on run --detach --quiet-pull migrate 2>"$work/said") || { cat "$work/said" >&2; fail "the tables were not changed"; }
-ended || fail "the tables were not changed"
-finish
+put_name() { MACHINE=$(basename "$1" .env); export MACHINE; }
+writes() { # whether the copy of the machine in use is the one that writes
+  [ "$(docker exec platform-base-postgres-1 psql -h /var/run/postgresql -U postgres -tAc 'SELECT pg_is_in_recovery()' 2>/dev/null)" = f ]
+}
+find_writer() { # <seconds> <hosts>: leaves the one that writes in use
+  local end=$((SECONDS + $1)) h; shift
+  while [ $SECONDS -lt $end ]; do
+    for h in "$@"; do use "$h"; if writes; then return 0; fi; done
+    sleep 1
+  done
+  return 1
+}
+etcd_said() { container=$(base run --detach --no-deps etcd "$1") && ended >"$work/etcd" && finish; } # <etcd.sh's command>
 
+if [ "$clusters" = yes ]; then
+  use "${control[0]}"
+  prepare
+  away=() others=no known=yes begun=no
+  for h in "${control[@]}"; do
+    use "$h"; put_name "$h"
+    docker info >/dev/null 2>"$work/said" || { cat "$work/said" >&2; fail "$MACHINE does not answer, and the others must not be touched while one is away"; }
+    if [ -n "$copy" ] && has_database; then
+      fail "there is a database on $MACHINE, which --restore would replace: remove it first (docs/hosts.md)"
+    fi
+    if healthy etcd && healthy postgres; then others=yes; else away+=("$h"); fi
+    is=$(docker exec platform-base-etcd-1 cat /settings/nodes.pem 2>/dev/null || true)
+    [ -z "$is" ] || [ "$is" = "$(cat "$folder/base/nodes.pem")" ] || known=no
+  done
+  pulls=()
+  for h in "${control[@]}"; do
+    use "$h"
+    put_base
+    # All of them at once: nothing changes on a machine by this.
+    base pull --quiet --policy missing >"$work/pull-${#pulls[@]}" 2>&1 &
+    pulls+=($!)
+  done
+  for i in "${!pulls[@]}"; do
+    wait "${pulls[$i]}" || { cat "$work/pull-$i" >&2; fail "$(basename "${control[$i]}" .env) does not get its images"; }
+  done
+  if [ "$others" = yes ]; then
+    for h in "${control[@]}"; do use "$h"; put_name "$h"; if healthy postgres; then copy_first; break; fi; done
+  fi
+  if [ "$known" = no ]; then
+    say "$release: the machines get another certificate to know each other by, so all of them stop first"
+    for h in "${control[@]}"; do use "$h"; base stop; done
+    away=("${control[@]}")
+  fi
+  if [ "${#away[@]}" -gt 0 ]; then
+    say "$release: the copies of Postgres on $(for h in "${away[@]}"; do basename "$h" .env; done | tr '\n' ' ')"
+    if [ "${#away[@]}" = "${#control[@]}" ]; then
+      for h in "${control[@]}"; do use "$h"; etcd_said begun; if grep -q yes "$work/etcd"; then begun=yes; fi; done
+      if [ "$begun" = no ]; then for h in "${control[@]}"; do use "$h"; etcd_said first; done; fi
+    else begun=yes; fi
+    for h in "${away[@]}"; do use "$h"; base up --detach --no-deps etcd; done
+    if [ "$begun" = yes ]; then
+      [ -z "$copy" ] || fail "these machines had a database once: remove what is left of it first (docs/hosts.md)"
+      for h in "${away[@]}"; do use "$h"; base up --detach --no-deps postgres; done
+    else
+      # The first copy is made, or taken from the backup, before there is another that could think it is the first.
+      use "${control[0]}"
+      if [ -n "$copy" ]; then restore; fi
+      base up --detach --no-deps postgres
+    fi
+  fi
+  find_writer 120 "${control[@]}" || {
+    for h in "${control[@]}"; do use "$h"; base logs --tail 8 etcd postgres >&2 || true; done
+    fail "no copy of Postgres writes"
+  }
+  container=$(base run --detach databases 2>"$work/said") || { cat "$work/said" >&2; fail "the logins were not made"; }
+  ended || fail "the logins were not made"
+  finish
+  for h in ${away[@]+"${away[@]}"}; do
+    use "$h"; put_name "$h"
+    base up --detach --wait --wait-timeout "${COPY_SECONDS:-21600}" --no-deps etcd postgres || {
+      base logs --tail 12 etcd postgres >&2 || true
+      fail "the copy of Postgres on $MACHINE is not ready"
+    }
+  done
+fi
+# Whether the machine in use has all that base would start now, so that nobody has to stop for it.
+base_is_right() {
+  local s
+  base config --hash '*' >"$work/wanted"
+  docker ps --filter label=com.docker.compose.project=platform-base \
+    --format '{{.Label "com.docker.compose.service"}} {{.Label "com.docker.compose.config-hash"}}' >"$work/is"
+  for s in etcd postgres balancer temporal backup alarm; do
+    grep -qxF "$(grep "^$s " "$work/wanted")" "$work/is" || return 1
+  done
+}
+
+# ---- The database's tables, the control hosts, then the worker hosts ----
+
+tables=old
 # The API before the workers: a worker may ask what only the new API answers.
 for h in "${control[@]}"; do
   name=$(basename "$h" .env)
-  say "$release: control host $name"
   use "$h"
+  if [ "$clusters" = yes ]; then
+    put_name "$h"
+    if ! base_is_right; then
+      say "$release: Postgres and Temporal on $name"
+      # Its people go to the others first, as its API is without a database for a moment.
+      on stop address
+      on stop api hooks
+      base_up
+    fi
+    [ "$tables" = new ] || namespaces
+  fi
   put_control
+  if [ "$tables" = old ]; then
+    say "$release: the platform's tables"
+    container=$(on run --detach --quiet-pull migrate 2>"$work/said") || { cat "$work/said" >&2; fail "the tables were not changed"; }
+    ended || fail "the tables were not changed"
+    finish
+    tables=new
+  fi
+  say "$release: control host $name"
   on pull --quiet --policy missing   # they are named by digest: what is there is right
   # The address goes to another machine first, in good order, and not when this one has stopped answering.
   if [ -f "$own" ]; then on stop address; fi
@@ -225,7 +350,13 @@ for h in ${workers[@]+"${workers[@]}"}; do
   done
 done
 
-if [ $one = yes ]; then
+if [ "$clusters" = yes ]; then
+  use "${control[0]}"
+  base exec --no-TTY etcd /settings/etcd.sh tidy
+  say "each control host makes a copy of the database at night: fetch one with $here/backup.sh, and keep this folder elsewhere too"
+  for h in "${control[@]}"; do use "$h"; say "$(basename "$h" .env), their alarm: $(docker logs --tail 1 platform-base-alarm-1 2>&1 || true)"; done
+fi
+if [ "$one" = yes ]; then
   [ -f "$folder/gateway/tls.crt" ] || say "there is no gateway/tls.crt, so it takes plain HTTP only: people cannot sign in from elsewhere"
   say "the nightly copies are on the same machine: fetch one with $here/backup.sh, and keep this folder elsewhere too"
   use "$machine"

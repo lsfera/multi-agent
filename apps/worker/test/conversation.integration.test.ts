@@ -386,7 +386,7 @@ describe("the run record", () => {
     }
   })
 
-  it("stops a run before a call it cannot record", async () => {
+  it("makes no call it cannot record, and makes it once it can", async () => {
     // The database itself refuses the entry, as it would with a full disk.
     await pool.query(`
       CREATE FUNCTION refuse_some() RETURNS trigger LANGUAGE plpgsql AS
@@ -401,11 +401,16 @@ describe("the run record", () => {
     const { question } = (await detail("unrecordable")).reply!
     await ok("dave", "POST", "/api/runs/unrecordable/messages", { text: "Shelf B", question })
 
-    expect(await run.result()).toMatchObject({ status: "parked" })
+    // Asked for, allowed, and tried some times: but not called. (How long it is tried is in the refund example's tests.)
+    await expect.poll(async () => kinds(await detail("unrecordable")), { timeout: 30_000 }).toContain("policy")
+    await new Promise((r) => setTimeout(r, 2_000))
     expect(received).toEqual([])
-    const after = await detail("unrecordable")
-    expect(kinds(after)).not.toContain("tool_call")
-    expect(after.audit.map((a) => `${a.step} ${a.outcome}`)).toContain("record parked")
+    expect(kinds(await detail("unrecordable"))).not.toContain("tool_call")
+
+    await pool.query("DROP TRIGGER refuse_some ON run_events")
+    expect(await run.result()).toMatchObject({ status: "succeeded" })
+    expect(kinds(await detail("unrecordable")).filter((k) => k === "tool_call")).toHaveLength(received.length)
+    expect(received.length).toBeGreaterThan(0)
   }, 60_000)
 })
 

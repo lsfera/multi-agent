@@ -477,7 +477,11 @@ export class PostgresStore implements Store {
 
   private readonly locks = new KeyedLocks()
 
-  /** One try at the lock: the effect's result if it was had, none if not. The lock and its connection end with the effect. */
+  /**
+   * One try at the lock: the effect's result if it was had, none if not. The lock and its connection end with the effect,
+   * and the effect with them: when Postgres starts again, or another copy of it takes over, another instance may have the
+   * lock at once, so what was done under it stops there and fails.
+   */
   private lockedOnce<A, E, R>(
     key: string,
     effect: Effect.Effect<A, E, R>
@@ -502,7 +506,16 @@ export class PostgresStore implements Store {
     // tries is outside it, where it can be interrupted.
     return Effect.acquireUseRelease(
       tried,
-      (conn) => conn ? Effect.map(effect, Option.some) : Effect.succeed(Option.none<A>()),
+      (conn) =>
+        conn ?
+          Effect.raceFirst(
+            Effect.map(effect, Option.some),
+            Effect.andThen(
+              Effect.promise(() => conn.lost),
+              Effect.fail(new Unavailable({ cause: new Error(`the lock ${key} was lost with its connection`) }))
+            )
+          ) :
+          Effect.succeed(Option.none<A>()),
       (conn) =>
         conn === undefined ?
           Effect.void :
@@ -517,9 +530,9 @@ export class PostgresStore implements Store {
 
   /**
    * The lock is an advisory lock of the database, on a connection of its own for as long as the effect runs: Postgres
-   * lets it go if that connection dies. Taken by trying, with a short wait between tries, so that a waiter holds no
-   * connection (a pool full of waiters would leave the holder none for its own queries), and the wait can be
-   * interrupted. In this process the callers of one key queue first, so only one of them tries.
+   * lets it go if that connection dies, and the effect is interrupted then. Taken by trying, with a short wait between
+   * tries, so that a waiter holds no connection (a pool full of waiters would leave the holder none for its own queries),
+   * and the wait can be interrupted. In this process the callers of one key queue first, so only one of them tries.
    */
   withLock = <A, E, R>(key: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | Unavailable, R> => {
     // (A field, not a method: the decorators spread the store, which leaves a class's methods behind.)

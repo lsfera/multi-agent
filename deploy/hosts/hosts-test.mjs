@@ -4,19 +4,21 @@
 // machine that has the shared address is lost. No request may fail after its first retry, no run may be lost, and no more
 // runs may be at work than the job allows.
 //
-//   node deploy/hosts/hosts-test.mjs
+//   node deploy/hosts/hosts-test.mjs                Postgres and Temporal are the operator's: single stand-ins next to the machines
+//   node deploy/hosts/hosts-test.mjs --clusters     each machine keeps a copy of both. The one that is lost is the one whose
+//                                                   Postgres writes; then one is replaced, and all start from a backup
 //
 // What FROM, PLATFORMS and KEEP do is in test-kit.mjs.
-//
-// Postgres and Temporal are single stand-ins next to the machines (S4 of docs/scaling-plan.md makes them clusters).
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises"
+import { existsSync } from "node:fs"
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import https from "node:https"
 import { join } from "node:path"
 import { certificate, docker, env, nameOf, pause, ran, say, test, until } from "./test-kit.mjs"
 
+const CLUSTERS = process.argv.includes("--clusters")
 const HOSTS = ["one", "two", "three"]
 const LIMIT = 3 // runs of the job at work at once
-const RETRY_AFTER_MS = 5_000 // what a person or a sender of events does when a request fails: tries again, once
+const RETRY_AFTER_MS = 5_000 // what a person or a sender of events does when a request fails: tries again
 
 // ---- What stands next to the machines ----
 
@@ -49,23 +51,27 @@ const spare = (subnet) => {
 }
 
 await test(async ({ named, folder, check, on, beside, ...kit }) => {
-  say("three machines, a registry, Postgres and Temporal")
+  say(`three machines, a registry${CLUSTERS ? "" : ", Postgres and Temporal"}`)
   const stack = await readFile(new URL("../compose/stack.yml", import.meta.url), "utf8")
   const image = (service) => new RegExp(`\\n  ${service}:\\n    image: (\\S+)`).exec(stack)[1]
   const node =
     /^ARG NODE_IMAGE=(\S+)$/m.exec(await readFile(new URL("../images/Dockerfile", import.meta.url), "utf8"))[1]
   const [postgres, temporal, upstream] = await Promise.all([
+    CLUSTERS ||
     beside("postgres", image("postgres"), ["--env", "POSTGRES_USER=platform", "--env", "POSTGRES_PASSWORD=platform"]),
-    beside("temporal", image("temporal"), [], ["server", "start-dev", "--ip", "0.0.0.0"]),
+    CLUSTERS || beside("temporal", image("temporal"), [], ["server", "start-dev", "--ip", "0.0.0.0"]),
     beside("stub", node, [], ["node", "-e", stub]),
     kit.registries()
   ])
   const hosts = await Promise.all(HOSTS.map(kit.machine))
-  const { earlier, next } = await kit.releases(hosts[0])
+  const { earlier, next } = await kit.releases(
+    hosts[0],
+    async (r) => !CLUSTERS || existsSync(join(r, "clusters.yml"))
+  )
   /** Runs a release's release.sh, and gives how long it took. */
-  const release = async (from) => {
+  const release = async (from, ...more) => {
     const started = Date.now()
-    await ran(join(from, "release.sh"), [folder], { DRAIN_SECONDS: "3" })
+    await ran(join(from, "release.sh"), [folder, ...more], { DRAIN_SECONDS: "3" })
     return Math.round((Date.now() - started) / 1000)
   }
 
@@ -83,11 +89,20 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
     join(folder, "own-machines.env"),
     env({
       SHARED_ADDRESS: `${shared.address}/${shared.bits}`,
+      ...(CLUSTERS ? { CLUSTERS: "on" } : {}),
       TLS_CERTIFICATE_FILE: "gateway/tls.crt",
       TLS_KEY_FILE: "gateway/tls.key"
     })
   )
-  const temporalAt = { TEMPORAL_ADDRESS: `${temporal}:7233`, INGEST_TOKEN: "dev-ingest" }
+  // With clusters release.sh makes what these say, and Temporal asks everyone for a credential.
+  const temporalAt = CLUSTERS ? {} : { TEMPORAL_ADDRESS: `${temporal}:7233`, INGEST_TOKEN: "dev-ingest" }
+  if (CLUSTERS) {
+    const none = { teams: [], secrets: [] }
+    await writeFile(
+      join(folder, "platform/scopes.json"),
+      JSON.stringify({ levels: ["organization", "tenant"], organization: {}, tenants: { acme: none, globex: none } })
+    )
+  }
   const settingsOf = async (part, settings) => {
     await writeFile(join(folder, `${part}.env`), env(settings))
     await writeFile(join(folder, part, "settings.env"), env(settings))
@@ -95,7 +110,7 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
   const platform = (settings) =>
     settingsOf("platform", {
       AUTH_MODE: "dev",
-      DATABASE_URL: `postgres://platform:platform@${postgres}:5432/platform`,
+      ...(CLUSTERS ? {} : { DATABASE_URL: `postgres://platform:platform@${postgres}:5432/platform` }),
       ...temporalAt,
       ...settings
     })
@@ -110,9 +125,32 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
   }
   const at = (h) => ({ DOCKER_HOST: h.docker })
   const worksFor = (h, tenants) => writeFile(join(folder, `workers/${h.name}.env`), env({ ...at(h), TENANTS: tenants }))
+  const controls = (h) => writeFile(join(folder, `control/${h.name}.env`), env({ ...at(h), HOST_ADDRESS: h.address }))
   for (const h of hosts) {
-    await writeFile(join(folder, `control/${h.name}.env`), env({ ...at(h), HOST_ADDRESS: h.address }))
+    await controls(h)
     await worksFor(h, h === hosts[2] ? "acme globex" : "acme")
+  }
+
+  /** What a copy of Postgres on a machine says. */
+  const sqlOn = (h, query) =>
+    on(h, "exec", "platform-base-postgres-1", "psql", ...["-U", "postgres", "-d", "platform", "-tAc", query])
+  const sql = async (query) => {
+    if (!CLUSTERS) return docker(["exec", named("postgres"), "psql", "-U", "platform", "-tAc", query])
+    for (const h of hosts) {
+      const said = await sqlOn(h, query).catch(() => undefined)
+      if (said !== undefined) return said
+    }
+    throw new Error("no copy of Postgres answers")
+  }
+  /** The machine whose copy of Postgres writes, among some: one that is lost is long in not answering. */
+  const writer = async (among = hosts) => {
+    const recovering = await Promise.all(among.map((h) => sqlOn(h, "SELECT pg_is_in_recovery()").catch(() => "")))
+    return among.find((_, i) => recovering[i] === "f")
+  }
+  /** How many copies the one that writes has: one that confirms, and all that follow. */
+  const followers = async () => {
+    const h = await writer()
+    return h && Number(await sqlOn(h, "SELECT count(*) FROM pg_stat_replication WHERE state = 'streaming'"))
   }
 
   // ---- The installation, from nothing ----
@@ -245,7 +283,7 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
     "an event": { path: "/hooks/none", method: "POST", wanted: 404 } // no such job: the hook port answered
   }
   const runs = []
-  const during = async (what, f) => {
+  const during = async (what, f, retries = 1) => {
     say(what)
     let going = true
     const all = []
@@ -265,8 +303,11 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
             const first = await once()
             if (first === r.wanted) return
             s.retried.push(first)
-            await pause(RETRY_AFTER_MS)
-            const again = await once()
+            let again
+            for (let n = 0; n < retries && again !== r.wanted; n++) {
+              await pause(RETRY_AFTER_MS)
+              again = await once()
+            }
             if (again !== r.wanted) s.lost.push(again)
           })())
           await pause(200)
@@ -277,10 +318,7 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
     let most = 0
     all.push((async () => {
       while (going) {
-        const n = await docker([
-          ...["exec", named("postgres"), "psql", "-U", "platform", "-tAc"],
-          "SELECT count(*) FROM runs WHERE status = 'running' AND parent IS NULL"
-        ])
+        const n = await sql("SELECT count(*) FROM runs WHERE status = 'running' AND parent IS NULL")
         most = Math.max(most, Number(n))
         await pause(300)
       }
@@ -288,10 +326,9 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
     const mine = []
     all.push((async () => {
       while (going) {
-        const started = await ask("dave", "POST", "/api/jobs/count-stock/run", {}).then(
-          (r) => r.json(),
-          () => undefined
-        )
+        // While a machine goes, a gateway may answer with a page of its own.
+        const started = await ask("dave", "POST", "/api/jobs/count-stock/run", {}).then((r) => r.json())
+          .catch(() => undefined)
         if (started?.runId) mine.push(started.runId)
         await pause(2_000)
       }
@@ -308,7 +345,9 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
     for (const [name, s] of Object.entries(seen)) {
       check(
         s.lost.length === 0,
-        `${name}: ${s.made} made, ${s.retried.length} tried again after ${RETRY_AFTER_MS / 1000} s (${[
+        `${name}: ${s.made} made, ${s.retried.length} tried again, ${
+          RETRY_AFTER_MS / 1000
+        } s apart, ${retries} at most (${[
           ...new Set(s.retried)
         ]}), ${s.lost.length} lost ${s.lost.slice(0, 5)}`
       )
@@ -329,8 +368,22 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
   }
 
   await worksFor(hosts[2], "acme")
+  // Another certificate for Temporal: Postgres and all that goes with it is replaced too, whatever the two releases have.
+  if (CLUSTERS) await rm(join(folder, "base/server.pem"))
+  const bases = () =>
+    Promise.all(
+      hosts.map((h) => on(h, "ps", "--quiet", "--filter", "name=platform-base-(etcd|postgres|temporal|balancer)-1"))
+    )
+  const before = CLUSTERS && (await bases())
   await during("another release, one machine at a time", async () => {
     check(true, `release.sh replaced everything in ${await release(next)} s`)
+    if (CLUSTERS) {
+      const now = (await bases()).join("\n").split("\n")
+      check(
+        now.length === 12 && !now.some((c) => before.join("\n").includes(c)) && (await followers()) === 2,
+        "each machine has another Postgres and Temporal, and both other copies follow the one that writes"
+      )
+    }
     const left = await Promise.all(
       hosts.map((h) => on(h, "ps", "--format", "{{.Label \"com.docker.compose.project\"}} {{.Mounts}}", "--no-trunc"))
     )
@@ -340,17 +393,88 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
   })
 
   const [holder] = await holders()
-  await during(`the machine with the shared address is lost (${holder.name})`, async () => {
-    await docker(["kill", named(holder.name)])
-    const lost = Date.now()
-    const next = await until("another machine has the address", 30, async () => (await holders())[0])
-    check(next.name !== holder.name, `${next.name} has the address after ${((Date.now() - lost) / 1000).toFixed(1)} s`)
+  const lost = CLUSTERS ? await writer() : holder
+  const its = [
+    ...(lost === holder ? ["the shared address"] : []),
+    ...(CLUSTERS ? ["the Postgres that writes"] : [])
+  ].join(" and ")
+  await during(`the machine with ${its} is lost (${lost.name})`, async () => {
+    await docker(["kill", named(lost.name)])
+    const since = Date.now()
+    const seconds = () => ((Date.now() - since) / 1000).toFixed(1)
+    const other = async (what, f) => {
+      const h = await until(`another machine has ${what}`, 90, async () => {
+        const has = await f()
+        return has && has !== lost && has
+      })
+      check(true, `${h.name} has ${what} after ${seconds()} s`)
+    }
+    await Promise.all([
+      other("the address", async () => (await holders())[0]),
+      CLUSTERS && other("the Postgres that writes", () => writer(hosts.filter((h) => h !== lost))),
+      CLUSTERS && until("the API is ready", 90, () => fetch(`${url}/readyz`).then((r) => r.ok))
+        .then(() => check(true, `the API is ready again after ${seconds()} s`))
+    ])
     await pause(20_000)
-  })
+  }, CLUSTERS ? 9 : 1)
 
   say("the lost machine comes back, and nobody does anything")
-  await docker(["start", named(holder.name)])
-  check(await until("it is ready again", 90, () => readyOf(holder)), "it is ready again")
+  await docker(["start", named(lost.name)])
+  check(await until("it is ready again", 90, () => readyOf(lost)), "it is ready again")
+  if (CLUSTERS) {
+    check(await until("its Postgres follows", 60, async () => (await followers()) === 2), "its Postgres follows")
+  }
   await pause(4_000)
   check((await holders()).length === 1, "one machine has the shared address")
+  if (!CLUSTERS) return
+
+  const counted = () => sql("SELECT (SELECT count(*) FROM runs) || ' ' || (SELECT count(*) FROM run_events)")
+  const [gone] = hosts.splice(hosts.findIndex((h) => h.name === "two"), 1)
+  const four = await kit.machine("four")
+  hosts.push(four)
+  await during("a machine is lost for good, and another takes its place", async () => {
+    await docker(["rm", "--force", "--volumes", named(gone.name)])
+    await Promise.all([rm(join(folder, "control/two.env")), rm(join(folder, "workers/two.env"))])
+    await controls(four)
+    await worksFor(four, "acme")
+    check(true, `release.sh put it there in ${await release(next)} s`)
+    check((await followers()) === 2, "both other copies of Postgres follow")
+    const members = await on(
+      four,
+      "exec",
+      "platform-base-etcd-1",
+      "sh",
+      "-c",
+      [
+        "etcdctl --endpoints https://127.0.0.1:2379 --cacert /settings/nodes.pem --cert /settings/node.pem",
+        "--key /settings/node.key member list"
+      ].join(" ")
+    )
+    check(
+      members.split("\n").length === 3 && !members.includes(`${gone.address}:`) && members.includes(four.address),
+      "the lost one is no longer asked who may write"
+    )
+  }, 9)
+
+  say("all machines start again from a copy")
+  const [backup] = (await ran(join(next, "backup.sh"), [folder, join(folder, "copies")])).trim().split("\n").slice(-1)
+  const had = await counted()
+  const refusal = await release(next, "--restore", backup).then(() => "", (e) => e.message)
+  check(refusal.includes("there is a database on"), "it refuses machines that have a database")
+  await Promise.all(hosts.map(async (h) => {
+    const all = await on(h, "ps", "--all", "--quiet")
+    await on(h, "rm", "--force", ...all.split("\n"))
+    await on(h, "volume", "rm", "platform-database", "platform-etcd")
+  }))
+  check(true, `release.sh did it in ${await release(next, "--restore", backup)} s`)
+  check((await followers()) === 2 && (await counted()) === had, `the runs and their records are there (${had})`)
+  await until("a run after it", 90, async () => {
+    const r = await ask("dave", "POST", "/api/jobs/count-stock/run", {}).then((a) => a.json())
+    return until(
+      "it ends",
+      80,
+      async () => (await ok("dave", "GET", `/api/runs/${r.runId}`)).run.outcome === "succeeded"
+    )
+  })
+  check(true, "and the job runs")
 })

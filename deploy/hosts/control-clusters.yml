@@ -1,0 +1,14 @@
+# On top of control.yml and own-machines.yml, for control hosts that also keep the database and Temporal (clusters.yml): the
+# API finds them beside it, as `postgres` and `temporal`.
+x-api: &api
+  networks: [default, base]
+
+services:
+  api: *api
+  hooks: *api
+  migrate: *api
+
+networks:
+  base:
+    name: platform-base
+    external: true

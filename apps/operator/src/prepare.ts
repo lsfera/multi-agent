@@ -7,11 +7,13 @@ import { mkdir, readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { promisify } from "node:util"
 
-// What an installation on one machine needs and nobody should have to think up (docs/hosts.md). It is made once and kept in
-// the operator's folder, and only what is missing, or ends within months, is made again: so this runs at every release.
+// What an installation with its own Postgres and Temporal needs and nobody should have to think up (docs/hosts.md). It is made
+// once and kept in the operator's folder, and only what is missing, or ends within months, is made again: so this runs at
+// every release.
 //
-//   keys/        the authority that signed Temporal's certificate, and the keys that sign credentials: for this folder only
-//   base/        passwords, Temporal's certificate and the public keys: for Postgres and Temporal
+//   keys/        the authorities that signed the certificates, and the keys that sign credentials: for this folder only
+//   base/        passwords, Temporal's certificate and the public keys: for Postgres and Temporal. With several control
+//                hosts also the certificate by which these know each other
 //   platform/, tenants/<id>/     generated.env, the authority's certificate and secrets/temporal: for the API and a worker
 
 const NAMESPACE = "agents-{tenant}"
@@ -20,6 +22,22 @@ const DAY = 86_400_000
 const CREDENTIAL_DAYS = 366
 const RENEW_BELOW_DAYS = 300
 const CERTIFICATE_DAYS = 3650
+/** The hosts' authority is never made again by itself: a host with a new one could not talk to those that have the old. */
+const HOSTS_AUTHORITY_DAYS = 3 * CERTIFICATE_DAYS
+
+/**
+ * What a host's certificate is for besides its address: its copy of Postgres, as the API, Temporal and Patroni each call
+ * it, and its Temporal, as the others do.
+ */
+const HOST_NAMES = ["postgres", "balancer", "localhost", "temporal-node"]
+
+/** Several control hosts with a copy of Postgres and of Temporal each. Without it, one machine that runs everything. */
+export interface Clusters {
+  /** The control hosts' addresses: IP addresses, as they are in `HOST_ADDRESS`. */
+  readonly hosts: readonly string[]
+  /** The one address they share, where the workers find the API and Temporal. */
+  readonly shared: string
+}
 
 const fault = (what: string) => (cause: unknown) =>
   new AccessError({ reason: `${what}: ${cause instanceof Error ? cause.message : String(cause)}` })
@@ -59,8 +77,8 @@ export const tenantsOf = (folder: string) =>
 const openssl = (args: readonly string[]) =>
   Effect.tryPromise({ try: () => promisify(execFile)("openssl", args), catch: fault("openssl") })
 
-/** Whether a certificate is there with its key, was signed by the authority and has more than a year left. */
-const isGood = (certificate: string, key: string, authority: string) =>
+/** Whether a certificate is there with its key, was signed by the authority, has more than a year left and is for these. */
+const isGood = (certificate: string, key: string, authority: string, addresses?: readonly string[]) =>
   Effect.gen(function*() {
     const [it, its, by] = yield* Effect.all([certificate, key, authority].map(textOf))
     return yield* Effect.try(() => {
@@ -68,8 +86,32 @@ const isGood = (certificate: string, key: string, authority: string) =>
       return known.validToDate.getTime() - Date.now() > 365 * DAY
         && known.checkPrivateKey(createPrivateKey(Option.getOrThrow(its!)))
         && known.verify(new X509Certificate(Option.getOrThrow(by!)).publicKey)
+        && (addresses === undefined
+          || (addresses.every((a) => known.checkIP(a) !== undefined)
+            && HOST_NAMES.every((n) => known.checkHost(n) !== undefined)))
     }).pipe(Effect.orElseSucceed(() => false))
   })
+
+const newCertificate = (
+  subject: string,
+  days: number,
+  files: { certificate: string; key: string },
+  more: string[] = []
+) =>
+  openssl([
+    ...["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", `${days}`],
+    ...["-subj", `/CN=${subject}`, "-keyout", files.key, "-out", files.certificate, ...more]
+  ])
+
+/** Some clients refuse an authority that does not say what its key is for: Python's, and so Patroni. */
+const ITS_USE = ["-addext", "keyUsage=critical,keyCertSign,cRLSign"]
+
+/** What a certificate signed by an authority says besides its subject. */
+const signedBy = (authority: string, key: string, names: readonly string[]) => [
+  ...["-CA", authority, "-CAkey", key],
+  // Not an authority itself: a client may refuse a server that shows one.
+  ...["-addext", "basicConstraints=critical,CA:FALSE", "-addext", `subjectAltName=${names.join(",")}`]
+]
 
 /** The authority, and the certificate Temporal shows. Workers and the API know the server by the authority alone. */
 const certificates = (folder: string) =>
@@ -77,20 +119,55 @@ const certificates = (folder: string) =>
     const at = (path: string) => join(folder, path)
     const [authority, key] = [at("keys/authority.pem"), at("keys/authority.key")]
     const [server, serverKey] = [at("base/server.pem"), at("base/server.key")]
-    const newOne = ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days"]
     if (!(yield* isGood(authority, key, authority))) {
-      yield* openssl([
-        ...[...newOne, `${CERTIFICATE_DAYS}`, "-subj", "/CN=agent-platform Temporal authority"],
-        ...["-keyout", key, "-out", authority]
-      ])
+      yield* newCertificate(
+        "agent-platform Temporal authority",
+        CERTIFICATE_DAYS,
+        { certificate: authority, key },
+        ITS_USE
+      )
     }
     if (!(yield* isGood(server, serverKey, authority))) {
-      yield* openssl([
-        ...[...newOne, `${CERTIFICATE_DAYS}`, "-subj", "/CN=temporal", "-CA", authority, "-CAkey", key],
-        // Not an authority itself: a client may refuse a server that shows one.
-        ...["-addext", "basicConstraints=critical,CA:FALSE", "-addext", "subjectAltName=DNS:temporal"],
-        ...["-keyout", serverKey, "-out", server]
-      ])
+      const names = signedBy(authority, key, ["DNS:temporal"])
+      yield* newCertificate("temporal", CERTIFICATE_DAYS, { certificate: server, key: serverKey }, names)
+    }
+    return yield* textOf(authority).pipe(Effect.map(Option.getOrElse(() => "")))
+  })
+
+/**
+ * The certificate by which the control hosts know each other, one for all of them, and its authority: another than
+ * Temporal's, as whoever has one signed by this may say which copy of Postgres writes. Gives the authority's.
+ */
+const hostsCertificate = (folder: string, hosts: readonly string[]) =>
+  Effect.gen(function*() {
+    const at = (path: string) => join(folder, path)
+    const [authority, key] = [at("keys/nodes.pem"), at("keys/nodes.key")]
+    const [node, nodeKey] = [at("base/node.pem"), at("base/node.key")]
+    if (!(yield* isGood(authority, key, authority))) {
+      if (Option.isSome(yield* textOf(authority))) {
+        return yield* refuse(
+          "keys/nodes.pem has less than a year left, or its key is not beside it. The hosts could not talk to each other "
+            + "with another: docs/hosts.md, \"If the folder gets into the wrong hands\", says how all of them get one"
+        )
+      }
+      yield* newCertificate(
+        "agent-platform hosts authority",
+        HOSTS_AUTHORITY_DAYS,
+        { certificate: authority, key },
+        ITS_USE
+      )
+    }
+    if (!(yield* isGood(node, nodeKey, authority, hosts))) {
+      const names = [
+        ...HOST_NAMES.map((n) => `DNS:${n}`),
+        ...["127.0.0.1", ...hosts].map((h) => `IP:${h}`)
+      ]
+      yield* newCertificate(
+        "node",
+        CERTIFICATE_DAYS,
+        { certificate: node, key: nodeKey },
+        signedBy(authority, key, names)
+      )
     }
     return yield* textOf(authority).pipe(Effect.map(Option.getOrElse(() => "")))
   })
@@ -114,7 +191,7 @@ const settingsOf = (values: Record<string, string>) =>
   + Object.entries(values).map(([name, value]) => `${name}=${value}\n`).join("")
 
 /** Makes what is missing in an installation's folder. Says what there is to say to the operator. */
-export const prepare = (folder: string) =>
+export const prepare = (folder: string, clusters?: Clusters) =>
   Effect.gen(function*() {
     const at = (path: string) => join(folder, path)
     const put = (path: string, content: string) =>
@@ -155,6 +232,8 @@ export const prepare = (folder: string) =>
       return yield* refuse(`tenants/${strays.join(", tenants/")}: platform/scopes.json has no such tenant`)
     }
 
+    // First, as it may refuse.
+    const hostsAuthority = clusters && (yield* hostsCertificate(folder, clusters.hosts))
     const authority = yield* certificates(folder)
     if ((yield* keyIds(at("keys"))).length === 0) yield* newKey(at("keys"))
     const kid = (yield* keyIds(at("keys"))).at(-1)
@@ -162,6 +241,11 @@ export const prepare = (folder: string) =>
     yield* password("base/postgres-password")
     yield* password("base/temporal-password")
     const database = yield* password("base/platform-password")
+    if (hostsAuthority !== undefined) {
+      yield* password("base/copies-password")
+      yield* put("base/nodes.pem", hostsAuthority)
+      yield* put("platform/postgres-ca.pem", hostsAuthority)
+    }
 
     const ends: number[] = []
     /** What opens the namespaces for one part of the platform. */
@@ -193,14 +277,21 @@ export const prepare = (folder: string) =>
       yield* access(part, `worker-${tenant}`, [namespace])
       yield* put(
         `${part}/generated.env`,
-        settingsOf({ CONTROL_API_URL: "http://api:8787", INGEST_TOKEN: own, ...temporal })
+        settingsOf({
+          CONTROL_API_URL: clusters ? `http://${clusters.shared}:8081` : "http://api:8787",
+          INGEST_TOKEN: own,
+          ...temporal
+        })
       )
     }
     yield* access("platform", "control-api", [...tenants.values()])
     yield* put(
       "platform/generated.env",
       settingsOf({
-        DATABASE_URL: `postgres://platform:${database}@postgres:5432/platform`,
+        // The copy that writes may be on another host, so what is said to it goes over TLS.
+        DATABASE_URL: `postgres://platform:${database}@postgres:5432/platform${
+          clusters ? "?sslmode=verify-full&sslrootcert=/settings/postgres-ca.pem" : ""
+        }`,
         INGEST_TOKENS: ingest.join(","),
         INSTALLER_TOKEN: yield* token("platform/generated.env", "INSTALLER_TOKEN"),
         ...temporal

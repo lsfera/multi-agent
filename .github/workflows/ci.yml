@@ -118,12 +118,25 @@ jobs:
           FROM: ghcr.io/${{ github.repository }}/platform/release:latest
           PLATFORMS: linux/amd64
 
+  # The same three machines, which also keep Postgres and Temporal, a copy on each: the one that writes is lost, one is
+  # replaced, and all of them start again from a backup (docs/hosts.md, "Postgres and Temporal on the control hosts").
+  clusters:
+    name: Installed on three machines that keep the database
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: node deploy/hosts/hosts-test.mjs --clusters
+        env:
+          FROM: ghcr.io/${{ github.repository }}/platform/release:latest
+          PLATFORMS: linux/amd64
+
   # From main, once everything above has passed: the images and the release that names them, signed as this workflow. Nothing
   # is pushed when the last release was made from the same files. Cut short by a newer push, it leaves images without a
   # release, which nobody installs.
   release:
     name: Push a release
-    needs: [static, containers, images, one-machine, e2e]
+    needs: [static, containers, images, one-machine, clusters, e2e]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 30
