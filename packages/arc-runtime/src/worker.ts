@@ -1,6 +1,7 @@
 import { NativeConnection, Worker } from "@temporalio/worker"
 import { Config, Data, Duration, Effect, type Layer, type Scope } from "effect"
 import { readFileSync } from "node:fs"
+import { setTimeout as pause } from "node:timers/promises"
 import { createRuntimeActivities } from "./activities"
 import { tenantNamespace, tenantQueue } from "./queues"
 import type { RuntimeServices } from "./services"
@@ -28,7 +29,10 @@ export interface WorkerOptions<E> {
   readonly temporal?: TemporalAccess
   /** The Temporal namespace the runs are in (`tenantNamespace`); `default` when absent. */
   readonly namespace?: string
-  /** How long a stopping worker lets calls under way finish. Without it they are cancelled at once and retried. */
+  /**
+   * How long a stopping worker lets calls under way finish. Without it they are cancelled at once and retried. Once none
+   * is under way it leaves within seconds, whether Temporal answers or not.
+   */
   readonly drainTime?: Duration.Input
   /** How many steps (model and tool calls, reports) it carries out at once; 100, Temporal's default, when absent. */
   readonly steps?: number
@@ -105,6 +109,32 @@ const keepAccess = (
 }
 
 /**
+ * How long a stopping worker with no call under way waits for Temporal, which has to take the last call's result and the
+ * worker's leave. One that answers needs some milliseconds. One that is gone, or refuses this worker, the SDK would go on
+ * asking for minutes. What it did not take is done again by another worker, as after a crash.
+ */
+const LEAVE_MS = 10_000
+
+/** The same activities, and for how long none of them has been under way, counted from `since` at the earliest. */
+const watched = <A extends object>(activities: A) => {
+  let underWay = 0
+  let lastEnd = 0
+  const watch = (activity: (...args: unknown[]) => Promise<unknown>) => async (...args: unknown[]) => {
+    underWay++
+    try {
+      return await activity(...args)
+    } finally {
+      underWay--
+      lastEnd = Date.now()
+    }
+  }
+  return {
+    activities: Object.fromEntries(Object.entries(activities).map(([name, activity]) => [name, watch(activity)])),
+    quietSince: (since: number) => underWay > 0 ? 0 : Date.now() - Math.max(since, lastEnd)
+  }
+}
+
+/**
  * Runs a Temporal worker for the generic agent workflow until the surrounding fiber is interrupted.
  * Everything is a scoped resource: on interruption (SIGTERM) the worker stops polling and ends its in-flight
  * activities (see drainTime), then the runtime layers are released, then the connection closes. It only returns if
@@ -124,10 +154,18 @@ export const runWorker = <E>(
     const made = yield* connectionTo(access).pipe(
       Effect.mapError((cause) => new WorkerStartFailed({ stage: "connect", cause }))
     )
+    /** The worker, for as long as it uses the connection. */
+    let using: Promise<unknown> = Promise.resolve()
+    let gone = true
     const connection = yield* Effect.acquireRelease(
       start("connect", () => NativeConnection.connect(made)),
-      (c) => Effect.promise(() => c.close().catch(() => {}))
+      (c) =>
+        Effect.promise(async () => {
+          const closed = using.then(() => c.close()).catch(() => {})
+          if (gone) await closed
+        })
     )
+    const { activities, quietSince } = watched(rt.activities)
     const worker = yield* start(
       "worker",
       () =>
@@ -138,19 +176,27 @@ export const runWorker = <E>(
           ...(o.workflowBundle === undefined
             ? { workflowsPath }
             : { workflowBundle: { code: readFileSync(o.workflowBundle, "utf8") } }),
-          activities: rt.activities,
+          activities,
           ...(o.steps === undefined ? {} : { maxConcurrentActivityTaskExecutions: o.steps }),
           ...(o.drainTime === undefined ? {} : { shutdownGraceTime: Duration.toMillis(o.drainTime) })
         })
     )
     const running = worker.run()
+    gone = false
+    using = running.catch(() => undefined).then(() => void (gone = true))
     o.onPolling?.(true)
     yield* Effect.addFinalizer(() =>
       Effect.promise(async () => {
         o.onPolling?.(false) // not ready first: it drains for as long as its calls take
-        worker.shutdown()
-        await running.catch(() => undefined)
-      })
+        const asked = Date.now()
+        if (!gone) worker.shutdown() // it may have failed by itself
+        while (!gone && quietSince(asked) < LEAVE_MS) await Promise.race([using, pause(200)])
+        return gone
+      }).pipe(
+        Effect.flatMap((inOrder) =>
+          inOrder ? Effect.void : Effect.logWarning("Temporal did not answer this worker's leave: it goes all the same")
+        )
+      )
     )
     yield* Effect.logInfo(`agent worker polling task queue ${o.taskQueue} in namespace ${namespace}`)
     const renew = renewal(access, made, (credential) => connection.setApiKey(credential))

@@ -1,6 +1,6 @@
 # What one machine has beside the control and worker containers (docs/hosts.md): Postgres, Temporal's server and the
-# nightly backup, one of each. Nobody outside the machine reaches them: no port is published, and only the API, the workers
-# and what makes the databases are on their network. `release.sh` starts it.
+# nightly backup with its alarm, one of each. Nobody outside the machine reaches them: no port is published, and only the
+# API, the workers and what makes the databases are on their network. `release.sh` starts it.
 name: platform-base
 
 x-container: &container
@@ -79,7 +79,7 @@ services:
     environment:
       BACKUP_AT: ${BACKUP_AT:-02:00}
       BACKUP_DAYS: ${BACKUP_DAYS:-14}
-    volumes: ["socket:/var/run/postgresql", "backups:/var/lib/postgresql/data", "settings:/settings:ro"]
+    volumes: ["socket:/var/run/postgresql", "backups:/var/lib/postgresql/data", "copied:/var/tmp", "settings:/settings:ro"]
     network_mode: none
     # Not healthy when the newest copy is older than a day and an hour.
     healthcheck:
@@ -91,6 +91,17 @@ services:
       retries: 1
     depends_on:
       databases: { condition: service_completed_successfully }
+
+  alarm:                         # tells people when there is no new copy. Not on the others' network, nor with their settings
+    <<: *container
+    image: ${GATEWAY_IMAGE:?}     # for its curl
+    entrypoint: ["/settings/alarm.sh"]
+    environment: { MACHINE: "${MACHINE:-}" }
+    labels: { settings: "${ALARM_SETTINGS_HASH:-}" }
+    volumes: ["copied:/var/tmp:ro", "alarm-settings:/settings:ro"]
+    networks: [out]
+    depends_on:
+      backup: { condition: service_healthy }
 
   restore:                       # takes a copy on its input: deploy/hosts/backup.sh starts it, on a machine without a database
     <<: *postgres
@@ -105,14 +116,20 @@ networks:
   base:
     name: platform-base
     internal: true               # and no way out: nothing on it needs one but by its other network
+  out: {}
 
 volumes:
   database:
     name: platform-database
   backups:
     name: platform-backups
+  copied:                        # the newest copy's name
+    name: platform-newest-backup
   socket:
     name: platform-database-socket
   settings:                      # release.sh fills it
     name: platform-base-settings
+    external: true
+  alarm-settings:
+    name: platform-alarm-settings
     external: true

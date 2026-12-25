@@ -8,6 +8,7 @@ import {
 } from "@agent-platform/arc-runtime"
 import { runWorker } from "@agent-platform/arc-runtime/worker"
 import { storeReporterLayer, tenantId } from "@agent-platform/control-api"
+import { relay } from "@agent-platform/testing"
 import { Client, Connection } from "@temporalio/client"
 import { Cause, Effect, Exit, Fiber, Layer } from "effect"
 import { randomUUID } from "node:crypto"
@@ -69,5 +70,51 @@ describe("worker entrypoint", () => {
     await Effect.runPromise(Fiber.interrupt(worker)) // returns only after the worker drained and the scope closed
     const exit = await Effect.runPromise(Fiber.await(worker))
     expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(true)
+  }, 60_000)
+
+  it("finishes the call under way when Temporal is gone, and then leaves without waiting for it", async () => {
+    const taskQueue = `worker-${randomUUID()}`
+    const [host, port] = address.split(":") as [string, string]
+    const between = await relay(host, Number(port))
+    let call: "none" | "under way" | "finished" | "cut off" = "none"
+    const layer = runtimeLayer({
+      tenant: "acme",
+      registry: buildRegistry(demoServices()),
+      policy: CedarPolicyLive,
+      limits: fixedLimits(1000),
+      brain: Layer.succeed(Brain, {
+        next: () =>
+          Effect.gen(function*() {
+            call = "under way"
+            yield* Effect.sleep("12 seconds")
+            call = "finished"
+            return yield* Effect.die("nobody hears it")
+          }).pipe(Effect.onInterrupt(() => Effect.sync(() => (call = "cut off"))))
+      }),
+      reporter: storeReporterLayer(await freshStore())
+    })
+    const worker = Effect.runFork(Effect.scoped(runWorker({
+      layer,
+      taskQueue,
+      temporal: openTemporal(`127.0.0.1:${between.port}`),
+      drainTime: "1 minute"
+    })))
+    const connection = await Connection.connect({ address })
+    try {
+      await new Client({ connection }).workflow.start("agentRun", {
+        taskQueue,
+        workflowId: `run-${randomUUID()}`,
+        args: [{ agentId: "refund-agent", tenant: "acme", requester: "dave", input: { orderId: "order-123" } }]
+      })
+      await expect.poll(() => call, { timeout: 20_000 }).toBe("under way")
+      between.cut(true)
+      const asked = Date.now()
+      await Effect.runPromise(Fiber.interrupt(worker))
+      expect(call).toBe("finished") // longer than it waits for Temporal alone
+      expect(Date.now() - asked).toBeLessThan(30_000)
+    } finally {
+      await connection.close()
+      await between.close()
+    }
   }, 60_000)
 })

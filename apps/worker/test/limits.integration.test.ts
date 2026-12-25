@@ -91,6 +91,8 @@ const apps: Array<ReturnType<typeof createApp>> = []
 const hookApps: Array<ReturnType<typeof createHookApp>> = []
 const servers: Array<ReturnType<typeof serve>> = []
 const timers: NodeJS.Timeout[] = []
+/** The events now being handed on. */
+let delivering: Promise<unknown> = Promise.resolve()
 let hookUrl = ""
 /** While set, no API instance answers a worker. */
 let away = false
@@ -187,7 +189,7 @@ beforeAll(async () => {
   timers.push(setInterval(() => {
     if (busy) return
     busy = true
-    void apps[turn++ % 2]!.deliverEvents().finally(() => (busy = false))
+    delivering = apps[turn++ % 2]!.deliverEvents().finally(() => (busy = false))
   }, 100))
   const apiUrl = await balanced(apps)
   hookUrl = await balanced(hookApps)
@@ -244,6 +246,7 @@ afterAll(async () => {
   for (const o of open) o.answer()
   if (worker) await Effect.runPromise(Fiber.interrupt(worker))
   for (const t of timers) clearInterval(t)
+  await delivering // or closing its API would cut it off
   for (const s of servers) s.close()
   model.close()
   await Promise.all(apps.map((a) => a.dispose()))

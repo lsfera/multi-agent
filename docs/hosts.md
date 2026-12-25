@@ -124,7 +124,8 @@ runs.** No container keeps it, but each release hands it to one on the machine f
   every ten months; it says until when they serve. After that date the API and the workers are refused until you do.
 - **If the folder gets into the wrong hands**, delete `keys/`, `base/` and every `generated.env` in it, and release: all of them
   are made anew, and Temporal, the database and the API refuse the old ones. Then replace your own secrets. This release takes
-  up to two and a half minutes for each tenant, as its old worker cannot reach Temporal any more to end in good order.
+  some ten seconds more for each tenant: its old worker finishes the calls it is making, and waits that long for a Temporal
+  that lets it in no more.
 - **Only 80 and 443 are open** (`HTTP_PORT` and `HTTPS_PORT` in `machine.env`). Postgres and Temporal can be reached from
   the machine's containers only.
 - **A release replaces the API and the workers**, so people wait for some seconds. Runs go on after it.
@@ -139,8 +140,25 @@ away regularly, from wherever the folder is:
 release/backup.sh <folder> <where to>      # makes one now, and prints its file
 ```
 
-A copy holds everything the platform remembers, content included: keep it as you keep the folder. If the newest is older
-than a day, the container `platform-base-backup-1` is unhealthy (`docker ps`); nothing tells you by itself yet.
+A copy holds everything the platform remembers, content included: keep it as you keep the folder.
+
+**To be told when the copies stop**, put an address in `machine.env`:
+
+```
+ALERT_URL=https://hooks.slack.com/services/…
+```
+
+- It gets a message (`POST` with `{"text": "…"}`) when the newest copy is more than 25 hours old, one each day while
+  that lasts, and one when there is a new copy. Slack, Mattermost and Google Chat take it as it is. Teams wants a card, so it
+  needs something in between.
+- **The first message comes with the release**, and says that the copies are watched. If none comes, the address is wrong:
+  the end of `release.sh` says what the alarm did last, and so does `docker logs platform-base-alarm-1`. An address that does not
+  take a message does not stop a release.
+- What sends it sees the name and the age of the newest copy and nothing else. The address is kept as the secrets are.
+- **A machine that is off tells nobody.** Have something elsewhere ask `https://<name>/readyz`, which answers 200 when all is
+  well. The copies you bring away are not watched either.
+
+Without an address, only `docker ps` shows it: the container `platform-base-backup-1` is unhealthy.
 
 **When the machine is lost**, put the new one's address in `machine.env` and start it from a copy:
 
