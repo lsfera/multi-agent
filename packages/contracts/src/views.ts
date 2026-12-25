@@ -442,7 +442,32 @@ export const ConfigViewSchema = Schema.Struct({
 // ---- MCP servers ----
 
 export const GrantPhaseSchema = Schema.Literals(["pending", "installing", "ready", "failed"])
-/** A tenant administrator's decision to run a catalog server, and what the installer has done about it. */
+/** What the installer of one machine has done about a grant. */
+const installState = {
+  steps: list(Schema.String),
+  detail: Schema.optional(Schema.String),
+  url: Schema.optional(Schema.String),
+  /** It answers as its manifest says. */
+  healthy: Schema.optional(Schema.Boolean)
+}
+/** As the installer says it, of one server. `revision`: the decision it is about. */
+export const HostServerSchema = Schema.Struct({
+  revision: Schema.Number,
+  phase: Schema.Literals(["installing", "ready", "failed"]),
+  ...installState
+})
+/** As it is shown, of one machine. */
+export const HostInstallSchema = Schema.Struct({
+  host: Schema.String,
+  phase: GrantPhaseSchema,
+  ...installState,
+  /** Nothing was heard of this machine for a while. */
+  away: Schema.optional(Schema.Literal(true))
+})
+/**
+ * A tenant administrator's decision to run a catalog server, and how it stands. An installed server runs on every worker
+ * machine: `phase` and what follows are of them all together, and `hosts` says it for each.
+ */
 export const GrantSchema = Schema.Struct({
   tenant: TenantIdSchema,
   serverId: Schema.String,
@@ -457,10 +482,8 @@ export const GrantSchema = Schema.Struct({
   /** Bumped by every administrator decision, so a late report about an earlier one is refused. */
   revision: Schema.Number,
   phase: GrantPhaseSchema,
-  steps: list(Schema.String),
-  detail: Schema.optional(Schema.String),
-  url: Schema.optional(Schema.String),
-  healthy: Schema.optional(Schema.Boolean),
+  ...installState,
+  hosts: Schema.optional(list(HostInstallSchema)),
   /** Granted as a hosted server: nothing was installed for it, so the installer never sees it. */
   hosted: Schema.optional(Schema.Literal(true)),
   updatedAt: Schema.String

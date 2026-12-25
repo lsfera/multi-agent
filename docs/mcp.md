@@ -25,8 +25,8 @@ flowchart LR
   worker --> tools["ToolCatalog"] --> run["agentRun"]
 ```
 
-An entry is either **installed** (an image the installer runs, one container per tenant) or **hosted**: a server its
-publisher runs, at an address the entry gives, so nothing is installed.
+An entry is either **installed** (an image the installer runs, one container per tenant on each worker machine) or
+**hosted**: a server its publisher runs, at an address the entry gives, so nothing is installed.
 
 ## Entries
 
@@ -72,6 +72,29 @@ agents that need it, and is tried again every 30 seconds. The data sources and c
 the API and the worker refuse to start. A tool name another source of the tenant offers is refused when granting, and
 an API integration that would offer a granted tool's name is refused when saved.
 
+## On several machines
+
+An installation made by `release.sh` ([hosts.md](hosts.md#tool-servers)) has an installer on each worker machine, and a granted
+server runs on every one of them, for the workers beside it. In development there is one installer.
+
+- **The grant is a decision, and each machine carries it out by itself.** An installer reads what is granted, looks at what its
+  Docker has, and puts right what differs. So a new machine gets every server without anyone granting it again, and one that was
+  removed or stopped by hand comes back within seconds. An install that failed is tried again after 5 minutes.
+- **Each says what it has** every 15 s (`POST /installer/hosts`, table `tool_hosts`). A machine that has said nothing for a minute
+  counts as away, and after 10 minutes it is forgotten. The console shows the server as **installed** when it runs on all of them,
+  and otherwise on how many, with what is wrong on each.
+- **A call goes to the server beside the worker.** When that one is down, or not installed yet, and another machine has it, the
+  worker leaves the call to a worker there. It has done nothing by then: no policy was asked and nothing recorded. When no machine has
+  it, the call fails, and is tried again as any other.
+- **So an installed server must keep nothing of its own**, neither on its disk nor in memory: the next call may reach another copy.
+  What it has to remember belongs in a system behind it.
+- A changed secret does not reach a server that runs: it got the old one at its start. Grant the server again.
+- An entry with a `seed`, or one on the `platform` network, is refused on a worker machine, which has neither the database nor that
+  network.
+- **An installer has a credential for each tenant** (`INSTALLER_TOKENS=acme=…,globex=…` on the API, the secret `installer` of each tenant on
+  the machine), and with it sees and says only what is that tenant's. `INSTALLER_TOKEN` is one for all tenants, for a single installer.
+  No tenant can bind the secret `installer` to anything: the name is the platform's.
+
 ## What a server may reach
 
 An installed server runs somebody's code, so it gets the least it can work with. Every one, whatever its entry says:
@@ -94,11 +117,14 @@ The entry says what it reaches, and the console shows it to whoever grants the s
 | `open` | the internet too, and whatever else the Docker host can reach | the one above, and `agent-platform-mcp-open`, made by the installer (`--open-network`) |
 | `platform` | the platform's own network, its database and Temporal included, and the internet | `agent-platform_default` (`--network`) |
 
+On a worker machine the first two are `platform-tools`, which `release.sh` makes, and `platform-tools-open`. There is no third.
+
 - **Docker 28 or later is needed** for `closed` and `open`. The closed network has no address of the host on it
   (`gateway_mode_ipv4: isolated`); without that, a server could reach every port the host publishes. The installer looks
   at the network before it starts anything and refuses one that is not closed.
 - **Whoever calls a closed or open server has to be on the closed network**: the worker, and the control API for the
-  console's try button. Locally that is the dev container, which joins it when it is next rebuilt. Until the network
+  console's try button. Where servers run on worker machines the API is not, so there the button says to try the tool with an
+  agent. Locally that is the dev container, which joins it when it is next rebuilt. Until the network
   exists, the installer says so and installs nothing.
 - **To make the network by hand**, for a platform that does not use our Compose file:
   `docker network create --internal -o com.docker.network.bridge.gateway_mode_ipv4=isolated agent-platform_mcp`, then
@@ -209,6 +235,10 @@ platform gets them with the client credentials grant and renews them before they
   the issuer and audience. Without them nothing is installed or connected.
   The installer asks for a token before it changes anything, so an issuer that is down or does not know the client is
   named as the failure.
+- **On a worker machine nobody makes clients or their secrets.** Each has an issuer of its own (Dex), which knows a client for every
+  tenant of the machine and every such entry of the catalog. The secrets are made from the tenant's secret `installer`, by the worker,
+  the installer and the issuer alike: `MCP_OIDC_CLIENT_KEY` names it. When the issuer is replaced it signs with new keys, and whoever
+  is refused with an old token asks for another.
 - Locally the issuer is a second Dex, `dex-mcp` (`deploy/compose/dex-mcp.yaml`), apart from the console's login. A new
   tenant or server needs a client there. From the host, map `dex-mcp` to 127.0.0.1.
 - It runs Dex v2.46.1, pinned by digest. The client credentials grant first shipped in v2.46.0. Dex enables grants for
@@ -327,7 +357,12 @@ files and network, so use it for reviewed servers only.
   the development Postgres and Temporal. There is no list of allowed hosts yet.
 - A catalog server's write is safe to repeat only if the server takes a key in an argument. Our own REST server takes it
   in a header.
-- `INSTALLER_TOKEN` has a development default, like `INGEST_TOKEN`, but only with dev login. With OIDC on, it and `INGEST_TOKENS` (one credential per tenant) are required and must not be empty or the dev values (`dev-installer`, `dev-ingest`): the API refuses to start.
+- `INSTALLER_TOKEN` has a development default, like `INGEST_TOKEN`, but only with dev login. With OIDC on, `INSTALLER_TOKENS` or
+  `INSTALLER_TOKEN`, and `INGEST_TOKENS` (one credential per tenant), are required and must not be empty or the dev values
+  (`dev-installer`, `dev-ingest`): the API refuses to start.
+- **The servers of all tenants of a machine are on one network**, so one tenant's server can reach another's. An entry that several
+  tenants use, and that gives anything away, should have `"auth": "oidc"`: it then refuses the other's calls.
+- **A server's secrets are in its container's environment**, where whoever may use Docker on the machine can read them.
 - A server can change behaviour without changing its schema or version. For a hosted server this is up to its
   publisher, at any time.
 - The generic worker serves catalog servers for its own tenant only (`TENANT`), like everything else it serves.

@@ -1,0 +1,9 @@
+# On top of tools.yml, for one machine that runs everything: the API is on the network of base.yml.
+services:
+  installer:
+    networks: [default, tools, base]
+
+networks:
+  base:
+    name: platform-base
+    external: true

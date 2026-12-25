@@ -174,11 +174,12 @@ export function withChangeEvents(inner: Store, hub: ChangeBus): Store {
       }),
     listGrants: () => inner.listGrants(),
     putGrant: (g) => after(inner.putGrant(g), () => hub.publish(g.tenant, "plugins")),
-    updateGrant: (g) =>
-      after(inner.updateGrant(g), (won) => {
-        if (won) hub.publish(g.tenant, "plugins")
-      }),
     deleteGrant: (g) => after(inner.deleteGrant(g), () => hub.publish(g.tenant, "plugins")),
+    listToolHosts: () => inner.listToolHosts(),
+    putToolHost: (h) =>
+      after(inner.putToolHost(h), (changed) => {
+        if (changed) hub.publish(h.tenant, "plugins")
+      }),
     listIntegrations: (t) => inner.listIntegrations(t),
     insertIntegration: (i) =>
       after(inner.insertIntegration(i), (inserted) => {

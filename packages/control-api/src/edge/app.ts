@@ -9,7 +9,7 @@ import {
   TenantIdSchema
 } from "@agent-platform/contracts"
 import { Clock, Effect, Layer, ManagedRuntime, Schema } from "effect"
-import type { Context } from "hono"
+import type { Context, MiddlewareHandler } from "hono"
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { routePath } from "hono/route"
@@ -82,8 +82,10 @@ export interface Deps {
   peers?: PeerCatalog
   /** The agent packs in git (packs). Without it there is none to install. */
   packs?: PackCatalog
-  /** Shared secret of the installer, the only process that reads and reports installs. */
+  /** One credential for an installer that serves every tenant: development only, as `ingestToken` is. */
   installerToken?: string
+  /** A credential per tenant, for the installers of that tenant's worker machines: they alone read and report installs. */
+  installerTokens?: Readonly<Record<string, string>>
   /** One credential for every tenant's workers: development only. A deployment gives each tenant its own (below). */
   ingestToken?: string
   /** A credential per tenant, for that tenant's workers: what one reports or reads is that tenant's, nothing else. */
@@ -167,31 +169,39 @@ export function createApp(rawDeps: Deps) {
 
   // Internal ingest: the platform's own services report runs, approvals and audit entries. Not for the console.
   // The credential says whose worker this is: `scope` is its tenant, or unset for the one development credential.
-  const ingest = new Hono<{ Variables: { scope: string | undefined } }>()
-  ingest.use("*", async (c, next) => {
-    const given = c.req.header("x-ingest-token")
-    const tenant = Object.entries(deps.ingestTokens ?? {}).find(([, token]) => sameSecret(given, token))?.[0]
-    if (tenant === undefined && !(deps.ingestToken && sameSecret(given, deps.ingestToken))) {
-      return c.json({ error: "forbidden" }, 403)
+  type Scoped = { Variables: { scope: string | undefined } }
+  const byCredential =
+    (
+      header: string,
+      tokens: Readonly<Record<string, string>> = {},
+      anyTenant?: string
+    ): MiddlewareHandler<Scoped> =>
+    async (c, next) => {
+      const given = c.req.header(header)
+      const tenant = Object.entries(tokens).find(([, token]) => sameSecret(given, token))?.[0]
+      if (tenant === undefined && !(anyTenant && sameSecret(given, anyTenant))) {
+        return c.json({ error: "forbidden" }, 403)
+      }
+      c.set("scope", tenant)
+      await next()
     }
-    c.set("scope", tenant)
-    await next()
-  })
+  const ingest = new Hono<Scoped>()
+  ingest.use("*", byCredential("x-ingest-token", deps.ingestTokens, deps.ingestToken))
   ingest.use("*", reportLimit) // after the credential: nobody else has a body read
   // What a worker reports names a tenant or a run; the credential's tenant must be that one.
   const reportsTenant = <A>(
-    c: Context<{ Variables: { scope: string | undefined } }>,
+    c: Context<Scoped>,
     body: unknown,
     program: Effect.Effect<A, ApiError, svc.ApiServices>
   ) => respond(c, Effect.andThen(svc.bodyWithinTenant(c.get("scope"), body), Effect.as(program, { ok: true })))
   const reportsRun = <A>(
-    c: Context<{ Variables: { scope: string | undefined } }>,
+    c: Context<Scoped>,
     body: unknown,
     program: Effect.Effect<A, ApiError, svc.ApiServices>
   ) => respond(c, Effect.andThen(svc.bodyWithinRun(c.get("scope"), body), Effect.as(program, { ok: true })))
   // What a worker reads names its tenant in the query, and it is the credential's.
   const readsTenant = <A>(
-    c: Context<{ Variables: { scope: string | undefined } }>,
+    c: Context<Scoped>,
     read: (tenant: TenantId) => Effect.Effect<A, ApiError, svc.ApiServices>
   ) =>
     respond(
@@ -237,7 +247,7 @@ export function createApp(rawDeps: Deps) {
     const body = await json(c)
     return respond(c, Effect.andThen(svc.bodyWithinTenant(c.get("scope"), body), svc.resolveBinding(body)))
   })
-  ingest.get("/plugins/grants", (c) => readsTenant(c, svc.workerGrants))
+  ingest.get("/plugins/grants", (c) => readsTenant(c, (tenant) => svc.workerGrants(tenant, c.req.query("host"))))
   ingest.get("/limits", (c) => readsTenant(c, svc.workerLimits))
   ingest.get("/integrations", (c) => readsTenant(c, integrations.workerIntegrations))
   ingest.get("/databases", (c) => readsTenant(c, svc.workerDatabases))
@@ -246,23 +256,18 @@ export function createApp(rawDeps: Deps) {
   ingest.get("/definitions/agents", (c) => readsTenant(c, definitions.workerAgentDefinitions))
   app.route("/internal", ingest)
 
-  // The installer has its own secret: what it is told to run is more sensitive than what workers report.
-  const installer = new Hono()
-  installer.use("*", async (c, next) => {
-    if (!deps.installerToken || !sameSecret(c.req.header("x-installer-token"), deps.installerToken)) {
-      return c.json({ error: "forbidden" }, 403)
-    }
-    await next()
-  })
+  // An installer has its own credential: what it is told to run is more sensitive than what workers report.
+  const installer = new Hono<Scoped>()
+  installer.use("*", byCredential("x-installer-token", deps.installerTokens, deps.installerToken))
   installer.use("*", reportLimit)
-  installer.get("/grants", (c) => respond(c, svc.installerGrants))
+  installer.get("/grants", (c) => respond(c, svc.installerGrants(c.get("scope"))))
   installer.post("/bindings/resolve", async (c) => {
     const body = await json(c)
-    return respond(c, svc.resolveBinding(body))
+    return respond(c, Effect.andThen(svc.bodyWithinTenant(c.get("scope"), body), svc.resolveBinding(body)))
   })
-  installer.post("/status", async (c) => {
+  installer.post("/hosts", async (c) => {
     const body = await json(c)
-    return respond(c, svc.installerReport(body))
+    return respond(c, svc.installerReport(c.get("scope"), body))
   })
   app.route("/installer", installer)
 

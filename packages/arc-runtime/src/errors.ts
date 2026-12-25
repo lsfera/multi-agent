@@ -45,6 +45,12 @@ export class DefinitionChanged extends Data.TaggedError("DefinitionChanged")<{ r
     return `${this.agentId} is no longer what this run started with`
   }
 }
+/** What the call needs is not at this worker's host, and is at another's: a worker there is to make it. Nothing was done. */
+export class ServedElsewhere extends Data.TaggedError("ServedElsewhere")<{ readonly tool: string }> {
+  override get message() {
+    return `${this.tool} cannot be called from here, and can from another worker's host`
+  }
+}
 export class RegistryError extends Data.TaggedError("RegistryError")<{ readonly reason: string }> {
   override get message() {
     return this.reason
@@ -77,6 +83,7 @@ export type RuntimeError =
   | RecordFailed
   | InvalidRun
   | DefinitionChanged
+  | ServedElsewhere
   | RegistryError
   | InvalidArgs
   | WrongTenant

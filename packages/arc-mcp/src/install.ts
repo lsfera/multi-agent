@@ -1,4 +1,4 @@
-import { requireSecret, type SecretStore } from "@agent-platform/arc-config"
+import { requireSecret, SecretName, type SecretStore } from "@agent-platform/arc-config"
 import { Config, Data, Effect, Redacted, Schedule, Schema } from "effect"
 import { execFile } from "node:child_process"
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises"
@@ -13,7 +13,7 @@ import {
   type NetworkKind
 } from "./entry"
 import { type Connection, Slug } from "./manifest"
-import { clientCredentials } from "./oauth"
+import { type ClientCredentials, clientCredentials, clientOf } from "./oauth"
 
 // Installs a reviewed catalog entry with Docker: one container per tenant, confined (`runArgs`), on the network its entry
 // names, with no published port. Secrets reach containers as environment variables passed through from this process,
@@ -22,6 +22,13 @@ import { clientCredentials } from "./oauth"
 const LABEL = "agent-platform.mcp"
 /** On what was started with the limits of `runArgs`: a server installed before they existed has it not. */
 const CONFINED = "agent-platform.mcp.confined"
+/** On what an installer started for a grant: who, for whom, what, and which decision it carries out. */
+const FOR = {
+  owner: "agent-platform.mcp.owner",
+  tenant: "agent-platform.mcp.tenant",
+  server: "agent-platform.mcp.server",
+  revision: "agent-platform.mcp.revision"
+} as const
 
 export class InstallError
   extends Data.TaggedError("InstallError")<{ readonly step: string; readonly reason: string; readonly cause?: unknown }>
@@ -63,9 +70,16 @@ export const containerName = (id: string, tenant: string) => `mcp-${id}-${tenant
 export const hostFor = (loaded: InstalledLoadedEntry, tenant: string, publish?: number) =>
   publish ? `localhost:${publish}` : `${containerName(loaded.entry.id, tenant)}:${loaded.entry.port}`
 
+/** Where one is named, the secret of a tenant's that its clients' at the token issuer are made from. */
+const clientKey = Config.String("MCP_OIDC_CLIENT_KEY").pipe(
+  Config.withDefault(""),
+  Effect.flatMap((name) => name === "" ? Effect.undefined : Schema.decodeUnknownEffect(SecretName)(name))
+)
+
 /**
  * How to reach a tenant's installation. An entry that wants OIDC cannot be reached without an issuer. Its client is
- * named after the container, so each installation has its own audience and refuses another tenant's tokens.
+ * named after the container, so each installation has its own audience and refuses another tenant's tokens. So is the
+ * client's secret, unless MCP_OIDC_CLIENT_KEY names one of the tenant's, from which every client's is made.
  * A hosted server is reached at the address its reviewed entry gives, never another; its key is the secret NAME bound
  * to its slot for the tenant (`keySecret`), read from the SecretStore on connecting.
  */
@@ -91,16 +105,27 @@ export const connectionFor = (
     const issuer = yield* Config.String("MCP_OIDC_ISSUER").pipe(
       Effect.mapError(() => new McpSetupError({ server, reason: "MCP_OIDC_ISSUER is not set" }))
     )
-    const client = containerName(server, tenant)
+    const key = yield* clientKey.pipe(
+      Effect.mapError(() => new McpSetupError({ server, reason: "MCP_OIDC_CLIENT_KEY is no name of a secret" }))
+    )
+    const clientId = containerName(server, tenant)
     return {
       transport: "http",
       url,
-      oauth: { issuer, clientId: client, clientSecret: client }
+      oauth: key ? { issuer, clientId, clientSecret: key, made: true } : { issuer, clientId, clientSecret: clientId }
     } satisfies Connection
   })
 
-/** The Docker networks behind each kind (`NetworkKind`). */
-export type Networks = Readonly<Record<NetworkKind, string>>
+/** The Docker networks behind each kind (`NetworkKind`). A machine that has no network of the platform's says none. */
+export type Networks = Readonly<Record<Exclude<NetworkKind, "platform">, string>> & {
+  readonly platform?: string | undefined
+}
+
+/** The installer that a server is installed by, and the decision it carries out (a grant's revision). */
+export interface InstalledFor {
+  readonly owner: string
+  readonly revision: number
+}
 
 export interface InstallOptions {
   loaded: InstalledLoadedEntry
@@ -109,8 +134,10 @@ export interface InstallOptions {
   secretNames?: Record<string, string>
   secrets: SecretStore
   networks: Networks
-  /** Container that runs psql for the seed, and its superuser. */
-  database: { container: string; user: string }
+  /** Container that runs psql for the seed, and its superuser. Without one, an entry with a seed is not installed. */
+  database?: { container: string; user: string } | undefined
+  /** Absent: installed by hand, and no installer's to remove. */
+  installedFor?: InstalledFor | undefined
   /**
    * Publish the server on 127.0.0.1 at this port, for callers that are not on its network. A closed server cannot be: it
    * would have to be on a network with a way out.
@@ -136,24 +163,61 @@ const resolveSecrets = (o: InstallOptions) =>
     return { env, bySlot }
   })
 
-/** A container of ours with this name, or nothing. Another program's container is never touched. */
-const existing = (name: string) =>
+/** A container of ours with this name, or nothing. Another program's container is never touched, nor another installer's. */
+const existing = (name: string, owner?: string) =>
   Effect.gen(function*() {
     const found = yield* dockerCli({
       step: "inspect",
-      args: ["ps", "-a", "--filter", `name=^/${name}$`, "--format", `{{.Names}}|{{.Label "${LABEL}"}}`]
+      args: [
+        ...["ps", "-a", "--filter", `name=^/${name}$`],
+        ...["--format", `{{.Label "${LABEL}"}}|{{.Label "${FOR.owner}"}}`]
+      ]
     })
     if (!found) return false
-    if (found.endsWith("|")) {
-      return yield* Effect.fail(
-        new InstallError({ step: "inspect", reason: `container ${name} exists and was not installed by the catalog` })
-      )
-    }
+    const fail = (whose: string) =>
+      Effect.fail(new InstallError({ step: "inspect", reason: `container ${name} exists and was ${whose}` }))
+    const at = found.indexOf("|")
+    const by = found.slice(at + 1)
+    if (at === 0) return yield* fail("not installed by the catalog")
+    if (owner !== undefined && by !== "" && by !== owner) return yield* fail(`installed by another installer (${by})`)
     return true
   })
 
+/** A server that an installer started on this machine for a grant, whatever became of its container since. */
+export interface Installed extends InstalledFor {
+  readonly tenant: string
+  readonly serverId: string
+  /** The catalog entry it was made from. */
+  readonly hash: string
+  /** Its container is there to be asked. One that was stopped, or never came up, is to be made anew. */
+  readonly up: boolean
+}
+
+/** What installers started here for grants. What was installed by hand is not among it. */
+export const installedHere = dockerCli({
+  step: "inspect",
+  args: [
+    ...["ps", "-a", "--filter", `label=${FOR.server}`, "--format"],
+    [LABEL, FOR.owner, FOR.tenant, FOR.server, FOR.revision].map((l) => `{{.Label "${l}"}}`).join("|") + "|{{.State}}"
+  ]
+}).pipe(
+  Effect.map((out) =>
+    out.split("\n").filter((l) => l !== "").map((line): Installed => {
+      const [hash = "", owner = "", tenant = "", serverId = "", revision = "", state = ""] = line.split("|")
+      return {
+        tenant,
+        serverId,
+        hash,
+        owner,
+        revision: Number(revision),
+        up: state === "running" || state === "restarting" || state === "paused"
+      }
+    })
+  )
+)
+
 /** Asks for a token with this installation's client, which needs the issuer up and the client known to it. */
-const checkIssuer = (client: { issuer: string; clientId: string; clientSecret: string }) =>
+const checkIssuer = (client: ClientCredentials) =>
   Effect.tryPromise({
     try: () => clientCredentials(client).token(),
     catch: (e) =>
@@ -168,10 +232,11 @@ const tenantName = (tenant: string) =>
     Effect.mapError(() => new InstallError({ step: "tenant", reason: "not a usable tenant name" }))
   )
 
-export const uninstall = (id: string, tenant: string) =>
+/** `owner`: the installer that asks, which leaves alone what another one installed. */
+export const uninstall = (id: string, tenant: string, owner?: string) =>
   Effect.gen(function*() {
     const name = containerName(id, yield* tenantName(tenant))
-    if (!(yield* existing(name))) return false
+    if (!(yield* existing(name, owner))) return false
     yield* dockerCli({ step: "remove", args: ["rm", "-f", name] })
     return true
   })
@@ -235,12 +300,20 @@ const ensureOpen = (name: string) =>
   })
 
 /** The networks a server joins. An open one is called over the closed one too, and has the other for its way out. */
-const networksFor = (kind: NetworkKind, networks: Networks) =>
-  kind === "open" ? [networks.closed, networks.open] : [networks[kind]]
+const networksFor = (kind: NetworkKind, networks: Networks): readonly string[] =>
+  kind === "open" ? [networks.closed, networks.open] : [networks[kind] ?? []].flat()
 
 const requireNetworks = (kind: NetworkKind, networks: Networks) =>
   Effect.gen(function*() {
-    if (kind === "platform") return
+    if (kind === "platform") {
+      if (networks.platform !== undefined) return
+      return yield* Effect.fail(
+        new InstallError({
+          step: "network",
+          reason: "there is no network of the platform on this machine: the entry's network has to be closed or open"
+        })
+      )
+    }
     yield* requireClosed(networks.closed)
     if (kind === "open") yield* ensureOpen(networks.open)
   })
@@ -261,6 +334,8 @@ export const runArgs = (o: {
   variables: readonly string[]
   networks: Networks
   publish?: number | undefined
+  /** Whose it is, for an installer to find it again. */
+  installed?: { readonly tenant: string; readonly by: InstalledFor } | undefined
 }): string[] => {
   const { cpus, memoryMb, network } = confinementOf(o.entry)
   return [
@@ -282,6 +357,14 @@ export const runArgs = (o: {
     ...["--log-driver", "local", "--log-opt", "max-size=10m", "--log-opt", "max-file=2"],
     ...["--restart", "unless-stopped"],
     ...["--label", `${LABEL}=${o.hash}`, "--label", `${CONFINED}=1`],
+    ...(o.installed
+      ? Object.entries({
+        [FOR.owner]: o.installed.by.owner,
+        [FOR.tenant]: o.installed.tenant,
+        [FOR.server]: o.entry.id,
+        [FOR.revision]: o.installed.by.revision
+      }).flatMap(([label, value]) => ["--label", `${label}=${value}`])
+      : []),
     ...o.variables.flatMap((v) => ["-e", v]),
     o.image,
     ...o.entry.args.map((a) => a.replaceAll("{{host}}", o.host))
@@ -349,22 +432,31 @@ export const install = (o: InstallOptions) =>
       Effect.mapError((e) => new InstallError({ step: "auth", reason: e.message }))
     )
     const authEnv: Record<string, string> = {}
-    let clientSecret = ""
+    let client: ClientCredentials | undefined
     if (connection.oauth) {
-      clientSecret = yield* requireSecret(o.secrets, connection.oauth.clientSecret).pipe(
-        Effect.map(Redacted.value),
+      client = yield* clientOf(o.secrets, connection.oauth).pipe(
         Effect.mapError((e) => new InstallError({ step: "secrets", reason: e.message }))
       )
       authEnv.MCP_OIDC_ISSUER = connection.oauth.issuer
       authEnv.MCP_OIDC_AUDIENCE = connection.oauth.clientId
     }
+    const { database } = o
+    if (entry.seed && !database) {
+      return yield* Effect.fail(
+        new InstallError({
+          step: "seed",
+          reason:
+            "the entry sets up a database, and this installer has none: use a server that keeps nothing of its own"
+        })
+      )
+    }
     const secrets = yield* resolveSecrets(o)
-    const replacing = yield* existing(name)
+    const replacing = yield* existing(name, o.installedFor?.owner)
     // Otherwise the server fails to start, or refuses us, and all that shows is that it cannot be reached.
-    if (connection.oauth) yield* checkIssuer({ ...connection.oauth, clientSecret })
+    if (client) yield* checkIssuer(client)
     yield* requireNetworks(network, o.networks)
 
-    if (entry.seed && seed) {
+    if (entry.seed && seed && database) {
       const env: Record<string, string> = {}
       for (const [variable, slot] of Object.entries(entry.seed.variables)) {
         const value = secrets.bySlot.get(slot)
@@ -379,11 +471,11 @@ export const install = (o: InstallOptions) =>
           "exec",
           "-i",
           ...Object.keys(env).flatMap((v) => ["-e", v]),
-          o.database.container,
+          database.container,
           "psql",
           "-q",
           "-U",
-          o.database.user,
+          database.user,
           "-f",
           "-",
           "postgres"
@@ -409,7 +501,8 @@ export const install = (o: InstallOptions) =>
         host: new URL(connection.url).host,
         variables: Object.keys(env),
         networks: o.networks,
-        publish: o.publish
+        publish: o.publish,
+        ...(o.installedFor ? { installed: { tenant, by: o.installedFor } } : {})
       }),
       env
     }).pipe(

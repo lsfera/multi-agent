@@ -24,6 +24,8 @@ export const toTemporalError = (e: RuntimeError): Error =>
     InvalidArgs: fatal,
     RegistryError: fatal,
     DefinitionChanged: fatal,
+    // Not tried again as it is: the workflow asks for the step anew, on any worker.
+    ServedElsewhere: fatal,
     InvalidRun: fatal,
     // Not retried: another attempt reaches the same worker's queue, which is the wrong one.
     WrongTenant: fatal,

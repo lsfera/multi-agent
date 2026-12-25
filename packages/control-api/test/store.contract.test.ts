@@ -19,6 +19,7 @@ import {
 } from "../src"
 import { MAX_DELIVERY_ATTEMPTS } from "../src/domain/events"
 import { approvalId, jobId, runId as toRunId, tenantId } from "../src/domain/ids"
+import { GONE_MS } from "../src/domain/installs"
 import type { TenantMove } from "../src/domain/moves"
 import { manualRunId } from "../src/domain/run-ids"
 import {
@@ -49,6 +50,8 @@ const adapters: Array<
       store: Store
       sql?: (q: string) => Promise<unknown>
       rewind: () => Promise<void>
+      /** Makes the machine's last word this old. */
+      unheardFor: (host: string, ms: number) => Promise<void>
       /** Another API instance on the same database (a store of its own, with a pool of its own, of this size). */
       another: (poolSize?: number) => Promise<Store>
     }>
@@ -60,6 +63,11 @@ const adapters: Array<
     return {
       store,
       rewind: async () => void [...store.outbox.values()].forEach((e) => (e.lastAttemptMs = 0)),
+      unheardFor: async (host, ms) => {
+        for (const [k, h] of store.toolHosts) {
+          if (h.host === host) store.toolHosts.set(k, { ...h, heardAt: Date.now() - ms })
+        }
+      },
       another: async () => store // one process: the one store is every instance
     }
   }],
@@ -81,7 +89,12 @@ const adapters: Array<
         pools.push(other)
         return new PostgresStore(poolQueryable(other))
       },
-      rewind: async () => void (await pool.query("UPDATE outbox SET last_attempt_at = now() - interval '1 day'"))
+      rewind: async () => void (await pool.query("UPDATE outbox SET last_attempt_at = now() - interval '1 day'")),
+      unheardFor: async (host, ms) =>
+        void (await pool.query(
+          "UPDATE tool_hosts SET heard_at = now() - $2::int * interval '1 millisecond' WHERE host = $1",
+          [host, ms]
+        ))
     }
   }]
 ]
@@ -1658,7 +1671,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       expect(await run(store.listBindings(other))).toHaveLength(1)
     })
 
-    it("writes a grant's progress only while no newer decision replaced it", async () => {
+    it("drops a grant only while no newer decision replaced it", async () => {
       const { store } = await make()
       const t = tenantOf()
       const grant = {
@@ -1678,12 +1691,56 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       const mine = async () => (await run(store.listGrants())).filter((g) => g.tenant === t)
       await run(store.putGrant(grant))
       await run(store.putGrant({ ...grant, revision: 2, desired: "removed" }))
-      expect(await run(store.updateGrant({ ...grant, phase: "ready" }))).toBe(false)
       await run(store.deleteGrant(grant))
       expect(await mine()).toEqual([{ ...grant, revision: 2, desired: "removed" }])
-      expect(await run(store.updateGrant({ ...grant, revision: 2, phase: "failed" }))).toBe(true)
       await run(store.deleteGrant({ ...grant, revision: 2 }))
       expect(await mine()).toEqual([])
+    })
+
+    it("keeps what each machine has of a tenant's tool servers, as it said it last", async () => {
+      const { store } = await make()
+      const [t, other] = [tenantOf(), tenantOf()]
+      const kb = { revision: 1, phase: "ready" as const, steps: ["started"], url: "http://kb/mcp", healthy: true }
+      const hosts = async (of = t) =>
+        (await run(store.listToolHosts())).filter((h) => h.tenant === of).map(({ host, servers }) => ({
+          host,
+          servers
+        }))
+      expect(await run(store.putToolHost({ tenant: t, host: "b", servers: { kb } }))).toBe(true)
+      expect(await run(store.putToolHost({ tenant: t, host: "a", servers: { kb } }))).toBe(true)
+      expect(await run(store.putToolHost({ tenant: other, host: "a", servers: { kb } }))).toBe(true)
+      expect(await hosts()).toEqual([{ host: "a", servers: { kb } }, { host: "b", servers: { kb } }])
+      // Said again: heard, and nothing changed.
+      expect(await run(store.putToolHost({ tenant: t, host: "a", servers: { kb } }))).toBe(false)
+      const now = { kb: { ...kb, healthy: false }, wiki: { revision: 4, phase: "installing" as const, steps: [] } }
+      expect(await run(store.putToolHost({ tenant: t, host: "a", servers: now }))).toBe(true)
+      expect(await hosts()).toEqual([{ host: "a", servers: now }, { host: "b", servers: { kb } }])
+      // One with none of them has no entry.
+      expect(await run(store.putToolHost({ tenant: t, host: "a", servers: {} }))).toBe(true)
+      expect(await run(store.putToolHost({ tenant: t, host: "a", servers: {} }))).toBe(false)
+      expect(await hosts()).toEqual([{ host: "b", servers: { kb } }])
+      expect(await hosts(other)).toHaveLength(1)
+      const [heard] = (await run(store.listToolHosts())).filter((h) => h.tenant === t)
+      expect(heard!.unheardMs).toBeGreaterThanOrEqual(0)
+      expect(heard!.unheardMs).toBeLessThan(60_000)
+    })
+
+    it("forgets a tenant's machine that is gone, when another of them speaks", async () => {
+      const { store, unheardFor } = await make()
+      const [t, other] = [tenantOf(), tenantOf()]
+      const kb = { revision: 1, phase: "ready" as const, steps: [] }
+      for (const tenant of [t, other]) await run(store.putToolHost({ tenant, host: "lost", servers: { kb } }))
+      await run(store.putToolHost({ tenant: t, host: "late", servers: { kb } }))
+      await run(store.putToolHost({ tenant: t, host: "here", servers: { kb } }))
+      await unheardFor("lost", GONE_MS + 1_000)
+      await unheardFor("late", GONE_MS - 60_000)
+      expect(await run(store.putToolHost({ tenant: t, host: "here", servers: { kb } }))).toBe(true)
+      const left = (await run(store.listToolHosts())).filter((h) => h.tenant === t || h.tenant === other)
+      expect(left.map((h) => [h.tenant === t, h.host]).sort()).toEqual([
+        [false, "lost"],
+        [true, "here"],
+        [true, "late"]
+      ])
     })
   })
 })

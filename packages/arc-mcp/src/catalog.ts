@@ -12,7 +12,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 import { Data, Effect, Redacted } from "effect"
 import { connectionCell } from "./cell"
 import type { Connection, ResultShape, ServedManifest, ServedTool } from "./manifest"
-import { clientCredentials } from "./oauth"
+import { clientCredentials, clientOf } from "./oauth"
 import { IDEMPOTENCY_HEADER, KEY_HEADER } from "./rest/definition"
 
 // An MCP server as catalog connectors. Startup verifies the server against the reviewed manifest and fails closed.
@@ -66,8 +66,10 @@ const secretValue = (server: string, secrets: SecretStore, name: string) =>
 const authFor = (server: string, connection: Connection & { transport: "http" }, secrets: SecretStore) =>
   Effect.gen(function*() {
     if (connection.oauth) {
-      const { issuer, clientId, clientSecret } = connection.oauth
-      return clientCredentials({ issuer, clientId, clientSecret: yield* secretValue(server, secrets, clientSecret) })
+      const client = yield* clientOf(secrets, connection.oauth).pipe(
+        Effect.mapError((e) => new McpSetupError({ server, reason: e.message }))
+      )
+      return clientCredentials(client)
     }
     if (!connection.tokenSecret) return undefined
     const token = yield* secretValue(server, secrets, connection.tokenSecret)

@@ -8,7 +8,7 @@ import {
   type RunId,
   type TenantId
 } from "@agent-platform/contracts"
-import { Effect } from "effect"
+import { Clock, Effect } from "effect"
 import { Unavailable } from "../domain/errors"
 import {
   approvalDecided,
@@ -21,6 +21,7 @@ import {
   turnGranted
 } from "../domain/events"
 import { runId } from "../domain/ids"
+import { GONE_MS, type ToolHost } from "../domain/installs"
 import type { MoveState, TenantMove } from "../domain/moves"
 import { announced, type OnRecord, type Served } from "../domain/registrations"
 import { applyReport, isEnded } from "../domain/run"
@@ -66,6 +67,7 @@ const bindingKey = (b: Pick<Binding, "tenant" | "level" | "scopeId" | "slot">) =
 /** An audit entry about no run, as every store gives it back. */
 const ofTenant = (e: TenantAuditEntry): AuditEntry => ({ runId: "-", ...e })
 
+const hostKey = (h: Pick<ToolHost, "tenant" | "host">) => JSON.stringify([h.tenant, h.host])
 const grantKey = (g: Pick<Grant, "tenant" | "serverId">) => JSON.stringify([g.tenant, g.serverId])
 
 /** In-memory adapter for dev and tests. Fields are public so tests can seed and inspect. */
@@ -81,6 +83,7 @@ export class MemoryStore implements Store {
   admissions = new Map<string, JobAdmission>()
   bindings = new Map<string, Binding>()
   grants = new Map<string, Grant>()
+  toolHosts = new Map<string, Omit<ToolHost, "unheardMs"> & { readonly heardAt: number }>()
   integrations = new Map<string, ApiIntegration>()
   agentDefinitions = new Map<string, AgentDefinition>()
   skillDefinitions = new Map<string, SkillDefinition>()
@@ -422,15 +425,26 @@ export class MemoryStore implements Store {
     Effect.sync(() => {
       this.grants.set(grantKey(g), g)
     })
-  updateGrant = (g: Grant) =>
-    Effect.sync(() => {
-      if (this.grants.get(grantKey(g))?.revision !== g.revision) return false
-      this.grants.set(grantKey(g), g)
-      return true
-    })
   deleteGrant = (g: Pick<Grant, "tenant" | "serverId" | "revision">) =>
     Effect.sync(() => {
       if (this.grants.get(grantKey(g))?.revision === g.revision) this.grants.delete(grantKey(g))
+    })
+  listToolHosts = () =>
+    Effect.map(Clock.currentTimeMillis, (now) =>
+      [...this.toolHosts.values()]
+        .map(({ heardAt, ...h }) => ({ ...h, unheardMs: now - heardAt }))
+        .sort((a, b) => a.tenant < b.tenant || (a.tenant === b.tenant && a.host < b.host) ? -1 : 1))
+  putToolHost = (h: Omit<ToolHost, "unheardMs">) =>
+    Effect.map(Clock.currentTimeMillis, (heardAt) => {
+      const key = hostKey(h)
+      const gone = [...this.toolHosts].filter(([k, o]) =>
+        k !== key && o.tenant === h.tenant && heardAt - o.heardAt > GONE_MS
+      )
+      for (const [k] of gone) this.toolHosts.delete(k)
+      const before = this.toolHosts.get(key)?.servers ?? {}
+      if (Object.keys(h.servers).length === 0) this.toolHosts.delete(key)
+      else this.toolHosts.set(key, { ...h, heardAt })
+      return gone.length > 0 || canonicalHash(before) !== canonicalHash(h.servers)
     })
 
   listBindings = (tenant: TenantId) => Effect.sync(() => [...this.bindings.values()].filter((b) => b.tenant === tenant))

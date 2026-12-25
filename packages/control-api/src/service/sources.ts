@@ -16,8 +16,9 @@ import {
   skillVersion,
   type Version
 } from "../domain/versions"
-import type { ConfigStore, DefinitionStore, SkillDefinition } from "../store/store"
+import type { DefinitionStore, SkillDefinition } from "../store/store"
 import { DataSourcesTag, PeersTag, PluginsTag, ScopesTag, SkillsTag, store } from "./core"
+import { readGrants } from "./grants"
 
 // Where an agent's tools come from, for one tenant: the API integrations saved in the console, the data sources of
 // db-catalog/ the tenant has (scopes.json `databases`), and the catalog servers granted to it. Each is a source with an
@@ -198,7 +199,7 @@ export const sourceInputs = Effect.fn("api.sourceInputs")(function*(tenant: Tena
     scopes: yield* ScopesTag,
     dataSources: yield* DataSourcesTag,
     plugins: yield* PluginsTag,
-    grants: yield* store((s: ConfigStore) => s.listGrants()),
+    grants: yield* store(readGrants),
     skills: yield* SkillsTag,
     peers: yield* PeersTag,
     madeSkills: yield* store((s: DefinitionStore) => s.listSkillDefinitions(tenant))

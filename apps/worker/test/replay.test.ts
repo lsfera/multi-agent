@@ -37,6 +37,7 @@ describe("histories recorded with an earlier workflow", () => {
 /** Each is one branch of the workflow (a lead, a member, a chat, a peer call); removing a fixture removes the protection, so this list says so. Not covered: the approval timing out. */
 const EXPECTED = [
   "chat-asks-and-is-answered",
+  "handed-to-another-machine",
   "member-approved-twice",
   "member-rejected",
   "member-stopped-while-waiting",

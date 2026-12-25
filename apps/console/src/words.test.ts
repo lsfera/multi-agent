@@ -1,4 +1,4 @@
-import type { Run } from "@agent-platform/contracts"
+import type { HostInstall, Run } from "@agent-platform/contracts"
 import { RunIdSchema, TenantIdSchema } from "@agent-platform/contracts"
 import { describe, expect, it } from "vitest"
 import {
@@ -8,6 +8,9 @@ import {
   cronText,
   fieldText,
   firstLine,
+  installText,
+  machineText,
+  partlyInstalled,
   reachText,
   scheduleText,
   shareText,
@@ -87,6 +90,25 @@ describe("words", () => {
     expect(shareText(usual)).toBe("256 MB of memory and 50% of a processor. It cannot write to its disk.")
     expect(shareText({ ...usual, memoryMb: 1024, cpus: 1 })).toMatch(/^1024 MB of memory and one processor\./)
     expect(shareText({ ...usual, cpus: 1.5 })).toMatch(/ and 1\.5 processors\./)
+  })
+  it("say how a server stands on each machine, and on how many it runs", () => {
+    const up: HostInstall = { host: "a", phase: "ready", steps: [], healthy: true }
+    const failed: HostInstall = { host: "b", phase: "failed", steps: [], detail: "image: no such image" }
+    const away: HostInstall = { ...up, host: "c", away: true }
+    expect([up, failed, away, { ...up, healthy: false }].map(machineText)).toEqual([
+      "a: installed",
+      "b: install failed: image: no such image",
+      "c: nothing heard of this machine",
+      "a: not answering"
+    ])
+    expect(installText({ phase: "installing" })).toBe("installing")
+    expect(partlyInstalled([up, failed, away])).toBe("installed on 1 of 3 machines")
+    // On all of them, on none, or where no machine is known, there is nothing more to say.
+    expect([[up, { ...up, host: "d" }], [failed], []].map((hosts) => partlyInstalled(hosts))).toEqual([
+      undefined,
+      undefined,
+      undefined
+    ])
   })
   it("reads the common cron lines", () => {
     expect([

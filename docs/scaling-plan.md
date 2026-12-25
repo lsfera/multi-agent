@@ -10,7 +10,7 @@ Written 2026-12-24, from Luca's requests of that day:
 - Kubernetes is deferred for now, and what runs without it is to be "without swarm or k8s". Where else it runs, on
   which cloud and for whom, is [deployment-plan.md](deployment-plan.md).
 
-A design: only S1 to S4 are built. The decisions at the end are open unless they say otherwise. Items marked
+A design: only S1 to S4 and the first half of S5 are built. The decisions at the end are open unless they say otherwise. Items marked
 [Unverified] are not confirmed. Each iteration is its own branch from `main`, merged when CI is green.
 
 | Iteration | Plane | Status |
@@ -19,7 +19,8 @@ A design: only S1 to S4 are built. The decisions at the end are open unless they
 | S2 Several workers of one tenant, safely | worker | done 2026-12-24 (#105; [jobs.md](jobs.md#several-workers-of-one-tenant)) |
 | S3 Our own services on hosts that are all alike, behind a balancer | both | built 2026-12-24 ([hosts.md](hosts.md)) |
 | S4 Postgres and Temporal as clusters | control | built 2026-12-25 ([hosts.md](hosts.md#postgres-and-temporal-on-the-control-hosts)) |
-| S5 Worker hosts: tool servers on each, and more hosts for more work | worker | |
+| S5 Worker hosts: tool servers on each | worker | built 2026-12-25 ([hosts.md](hosts.md#tool-servers)) |
+| S5, second half: pools, more hosts for more work, workers only where there is work | worker | waits for decisions 1, 2 and 7 |
 | S6 Telemetry as a cluster | control | |
 | The Kubernetes chart and its test in CI | both | deferred; D4 of [deployment-plan.md](deployment-plan.md) |
 
@@ -133,8 +134,8 @@ images of a release, not onto a volume that hosts would share. Commands that a p
 | Component | Kind | Least | Today | What is missing |
 |---|---|---|---|---|
 | Workers | pulling, from their tenant's queue | 2 for each tenant at work | one | the fix for two versions (below) |
-| Installed tool servers | on each host: a worker calls the one beside it | 2 for each tenant | one container on one host | the installer on every host |
-| Installer | on each host | 2 | one | a status for each host: today a grant has one, so a second installer finds the server "ready" and installs nothing (read in the code) |
+| Installed tool servers | on each host: a worker calls the one beside it | 2 for each tenant | built (S5) | |
+| Installer | on each host | 2 | built (S5) | |
 | Tokens for tool servers (Dex) | on each host | 2 | one | nothing: a closed tool server can reach only its own host's, and that is where its callers get their tokens |
 | Box (one model step) | on each host; keeps no state | 2 | optional, one | running it so |
 
@@ -216,7 +217,8 @@ agent just made in the console could fail with "unknown agent".
 
 - **The queue is the balancer, for tool servers too.** A step is taken by a worker on some host, which calls the tool
   server beside it, on the closed network it has today. So nothing in how a server is confined changes. If one is down
-  on a host, that tenant's worker there stops taking steps, as long as another host has it up.
+  on a host, the worker there leaves the call to one on a host that has it up. *Built so, and not as first planned (that
+  the worker stops taking steps), as its other calls and its model's need no tool server.*
 - **More work, more hosts.** The operator gives a pool a smallest and a largest number of hosts. In a cloud its group
   of machines grows and shrinks between them by a number that the API gives: the runs at work of the busiest tenant, a
   team's members included, divided by `WORKER_STEPS`, as a run makes one call at a time. A host that goes finishes the
@@ -235,8 +237,8 @@ agent just made in the console could fail with "unknown agent".
   - *Con:* the first run after a quiet time waits for the start, and the installer must hear of work from the API.
 - **Shared by a tenant's jobs.** All jobs of a tenant use the same workers. A job with workers of its own is possible
   (a queue for the job), but they stand idle whenever it does.
-- **A tool server's database** is prepared today by a command run inside the Postgres container. With Postgres on
-  other hosts that has to go through its address instead.
+- **A tool server's database** is prepared by a command run inside the Postgres container. A worker host has none, so an
+  entry that wants one is refused there. No entry in the catalog does.
 
 ## What was measured
 
@@ -341,9 +343,10 @@ way to make both databases carry more. S4 looks at it once the clusters are meas
      10 s who is still there, not every minute.
    - Bookkeeping steps stay as they are: three hosts carry 23 runs a second (above), some 80,000 an hour, and what limits
      them by then is Postgres. Writing them together is for whoever comes near that.
-5. **S5, worker hosts.** The installer on every host, with a status for each; pools; the number that a group of
-   machines follows; workers started when there is work. The checks of confined servers run on each host. Two hosts
-   become four and two again under a burst, with no run lost; a tool server is stopped on one host only.
+5. **S5, worker hosts.** Built: the installer on every host, with a status for each. Tried on three machines: a tool
+   server and its installer stopped on one, then a machine lost, and every run succeeded. Left: pools; the number that a group of
+   machines follows; workers started when there is work. Two hosts become four and two again under a burst, with no run
+   lost.
 6. **S6, telemetry**: two collectors, and Jaeger on a store that is a cluster (its makers recommend OpenSearch), or
    the operator's own.
 

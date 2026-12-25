@@ -15,6 +15,8 @@ import type {
   DefinitionsViewSchema,
   GrantPhaseSchema,
   GrantSchema,
+  HostInstallSchema,
+  HostServerSchema,
   InstalledPackSchema,
   IntegrationsViewSchema,
   JobGrantsSchema,
@@ -66,6 +68,8 @@ export type ScopeView = typeof ScopeViewSchema.Type
 export type ConfigView = typeof ConfigViewSchema.Type
 export type GrantPhase = typeof GrantPhaseSchema.Type
 export type Grant = typeof GrantSchema.Type
+export type HostInstall = typeof HostInstallSchema.Type
+export type HostServer = typeof HostServerSchema.Type
 export type PluginToolInfo = typeof PluginToolInfoSchema.Type
 export type PluginInfo = typeof PluginInfoSchema.Type
 export type PluginView = typeof PluginViewSchema.Type

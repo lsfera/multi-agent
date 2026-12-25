@@ -8,6 +8,7 @@ import {
   fetchBinding,
   fetchDatabases,
   fetchGrants,
+  fetchGrantsAt,
   fetchPeers,
   fetchSkills,
   serveGrant
@@ -96,7 +97,7 @@ export const apiOffers = (saved: ReadonlyMap<string, Saved>) =>
     ))
 
 /** What can be offered now, and why some of this worker's own sources cannot be. */
-export const offersNow = (api: ControlApi, local: LocalCatalogs) =>
+export const offersNow = (api: ControlApi, local: LocalCatalogs, host?: string) =>
   Effect.gen(function*() {
     const notes: string[] = []
     // The sources this worker has another copy of than the control API: named as such when an agent needs one.
@@ -128,7 +129,9 @@ export const offersNow = (api: ControlApi, local: LocalCatalogs) =>
       }]
     })
     const catalog = yield* Effect.forEach(
-      yield* fetchGrants(api.apiUrl, api.ingestToken, api.tenant),
+      yield* host === undefined
+        ? fetchGrants(api.apiUrl, api.ingestToken, api.tenant)
+        : fetchGrantsAt(api, api.tenant, host),
       (g) =>
         Effect.gen(function*() {
           const loaded = local.catalog.find((e) => e.entry.id === g.serverId)
@@ -309,7 +312,13 @@ export const versionsFor = (spec: AgentSpec, needed: ReadonlyArray<Offer>) =>
 /** One offer's tools, for as long as the scope lives. */
 export const serveOffer = (
   offer: Offer,
-  o: ControlApi & { secrets: SecretStore; internalHosts: ReadonlySet<string>; allowPlaintext: boolean }
+  o: ControlApi & {
+    secrets: SecretStore
+    internalHosts: ReadonlySet<string>
+    allowPlaintext: boolean
+    /** This worker's machine, for the servers that are installed on it. */
+    host?: string | undefined
+  }
 ) =>
   Effect.gen(function*() {
     switch (offer.kind) {

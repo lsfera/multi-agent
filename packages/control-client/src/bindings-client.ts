@@ -1,6 +1,6 @@
 import { SkillSchema } from "@agent-platform/arc-llm"
 import { Effect, Schema } from "effect"
-import { ask, ofTenant } from "./ask"
+import { ask, type ControlApi, ofTenant } from "./ask"
 
 /** One list the control API has for a tenant, and how a worker reads it. */
 const listOf =
@@ -8,16 +8,20 @@ const listOf =
   (apiUrl: string, ingestToken: string, tenant: string, fetchImpl?: typeof fetch) =>
     ask({ apiUrl, ingestToken, fetchImpl }, ofTenant(path, tenant), answer)
 
+const Grants = Schema.Array(Schema.Struct({
+  serverId: Schema.String,
+  entryHash: Schema.String,
+  tools: Schema.Array(Schema.String),
+  url: Schema.String,
+  /** Of an installed server, for one that says which machine it is on: whether it is up there, and on another. */
+  here: Schema.optional(Schema.Boolean),
+  elsewhere: Schema.optional(Schema.Boolean)
+}))
 /** The catalog servers a worker may connect to for its tenant. */
-export const fetchGrants = listOf(
-  "/plugins/grants",
-  Schema.Array(Schema.Struct({
-    serverId: Schema.String,
-    entryHash: Schema.String,
-    tools: Schema.Array(Schema.String),
-    url: Schema.String
-  }))
-)
+export const fetchGrants = listOf("/plugins/grants", Grants)
+/** The same, as they are seen from one of the tenant's worker machines. */
+export const fetchGrantsAt = (api: ControlApi, tenant: string, host: string) =>
+  ask(api, `${ofTenant("/plugins/grants", tenant)}&host=${encodeURIComponent(host)}`, Grants)
 
 /** The agents made in the console for a worker's tenant: undecoded specs, for the worker to decode strictly. */
 export const fetchAgentDefinitions = listOf("/definitions/agents", Schema.Array(Schema.Unknown))

@@ -15,6 +15,7 @@ const entries = {
   api: "packages/control-api/src/edge/server.ts",
   move: "packages/control-api/src/edge/move/main.ts",
   worker: "apps/worker/src/main.ts",
+  installer: "apps/installer/src/main.ts",
   operator: "apps/operator/src/main.ts",
   "temporal-access": "apps/temporal-access/src/main.ts",
   "platform-config": "packages/arc-config/src/main.ts"

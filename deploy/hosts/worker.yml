@@ -24,6 +24,11 @@ services:
     environment:
       TENANT: ${TENANT:?}
       HEALTH_PORT: "8090"
+      # Its machine, as the installer there calls it (tools.yml): a tool server that is not up here may be up on another. And
+      # where it gets the tokens that servers ask for.
+      HOST_NAME: ${HOST_NAME:?}
+      MCP_OIDC_ISSUER: http://issuer:5557/dex
+      MCP_OIDC_CLIENT_KEY: installer
       NODE_EXTRA_CA_CERTS: ${EXTRA_CA:-}   # Node takes this one from its environment only
     volumes: ["content:/content:ro", "settings:/settings:ro"]
     depends_on:

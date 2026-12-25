@@ -13,9 +13,8 @@ ways, and one command, `release.sh`, for both:
 A tenant can go from an installation that it shares to one of its own, and back:
 [Moving a tenant](#moving-a-tenant).
 
-Sign-in is yours in both: any provider that speaks OpenID Connect. Why it is built this way is in
-[scaling-plan.md](scaling-plan.md). Installed tool servers on every worker host are its step S5; until then the installer runs
-on one host, as [mcp.md](mcp.md) says.
+Sign-in is yours in both: any provider that speaks OpenID Connect. Tool servers that a tenant admin grants in the console run
+[on every worker machine](#tool-servers). Why it is built this way is in [scaling-plan.md](scaling-plan.md).
 
 ## Several hosts, the idea
 
@@ -24,7 +23,7 @@ Every host of a group runs the same containers, so nothing has to decide what ru
 | Group | What each host runs | How many |
 |---|---|---|
 | **control** | the gateway, the console, the API, and the API once more for webhooks and calls from other platforms | 2 at least; 3 to update one and still survive the loss of another |
-| **worker** | one worker for each tenant it works for | 2 at least |
+| **worker** | one worker for each tenant it works for, and the [tool servers](#tool-servers) those tenants were granted | 2 at least |
 
 One machine may be in both groups. Adding a host is adding a file and running the release again.
 
@@ -79,6 +78,8 @@ platform/              the API's
   secrets/<name>         one file for each secret
   ca.pem                 only for an authority of your own (sign-in, a model): trusted beside the public ones
 tenants/<id>/          the same for that tenant's worker: settings.env, secrets/<name>
+  secrets/installer      its tool servers' installer signs in to the API with this one
+tools/config.json      only for tools' images in a registry that asks for a login
 gateway/               tls.crt and tls.key, for HTTPS
 ```
 
@@ -88,7 +89,7 @@ And the machines, in one of two forms:
 machine.env            one machine that runs everything: DOCKER_HOST=ssh://ops@10.0.0.11, or empty for this one
 
 control/<host>.env     several: DOCKER_HOST=ssh://ops@10.0.0.11, and HOST_ADDRESS=10.0.0.11 without a balancer
-workers/<host>.env     DOCKER_HOST=ssh://ops@10.0.0.21 and TENANTS=acme globex
+workers/<host>.env     DOCKER_HOST=ssh://ops@10.0.0.21 and TENANTS=acme globex; TOOLS=off for no tool servers there
 own-machines.env       only without a balancer: SHARED_ADDRESS, and CLUSTERS=on to keep Postgres and Temporal there too
 ```
 
@@ -117,8 +118,8 @@ name, and a client in your sign-in provider that may return to `https://<name>/c
 2. Run `release/release.sh <folder>`. It takes less than a minute once the images are there.
 
 What nobody should have to think up is made there and kept in your folder: the passwords (`base/`), the keys and the
-certificate that Temporal is known by (`keys/`), and the credentials of the API and of each worker (`generated.env`,
-`secrets/temporal`). Your own `settings.env` goes before `generated.env`. **`keys/` signs credentials that open every tenant's
+certificate that Temporal is known by (`keys/`), and the credentials of the API, of each worker and of the installer
+(`generated.env`, `secrets/temporal`, `secrets/installer`). Your own `settings.env` goes before `generated.env`. **`keys/` signs credentials that open every tenant's
 runs.** No container keeps it, but each release hands it to one on the machine for some seconds.
 
 - **Another tenant** is another name in `scopes.json` and a release. To remove one, take it out there, delete `tenants/<id>/`
@@ -201,7 +202,9 @@ reaches the hosts through Docker (`DOCKER_HOST`), so they need nothing but Docke
    ready before the next one is touched;
 4. updates the worker hosts one at a time. A worker finishes the model and tool calls it is making (up to 2 minutes),
    and the others take the rest;
-5. removes the worker of a tenant that a host no longer works for.
+5. removes the worker and the tool servers of a tenant that a host no longer works for.
+
+On each worker host the installer of tool servers comes first. The servers themselves are left as they are.
 
 If a host does not get ready, it stops there, shows what that host's API or worker said, and leaves the others as they
 were. Correct the folder and run it again. Where Postgres and Temporal are on your machines it makes the keys and sees to both
@@ -340,10 +343,48 @@ address was killed, or the one whose Postgres wrote:
 In a release of all three machines a caller had at most one connection cut each time the address moved. A browser makes
 such a request again by itself.
 
+**Tool servers in the same test.** With the server and its installer gone from one of three machines, 9 runs of 8 calls each went on
+where the server still ran, and all succeeded. The same when a whole machine was lost.
+
 **Taking a host out.** For a worker host, leave its `TENANTS` empty, release, and then delete its file. For a control host,
 run `docker compose --project-name platform-control down` on it first, then delete its file and release: a host that only
 lost its file would go on answering, and could keep the shared address. One that is lost for good needs its file
 deleted, or the next release stops at it.
+
+## Tool servers
+
+A tenant admin grants a server from the **Catalog** in the console ([mcp.md](mcp.md)), and it then runs on every worker machine of that
+tenant, one copy on each. A worker calls the one beside it. If that one is down, the call is made by a worker on another machine.
+Which servers there are to grant is in the release's content (`mcp-catalog/`).
+
+Each worker machine has, besides its workers:
+
+| Container | What it does | Memory (measured) |
+|---|---|---|
+| `platform-tools-installer-1` | has Docker run what was granted, and nothing else | 51 MB |
+| `platform-tools-issuer-1` | gives out the tokens that servers ask their callers for | 14 MB |
+| `mcp-<server>-<tenant>` | a server. It cannot write to its disk, and reaches only what its entry says | 256 MB at most, unless its entry asks for more |
+
+**You need** Docker 28 or later on the worker machines, and a credential for each tenant's installer. With `machine.env` or
+`CLUSTERS=on` it is made for you. Otherwise make one yourself for each tenant (`openssl rand -hex 24`), another than its `INGEST_TOKEN`,
+and put it in both places:
+
+```
+platform/settings.env               INSTALLER_TOKENS=acme=…,globex=…
+tenants/acme/secrets/installer      the same value, alone in the file
+```
+
+A tenant without the file has no tool servers, and `release.sh` says so.
+
+- **An image in a registry that asks for a login**: put a Docker configuration in `tools/config.json`, as `docker login` writes it.
+  It must hold the login itself, and not name a program that keeps it (`credsStore`). The machines get it, so use a login that may only
+  read.
+- **The installer controls the machine's Docker, and so the machine.** It takes no calls, and runs only images that the release's catalog
+  names by digest. If you do not want that on a machine, say `TOOLS=off` in its file (or in `machine.env`): it then has neither an
+  installer nor servers, and its worker leaves calls to installed servers to other machines.
+- **When a server does not come up**, the console says why, for each machine. The rest is in `docker logs platform-tools-installer-1`.
+- A changed secret of a server is taken up when the server is granted again.
+- Docker's socket is taken to be at `/var/run/docker.sock`; `DOCKER_SOCKET` in the host's file names another.
 
 ## Moving a tenant
 
@@ -359,7 +400,7 @@ folder it goes to:
 3. `platform/ca.pem` on each side with the other's certificate, if that is not from a public authority: calls are passed on.
 4. The same release on both. If the content differs ([Content of your own](#get-a-release)), it holds the tenant's agents,
    jobs and skills from git, unchanged.
-5. An installer ([mcp.md](mcp.md)), if the tenant has tool servers that are installed.
+5. Its secret `installer` ([Tool servers](#tool-servers)), if the tenant has tool servers that are installed and it is not made for you.
 
 **The steps.** Each can be done again, and says what stopped it:
 
@@ -401,8 +442,8 @@ If the new installation is lost before that, the old one still has the data as i
 - **Copies of the old database** hold the tenant for as long as you keep them (14 days unless you changed it), and those that you
   brought away.
 - **Traces** of its runs, where you collect them.
-- **What a tool server keeps in a database of its own** is not moved. At the old place the server is removed at the switch, if the
-  installer runs there, but not what it kept.
+- **What a tool server keeps in a database of its own** is not moved. At the old place the server is removed after the switch, but not
+  what it kept.
 - **Audit entries without a run from before 2026-12-25**, such as who changed a setting. They did not say whose they were, so they are
   neither moved nor deleted.
 - Your sign-in provider's client, and the credentials that you made for the tenant.
@@ -444,7 +485,7 @@ release/move.sh --at <folder> <command> <tenant> [...]      # its files are in <
 ## Limits to know
 
 - **Whoever may use Docker on a host can read its secrets.** They are files on volumes, for each container its own, and
-  Docker's commands do not show them; but who controls Docker controls the host.
+  Docker's commands do not show them, except those a tool server was started with. But who controls Docker controls the host.
 - **Between control hosts, and on port 8081, tokens travel over plain HTTP.** Those ports need a network of their own, or
   a firewall. On machines of your own, workers can use `https://…:8444` instead.
 - **A worker host holds the credentials of all its tenants.** Give a tenant hosts of its own by naming it only there.

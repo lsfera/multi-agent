@@ -26,6 +26,7 @@ await test(async ({ folder: around, check, on, beside, ...kit }) => {
   ])
   const machines = await Promise.all(["shared", "own"].map(kit.machine))
   const { next } = await kit.releases(machines[0])
+  await kit.stocked(machines[0], next)
 
   // ---- Two installations. Each trusts the other's certificate, as calls are passed on over HTTPS. ----
 

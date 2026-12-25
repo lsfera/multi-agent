@@ -71,7 +71,7 @@ The check is the same. One of its tests is a server in plain Node with no MCP li
 
 ## From a checked tool to one an agent uses
 
-On a Docker host, which is where the installer runs:
+On a machine with Docker:
 
 1. **Push the image** to a registry the installer can read, and note its digest. For a tool in this repository's `tools/`,
    CI does it ([below](#a-tool-in-this-repository)).
@@ -83,7 +83,8 @@ On a Docker host, which is where the installer runs:
 
    Have the change reviewed together with the tool's code: whoever is granted the tool gets what is in this entry.
    `--catalog <folder>` writes to a catalog elsewhere, and `--writes` tries the examples that change something.
-3. **Give the installation a client** at the token issuer ([mcp.md](mcp.md#authentication)).
+3. **Put it in the content of a release** ([hosts.md](hosts.md#get-a-release)). For development, give the installation a client
+   at the token issuer ([mcp.md](mcp.md#authentication)); on worker machines that is done for you.
 4. **Grant it** in the console, name its tools in an agent, and have the job admitted.
 
 A version is one image. A changed tool needs another version, in `entry.json` and `manifest.json`, then steps 1, 2 and 4
@@ -99,7 +100,7 @@ image of each new version to GitHub's registry, for both, and its summary gives 
 pushed once. If the files have changed since, it pushes nothing and says so.
 
 - **An image is published**, with the tool's code in it. This repository's can be fetched by anyone, with no login. No
-  secret may be in the folder. From a registry that asks for a login, log the installer's Docker in to it.
+  secret may be in the folder. For a registry that asks for a login, give the installer one ([hosts.md](hosts.md#tool-servers)).
 - **A dependency update** changes the files and not the version. It ships when someone gives the tool another one.
 
 ## Limits
@@ -107,6 +108,7 @@ pushed once. If the files have changed since, it pushes nothing and says so.
 - 4 seconds a call, up to 30 for a read that says so; 32 KB an answer, of which a model is shown the first 6,000
   characters.
 - A parameter is a text, a number or a yes or no. An answer is a text, or rows of those.
+- A tool keeps nothing between two calls, on disk or in memory: a copy of it runs on every worker machine.
 - `closed` or `open`: a tool of your own does not get the platform's network, where its database is.
 - An agent learns only that a call failed, never why. What it should know has to be an answer.
 - Another version of the MCP library can change the digests in `manifest.json`: draft again, and review it.

@@ -1,0 +1,93 @@
+# The tool servers of a worker host (docs/hosts.md): the installer, which has the machine's Docker run those that the
+# host's tenants were granted, and the issuer of the tokens that servers want from whoever calls them. The servers are not
+# in this file: the installer starts each of them, and they go on while what is here is replaced.
+# `release.sh` starts it; the names in ${...} come from the files it reads.
+name: platform-tools
+
+x-container: &container
+  read_only: true
+  tmpfs: ["/tmp"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: { driver: local }
+  labels: { settings: "${SETTINGS_HASH:-}" }   # other settings: another container
+
+services:
+  content:
+    image: ${CONTENT_IMAGE:?}
+    volumes: ["content:/shared"]
+    network_mode: none
+
+  clients:                       # writes the issuer's settings, then stops
+    <<: *container
+    image: ${INSTALLER_IMAGE:?}
+    command: ["issuer", "--tenants", "/settings/tenants", "--to", "/issuer/config.json"]
+    environment: &tokens
+      MCP_OIDC_ISSUER: http://issuer:5557/dex
+      MCP_OIDC_CLIENT_KEY: installer     # a secret of each tenant: worker.yml says the same
+    volumes: ["content:/content:ro", "settings:/settings:ro", "issuer:/issuer"]
+    network_mode: none
+    depends_on:
+      content: { condition: service_completed_successfully }
+
+  issuer:
+    <<: *container
+    restart: unless-stopped
+    image: ${ISSUER_IMAGE:?}
+    entrypoint: ["dex", "serve", "/issuer/config.json"]
+    user: "1000:1000"            # whose its settings are
+    volumes: ["issuer:/issuer:ro"]
+    networks: [tools]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "4", "-O", "/dev/null", "http://127.0.0.1:5557/dex/healthz"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    depends_on:
+      clients: { condition: service_completed_successfully }
+
+  installer:
+    <<: *container
+    restart: unless-stopped
+    image: ${INSTALLER_IMAGE:?}
+    command: ["serve", "--tenants", "/settings/tenants", "--closed-network", "platform-tools", "--open-network", "platform-tools-open"]
+    # Whoever may use Docker's socket can do anything on the machine. So it takes no calls, and is told what may run by the
+    # catalog that came with the release, never by the API.
+    user: "0:0"
+    cap_add: [DAC_READ_SEARCH]   # its settings are another user's
+    environment:
+      <<: *tokens
+      HOST_NAME: ${HOST_NAME:?}
+      WELL_FILE: /tmp/well
+      DOCKER_CONFIG: /settings/docker    # logins to registries, if the folder has any
+      BUILDX_CONFIG: /tmp/buildx
+      NODE_EXTRA_CA_CERTS: ${EXTRA_CA:-}
+    volumes:
+      - content:/content:ro
+      - settings:/settings:ro
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    networks: [default, tools]   # to the API, and to the servers
+    # The API has heard within a minute, for each tenant, what this machine has. What it has is not waited for.
+    healthcheck:
+      test: ["CMD", "node", "-e", "process.exit(Date.now()-require('fs').statSync('/tmp/well').mtimeMs<60000?0:1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    mem_limit: 384m
+    depends_on:
+      issuer: { condition: service_healthy }
+
+networks:
+  # The servers' own: no way out, and no address of the machine on it (release.sh makes it).
+  tools:
+    name: platform-tools
+    external: true
+
+volumes:
+  content:
+    name: platform-tools-content-${RELEASE:?}
+  issuer:
+    name: platform-tools-issuer
+  settings:                      # release.sh fills it
+    name: platform-tools-settings
+    external: true

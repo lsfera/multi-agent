@@ -11,7 +11,7 @@
 import { existsSync } from "node:fs"
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { certificate, docker, env, nameOf, people, ran, say, stub, test, until } from "./test-kit.mjs"
+import { certificate, docker, dueDates, env, nameOf, people, ran, say, stub, test, until, upOn } from "./test-kit.mjs"
 
 /** Asks Temporal about acme's namespace with a credential, over bare HTTP/2, and says gRPC's code: 0 is an answer, 7 a refusal. */
 const asksTemporal = `
@@ -37,6 +37,7 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
   ])
   let machine = await kit.machine("first")
   const { earlier, next } = await kit.releases(machine, async (release) => existsSync(join(release, "one-machine.yml")))
+  await kit.stocked(machine, earlier, next)
   const release = async (from, ...more) => {
     const started = Date.now()
     const said = await ran(join(from, "release.sh"), [folder, ...more])
@@ -94,14 +95,15 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
   const ports = await on(machine, "ps", "--format", "{{.Names}} {{.Ports}}")
   const open = ports.split("\n").filter((l) => l.includes("->")).map((l) => l.split(" ")[0])
   check(`${open}` === "platform-control-gateway-1", `only the gateway has a port (${open})`)
+  /** Whether a secret shows in what Docker says of any container. */
+  const shows = async (...secrets) => {
+    const containers = (await on(machine, "ps", "--all", "--quiet")).split("\n")
+    const shown = await on(machine, "inspect", ...containers)
+    return secrets.some((s) => shown.includes(s))
+  }
   const password = await readFile(join(folder, "base/platform-password"), "utf8")
-  const containers = (await on(machine, "ps", "--all", "--quiet")).split("\n")
-  const shown = await on(machine, "inspect", ...containers)
   const token = /^INGEST_TOKEN=(.+)$/m.exec(await readFile(join(folder, "tenants/acme/generated.env"), "utf8"))[1]
-  check(
-    ![password, token, "PRIVATE KEY"].some((s) => shown.includes(s)),
-    "no secret shows in what Docker says of a container"
-  )
+  check(!(await shows(password, token, "PRIVATE KEY")), "no secret shows in what Docker says of a container")
   const holdsKeys = await on(machine, "exec", "platform-control-api-1", "ls", "/settings")
   check(!/key|authority/.test(holdsKeys), `the API has no signing key (${holdsKeys.split("\n").join(", ")})`)
 
@@ -132,6 +134,27 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
     `release.sh made a copy, then replaced everything, in ${upgrade.seconds} s`
   )
   await approve(one, "one")
+
+  say("tool servers, for two tenants")
+  const granted = Date.now()
+  const [standing, others] = await Promise.all(["carol", "zed"].map((who) => dueDates(ok, who)))
+  const served = (grant = standing) =>
+    until("the tool server runs", 120, async () => upOn(await grant()).join() === "machine")
+  await Promise.all([served(), served(others)])
+  await admitted("carol", "mia", { id: "when-to-pay", agentId: "due-clerk", input: { what: "all" } })
+  const usesIt = async (what) => {
+    const { runId } = await ok("bob", "POST", "/api/jobs/when-to-pay/run", {})
+    const { events, run } = await until("the run ends", 90, async () => {
+      const detail = await ok("bob", "GET", `/api/runs/${runId}`)
+      return detail.run.outcome !== undefined && detail
+    })
+    const answer = JSON.stringify(events.find((e) => e.kind === "tool_result")?.result)
+    check(run.outcome === "succeeded" && answer.includes("2026-12-28"), `${what} (${run.outcome}: ${answer})`)
+  }
+  await usesIt(`it was there after ${Math.round((Date.now() - granted) / 1000)} s, and a run gets its answer from it`)
+  const installers = await readFile(join(folder, "tenants/acme/secrets/installer"), "utf8")
+  check(!(await shows(installers)), "the installer's credential does not show either")
+
   const running = async () =>
     (await on(machine, "ps", "--no-trunc", "--format", "{{.Names}} {{.ID}}")).split("\n").sort()
   const replaced = async (f) => {
@@ -154,7 +177,10 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
   check(bySecret.length === 0 && has === "s3cret", "a new secret is there, and nothing was replaced")
   await put("tenants/acme/settings.env", `${model}WORKER_STEPS=50\n`)
   const bySetting = await replaced(() => release(next))
-  check(`${bySetting}` === "worker-acme-worker-1", `a changed setting replaces the containers it is for (${bySetting})`)
+  check(
+    `${bySetting}` === "platform-tools-installer-1,platform-tools-issuer-1,worker-acme-worker-1",
+    `a changed setting replaces the containers that read it (${bySetting})`
+  )
   await put("tenants/acme/settings.env", `${model}PASSWORD=a#b\n`)
   check((await refusalOf(next)).includes("a value with # needs quotes"), "a value that Node would cut off is refused")
   await put("tenants/acme/settings.env", model)
@@ -166,7 +192,7 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
   const left = [await on(machine, "ps", "-a", "--format", "{{.Names}}"), await on(machine, "volume", "ls", "--quiet")]
   check(
     !left[0].includes("globex") && !left[1].includes("worker-globex-settings"),
-    "the worker of a tenant that is gone went, with its secrets"
+    "the worker of a tenant that is gone went, with its secrets and its tool server"
   )
 
   say("the folder was in the wrong hands: every key and password anew")
@@ -193,6 +219,7 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
     `in ${renewed.seconds} s; Temporal refuses the old credential (${old}) and takes the new one (${now})`
   )
   check(renewed.seconds < 120, "the old workers, which nobody lets in any more, did not hold it up")
+  await usesIt("the tool server takes tokens of the new issuer")
 
   // ---- No copy for a day ----
 
@@ -236,4 +263,7 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
   await approve(four, "four")
   const three = await start("three")
   await approve(three, "three")
+  await until("the tool server is on this machine too", 120, () => on(machine, "inspect", "mcp-due-date-acme"))
+  await served()
+  await usesIt("the tool server is there without anyone granting it again")
 })

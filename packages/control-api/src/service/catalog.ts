@@ -1,19 +1,19 @@
-import { type TenantId, TenantIdSchema } from "@agent-platform/contracts"
+import { HostServerSchema, type TenantId, TenantIdSchema } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
 import type { ResourceRef } from "../domain/authz"
 import { nowIso } from "../domain/clock"
 import { BadRequest, Conflict, NotFound } from "../domain/errors"
+import { grantsAsInstalled, isGone, whereItIs } from "../domain/installs"
 import { resolve } from "../domain/scopes"
 import type { Grant, PluginView, User } from "../domain/types"
 import type { AuditStore, ConfigStore, DefinitionStore, MoveStore } from "../store/store"
 import { allowed, filterAllowed, oneAtATime, parse, PluginsTag, require_, ScopesTag, store } from "./core"
+import { grantsOf, readGrants } from "./grants"
+import { withinTenant } from "./ingest"
 import { reconcileSchedules, thenSchedules } from "./jobs"
 import { tenantSources } from "./sources"
 
 const pluginRef = (user: User, id: string): ResourceRef => ({ type: "Plugin", id, tenant: user.tenant })
-
-const grantsOf = (tenant: TenantId) =>
-  Effect.map(store((s: ConfigStore) => s.listGrants()), (all) => all.filter((g) => g.tenant === tenant))
 
 export const listPlugins = Effect.fn("api.listPlugins")(function*(user: User) {
   const catalog = (yield* PluginsTag).list()
@@ -122,7 +122,7 @@ export const removePlugin = Effect.fn("api.removePlugin")(
       yield* auditPlugin(user, `${id} removed`, at)
       return { ok: true }
     }
-    const { detail: _, healthy: __, ...kept } = grant
+    const { detail: _, healthy: __, url: ___, hosts: ____, ...kept } = grant
     yield* store((s: ConfigStore) =>
       s.putGrant({
         ...kept,
@@ -144,6 +144,8 @@ const TryBody = Schema.Struct({
   tool: Schema.String,
   args: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number, Schema.Boolean]))
 })
+
+const ON_WORKERS = "Where servers run on the worker machines, the console cannot reach them: try the tool with an agent"
 
 export const tryPlugin = Effect.fn("api.tryPlugin")(function*(user: User, id: string, body: unknown) {
   const plugin = yield* ownPlugin(user, id)
@@ -172,20 +174,38 @@ export const tryPlugin = Effect.fn("api.tryPlugin")(function*(user: User, id: st
     )
       .effective?.secret
     : undefined
-  const result = yield* catalog.call({ serverId: id, url: grant.url, tenant: user.tenant, tool, args, keySecret })
+  const result = yield* catalog.call({ serverId: id, url: grant.url, tenant: user.tenant, tool, args, keySecret }).pipe(
+    // Said here, as whoever tries it would look for the fault in the server.
+    Effect.catchTag(
+      "Unavailable",
+      (e) =>
+        Effect.fail(
+          plugin.hosted ? e : new Conflict({ reason: "the server gave the console no answer. " + ON_WORKERS })
+        )
+    )
+  )
   // The tool name only: arguments and results are payload.
   yield* auditPlugin(user, `${id} tried ${tool}`, yield* nowIso)
   return { result }
 })
 
-/** For a worker: the servers it may connect to for its tenant. */
-export const workerGrants = Effect.fn("api.workerGrants")((tenant: TenantId) =>
+/**
+ * For a worker: the servers it may connect to for its tenant. One that names its machine is told whether an installed
+ * server is up there, and whether it is on another: a call that cannot be made here is left to a worker there.
+ */
+export const workerGrants = Effect.fn("api.workerGrants")((tenant: TenantId, host?: string) =>
   Effect.map(
     grantsOf(tenant),
     (grants) =>
       grants.flatMap((g) =>
         g.desired === "installed" && g.phase === "ready" && g.url
-          ? [{ serverId: g.serverId, entryHash: g.entryHash, tools: g.tools, url: g.url }]
+          ? [{
+            serverId: g.serverId,
+            entryHash: g.entryHash,
+            tools: g.tools,
+            url: g.url,
+            ...(host === undefined || g.hosted ? {} : whereItIs(g, host))
+          }]
           : []
       )
   )
@@ -198,60 +218,61 @@ const movedAway = Effect.map(
 )
 
 /**
- * For the installer: every grant of a server it installs, to install, remove or check. Grants of hosted ones are not its.
- * The servers of a tenant that has moved are to be removed; the grant stays as it is, as the tenant may come back.
+ * For an installer: every server that its machine is to have, or to have no more, of the tenant its credential is for
+ * (of every tenant with the development one). Hosted ones are not its business. The servers of a tenant that has moved
+ * are to go; the grant stays as it is, as the tenant may come back.
  */
-export const installerGrants = Effect.gen(function*() {
+export const installerGrants = Effect.fn("api.installerGrants")(function*(scope: string | undefined) {
   const away = yield* movedAway
-  return (yield* store((s: ConfigStore) => s.listGrants())).filter((g) => !g.hosted).flatMap((g) =>
-    !away.has(g.tenant) ? [g] : g.phase === "pending" ? [] : [{ ...g, desired: "removed" as const }]
-  )
-}).pipe(Effect.withSpan("api.installerGrants"))
-
-const ReportBody = Schema.Struct({
-  tenant: TenantIdSchema,
-  serverId: Schema.String,
-  revision: Schema.Number,
-  phase: Schema.Literals(["installing", "ready", "failed", "removed"]),
-  steps: Schema.Array(Schema.String),
-  detail: Schema.optional(Schema.String),
-  url: Schema.optional(Schema.String),
-  healthy: Schema.optional(Schema.Boolean)
+  return (yield* store((s: ConfigStore) => s.listGrants()))
+    .filter((g) => !g.hosted && (scope === undefined || g.tenant === scope))
+    .map((g) => ({
+      tenant: g.tenant,
+      serverId: g.serverId,
+      entryHash: g.entryHash,
+      revision: g.revision,
+      desired: away.has(g.tenant) ? "removed" as const : g.desired
+    }))
 })
 
-/** Progress from the installer. A report about a decision that has since been replaced is refused. */
-export const installerReport = Effect.fn("api.installerReport")(function*(body: unknown) {
-  const r = yield* parse(ReportBody, body)
-  const grant = (yield* grantsOf(r.tenant)).find((g) => g.serverId === r.serverId)
-  const superseded = () => Effect.fail(new Conflict({ reason: "superseded" }))
-  if (!grant || grant.revision !== r.revision) return yield* superseded()
-  if (r.phase === "removed") {
-    if (grant.desired !== "removed" && (yield* movedAway).has(r.tenant)) {
-      const { detail: _, healthy: __, url: ___, ...kept } = grant
-      yield* store((s: ConfigStore) => s.updateGrant({ ...kept, phase: "pending", steps: [] }))
-      return { ok: true }
-    }
-    if (grant.desired !== "removed") return yield* superseded()
-    yield* store((s: ConfigStore) => s.deleteGrant(grant))
-    yield* reconcileSchedules(r.tenant)
-    return { ok: true }
+/** What a machine is called: it is shown, and is a key. */
+const HostName = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/))
+const ReportBody = Schema.Struct({
+  host: HostName,
+  /** Everything the machine has of the servers of the credential's tenant: what is not named it has not. */
+  servers: Schema.Array(Schema.Struct({ tenant: TenantIdSchema, serverId: Schema.String, ...HostServerSchema.fields }))
+})
+
+const MAX_DETAIL = 500
+const isOffered = (g: Grant) => g.desired === "installed" && g.phase !== "failed"
+
+/** What a machine has now, from its installer, which says it again every few seconds (domain/installs.ts). */
+export const installerReport = Effect.fn("api.installerReport")(function*(scope: string | undefined, body: unknown) {
+  const { host, servers } = yield* parse(ReportBody, body)
+  for (const s of servers) yield* withinTenant(scope, s.tenant)
+  const before = yield* store(readGrants)
+  const known = (yield* store((s: ConfigStore) => s.listToolHosts())).filter((h) => h.host === host)
+  // A tenant it says nothing of any more is one it has nothing of.
+  const tenants = new Set([
+    ...servers.map((s) => s.tenant),
+    ...known.map((h) => h.tenant).filter((t) => scope === undefined || t === scope)
+  ])
+  for (const tenant of tenants) {
+    const its = servers.filter((s) => s.tenant === tenant).map(({ detail, serverId, tenant: _, ...s }) =>
+      [serverId, { ...s, ...(detail === undefined ? {} : { detail: detail.slice(0, MAX_DETAIL) }) }] as const
+    )
+    yield* store((s: ConfigStore) => s.putToolHost({ tenant, host, servers: Object.fromEntries(its) }))
   }
-  const phase = r.phase
-  const at = yield* nowIso
-  const { detail: _, healthy: __, ...kept } = grant
-  const won = yield* store((s: ConfigStore) =>
-    s.updateGrant({
-      ...kept,
-      phase,
-      steps: [...r.steps],
-      updatedAt: at,
-      ...(r.detail ? { detail: r.detail.slice(0, 500) } : {}),
-      ...(r.url ? { url: r.url } : {}),
-      ...(r.healthy !== undefined ? { healthy: r.healthy } : {})
-    })
-  )
-  if (!won) return yield* superseded()
-  // A failed install takes the server out of the releases that read it, and one that recovers puts it back.
-  if (phase !== grant.phase) yield* reconcileSchedules(r.tenant)
+
+  const hosts = yield* store((s: ConfigStore) => s.listToolHosts())
+  const done = before.filter((g) => (scope === undefined || g.tenant === scope) && isGone(g, hosts))
+  for (const g of done) yield* store((s: ConfigStore) => s.deleteGrant(g))
+  // A server that no machine could install is out of the releases that read it, and one that recovers is back in them.
+  const offered = (grants: readonly Grant[], tenant: TenantId) =>
+    grants.filter((g) => g.tenant === tenant && isOffered(g)).map((g) => g.serverId).join()
+  const after = grantsAsInstalled(before, hosts)
+  for (const tenant of tenants) {
+    if (offered(before, tenant) !== offered(after, tenant)) yield* reconcileSchedules(tenant)
+  }
   return { ok: true }
 })

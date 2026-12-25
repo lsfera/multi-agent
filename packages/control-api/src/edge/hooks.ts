@@ -17,6 +17,7 @@ import {
   jobBindingsHash,
   limitsOf,
   QUEUE_FULL,
+  readGrants,
   releaseOf,
   runRelease,
   sourcesOf,
@@ -200,7 +201,7 @@ const handle = (
       peers: d.peers ?? noPeers,
       madeSkills: yield* d.store.listSkillDefinitions(job.tenant),
       plugins: d.plugins ?? noPlugins,
-      grants: yield* d.store.listGrants()
+      grants: yield* readGrants(d.store)
     })
     const status = admissionStatus(
       job,

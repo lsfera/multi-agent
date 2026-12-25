@@ -58,7 +58,8 @@ export const nameOf = async (release) => /^RELEASE=(.+)$/m.exec(await readFile(j
 
 /**
  * The model and the API of one agent: it reads the stock, then orders if its input says for whom, which a person must
- * approve, then ends. GET /orders tells the orders, and GET /alerts what the alarm of the copies said.
+ * approve, then ends. An agent with the tool `due-date` asks that one instead. GET /orders tells the orders, and GET /alerts
+ * what the alarm of the copies said.
  */
 export const stub = `
 const http = require("node:http")
@@ -74,17 +75,51 @@ http.createServer((request, response) => {
     if (request.url.startsWith("/orders") && request.method === "POST") orders.push(JSON.parse(body))
     if (request.url.startsWith("/orders")) return response.end(JSON.stringify(orders))
     if (request.method === "GET") return response.end(JSON.stringify([{ id: "I-1", count: 0 }]))
-    const user = JSON.parse(body).messages[1].content
+    const { messages, tools } = JSON.parse(body)
+    const user = messages[1].content
     const done = user.split(/kind="tool_result/).length - 1
     const who = /order-for-(\\w+)/.exec(user)?.[1]
-    const steps = [["stock__listItems", {}], ["stock__orderItem", { item: who }], ["finish_run", { answer: "done" }]]
-    const [name, args] = steps.filter((s) => who || s[0] !== "stock__orderItem")[done]
+    const due = tools.map((t) => t.function.name).find((name) => name.startsWith("due-date"))
+    const steps = [
+      ...(due ? [[due, { invoice_date: "2026-11-25", days: 30, country: "IT" }]] : [["stock__listItems", {}]]),
+      ...(who ? [["stock__orderItem", { item: who }]] : []),
+      ["finish_run", { answer: "done" }]
+    ]
+    const [name, args] = steps[done]
     response.end(JSON.stringify({ choices: [{
       finish_reason: "tool_calls",
       message: { content: "", tool_calls: [{ function: { name, arguments: JSON.stringify(args) } }] }
     }] }))
   })
 }).listen(9000)`
+
+/**
+ * An agent with a tool server of the catalog, which a tenant admin grants: `due-date`, that wants a token from whoever calls it.
+ * `ok` makes a request as someone. Gives how the server stands, on each machine too.
+ */
+export const dueDates = async (ok, admin) => {
+  const plugin = async () => (await ok(admin, "GET", "/api/plugins")).find((p) => p.id === "due-date")
+  await ok(admin, "POST", "/api/plugins/due-date/grant", {
+    entryHash: (await plugin()).hash,
+    tools: ["due-date.payment_due"],
+    reason: "to see it run"
+  })
+  await ok(admin, "POST", "/api/definitions/agents", {
+    id: "due-clerk",
+    name: "Due date clerk",
+    description: "Says when to pay",
+    riskTier: "standard",
+    instructions: "Work out the day, then answer.",
+    tools: ["due-date.payment_due"],
+    output: { answer: { type: "string", description: "The answer" } },
+    limits: { maxSteps: 20, approvalTimeoutMs: 60_000 },
+    model: { provider: "ollama", id: "stand-in" }
+  })
+  return async () => (await plugin()).grant ?? {}
+}
+/** The machines on which a server is up, by a grant. */
+export const upOn = (grant) =>
+  (grant.hosts ?? []).filter((h) => h.phase === "ready" && h.healthy && !h.away).map((h) => h.host).sort()
 
 /**
  * People at an installation, over HTTPS as the certificate in its folder allows, signed in by Dex. `address` is asked each
@@ -334,6 +369,22 @@ export const test = async (main) => {
       )
     }
     return { earlier, next }
+  }
+
+  /**
+   * Has `kit.hub` keep what these releases take from Docker's own registry, while nothing else is downloaded: it answers for a
+   * layer only once it has the whole of it, and a machine waits 30 s for that. On a slow line that is not enough when the
+   * machines get the rest of a release at the same time. The machine that asks is left without them, as the others are.
+   */
+  kit.stocked = async (machine, ...releases) => {
+    const said = (await Promise.all(releases.map((r) => readFile(join(r, "release.env"), "utf8")))).join("\n")
+    const images = new Set([...said.matchAll(/^\w+_IMAGE=(.+)$/gm)].map((m) => m[1]))
+    // What begins with a host's name comes from there.
+    const its = [...images].filter((image) => !/^[^/]*[.:][^/]*\//.test(image))
+    for (const image of its) {
+      await until(`${image} is here`, 300, () => on(machine, "pull", "--quiet", image).then(() => true))
+    }
+    await on(machine, "rmi", ...its)
   }
 
   const logs = async () => {

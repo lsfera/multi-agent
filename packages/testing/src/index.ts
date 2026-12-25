@@ -76,7 +76,7 @@ export type Temporal = Awaited<ReturnType<typeof startTemporal>>
  * A Dex identity provider. Its issuer is the address it is reached at, which is only known once Docker has picked the
  * port: so the container waits for its settings, and `config` writes them for that issuer (to listen on 0.0.0.0:5556).
  */
-export const startDex = async (config: (issuer: string) => string) => {
+export const startDex = async (config: (issuer: string) => string | Promise<string>) => {
   const container = await new GenericContainer(DEX_IMAGE)
     .withEntrypoint(["sh", "-c"])
     .withCommand(["echo waiting; while [ ! -f /tmp/dex.ready ]; do sleep 0.1; done; exec dex serve /tmp/dex.yaml"])
@@ -84,7 +84,7 @@ export const startDex = async (config: (issuer: string) => string) => {
     .withWaitStrategy(Wait.forLogMessage(/waiting/))
     .start()
   const issuer = `http://${address(container, 5556)}/dex`
-  await container.copyContentToContainer([{ content: config(issuer), target: "/tmp/dex.yaml" }])
+  await container.copyContentToContainer([{ content: await config(issuer), target: "/tmp/dex.yaml" }])
   // A second file, so the server never reads settings that are still being written.
   await container.exec(["touch", "/tmp/dex.ready"])
   for (let attempt = 0;; attempt++) {

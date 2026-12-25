@@ -60,7 +60,10 @@ import { loadSpecs } from "./specs"
 // AGENTS_DIR (default agents/specs: the agents of every tenant), TENANTS_DIR (default tenants, unless AGENTS_DIR is set: a
 // folder for each tenant, of which this worker reads its own agents and skills), SKILLS_DIR (default skills),
 // DB_CATALOG_DIR (default db-catalog), CATALOG_DIR (default mcp-catalog), PEER_CATALOG_DIR (default peer-catalog),
-// DB_ALLOW_PLAINTEXT (off: verified TLS to databases only), REST_INTERNAL_HOSTS (none). A spec picks its model with model.provider: `ollama` (OLLAMA_URL), `anthropic`
+// DB_ALLOW_PLAINTEXT (off: verified TLS to databases only), REST_INTERNAL_HOSTS (none), HOST_NAME (none: the name of this
+// worker's machine as its installer says it, where the tenant has several and each its own tool servers), MCP_OIDC_ISSUER
+// and MCP_OIDC_CLIENT_KEY (none: who gives out tokens for servers that want them, and the secret from which this tenant's
+// clients there have theirs; docs/mcp.md). A spec picks its model with model.provider: `ollama` (OLLAMA_URL), `anthropic`
 // (ANTHROPIC_API_KEY) or `openai` (OPENAI_BASE_URL, OPENAI_API_KEY); without one, MODEL_PROVIDER (default anthropic).
 // BOX_URL (none): every model step is run by the box there (docs/box.md), and the model settings above are not used.
 
@@ -80,10 +83,10 @@ const consoleSpecs = (api: ControlApi) =>
   )
 
 /** What could be served right now. An agent file wins over a console agent with its id. */
-const lookNow = (api: ControlApi, files: ReadonlyArray<AgentSpec>, local: LocalCatalogs) =>
+const lookNow = (api: ControlApi, files: ReadonlyArray<AgentSpec>, local: LocalCatalogs, host?: string) =>
   Effect.gen(function*() {
     const made = (yield* consoleSpecs(api)).filter((m) => !files.some((f) => f.id === m.id))
-    const { offers, notes, differs } = yield* offersNow(api, local)
+    const { offers, notes, differs } = yield* offersNow(api, local, host)
     const planned = plan([...files, ...made], offers, local, differs)
     return { ...planned, notes, fromConsole: new Set(made.map((m) => m.id)), version: versionOf(planned) }
   })
@@ -156,6 +159,9 @@ export const program = Effect.scoped(Effect.gen(function*() {
   if (!Number.isInteger(steps) || steps < 1) {
     return yield* Effect.fail(new BadSetting({ message: "WORKER_STEPS must be a whole number, 1 or more" }))
   }
+  const host = Option.getOrUndefined(
+    Option.filter(yield* Config.option(Config.String("HOST_NAME")), (name) => name.trim() !== "")
+  )
   const local = yield* localCatalogs(api.tenant, tenantsDir)
 
   const folder = yield* configProvider({
@@ -209,7 +215,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
       })
     )
   )
-  const look = Effect.flatMap(files, (now) => lookNow(api, now, local)).pipe(Effect.option)
+  const look = Effect.flatMap(files, (now) => lookNow(api, now, local, host)).pipe(Effect.option)
 
   /** Waits until the control API says what there is to serve, if only nothing: the worker may start before it. */
   const untilKnown = Effect.gen(function*() {
@@ -256,7 +262,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
       // Each source on its own: one that cannot be served (a hosted server whose key is not bound) leaves out only
       // the agents that need it, and is tried again shortly. The others are served meanwhile. A catalog server that
       // is merely down is served: it connects at its first call, and its calls fail until it answers.
-      const options = { ...api, secrets, internalHosts, allowPlaintext }
+      const options = { ...api, secrets, internalHosts, allowPlaintext, host }
       // Only the tools agents name: two sources may offer one no agent uses, and only one offers each that is named.
       const named = new Set(now.ready.flatMap((s) => s.tools))
       const unreachable: Offer[] = []

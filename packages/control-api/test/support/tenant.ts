@@ -80,6 +80,9 @@ export const seedTenant = async (pool: pg.Pool, tenant: string, prefix = tenant)
     run,
     at
   )
+  await sql("INSERT INTO tool_hosts VALUES ($1,'host-a',$2,$3)", tenant, at, {
+    kb: { revision: 4, phase: "ready", steps: ["started"] }
+  })
   await sql("INSERT INTO agents VALUES ($1,'clerk','{}',$2,'w1',null)", tenant, at)
   await sql("INSERT INTO outbox (id, tenant, doc, delivered_at) VALUES ($1,$2,'{}',$3)", `ev-${prefix}`, tenant, at)
   return { run }

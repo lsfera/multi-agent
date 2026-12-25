@@ -571,6 +571,43 @@ describe("a run held to its versions", () => {
   })
 })
 
+describe("a tool that can be called from another worker's machine and not from here", () => {
+  const callWith = async (here: boolean, tool = "t.put") => {
+    const h = harness()
+    const made = (name: string) =>
+      Object.assign(() =>
+        Effect.sync(() => {
+          h.calls.push(name)
+          return {}
+        }), { here: Effect.succeed(here) })
+    const registry = new AgentRegistry().register(agent, { "t.get": made("t.get"), "t.put": made("t.put") })
+    const program = core.callTool({
+      ...{ agentId: "a", tool, args: { id: "1", amount: 1 }, runId: "r", tenant: "t", idempotencyKey: "k" },
+      ...{ approved: true, budgetRemainingPct: 100 }
+    }).pipe(
+      Effect.provide(Layer.merge(h.layer, Layer.succeed(Registry, registry)))
+    )
+    return { ...h, outcome: await Effect.runPromise(Effect.result(program)) }
+  }
+
+  it.each(["t.get", "t.put"])("is left to that worker, before anything is done or recorded: %s", async (tool) => {
+    const h = await callWith(false, tool)
+    expect(h.outcome).toMatchObject({ _tag: "Failure", failure: { _tag: "ServedElsewhere", tool } })
+    expect(h.calls).toEqual([])
+    expect(h.sent).toEqual([])
+    // Not tried again as it is: the workflow asks for it anew, on any worker.
+    if (h.outcome._tag === "Failure") {
+      expect(toTemporalError(h.outcome.failure)).toMatchObject({ type: "ServedElsewhere", nonRetryable: true })
+    }
+  })
+
+  it("is called from here when it can be", async () => {
+    const h = await callWith(true)
+    expect(h.outcome._tag).toBe("Success")
+    expect(h.calls).toEqual(["t.put"])
+  })
+})
+
 describe("starting a run only with the agent it was started for", () => {
   const input = { agentId: "a", tenant: "t", requester: "dave", input: {} }
   const spec = "sha256:spec"

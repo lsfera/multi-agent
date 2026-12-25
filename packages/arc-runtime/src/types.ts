@@ -32,7 +32,14 @@ export interface ToolContext {
   /** The job the run was started from, when it was: credentials bound to it (or its team) apply. */
   jobId?: string | undefined
 }
-export type ToolImpl = (args: Args, ctx: ToolContext) => Effect.Effect<Record<string, unknown>, ToolFailed>
+export interface ToolImpl {
+  (args: Args, ctx: ToolContext): Effect.Effect<Record<string, unknown>, ToolFailed>
+  /**
+   * Whether the call can be made from this worker, when that is not a matter of course: a tool server runs on every worker
+   * host, for the workers there, and may be down on this one alone. Asked before anything is done or recorded.
+   */
+  readonly here?: Effect.Effect<boolean>
+}
 
 /** The tools a connector offers: each is a descriptor and its implementation. Connectors and agent specs meet here. */
 export type ToolCatalog = Readonly<Record<string, { descriptor: ToolDescriptor; impl: ToolImpl }>>

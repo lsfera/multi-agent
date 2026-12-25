@@ -1,4 +1,6 @@
-import { Schema } from "effect"
+import { requireSecret, type SecretStore } from "@agent-platform/arc-config"
+import { Effect, Redacted, Schema } from "effect"
+import { createHmac } from "node:crypto"
 
 // Bearer tokens for a server that wants OIDC: the client credentials grant, renewed before it runs out. Plain promises,
 // because the MCP SDK asks for a token before every request. Errors carry a status, never text from the issuer.
@@ -19,6 +21,33 @@ export interface ClientCredentials {
   readonly fetch?: typeof fetch
   readonly now?: () => number
 }
+
+/**
+ * The secret of a client, made from one of its tenant's. The worker, the installer and the issuer of a machine are each
+ * given that one, so they agree on the secret of every client and nobody has to make, hand out or keep them.
+ */
+export const clientSecretFrom = (tenants: string, clientId: string) =>
+  createHmac("sha256", tenants).update(clientId).digest("hex")
+
+/** Who asks for tokens, for a connection that wants them. */
+export const clientOf = (
+  secrets: SecretStore,
+  { issuer, clientId, clientSecret, made }: {
+    readonly issuer: string
+    readonly clientId: string
+    /** The name of a secret. */
+    readonly clientSecret: string
+    readonly made?: true | undefined
+  }
+) =>
+  requireSecret(secrets, clientSecret).pipe(
+    Effect.map(Redacted.value),
+    Effect.map((value): ClientCredentials => ({
+      issuer,
+      clientId,
+      clientSecret: made ? clientSecretFrom(value, clientId) : value
+    }))
+  )
 
 /** The shape of the MCP SDK's `AuthProvider`. */
 export const clientCredentials = (o: ClientCredentials) => {

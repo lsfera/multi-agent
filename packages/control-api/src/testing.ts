@@ -2,6 +2,7 @@ import { Effect } from "effect"
 import pg from "pg"
 import { poolQueryable } from "./store/migrations"
 import { PostgresStore } from "./store/postgres"
+export { readGrants } from "./service/grants"
 
 // What a test needs to run the API's store on a real Postgres: a database of its own on a server the test started,
 // migrated as at start. Tests use this and never the memory store, which is the dev default and nothing else.
