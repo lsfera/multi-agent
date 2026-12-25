@@ -17,7 +17,7 @@ it may still change under the rules below.
   API does not start until it is put right: **add the line to your own packs before you upgrade.**
 - The format is not part of what a pack *is*: it is not in its hash. Naming it changed no installed pack and no
   admission.
-- Files outside a pack (`agents/specs`, `jobs`, `skills`) and what the console sends name no format. The platform reads
+- Files outside a pack (`tenants/`, `agents/specs`, `skills`) and what the console sends name no format. The platform reads
   them in the newest one, so a deployment that keeps its own changes them together with the platform.
 
 ## Published

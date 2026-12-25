@@ -46,11 +46,11 @@ that runs, `pnpm author check <folder>` reads it as the API will
 
 1. **Make it work by hand first**, in the console of a development platform: the API, the skills, the agents, the job. Try
    the agents there, and run the job.
-2. **Write the folder.** Each part is what the console or a file in git already says: an agent as in `agents/specs`, a
-   skill as in `skills`, a job as in `jobs` without its `tenant`. An API is the address, the operations the agents may
+2. **Write the folder.** Each part is what the console or a file in git already says: an agent, a skill or a job as
+   in `tenants/acme`, the job without its `tenant`. An API is the address, the operations the agents may
    call (each with a description and a sensitivity, and `amountParam` for one that moves money) and its OpenAPI document.
 3. **Choose ids that will not clash.** An API, a skill or an agent has the same id in every tenant that installs the pack,
-   and an id already in use blocks the install. An agent that leaves `agents/specs` for a pack stays on the list of those
+   and an id already in use blocks the install. An agent that leaves git's folders for a pack stays on the list of those
    workers registered: once no worker serves it, a tenant admin forgets it on the Agents page (and looks again 15
    seconds later, as a worker that still serves it brings it back).
 4. **Declare as settings only what must differ per tenant**, and make those with no sensible default `required`: an

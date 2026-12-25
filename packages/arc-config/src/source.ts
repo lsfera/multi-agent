@@ -2,8 +2,14 @@ import { Data, Effect, Option, Schema } from "effect"
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 
-// Configuration documents (scopes.json, jobs/*.job.json) by logical name, so where they are kept is a deployment choice.
-// Readers decode what they get: a provider is not trusted to return well-formed documents.
+// Configuration documents (scopes.json, tenants/acme/jobs/*.job.json) by logical name, so where they are kept is a
+// deployment choice. Readers decode what they get: a provider is not trusted to return well-formed documents.
+
+/** The repository's folders of tenants. */
+export const tenantsRoot = new URL("../../../tenants", import.meta.url).pathname
+
+/** Where one tenant's own documents of a kind are. What is there is nobody else's. */
+export const tenantFolder = (tenant: string, kind: "agents" | "jobs") => `tenants/${tenant}/${kind}`
 
 export class ConfigSourceError extends Data.TaggedError("ConfigSourceError")<{
   readonly document: string
@@ -17,24 +23,27 @@ export class ConfigSourceError extends Data.TaggedError("ConfigSourceError")<{
 export interface ConfigSource {
   /** The document's text. None when there is no such document. */
   read(name: string): Effect.Effect<Option.Option<string>, ConfigSourceError>
-  /** Names of the documents in a folder, without the folder, sorted. Empty when the folder is not configured. */
+  /**
+   * What is directly in a folder, documents and folders, by name and sorted. Empty when the folder is not configured, or
+   * when it is one inside another that is and does not have it.
+   */
   list(folder: string): Effect.Effect<readonly string[], ConfigSourceError>
 }
 
 export interface FileLocations {
   /** Path of each single document, by name. */
   documents: Record<string, string>
-  /** Directory of each folder, by name. */
+  /** Directory of each outermost folder, by name. */
   folders: Record<string, string>
 }
 
 export const fileConfig = (at: FileLocations): ConfigSource => {
-  const pathOf = (name: string) => {
-    const [folder, file, ...rest] = name.split("/")
-    if (file === undefined) return at.documents[name]
+  const inFolders = (name: string) => {
+    const [folder, ...rest] = name.split("/")
     const dir = at.folders[folder!]
-    return dir && rest.length === 0 && file !== ".." ? join(dir, file) : undefined
+    return dir && rest.every((part) => !["", ".", ".."].includes(part)) ? join(dir, ...rest) : undefined
   }
+  const pathOf = (name: string) => name.includes("/") ? inFolders(name) : at.documents[name]
   return {
     read: (name) => {
       const path = pathOf(name)
@@ -48,28 +57,36 @@ export const fileConfig = (at: FileLocations): ConfigSource => {
         catch: () => new ConfigSourceError({ document: name, reason: "unreadable" })
       })
     },
-    // A folder that was pointed at and is not there is a mistake, not an empty folder.
+    // A folder that was pointed at and is not there is a mistake, not an empty folder. One inside it may be missing.
     list: (folder) => {
-      const dir = at.folders[folder]
+      const dir = inFolders(folder)
       if (!dir) return Effect.succeed([])
       return Effect.tryPromise({
-        try: async () => (await readdir(dir)).sort(),
+        try: async () => {
+          await readdir(at.folders[folder.split("/")[0]!]!)
+          return await readdir(dir).then((names) => names.sort(), (e: NodeJS.ErrnoException) => {
+            if (e.code === "ENOENT") return []
+            throw e
+          })
+        },
         catch: () => new ConfigSourceError({ document: folder, reason: "unreadable" })
       })
     }
   }
 }
 
+/** What is directly in a folder, from the names of every document. */
+export const directlyIn = (folder: string, names: readonly string[]) =>
+  [
+    ...new Set(
+      names.filter((n) => n.startsWith(`${folder}/`)).map((n) => n.slice(folder.length + 1).split("/")[0]!)
+    )
+  ].sort()
+
 /** Documents held in memory, by name (`scopes.json`, `jobs/x.job.json`). */
 export const staticConfig = (documents: Record<string, string>): ConfigSource => ({
   read: (name) => Effect.succeed(Option.fromNullishOr(Object.hasOwn(documents, name) ? documents[name] : undefined)),
-  list: (folder) =>
-    Effect.succeed(
-      Object.keys(documents)
-        .filter((n) => n.startsWith(`${folder}/`))
-        .map((n) => n.slice(folder.length + 1))
-        .sort()
-    )
+  list: (folder) => Effect.succeed(directlyIn(folder, Object.keys(documents)))
 })
 
 const Bundle = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))

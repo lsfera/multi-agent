@@ -14,6 +14,8 @@ let dir: string
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "config-"))
   await mkdir(join(dir, "jobs"))
+  await mkdir(join(dir, "tenants", "acme", "jobs"), { recursive: true })
+  await writeFile(join(dir, "tenants", "acme", "jobs", "c.job.json"), "{}")
   await writeFile(join(dir, "scopes.json"), `{"a":1}`)
   await writeFile(join(dir, "jobs", "b.job.json"), "{}")
   await writeFile(join(dir, "jobs", "a.job.json"), "{}")
@@ -23,12 +25,26 @@ afterAll(() => rm(dir, { recursive: true, force: true }))
 
 describe("providers", () => {
   it("file config", async () => {
-    const files = { documents: { "scopes.json": join(dir, "scopes.json") }, folders: { jobs: join(dir, "jobs") } }
+    const files = {
+      documents: { "scopes.json": join(dir, "scopes.json") },
+      folders: { jobs: join(dir, "jobs"), tenants: join(dir, "tenants") }
+    }
     await contract(await run(configProvider(files, {})))
   })
 
+  it("a folder of tenants that is not there is a mistake; a tenant without a folder is not", async () => {
+    const source = await run(configProvider({ documents: {}, folders: { tenants: join(dir, "tenant") } }, {}))
+    expect(await failure(source.list("tenants/acme/jobs"))).toMatchObject({ reason: "unreadable" })
+    expect(await failure(source.list("tenants"))).toMatchObject({ reason: "unreadable" })
+  })
+
   it("env config", async () => {
-    const bundle = { "scopes.json": { a: 1 }, "jobs/a.job.json": {}, "jobs/b.job.json": {} }
+    const bundle = {
+      "scopes.json": { a: 1 },
+      "jobs/a.job.json": {},
+      "jobs/b.job.json": {},
+      "tenants/acme/jobs/c.job.json": {}
+    }
     await contract(
       await run(configProvider(nowhere, { CONFIG_PROVIDER: "env", PLATFORM_CONFIG: JSON.stringify(bundle) }))
     )

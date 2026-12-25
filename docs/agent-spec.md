@@ -45,9 +45,19 @@ A catalog entry can also come from an MCP server: see [mcp.md](mcp.md).
 
 ## Running a spec without code
 
-`apps/worker` serves every `*.spec.json` in `agents/specs` (`AGENTS_DIR`; read through the configuration port), and every
-agent made in the console under **Agents**. Their tools come from three sources, each with an id, a version and its
-tools:
+`apps/worker` serves its tenant's agents, from three places:
+
+| Where | Who has it |
+|---|---|
+| `tenants/<tenant>/agents/*.spec.json` (`TENANTS_DIR`) | that tenant only |
+| `agents/specs/*.spec.json` (`AGENTS_DIR`) | every tenant that has the tools it names |
+| the console, under **Agents** | the tenant it was made in |
+
+An agent file with an id that another file of the tenant or a common one has stops the worker at startup. The two folders
+are read through the configuration port. In development `tenants/` is read unless `AGENTS_DIR` is set without
+`TENANTS_DIR`: a worker told where its agents are serves those only.
+
+The agents' tools come from three sources, each with an id, a version and its tools:
 
 - the API integrations saved in the console (`<integration>.<operation>`);
 - the data sources of `db-catalog/` its tenant has in `scopes.json` (`databases`), with a login per job
@@ -67,8 +77,8 @@ file does.
 pnpm --filter @agent-platform/worker start
 ```
 
-A new scenario is then a source, an agent and a job, as files (the spec, and a job in `jobs/`) or all in the
-console ([jobs.md](jobs.md)): no TypeScript.
+A new scenario is then a source, an agent and a job, as files (in
+`tenants/<tenant>/agents` and `/jobs`) or all in the console ([jobs.md](jobs.md)): no TypeScript.
 
 - A tool is named as its source offers it: `<integration>.<operation>` as the wizard shows it, a query's name in
   `source.json`, a tool's name in a catalog manifest. The console's agent form says where each comes from.
@@ -102,7 +112,7 @@ The prompt tells the agent to say its answer with `ask_user` and wait, and to ca
 says they need nothing more, so a spec made in the console needs no instruction about it: tick *It talks with a person* and
 the first answer is followed by the person's next question. (Checked with `qwen3.8:27b-mlx`: three of three answers were
 said, not finished with. [Unverified] for other models.) Who may answer, what is recorded and the
-limits are in [run-record.md](run-record.md#chat). `agents/specs/travel-assistant.spec.json` is one.
+limits are in [run-record.md](run-record.md#chat). `tenants/acme/agents/travel-assistant.spec.json` is one.
 
 ## The date
 
@@ -113,11 +123,12 @@ current time, so a long conversation keeps the day it began. Model recordings le
 
 An agent with `"skills": ["<id>"]` (at most 10) may read know-how written once for several agents.
 
-- A skill is `skills/<id>/SKILL.md` (`SKILLS_DIR`): front matter with `name` (the folder's name) and `description`,
+- A skill is `<id>/SKILL.md`, in one of two folders: front matter with `name` (the folder's name) and `description`,
   then the text, 16 KB at most. Only that file is used: agents run no code. A bad one stops the API and the worker at
-  startup. Both read the folder once, so a change needs a restart.
-- A tenant has the skills listed for it in `scopes.json` (`skills`). An agent cannot be saved with another, and a
-  worker does not serve an agent whose skill the tenant lacks or whose copy differs from the API's.
+  startup. Both read the folders once, so a change needs a restart.
+- A tenant has every skill of its own folder, `tenants/<tenant>/skills` (`TENANTS_DIR`), and those of the common folder,
+  `skills` (`SKILLS_DIR`), that `scopes.json` lists for it (`skills`). Its own cannot have the id of a common one: the API
+  and the worker do not start. An agent cannot be saved with a skill its tenant does not have, and a worker does not serve an agent whose skill the tenant lacks or whose copy differs from the API's.
 - The model is told each skill's name and description and is offered `read_skill`, a read at capability
   `skills.read`, checked and recorded like any other. Its result only says which was read. The text of a read skill is
   added to the instructions from the worker's copy, so it is followed, and never arrives as tool data.
@@ -160,7 +171,7 @@ its own. Design and limits: [orchestration-plan.md](orchestration-plan.md).
   admission lists what each member may call. Approvals are not waived for members' writes, on a schedule either.
 - To test a member, try it on its own and keep that run.
 
-`agents/specs/trip-desk.spec.json` and its three members are one; `apps/worker/test/trip.integration.test.ts` runs them.
+`tenants/acme/agents/trip-desk.spec.json` and its three members are one; `apps/worker/test/trip.integration.test.ts` runs them.
 
 ## Peers: agents elsewhere
 

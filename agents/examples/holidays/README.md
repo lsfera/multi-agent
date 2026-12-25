@@ -5,9 +5,9 @@ job's question from what the API returns. Nothing here is code you have to write
 and the agent and the job are two JSON files.
 
 - **API:** [Nager.Date](https://nagerholidays.com) public holidays, community version. No key, no account.
-- **Question** (in [`jobs/holidays-italy.job.json`](../../../jobs/holidays-italy.job.json)): which public holidays does
+- **Question** (in [`tenants/acme/jobs/holidays-italy.job.json`](../../../tenants/acme/jobs/holidays-italy.job.json)): which public holidays does
   Italy have from July to December 2027?
-- **Agent** (in [`agents/specs/holidays-assistant.spec.json`](../../specs/holidays-assistant.spec.json)): its
+- **Agent** (in [`tenants/acme/agents/holidays-assistant.spec.json`](../../../tenants/acme/agents/holidays-assistant.spec.json)): its
   instructions in plain English, the one tool it may call, what it must answer, and its model.
 - **Model:** [Ollama](https://ollama.com) on your machine.
 
@@ -20,7 +20,7 @@ and the agent and the job are two JSON files.
 5. Read **PASS** or **FAIL** in the *Test: holidays demo* terminal.
 
 The test adds the integration ([`demo.json`](demo.json)), admits the job's release, runs it and compares the answer with
-the `test` in the [job file](../../../jobs/holidays-italy.job.json). It needs internet access. With the control API and the worker already running,
+the `test` in the [job file](../../../tenants/acme/jobs/holidays-italy.job.json). It needs internet access. With the control API and the worker already running,
 `pnpm --filter @agent-platform/worker demo-test` runs the test alone.
 
 The rest of this page does the same by hand, to see each role do its part.
@@ -38,7 +38,7 @@ All commands run from the repository root.
 
 ```sh
 # terminal 1
-JOBS_DIR="$PWD/jobs" pnpm --filter @agent-platform/control-api dev
+pnpm --filter @agent-platform/control-api dev
 # terminal 2
 pnpm --filter @agent-platform/console dev
 ```
@@ -64,7 +64,7 @@ The console is at <http://localhost:5173>.
 pnpm --filter @agent-platform/worker start
 ```
 
-This is the generic worker: it serves every agent in `agents/specs`. It reads the integration, runs its MCP server,
+This is the generic worker: it serves every agent of its tenant, `acme` ([`tenants/acme`](../../../tenants/acme)). It reads the integration, runs its MCP server,
 registers the **Holidays assistant** agent and waits for runs. It picks up changes to integrations by itself; restart it
 if you change an agent file. `OLLAMA_URL` defaults to `http://host.docker.internal:11434`.
 

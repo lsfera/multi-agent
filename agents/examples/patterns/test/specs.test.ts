@@ -25,7 +25,7 @@ const ids = [
 const specs = new Map(
   await Promise.all(
     ids.map(async (id) =>
-      [id, await Effect.runPromise(decodeSpec(await json(`agents/specs/${id}.spec.json`)))] as const
+      [id, await Effect.runPromise(decodeSpec(await json(`tenants/acme/agents/${id}.spec.json`)))] as const
     )
   )
 )
@@ -42,7 +42,7 @@ describe("the pattern agents", () => {
 
   it("have a job each, run by a lead whose team exists, with every lead holding no tool of its own", async () => {
     for (const [i, lead] of leads.entries()) {
-      const job = await json(`jobs/${jobs[i]}.job.json`)
+      const job = await json(`tenants/acme/jobs/${jobs[i]}.job.json`)
       expect(job).toMatchObject({ agentId: lead, manual: true })
       expect(spec(lead).tools).toEqual([])
       for (const member of spec(lead).team!) expect(ids, `${lead}: ${member}`).toContain(member)

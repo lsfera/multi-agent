@@ -46,12 +46,24 @@ cosign verify $from --certificate-oidc-issuer https://token.actions.githubuserco
 
 The release names its images by digest, so this one check covers them all.
 
-**Content of your own.** The content image holds the agents, skills, jobs, catalogs and `scopes.json` of this repository.
-For yours, build from a copy of the repository and push to a registry of your own; it prints how to install the result:
+**Content of your own.** The content image holds what the platform reads from git. In this repository's releases that
+is the examples of a made-up tenant, `acme`, which are not used if you have no tenant of that name, and a pack and two tool
+servers that any tenant may take. For yours, work in a copy of the repository:
 
-```bash
-deploy/release/push.sh registry.example.com/platform
-```
+1. Put what is one tenant's in `tenants/<tenant>/`, as `agents`, `jobs` and `skills` ([tenants/README.md](../tenants/README.md)).
+   What several use goes in `agents/specs` and `skills`, the databases and other platforms they reach in `db-catalog` and
+   `peer-catalog`.
+2. Name each tenant in `config/scopes.json`, with the skills, databases and peers it has.
+3. Push to a registry of your own. It prints how to install the result:
+
+   ```bash
+   deploy/release/push.sh registry.example.com/platform
+   TENANTS="northwind" deploy/release/push.sh registry.example.com/northwind      # for an installation of its own
+   ```
+
+With `TENANTS` the content holds those tenants' folders, their part of `scopes.json`, and of the shared skills, databases and
+peers only the ones they are listed for. **`agents/specs`, `mcp-catalog` and `packs` always go along whole**, as they are offered
+to every tenant: keep what is one customer's out of them. The code of the platform is in the images either way.
 
 ## The folder of an installation
 

@@ -98,7 +98,7 @@ export const AgentSchema = Schema.Struct({
 })
 export const AgentsSchema = list(AgentSchema)
 
-/** What a console agent says: the shape of a file in agents/specs. */
+/** What a console agent says: the shape of an agent's file in git. */
 export const AgentSpecDataSchema = Schema.Struct({
   id: Schema.String,
   name: Schema.String,

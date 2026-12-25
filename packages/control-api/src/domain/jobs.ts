@@ -1,4 +1,4 @@
-import { type ConfigSource, SecretName } from "@agent-platform/arc-config"
+import { type ConfigSource, SecretName, tenantFolder } from "@agent-platform/arc-config"
 import { JobIdSchema, TenantIdSchema } from "@agent-platform/contracts"
 import { Effect, Option, Schema } from "effect"
 import { createHash } from "node:crypto"
@@ -141,23 +141,35 @@ export const decodeJob = (raw: unknown) =>
   Schema.decodeUnknownEffect(JobSchema)(raw).pipe(Effect.mapError((cause) => new Unavailable({ cause })))
 
 /**
- * Loads `*.job.json` files from a directory. A bad file fails startup: a job that silently did not load would look like a
- * schedule that never fires. Ids must be unique.
+ * Loads the `*.job.json` files of each tenant's folder, and those of `jobs`, if there is one. A bad file fails startup: a
+ * job that silently did not load would look like a schedule that never fires. Ids must be unique across tenants.
  */
-export const loadJobs = (source: ConfigSource): Effect.Effect<Job[], Unavailable> => Effect.gen(function*() {
+export const loadJobs = (
+  source: ConfigSource,
+  tenants: readonly string[] = []
+): Effect.Effect<Job[], Unavailable> => Effect.gen(function*() {
   const unavailable = (cause: unknown) => new Unavailable({ cause })
-  const files = (yield* source.list("jobs").pipe(Effect.mapError(unavailable))).filter((f) => f.endsWith(".job.json"))
   const jobs: Job[] = []
-  for (const f of files) {
-    const text = yield* source.read(`jobs/${f}`).pipe(Effect.mapError(unavailable))
-    if (Option.isNone(text)) return yield* Effect.fail(unavailable(`${f}: listed but not there`))
-    const raw = yield* Effect.try({
-      try: () => JSON.parse(text.value) as unknown,
-      catch: (cause) => unavailable(`${f}: ${String(cause)}`)
-    })
-    jobs.push(
-      yield* decodeJob(raw).pipe(Effect.mapError((e) => unavailable(`${f}: ${String(e.cause)}`)))
-    )
+  const folders = [
+    { folder: "jobs", owner: undefined },
+    ...tenants.map((t) => ({ folder: tenantFolder(t, "jobs"), owner: t }))
+  ]
+  for (const { folder, owner } of folders) {
+    const files = (yield* source.list(folder).pipe(Effect.mapError(unavailable))).filter((f) => f.endsWith(".job.json"))
+    for (const f of files) {
+      const name = `${folder}/${f}`
+      const text = yield* source.read(name).pipe(Effect.mapError(unavailable))
+      if (Option.isNone(text)) return yield* Effect.fail(unavailable(`${name}: listed but not there`))
+      const raw = yield* Effect.try({
+        try: () => JSON.parse(text.value) as unknown,
+        catch: (cause) => unavailable(`${name}: ${String(cause)}`)
+      })
+      const job = yield* decodeJob(raw).pipe(Effect.mapError((e) => unavailable(`${name}: ${String(e.cause)}`)))
+      if (owner !== undefined && job.tenant !== owner) {
+        return yield* Effect.fail(unavailable(`${name}: its tenant is ${job.tenant}`))
+      }
+      jobs.push(job)
+    }
   }
   const seen = new Set<string>()
   for (const j of jobs) {

@@ -19,7 +19,6 @@
         "DATABASE_URL": "",
         "TEMPORAL_ADDRESS": "",
         "OTEL_EXPORTER_OTLP_ENDPOINT": "",
-        "JOBS_DIR": "${workspaceFolder}/jobs",
         "MCP_OIDC_ISSUER": "http://dex-mcp:5557/dex"
       },
       "console": "integratedTerminal",
@@ -32,7 +31,6 @@
       "cwd": "${workspaceFolder}/packages/control-api",
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["run", "dev"],
-      "env": { "JOBS_DIR": "${workspaceFolder}/jobs" },
       "console": "integratedTerminal",
       "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
     },
@@ -44,7 +42,7 @@
       "cwd": "${workspaceFolder}/packages/control-api",
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["run", "dev"],
-      "env": { "DATABASE_URL": "", "OTEL_EXPORTER_OTLP_ENDPOINT": "", "JOBS_DIR": "${workspaceFolder}/jobs" },
+      "env": { "DATABASE_URL": "", "OTEL_EXPORTER_OTLP_ENDPOINT": "" },
       "console": "integratedTerminal",
       "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
     },
@@ -57,7 +55,7 @@
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["run", "dev"],
       "envFile": "${workspaceFolder}/.env",
-      "env": { "DATABASE_URL": "", "OTEL_EXPORTER_OTLP_ENDPOINT": "", "JOBS_DIR": "${workspaceFolder}/jobs" },
+      "env": { "DATABASE_URL": "", "OTEL_EXPORTER_OTLP_ENDPOINT": "" },
       "console": "integratedTerminal",
       "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
     },
@@ -74,7 +72,7 @@
       "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
     },
     {
-      // One worker for every spec in agents/specs. Needs Temporal, a control API and the spec's model.
+      // One worker for every agent of acme (tenants/acme/agents, agents/specs). Needs Temporal, a control API and the spec's model.
       "name": "Worker: generic",
       "type": "node",
       "request": "launch",

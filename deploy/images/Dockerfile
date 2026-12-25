@@ -2,14 +2,14 @@
 #   docker build -f deploy/images/Dockerfile --target api     -t agent-api .
 #   docker build -f deploy/images/Dockerfile --target worker  -t agent-worker .
 #   docker build -f deploy/images/Dockerfile --target console -t agent-console .
-#   docker build -f deploy/images/Dockerfile --target content -t agent-content .
+#   docker build -f deploy/images/Dockerfile --target content -t agent-content .      (--build-arg "TENANTS=acme": only theirs)
 #   docker build -f deploy/images/Dockerfile --target gateway -t agent-gateway .
 #   docker build -f deploy/images/Dockerfile --target address -t agent-address .   (machines of one's own only)
 # (The box has its own: apps/box/Dockerfile.) deploy/release/push.sh builds them all, and `release`, which names them.
 #
 # api and worker: our code and its third-party code are one bundled file (deploy/bundle/build.mjs). Only Temporal's native
 # worker and Cedar's WebAssembly module stay packages, from the lockfile (deploy/modules/*). No source, no tsx, no compiler.
-# content: what the platform reads from disk (config, jobs, agent specs, skills, catalogs). Not baked into api or worker:
+# content: what the platform reads from disk (config, tenants, agent specs, skills, catalogs). Not baked into api or worker:
 # every one of them must hold the same copy, so each starts after an init step that copies the one content image to a
 # shared volume (`/content`), and api.env and worker.env point there.
 #
@@ -121,15 +121,22 @@ COPY deploy/images/address.sh /address.sh
 ENTRYPOINT ["/address.sh"]
 
 # ---- content: copy it to a shared volume, then stop. settings.sh does the same for an installation's settings. ----
+# content.mjs says what is in it: for every tenant of config/scopes.json, or for those in TENANTS only.
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS content-files
+COPY config /src/config
+COPY tenants /src/tenants
+COPY agents/specs /src/agents/specs
+COPY skills /src/skills
+COPY db-catalog /src/db-catalog
+COPY peer-catalog /src/peer-catalog
+COPY mcp-catalog /src/mcp-catalog
+COPY packs /src/packs
+COPY deploy/images/content.mjs /content.mjs
+ARG TENANTS=
+RUN node /content.mjs /src /content $TENANTS
+
 FROM ${ALPINE_IMAGE} AS content
-COPY config /content/config
-COPY jobs /content/jobs
-COPY agents/specs /content/agents/specs
-COPY skills /content/skills
-COPY db-catalog /content/db-catalog
-COPY peer-catalog /content/peer-catalog
-COPY mcp-catalog /content/mcp-catalog
-COPY packs /content/packs
+COPY --from=content-files /content /content
 COPY deploy/images/settings.sh /settings.sh
 # As the user of the images that read it (node, 1000).
 RUN mkdir /shared && chown 1000:1000 /shared

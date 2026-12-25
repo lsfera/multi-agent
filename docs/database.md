@@ -6,7 +6,7 @@ Items marked [Unverified] are not confirmed.
 job can log in as itself or share a login. It is apart from the MCP catalog (`docs/mcp.md`).
 
 The generic worker (`apps/worker`) serves every data source its tenant has, so an agent that names a query needs no
-code: a spec file in `agents/specs`, or an agent made in the console, where the queries are offered as tools of the
+code: a spec file among the tenant's (`tenants/<tenant>/agents`), or an agent made in the console, where the queries are offered as tools of the
 "database" they come from.
 
 ```
@@ -64,7 +64,7 @@ pnpm --filter @agent-platform/arc-db test
 
 ## The staff agent
 
-`agents/specs/staff-assistant.spec.json` lists the four shop queries; the generic worker serves it. There is no code for
+`tenants/acme/agents/staff-assistant.spec.json` lists the four shop queries; the generic worker serves it. There is no code for
 it: `agents/examples/staff` only tests the spec against the shipped source.
 
 1. Seed the database (above) and put `ANTHROPIC_API_KEY` in `.env`.

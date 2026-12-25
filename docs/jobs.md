@@ -2,8 +2,14 @@
 
 Items marked [Unverified] or "lean" are not decisions.
 
-A **job** is a workflow that can be started: an agent id plus fixed input. It is defined in git (`jobs/*.job.json`, loaded
-with `JOBS_DIR`) or written in the console (below). It reaches people in three steps.
+A **job** is a workflow that can be started: an agent id plus fixed input. It is defined in git
+(`tenants/<tenant>/jobs/*.job.json`, `TENANTS_DIR`) or written in the console (below).
+
+A job file names its `tenant`, which must be the one whose folder it is in: the API does not start otherwise. A folder for a
+tenant that `scopes.json` does not have is not read, and the API says so as it starts. (`JOBS_DIR` still names one folder with
+jobs of any tenant; without `TENANTS_DIR` beside it, only that one is read.)
+
+A job reaches people in three steps.
 
 1. **Definition.** The job, and the agent it names, is deployed from git or saved in the console. Nothing can run or be
    scheduled yet.

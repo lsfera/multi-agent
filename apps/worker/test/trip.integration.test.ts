@@ -1,6 +1,6 @@
 // A team of agents on a real job, end to end: the control API on a real Postgres, the generic worker on a real Temporal
 // server, the travel demo's API over HTTP, and two MCP servers we did not write, in containers. The team runs as it
-// ships in agents/specs. Only the model is scripted, and a stand-in answers for the public holidays API with an answer
+// ships in tenants/acme. Only the model is scripted, and a stand-in answers for the public holidays API with an answer
 // recorded from it, so nothing outside the machine is called. Needs Docker.
 import { staticSecrets } from "@agent-platform/arc-config"
 
@@ -344,7 +344,7 @@ beforeAll(async () => {
   const agents = agentsFolder = await folder()
   const scripted = { provider: "ollama", id: "stand-in" }
   for (const id of ["trip-desk", "scout", "fares", "billing"]) {
-    const spec = await json(`agents/specs/${id}.spec.json`)
+    const spec = await json(`tenants/acme/agents/${id}.spec.json`)
     await writeFile(join(agents, `${id}.spec.json`), JSON.stringify({ ...spec, model: scripted }))
   }
   const plain = {

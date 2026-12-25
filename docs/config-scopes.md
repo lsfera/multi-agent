@@ -68,12 +68,14 @@ never "not configured".
 A mounted directory is also how Kubernetes and the Secrets Store CSI driver deliver secrets, including from cloud secret
 managers [Unverified: not tried]. In the `env` form `a-b` and `a.b` are the same variable.
 
-**Configuration documents** (`CONFIG_PROVIDER`): `scopes.json` and `jobs/*.job.json`, read by the control API at startup.
+**Configuration documents** (`CONFIG_PROVIDER`): `scopes.json` and each tenant's jobs, read by the control API at startup, and
+the agents, read by each worker: `agents/<id>.spec.json` for all tenants, `tenants/<tenant>/agents/<id>.spec.json` for one.
+Skills are always files.
 
 | Provider | Documents are |
 | --- | --- |
-| `file` (default) | the file at `SCOPES_FILE` (default `config/scopes.json`) and the files in `JOBS_DIR` |
-| `env` (needs `PLATFORM_CONFIG`) | one JSON object, `{ "scopes.json": {...}, "jobs/x.job.json": {...} }` |
+| `file` (default) | the file at `SCOPES_FILE` (default `config/scopes.json`) and those in `TENANTS_DIR` (default `tenants`), `AGENTS_DIR` and `JOBS_DIR` |
+| `env` (needs `PLATFORM_CONFIG`) | one JSON object, `{ "scopes.json": {...}, "tenants/acme/jobs/x.job.json": {...} }` |
 | `postgres` | rows of `platform_config` |
 
 Whoever can write the configuration provider sets the organization's keys, the names each tenant may use and the jobs:
@@ -91,7 +93,7 @@ alias pc='pnpm --silent --filter @agent-platform/arc-config platform-config'
 pc init
 printf %s "$VALUE" | pc secret set llm-acme         # values come from stdin only
 pc config put scopes.json config/scopes.json
-pc config put jobs/triage-daily.job.json jobs/triage-daily.job.json
+pc config put tenants/acme/jobs/triage-daily.job.json tenants/acme/jobs/triage-daily.job.json
 pc secret list; pc config list                       # names, when and by which database user
 ```
 

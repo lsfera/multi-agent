@@ -7,14 +7,21 @@
 # Needs a login to the registry, and a buildx builder that builds for PLATFORMS (BUILDX_BUILDER names one). With SIGN=on
 # each image is signed by cosign as whoever runs this: in CI, the workflow itself. The release gets its name and `latest`
 # only then, so what has a name is whole and signed.
+#
+# TENANTS="acme globex" makes one for these tenants only: its content has nothing of the others' (deploy/images/content.mjs).
+# Push each such release to a path of its own, as `latest` is whichever came last.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 to=${1:?usage: push.sh <registry>/<path> [name]}
 name=${2:-$(TZ=UTC git show -s --format=%cd --date=format-local:%Y-%m-%d HEAD)-$(git rev-parse --short=7 HEAD)}
-# What the images and the release are made of. The same files are not released twice.
-files=$(git ls-tree -r HEAD -- package.json pnpm-lock.yaml pnpm-workspace.yaml packages apps deploy policy config jobs \
-  agents/specs skills db-catalog peer-catalog mcp-catalog packs | git hash-object --stdin)
+tenants=${TENANTS:-}
+# What the images and the release are made of. The same files are not released twice for the same tenants.
+files=$({
+  git ls-tree -r HEAD -- package.json pnpm-lock.yaml pnpm-workspace.yaml packages apps deploy policy config tenants \
+    agents/specs skills db-catalog peer-catalog mcp-catalog packs
+  echo "$tenants"
+} | git hash-object --stdin)
 
 if last=$(docker buildx imagetools inspect "$to/release:latest" --format '{{json .Image}}' 2>/dev/null) && grep -q "$files" <<<"$last"; then
   echo "Nothing to release: the last release was made from the same files."
@@ -39,7 +46,7 @@ TEMPORAL_TOOLS_IMAGE=temporalio/admin-tools:1.33.0@sha256:6a92ffde3fd4d949204e32
 images=()
 for part in api worker console content gateway address operator; do
   echo "== $part"
-  build "$part" "type=image,name=$to/$part:$name,push=true"
+  build "$part" "type=image,name=$to/$part:$name,push=true" --build-arg "TENANTS=$tenants"
   images+=("$to/$part@$(docker buildx imagetools inspect "$to/$part:$name" --format '{{.Manifest.Digest}}')")
 done
 sign "${images[@]}"

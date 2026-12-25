@@ -1,7 +1,7 @@
 import { Data, Effect, Option, Redacted } from "effect"
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto"
 import { isSecretName, SecretsError, type SecretStore } from "./secrets"
-import { type ConfigSource, ConfigSourceError } from "./source"
+import { type ConfigSource, ConfigSourceError, directlyIn } from "./source"
 
 // Secrets and configuration documents in PostgreSQL. Secret values are encrypted here (AES-256-GCM), so the database,
 // its backups and its logs only ever hold ciphertext. Readers need SELECT only; the command in main.ts writes.
@@ -91,11 +91,7 @@ export const postgresConfig = (db: Queryable): ConfigSource => {
       ),
     list: (folder) =>
       rows<{ name: string }>(folder, "SELECT name FROM platform_config WHERE starts_with(name, $1)", [`${folder}/`])
-        .pipe(
-          Effect.map((found) =>
-            found.map((r) => r.name.slice(folder.length + 1)).filter((n) => !n.includes("/")).sort()
-          )
-        )
+        .pipe(Effect.map((found) => directlyIn(folder, found.map((r) => r.name))))
   }
 }
 
@@ -173,7 +169,8 @@ export const grantReader = (db: Queryable, role: string, table: "platform_secret
     ? Effect.asVoid(exec(db, `GRANT SELECT ON ${table} TO "${role}"`))
     : Effect.fail(new AdminError({ reason: `not a role name: ${role}` }))
 
-const DOCUMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9][A-Za-z0-9._-]*)?$/
+// As deep as tenants/acme/jobs/triage.job.json.
+const DOCUMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9][A-Za-z0-9._-]*){0,3}$/
 
 export const putDocument = (db: Queryable, name: string, body: string) =>
   Effect.gen(function*() {

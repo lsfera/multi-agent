@@ -119,12 +119,14 @@ describe("postgres config", () => {
     await run(putDocument(db, "scopes.json", `{"a":1}`))
     await run(putDocument(db, "jobs/b.job.json", "{}"))
     await run(putDocument(db, "jobs/a.job.json", "{}"))
+    await run(putDocument(db, "tenants/acme/jobs/c.job.json", "{}"))
     await contract(postgresConfig(db))
   })
 
   it("refuses a document that is not JSON or has a bad name", async () => {
     expect((await failure(putDocument(db, "scopes.json", "{"))).message).toMatch(/not JSON/)
     expect((await failure(putDocument(db, "../x", "{}"))).message).toMatch(/document name/)
+    expect((await failure(putDocument(db, "tenants/../x", "{}"))).message).toMatch(/document name/)
   })
 })
 

@@ -1,8 +1,8 @@
-import { fileConfig } from "@agent-platform/arc-config"
+import { fileConfig, staticConfig, tenantsRoot } from "@agent-platform/arc-config"
 import { CedarLive } from "@agent-platform/cedar"
 import { Effect } from "effect"
-import { execFile } from "node:child_process"
-import { mkdtemp, writeFile } from "node:fs/promises"
+import { execFile, spawn } from "node:child_process"
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
@@ -94,6 +94,69 @@ describe("job definitions", () => {
       (await Effect.runPromise(Effect.result(loadJobs(fileConfig({ documents: {}, folders: { jobs: bad } })))))._tag
     ).toBe("Failure")
   })
+})
+
+describe("the jobs in a tenant's folder", () => {
+  const load = (documents: Record<string, unknown>, tenants = ["acme", "globex"]) =>
+    loadJobs(
+      staticConfig(Object.fromEntries(Object.entries(documents).map(([name, d]) => [name, JSON.stringify(d)]))),
+      tenants
+    )
+  const refusal = async (documents: Record<string, unknown>) =>
+    String((await Effect.runPromise(Effect.flip(load(documents)))).cause)
+  const theirs = job({ id: "globex-check", tenant: "globex" })
+
+  it("are loaded for each tenant there is, beside those that name their tenant in the folder of jobs", async () => {
+    const content = {
+      "jobs/old.job.json": job({ id: "old" }),
+      "tenants/acme/jobs/mine.job.json": job({ id: "mine" }),
+      "tenants/globex/jobs/theirs.job.json": theirs
+    }
+    const named = (jobs: readonly Job[]) => jobs.map((j) => `${j.tenant} ${j.id}`)
+    expect(named(await Effect.runPromise(load(content)))).toEqual(["acme old", "acme mine", "globex globex-check"])
+    // An installation without globex, from the same content.
+    expect(named(await Effect.runPromise(load(content, ["acme"])))).toEqual(["acme old", "acme mine"])
+  })
+
+  it("cannot be another tenant's, or have an id that is taken by one", async () => {
+    expect(await refusal({ "tenants/acme/jobs/x.job.json": theirs }))
+      .toBe("tenants/acme/jobs/x.job.json: its tenant is globex")
+    expect(
+      await refusal({
+        "tenants/acme/jobs/x.job.json": job({ id: "globex-check" }),
+        "tenants/globex/jobs/x.job.json": theirs
+      })
+    ).toBe("duplicate job id globex-check")
+  })
+
+  it("load as they are in this repository, each for a team its tenant has", async () => {
+    const { tenants } = JSON.parse(await readFile(join(tenantsRoot, "../config/scopes.json"), "utf8")) as {
+      tenants: Record<string, { teams: string[] }>
+    }
+    const source = fileConfig({ documents: {}, folders: { tenants: tenantsRoot } })
+    const jobs = await Effect.runPromise(loadJobs(source, Object.keys(tenants)))
+    expect(jobs.map((j) => j.id)).toContain("holidays-italy")
+    expect(jobs.filter((j) => j.team && !tenants[j.tenant]!.teams.includes(j.team))).toEqual([])
+  })
+
+  it("stop the API when one is wrong, which says which, and what content it has no tenant for", async () => {
+    const root = await mkdtemp(join(tmpdir(), "tenants-"))
+    await mkdir(join(root, "acme", "jobs"), { recursive: true })
+    await mkdir(join(root, "acmee"))
+    await writeFile(join(root, "README.md"), "Not a tenant.")
+    await writeFile(join(root, "acme", "jobs", "x.job.json"), JSON.stringify(theirs))
+    const { TEMPORAL_ADDRESS: _t, DATABASE_URL: _d, OIDC_ISSUER: _o, JOBS_DIR: _j, ...env } = process.env
+    const server = spawn(process.execPath, ["--import", "tsx", "src/edge/server.ts"], {
+      env: { ...env, AUTH_MODE: "dev", PORT: "0", HOOK_PORT: "0", TENANTS_DIR: root },
+      stdio: ["ignore", "pipe", "pipe"]
+    })
+    let said = ""
+    server.stdout.on("data", (d) => (said += d))
+    server.stderr.on("data", (d) => (said += d))
+    expect(await new Promise((resolve) => server.once("close", resolve))).not.toBe(0)
+    expect(said).toContain("tenants/acme/jobs/x.job.json: its tenant is globex")
+    expect(said).toMatch(/no such tenant: the content of acmee$/m)
+  }, 60_000)
 })
 
 const acme = tenantId("acme")

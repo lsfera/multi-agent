@@ -222,7 +222,7 @@ beforeAll(async () => {
   await writeFile(join(catalog, "hosted-kb", "manifest.json"), JSON.stringify(manifest))
   // The staff agent as it ships, on the scripted model.
   agents = await mkdtemp(join(tmpdir(), "staff-specs-"))
-  const staff = JSON.parse(await readFile(repo("agents/specs/staff-assistant.spec.json"), "utf8"))
+  const staff = JSON.parse(await readFile(repo("tenants/acme/agents/staff-assistant.spec.json"), "utf8"))
   await writeFile(
     join(agents, "staff-assistant.spec.json"),
     JSON.stringify({ ...staff, model: { provider: "ollama", id: "stand-in" } })
@@ -241,7 +241,7 @@ beforeAll(async () => {
   await Effect.runPromise(store.ensureSchema())
   const jobs = await Promise.all(
     ["staff-customer-check", "staff-refund-review"].map(async (id) =>
-      Effect.runPromise(decodeJob(JSON.parse(await readFile(repo(`jobs/${id}.job.json`), "utf8"))))
+      Effect.runPromise(decodeJob(JSON.parse(await readFile(repo(`tenants/acme/jobs/${id}.job.json`), "utf8"))))
     )
   )
   app = createApp({
@@ -252,7 +252,7 @@ beforeAll(async () => {
     ingestToken: "ingest",
     scopes,
     jobs,
-    skills: { list: () => skillCatalog.list() },
+    skills: { list: () => skillCatalog.list(), ownOf: () => [] },
     dataSources: await Effect.runPromise(loadDataSources(dbCatalogRoot)),
     plugins: await Effect.runPromise(loadPluginCatalog(catalog, staticSecrets({ "hosted-kb-acme": ["the-key"] })))
   })

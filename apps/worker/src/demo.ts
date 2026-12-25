@@ -39,7 +39,7 @@ const single = (file: string, env: Record<string, string> = {}): ReadonlyArray<P
   hookPort: 8788,
   consolePort: 5173,
   database: "platform_demo",
-  env: { JOBS_DIR: `${root}jobs`, ...env }
+  env
 }]
 
 const supply = `${root}agents/examples/supply`
