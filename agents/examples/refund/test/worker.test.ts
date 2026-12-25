@@ -18,6 +18,27 @@ import { demoServices } from "../src/demo-services"
 import { buildRegistry } from "../src/domain"
 import { address, freshStore } from "./harness"
 
+/** A worker of its own on `taskQueue` whose model does `next`. */
+const workerWith = async (taskQueue: string, next: Brain["Service"]["next"], at = address) => {
+  const layer = runtimeLayer({
+    tenant: "acme",
+    registry: buildRegistry(demoServices()),
+    policy: CedarPolicyLive,
+    limits: fixedLimits(1000),
+    brain: Layer.succeed(Brain, { next }),
+    reporter: storeReporterLayer(await freshStore())
+  })
+  const fiber = Effect.runFork(Effect.scoped(runWorker({ layer, taskQueue, temporal: openTemporal(at) })))
+  return () => Effect.runPromise(Fiber.interrupt(fiber))
+}
+
+const refund = (client: Client, taskQueue: string) =>
+  client.workflow.start("agentRun", {
+    taskQueue,
+    workflowId: `run-${randomUUID()}`,
+    args: [{ agentId: "refund-agent", tenant: "acme", requester: "dave", input: { orderId: "order-123" } }]
+  })
+
 describe("worker entrypoint", () => {
   it("fails startup before polling when the services do not build", async () => {
     const broken = runtimeLayer({
@@ -117,4 +138,61 @@ describe("worker entrypoint", () => {
       await between.close()
     }
   }, 60_000)
+})
+
+// Each takes half a minute or more, the time Temporal waits for a sign of life, so they go side by side.
+describe.concurrent("a model call under way", () => {
+  const finish = Effect.succeed({ type: "finish", output: {} })
+
+  it("is soon made by another worker when its own is cut off, which gives it up once it is back", async () => {
+    const taskQueue = `worker-${randomUUID()}`
+    const [host, port] = address.split(":") as [string, string]
+    const between = await relay(host, Number(port))
+    let call: "none" | "under way" | "given up" = "none"
+    const stopLost = await workerWith(
+      taskQueue,
+      () =>
+        Effect.sync(() => (call = "under way")).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() => Effect.sync(() => (call = "given up")))
+        ),
+      `127.0.0.1:${between.port}`
+    )
+    const connection = await Connection.connect({ address })
+    try {
+      const run = await refund(new Client({ connection }), taskQueue)
+      await expect.poll(() => call, { timeout: 20_000 }).toBe("under way")
+      between.cut(true)
+      const lost = Date.now()
+      const stop = await workerWith(taskQueue, () => finish)
+      expect(((await run.result()) as RunResult).status).toBe("succeeded")
+      expect(Date.now() - lost).toBeLessThan(60_000) // not the two minutes a call may take
+      expect(call).toBe("under way")
+      between.cut(false)
+      await expect.poll(() => call, { timeout: 30_000 }).toBe("given up")
+      await stop()
+    } finally {
+      await connection.close()
+      await stopLost()
+      await between.close()
+    }
+  }, 120_000)
+
+  it("is left to finish and made once, however long it takes within its time", async () => {
+    const taskQueue = `worker-${randomUUID()}`
+    let asked = 0
+    const stop = await workerWith(
+      taskQueue,
+      () => Effect.sync(() => void asked++).pipe(Effect.andThen(Effect.sleep("45 seconds")), Effect.andThen(finish))
+    )
+    const connection = await Connection.connect({ address })
+    try {
+      const run = await refund(new Client({ connection }), taskQueue)
+      expect(((await run.result()) as RunResult).status).toBe("succeeded")
+      expect(asked).toBe(1)
+    } finally {
+      await connection.close()
+      await stop()
+    }
+  }, 120_000)
 })

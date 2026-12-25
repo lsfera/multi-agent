@@ -97,7 +97,8 @@ A new scenario is then a source, an agent and a job, as files (in
 - It looks for changes to spec files, console agents, integrations, the tenant's data sources and its grants every 5 s,
   and starts its Temporal worker again when what it serves changes. Calls under way are finished first (up to 2 minutes,
   also when the process is stopped); new work waits until then. With none under way it waits 10 s at most for a Temporal that
-  does not answer. A run whose agent or a source it reads changed then
+  does not answer. A model call lost with its worker, or on its way to one that was stopping, is made again by another after
+  30 s, and so is one whose worker cannot reach Temporal for that long. A run whose agent or a source it reads changed then
   stops, a minute later, unless another worker still has what it began with ([jobs.md](jobs.md#versions)).
 - A spec file that cannot be read or is not a valid spec is reported once, and the worker keeps serving the last set of
   files that was good until it is fixed.

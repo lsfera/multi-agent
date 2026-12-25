@@ -319,8 +319,8 @@ way to make both databases carry more. S4 looks at it once the clusters are meas
    for own machines, content in the images. In CI with three throwaway Docker daemons as hosts: one is killed while
    runs are under way. No request fails after its first retry, no run is lost, and S1's limits hold.
    *Built 2026-12-24:* [hosts.md](hosts.md), `deploy/hosts`. The three machines were released in 40 s and the address moved
-   in 3 s. Left for S5: a model call on a lost worker is made again only when its 2 minutes are over. A sign of life from
-   the worker during the call would show the loss within seconds.
+   in 3 s. A model call on a lost worker was made again only when its 2 minutes were over; since 2026-12-25 the worker
+   gives a sign of life during the call, and it is made again after 30 s.
 4. **S4, Postgres, Temporal and sign-in.** The same test now kills the host with the elected Postgres: nothing
    confirmed is lost, and every run goes on. Temporal measured again with 512 shards.
 5. **S5, worker hosts.** The installer on every host, with a status for each; pools; the number that a group of

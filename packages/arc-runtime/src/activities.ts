@@ -52,6 +52,12 @@ const unexpected = (cause: Cause.Cause<unknown>): Error => {
 }
 
 /**
+ * How often a step says that it is still going, where the workflow asks for it (`heartbeatTimeout`, three times this):
+ * a step lost with its worker is then soon made by another one.
+ */
+export const SIGN_OF_LIFE_MS = 10_000
+
+/**
  * The edge. This is the only place the Effect runtime runs for agent execution: each Temporal activity
  * runs one core program on a shared ManagedRuntime built from the Layers the use case supplies.
  * Workflow code stays plain TypeScript (deterministic) and never imports Effect.
@@ -103,8 +109,11 @@ export function createRuntimeActivities<E>(layer: Layer.Layer<RuntimeServices, E
         Effect.annotateLogs({ runId })
       )
     const signal = context?.cancellationSignal
+    // Temporal's answer to a sign of life may be that it has given the step up: `signal` then breaks it off here too.
+    const alive = info?.heartbeatTimeoutMs ? setInterval(() => context?.heartbeat(), SIGN_OF_LIFE_MS) : undefined
     // The program's own errors are mapped here; what is left (building the layers) is thrown as it is.
     const exit = await runtime.runPromiseExit(prepared.pipe(Effect.mapError(toTemporalError)), signal ? { signal } : {})
+      .finally(() => clearInterval(alive))
     if (Exit.isSuccess(exit)) return exit.value
     const failure = Cause.findErrorOption(exit.cause)
     throw Option.isSome(failure) && failure.value instanceof Error ? failure.value : unexpected(exit.cause)

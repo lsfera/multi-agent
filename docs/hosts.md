@@ -257,8 +257,8 @@ Tried with three machines, each of them control and worker host, with runs under
 - Another had the address after about 3 s. Requests in between waited or failed, and each that failed succeeded when it was
   tried again 5 s later.
 - No run was lost, and there were never more at work than their job allows.
-- **A run whose model call was on the lost machine waits up to 2 minutes** before another worker makes the call again: that
-  is when Temporal gives the call up.
+- **A run whose model call was on the lost machine waits up to half a minute** before another worker makes the call again: a
+  worker says every 10 s that a call is still going, and Temporal gives the call up after 30 s without a sign.
 - When the machine came back, its containers started by themselves. The address stayed where it was.
 
 In a release of all three machines a caller had at most one connection cut each time the address moved. A browser makes

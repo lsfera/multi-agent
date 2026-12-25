@@ -2,7 +2,7 @@ import { NativeConnection, Worker } from "@temporalio/worker"
 import { Config, Data, Duration, Effect, type Layer, type Scope } from "effect"
 import { readFileSync } from "node:fs"
 import { setTimeout as pause } from "node:timers/promises"
-import { createRuntimeActivities } from "./activities"
+import { createRuntimeActivities, SIGN_OF_LIFE_MS } from "./activities"
 import { tenantNamespace, tenantQueue } from "./queues"
 import type { RuntimeServices } from "./services"
 import {
@@ -177,6 +177,7 @@ export const runWorker = <E>(
             ? { workflowsPath }
             : { workflowBundle: { code: readFileSync(o.workflowBundle, "utf8") } }),
           activities,
+          maxHeartbeatThrottleInterval: SIGN_OF_LIFE_MS, // or the SDK holds them back until the last seconds
           ...(o.steps === undefined ? {} : { maxConcurrentActivityTaskExecutions: o.steps }),
           ...(o.drainTime === undefined ? {} : { shutdownGraceTime: Duration.toMillis(o.drainTime) })
         })
