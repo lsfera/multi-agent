@@ -134,11 +134,6 @@ release=$(needed RELEASE "$images")
 
 # ---- Machines that keep the database and Temporal: what these need is made ----
 
-pack_folder() {
-  local parts=(platform) part
-  for part in tenants base keys; do [ ! -d "$folder/$part" ] || parts+=("$part"); done
-  pack -C "$folder" "${parts[@]}"
-}
 prepare() { # on the machine in use, which only lends its Docker
   operator=$(needed OPERATOR_IMAGE "$images")
   say "$release: keys, passwords and credentials"
@@ -177,10 +172,7 @@ base_up() { # everything the machine in use has of base
   }
 }
 namespaces() {
-  pack_folder
-  run --network platform-base --env TEMPORAL_ADDRESS=temporal:7233 --env TEMPORAL_TLS_CA=/work/platform/temporal-ca.pem \
-    --entrypoint sh "$operator" -c 'tar -x -C /work && node operator.mjs namespaces /work' <"$work/in" ||
-    fail "the tenants have no place in Temporal"
+  operate namespaces /work || fail "the tenants have no place in Temporal"
   finish
 }
 

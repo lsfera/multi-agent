@@ -6,7 +6,7 @@ import { BadRequest } from "../domain/errors"
 import { canonical } from "../domain/jobs"
 import type { User } from "../domain/types"
 import { agentVersion } from "../domain/versions"
-import type { AuditStore, DefinitionStore } from "../store/store"
+import type { AuditStore, DefinitionStore, MoveStore } from "../store/store"
 import { keepVersion, parse, require_, SchedulesTag, settingsRef, store } from "./core"
 import { IngestRegistrationSchema } from "./ingest"
 import { reconcileSchedules } from "./jobs"
@@ -24,6 +24,8 @@ export const listAgents = Effect.fn("api.listAgents")(function*(user: User) {
 export const ingestAgent = Effect.fn("api.ingestAgent")(function*(body: unknown) {
   const registration = yield* parse(IngestRegistrationSchema, body)
   const agent = toAgent(registration)
+  // Nothing more is written of a tenant that has moved: a worker still going here serves nobody.
+  if ((yield* store((s: MoveStore) => s.getMove(agent.tenant)))?.state === "moved") return { current: false }
   // A worker that has not yet noticed a deletion must not bring the agent back.
   if (agent.source === "console") {
     const made = yield* store((s: DefinitionStore) => s.listAgentDefinitions(agent.tenant))
@@ -51,7 +53,7 @@ export const ingestAgent = Effect.fn("api.ingestAgent")(function*(body: unknown)
   if (standing === "changed") {
     const ts = yield* nowIso
     yield* store((s: AuditStore) =>
-      s.appendAudit({ runId: "-", ts, step: "agent.registered", outcome: `${agent.id} for ${agent.tenant}` })
+      s.appendTenantAudit(agent.tenant, { ts, step: "agent.registered", outcome: `${agent.id} for ${agent.tenant}` })
     )
   }
   if ((yield* Ref.get(owed)).has(agent.tenant)) yield* reconcileSchedules(agent.tenant)

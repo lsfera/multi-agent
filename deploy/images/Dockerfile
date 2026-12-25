@@ -46,7 +46,8 @@ RUN pnpm install --frozen-lockfile --ignore-scripts \
 
 FROM deps AS bundle
 COPY deploy/bundle ./deploy/bundle
-RUN cd packages/control-api && node --import tsx ../../deploy/bundle/build.mjs api /out
+RUN cd packages/control-api && node --import tsx ../../deploy/bundle/build.mjs api /out \
+  && node --import tsx ../../deploy/bundle/build.mjs move /out
 RUN cd apps/worker && node --import tsx ../../deploy/bundle/build.mjs worker /out
 RUN pnpm --filter @agent-platform/api-modules deploy --prod --legacy /modules/api \
   && pnpm --filter @agent-platform/worker-modules deploy --prod --legacy /modules/worker
@@ -64,14 +65,16 @@ RUN case "$TARGETARCH" in amd64) keep=x86_64-unknown-linux-gnu ;; arm64) keep=aa
   && cd /modules/worker/node_modules/.pnpm/@temporalio+core-bridge@*/node_modules/@temporalio/core-bridge/releases \
   && test -d "$keep" && find . -mindepth 1 -maxdepth 1 ! -name "$keep" -exec rm -r {} +
 
-# ---- api: the control API (8787) and the hook port (8788) ----
+# ---- api: the control API (8787) and the hook port (8788); and move.mjs, the operator's command that moves a tenant to
+# another installation, whose files are in /moves (deploy/hosts/move.sh) ----
 FROM ${NODE_IMAGE} AS api
 WORKDIR /app
 COPY --from=bundle /modules/api/node_modules ./node_modules
-COPY --from=bundle /out/api.mjs ./api.mjs
+COPY --from=bundle /out/api.mjs /out/move.mjs ./
 COPY policy ./policy
 COPY deploy/images/api.env ./api.env
 ENV NODE_ENV=production POLICY_DIR=/app/policy
+RUN mkdir /moves && chown node:node /moves
 USER node
 EXPOSE 8787 8788
 ENTRYPOINT ["node", "--env-file=/app/api.env", "--env-file-if-exists=/settings/env", "/app/api.mjs"]

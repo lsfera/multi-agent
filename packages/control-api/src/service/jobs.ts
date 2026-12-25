@@ -9,6 +9,7 @@ import { nowIso } from "../domain/clock"
 import type { ScheduledJob } from "../domain/controller"
 import { BadRequest, Conflict, NotFound, SchedulesNotSet, Unavailable } from "../domain/errors"
 import { AdmitBodySchema, canonical, type Job, jobHash } from "../domain/jobs"
+import { isAtWork } from "../domain/moves"
 import { manualRunId, testRunId } from "../domain/run-ids"
 import { isDbSlot, isLlmSlot, resolve, type Scopes } from "../domain/scopes"
 import type { AdmissionStatus, Agent, Binding, JobAdmission, JobGrants, JobView, User } from "../domain/types"
@@ -21,7 +22,15 @@ import {
   typedVersion,
   type Version
 } from "../domain/versions"
-import type { AuditStore, ConfigStore, DefinitionStore, LockStore, RunStore, VersionStore } from "../store/store"
+import type {
+  AuditStore,
+  ConfigStore,
+  DefinitionStore,
+  LockStore,
+  MoveStore,
+  RunStore,
+  VersionStore
+} from "../store/store"
 import { partOfPack } from "./checks"
 import {
   allowed,
@@ -279,7 +288,7 @@ export const tenantJobs = Effect.fn("api.tenantJobs")(function*(tenant: TenantId
 })
 
 /** Every job of the tenant, with whether its admission still holds. */
-export const tenantJobContexts = (user: User) => Effect.gen(function*() {
+export const tenantJobContexts = (user: Pick<User, "tenant">) => Effect.gen(function*() {
   const mine = yield* tenantJobs(user.tenant)
   const admissions = yield* store((s: DefinitionStore) => s.listAdmissions(user.tenant))
   const agents = yield* store((s: DefinitionStore) => s.listAgents(user.tenant))
@@ -422,12 +431,18 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
     }), { concurrency: "unbounded" })
 })
 
-/** Jobs whose admission is current, across tenants: exactly the ones allowed to have a schedule. */
+/**
+ * Jobs whose admission is current, across the tenants at work here: exactly the ones allowed to have a schedule. For a
+ * tenant that has just come, with each schedule paused or not as it was where it came from.
+ */
 const activeJobs = Effect.gen(function*() {
   const git = yield* JobsTag
   const made = yield* store((s: DefinitionStore) => s.listAllJobDefinitions())
+  const moves = new Map((yield* store((s: MoveStore) => s.listMoves())).map((m) => [m.tenant, m]))
   const out: ScheduledJob[] = []
   for (const tenant of new Set([...git.map((j) => j.tenant), ...made.map((d) => d.tenant)])) {
+    const move = moves.get(tenant)
+    if (!isAtWork(move)) continue
     const admissions = yield* store((s: DefinitionStore) => s.listAdmissions(tenant))
     const agents = yield* store((s: DefinitionStore) => s.listAgents(tenant))
     const sources = yield* tenantSources(tenant)
@@ -438,7 +453,13 @@ const activeJobs = Effect.gen(function*() {
       const bound = jobBindingsHash(scopes, bindings, j, agent, sources, agents)
       const c = jobContext(j, admissions, agents, sources, bound)
       if (c.status === "admitted" && c.admission) {
-        out.push({ job: j, approvalWaivers: c.admission.waivedTools, release: runRelease(c.release) })
+        const paused = move?.schedules?.[j.id]
+        out.push({
+          job: j,
+          approvalWaivers: c.admission.waivedTools,
+          release: runRelease(c.release),
+          ...(paused === undefined ? {} : { paused })
+        })
       }
     }
   }
@@ -555,26 +576,33 @@ export const testRelease = Effect.fn("api.testRelease")(function*(user: User, id
   yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id })
   const { job, ref, release } = yield* ownJob(user, id)
   yield* require_(user, "jobs/test", ref)
+  return yield* startReleaseTest(job, release, user.id)
+})
+
+export const NEEDS_A_PERSON = "this agent talks with a person: try it in Chat instead"
+
+/** The same, once it is known that whoever asks may. */
+export const startReleaseTest = Effect.fnUntraced(function*(job: Job, release: ReleaseVersion, by: string) {
   if (!job.test) return yield* Effect.fail(new Conflict({ reason: "this job has no test: give it one" }))
-  const agent = (yield* store((s: DefinitionStore) => s.listAgents(user.tenant))).find((a) => a.id === job.agentId)
+  const agent = (yield* store((s: DefinitionStore) => s.listAgents(job.tenant))).find((a) => a.id === job.agentId)
   if (!agent) {
     return yield* Effect.fail(
       new Conflict({ reason: `agent ${job.agentId} is not registered: is a worker serving it?` })
     )
   }
   if (agent.conversation) {
-    return yield* Effect.fail(new Conflict({ reason: "this agent talks with a person: try it in Chat instead" }))
+    return yield* Effect.fail(new Conflict({ reason: NEEDS_A_PERSON }))
   }
   const sources = yield* tenantSources(job.tenant)
-  const agents = yield* store((s: DefinitionStore) => s.listAgents(user.tenant))
-  if (!(yield* workerServes(user.tenant, job, agent, sources, agents)).serves) return yield* Effect.fail(notServed)
+  const agents = yield* store((s: DefinitionStore) => s.listAgents(job.tenant))
+  if (!(yield* workerServes(job.tenant, job, agent, sources, agents)).serves) return yield* Effect.fail(notServed)
   const limits = yield* requireRoom(job.tenant, job)
   const runId = testRunId(job.id, yield* Effect.sync(() => randomUUID()))
   const controller = yield* ControllerTag
   yield* controller.start(runId, {
     agentId: job.agentId,
     tenant: job.tenant,
-    requester: user.id,
+    requester: by,
     input: job.input,
     jobId: job.id,
     jobVersion: jobHash(job),
@@ -586,15 +614,15 @@ export const testRelease = Effect.fn("api.testRelease")(function*(user: User, id
     id: runId,
     tenant: job.tenant,
     agentId: job.agentId,
-    requester: user.id,
+    requester: by,
     startedAt: at,
     trial: true
   }, limits)
   yield* store((s: DefinitionStore) =>
-    s.insertReleaseTest({ tenant: job.tenant, jobId: job.id, release: release.hash, runId, by: user.id, at })
+    s.insertReleaseTest({ tenant: job.tenant, jobId: job.id, release: release.hash, runId, by, at })
   )
   yield* store((s: AuditStore) =>
-    s.appendAudit({ runId, ts: at, step: "job.tested", outcome: `${job.id} release ${release.hash} by ${user.id}` })
+    s.appendAudit({ runId, ts: at, step: "job.tested", outcome: `${job.id} release ${release.hash} by ${by}` })
   )
   return { runId }
 })
@@ -610,8 +638,7 @@ export const setJobPaused = Effect.fn("api.setJobPaused")(function*(user: User, 
   yield* controller.setSchedulePaused(job.id, job.tenant, paused, `${paused ? "paused" : "resumed"} by ${user.id}`)
   const at = yield* nowIso
   yield* store((s: AuditStore) =>
-    s.appendAudit({
-      runId: "-",
+    s.appendTenantAudit(user.tenant, {
       ts: at,
       step: "job.schedule",
       outcome: `${job.id} ${paused ? "paused" : "resumed"} by ${user.id}`
@@ -695,8 +722,7 @@ export const admitJob = Effect.fn("api.admitJob")(function*(user: User, id: JobI
   }
   yield* store((s: DefinitionStore) => s.putAdmission(admission))
   yield* store((s: AuditStore) =>
-    s.appendAudit({
-      runId: "-",
+    s.appendTenantAudit(user.tenant, {
       ts: approvedAt,
       step: "job.admitted",
       outcome: `${job.id} by ${user.id}; release ${release.hash}; view ${grants.view.join(",") || "-"}; edit ${
@@ -715,7 +741,7 @@ export const revokeJob = Effect.fn("api.revokeJob")(function*(user: User, id: Jo
   yield* store((s: DefinitionStore) => s.deleteAdmission(job.tenant, job.id))
   const at = yield* nowIso
   yield* store((s: AuditStore) =>
-    s.appendAudit({ runId: "-", ts: at, step: "job.revoked", outcome: `${job.id} by ${user.id}` })
+    s.appendTenantAudit(user.tenant, { ts: at, step: "job.revoked", outcome: `${job.id} by ${user.id}` })
   )
   yield* reconcileSchedules(job.tenant)
   return { ok: true }

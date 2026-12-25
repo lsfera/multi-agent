@@ -111,6 +111,33 @@ describe("a server of one's own, set up with the command", () => {
     expect(Number(config!.workflowExecutionRetentionTtl!.seconds)).toBe(7 * 86_400)
   }, 120_000)
 
+  it("deletes the namespace of a tenant that is gone, with its runs, and of no other", async () => {
+    await writeFile(join(dir, "scopes.json"), JSON.stringify({ tenants: { acme: {}, globex: {}, gone: {} } }))
+    expect((await command("namespace", "gone")).code).toBe(0)
+    const { out: token } = await command("token", "gone")
+    await vi.waitFor(async () => expect(await asks(token, "agents-gone")).toBe("ok"), {
+      timeout: 20_000,
+      interval: 500
+    })
+    expect(await command("forget", "gone")).toMatchObject({
+      code: 1,
+      said: "scopes.json has gone: take it out there first"
+    })
+    await writeFile(join(dir, "scopes.json"), JSON.stringify({ tenants: { acme: {}, globex: {} } }))
+    expect(await command("forget", "gone")).toMatchObject({
+      code: 0,
+      said: "deleted agents-gone, with every run in it"
+    })
+    await vi.waitFor(async () => expect(await asks(token, "agents-gone")).not.toBe("ok"), {
+      timeout: 30_000,
+      interval: 500
+    })
+    expect((await command("forget", "gone")).said).toBe("there is no agents-gone")
+    expect((await command("forget", "default/../x")).code).toBe(1)
+    const { out: other } = await command("token", "acme")
+    expect(await asks(other, "agents-acme")).toBe("ok")
+  }, 90_000)
+
   it("gives a worker a credential for its tenant's namespace, and the API one for all", async () => {
     const worker = await command("token", "acme")
     expect(worker).toMatchObject({ code: 0, said: expect.stringMatching(/^opens agents-acme until \d{4}-\d\d-\d\d$/) })

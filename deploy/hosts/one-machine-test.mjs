@@ -10,38 +10,8 @@
 // What FROM, PLATFORMS and KEEP do is in test-kit.mjs.
 import { existsSync } from "node:fs"
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
-import https from "node:https"
 import { join } from "node:path"
-import { certificate, docker, env, nameOf, ran, say, test, until } from "./test-kit.mjs"
-
-/**
- * The model and the API: the agent reads, then orders, which a person must approve, then ends. GET /orders tells them, and
- * GET /alerts what the alarm of the copies said.
- */
-const stub = `
-const http = require("node:http")
-const orders = []
-const alerts = []
-http.createServer((request, response) => {
-  let body = ""
-  request.on("data", (d) => (body += d))
-  request.on("end", () => {
-    response.setHeader("content-type", "application/json")
-    if (request.url === "/alerts" && request.method === "POST") alerts.push(JSON.parse(body).text)
-    if (request.url === "/alerts") return response.end(JSON.stringify(alerts))
-    if (request.url.startsWith("/orders") && request.method === "POST") orders.push(JSON.parse(body))
-    if (request.url.startsWith("/orders")) return response.end(JSON.stringify(orders))
-    if (request.method === "GET") return response.end(JSON.stringify([{ id: "I-1", count: 0 }]))
-    const user = JSON.parse(body).messages[1].content
-    const done = user.split(/kind="tool_result/).length - 1
-    const who = /order-for-(\\w+)/.exec(user)[1]
-    const [name, args] = [["stock__listItems", {}], ["stock__orderItem", { item: who }], ["finish_run", { answer: "done" }]][done]
-    response.end(JSON.stringify({ choices: [{
-      finish_reason: "tool_calls",
-      message: { content: "", tool_calls: [{ function: { name, arguments: JSON.stringify(args) } }] }
-    }] }))
-  })
-}).listen(9000)`
+import { certificate, docker, env, nameOf, people, ran, say, stub, test, until } from "./test-kit.mjs"
 
 /** Asks Temporal about acme's namespace with a credential, over bare HTTP/2, and says gRPC's code: 0 is an answer, 7 a refusal. */
 const asksTemporal = `
@@ -107,47 +77,7 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
   const model = env({ OLLAMA_URL: `http://${upstream}:9000`, REST_INTERNAL_HOSTS: upstream })
   await put("tenants/acme/settings.env", model)
 
-  // ---- People, over HTTPS ----
-
-  /** One request to the machine: its status and its body, as the certificate of the folder allows. */
-  const call = async (method, path, token, body) => {
-    const ca = await readFile(join(folder, "gateway/tls.crt"))
-    return new Promise((resolve, reject) => {
-      const headers = { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }
-      const request = https.request(
-        `https://${machine.address}${path}`,
-        { method, ca, headers, timeout: 5_000 },
-        (r) => {
-          let text = ""
-          r.on("data", (d) => (text += d))
-          r.on("end", () => resolve({ status: r.statusCode, text }))
-        }
-      )
-      request.on("timeout", () => request.destroy(new Error(`${method} ${path}: no answer`)))
-      request.on("error", reject)
-      request.end(body === undefined ? undefined : JSON.stringify(body))
-    })
-  }
-  const tokens = {}
-  const signIn = async (who) => {
-    const answer = await fetch(`${issuer}/token`, {
-      method: "POST",
-      body: new URLSearchParams({
-        grant_type: "password",
-        client_id: "console",
-        username: `${who}@${who === "zed" ? "globex" : "acme"}.test`,
-        password: "password",
-        scope: "openid email profile"
-      })
-    })
-    tokens[who] = (await answer.json()).id_token
-  }
-  const ask = (who, method, path, body) => call(method, path, tokens[who], body)
-  const ok = async (...args) => {
-    const { status, text } = await ask(...args)
-    if (status !== 200) throw new Error(`${args[1]} ${args[2]}: ${status} ${text}`)
-    return JSON.parse(text)
-  }
+  const { admitted, ask, call, ok, signIn, ...acme } = people(issuer, folder, () => machine.address)
 
   // ---- The installation, from nothing ----
 
@@ -177,82 +107,16 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
 
   // ---- An agent that orders, with a person's approval ----
 
-  await ok("carol", "POST", "/api/integrations", {
-    id: "stock",
-    baseUrl: `http://${upstream}:9000`,
-    document: {
-      openapi: "3.0.0",
-      info: { title: "Stock" },
-      paths: {
-        "/items": { get: { operationId: "listItems" } },
-        "/orders": {
-          post: {
-            operationId: "orderItem",
-            requestBody: {
-              content: {
-                "application/json": {
-                  schema: { type: "object", required: ["item"], properties: { item: { type: "string" } } }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    operations: [
-      { id: "listItems", description: "Items", classification: "internal" },
-      { id: "orderItem", description: "Orders one", classification: "internal" }
-    ]
-  })
-  await ok("carol", "POST", "/api/definitions/agents", {
-    id: "stock-clerk",
-    name: "Stock clerk",
-    description: "Reads the stock and orders",
-    riskTier: "standard",
-    instructions: "Read, order, then answer.",
-    tools: ["stock.listItems", "stock.orderItem"],
-    output: { answer: { type: "string", description: "The answer" } },
-    limits: { maxSteps: 10, approvalTimeoutMs: 3_600_000 },
-    model: { provider: "ollama", id: "stand-in" }
-  })
+  await acme.stockClerk("carol", upstream)
   for (const who of ["one", "two", "three", "four"]) {
-    await ok("carol", "POST", "/api/definitions/jobs", {
-      id: `order-${who}`,
-      name: `Order for ${who}`,
-      agentId: "stock-clerk",
-      input: { what: `order-for-${who}` },
-      manual: true
-    })
-    const job = async () => (await ok("mia", "GET", "/api/jobs")).find((j) => j.id === `order-${who}`)
-    await until("the worker serves the agent", 60, async () => (await job())?.agent)
-    await until("the job is admitted", 30, async () =>
-      (await ask("mia", "POST", `/api/jobs/order-${who}/admit`, {
-        release: (await job()).release,
-        view: ["operator", "approver"],
-        edit: [],
-        run: ["operator"]
-      })).status === 200)
+    await admitted("carol", "mia", { id: `order-${who}`, input: { what: `order-for-${who}` } })
   }
   const orders = async () => (await fetch(`http://${upstream}:9000/orders`).then((r) => r.json())).map((o) => o.item)
-  const waiting = async (runId) =>
-    (await ok("alice", "GET", "/api/approvals?status=pending")).find((a) => a.runId === runId)
-  const start = async (who) => {
-    const { runId } = await ok("bob", "POST", `/api/jobs/order-${who}/run`, {})
-    // It asks first and says so in its record after that: only then does it write nothing more until it is answered.
-    await until(`the run for ${who} waits for its approval`, 60, async () => {
-      const { run } = await ok("bob", "GET", `/api/runs/${runId}`)
-      return run.status === "waiting_approval" && waiting(runId)
-    })
-    return runId
-  }
+  const start = (who) => acme.startOrder("bob", "alice", `order-${who}`)
   const approve = async (runId, who) => {
-    await ok("alice", "POST", `/api/approvals/${(await waiting(runId)).id}/decision`, { approved: true })
-    const run = await until(`the run for ${who} ends`, 90, async () => {
-      const { run } = await ok("bob", "GET", `/api/runs/${runId}`)
-      return run.outcome !== undefined && run
-    })
+    const { outcome } = await acme.approve("bob", "alice", runId)
     const made = (await orders()).filter((o) => o === who).length
-    check(run.outcome === "succeeded" && made === 1, `approved, it ended ${run.outcome} and ordered ${made} time(s)`)
+    check(outcome === "succeeded" && made === 1, `approved, it ended ${outcome} and ordered ${made} time(s)`)
   }
 
   const one = await start("one")

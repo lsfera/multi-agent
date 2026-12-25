@@ -13,6 +13,8 @@ export interface ScheduledJob {
   approvalWaivers: readonly string[]
   /** The admitted release, which every run of the schedule is held to. */
   release: RunRelease
+  /** Whether it is made paused, for a tenant that comes with its schedules. Unset: as the job says. One there stays as it is. */
+  paused?: boolean
 }
 
 export interface ScheduleState {
@@ -56,6 +58,8 @@ export interface RunController {
   isOpen(runId: RunId, tenant: TenantId): Effect.Effect<boolean, Unavailable>
   /** Whether the run is this tenant's: its workflow is on that tenant's queue. One Temporal does not know is nobody's. */
   isRunOf(runId: RunId, tenant: TenantId): Effect.Effect<boolean, Unavailable>
+  /** The tenant's runs whose workflow is going. Temporal's list may lag a second or so behind. */
+  openRuns(tenant: TenantId): Effect.Effect<ReadonlyArray<RunId>, Unavailable>
   /**
    * Makes the schedules match the jobs (create or update; schedules of removed jobs are deleted). Never changes a
    * paused/running state. `jobs` are always those of every tenant; `tenant` is the one whose change it was, when only

@@ -1,4 +1,4 @@
-// What the tests of an installation share (hosts-test.mjs, one-machine-test.mjs): machines, each a Docker daemon of its own
+// What the tests of an installation share (hosts-test.mjs, one-machine-test.mjs, move-test.mjs): machines, each a Docker daemon of its own
 // in a container, what stands next to them, and a release that is made from this folder, pushed to a registry of the
 // test's own and got from there as an operator gets one.
 //
@@ -7,6 +7,7 @@
 import { execFile, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import https from "node:https"
 import { hostname, tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
@@ -52,6 +53,162 @@ export const ran = (command, args, settings = {}) =>
   })
 
 export const nameOf = async (release) => /^RELEASE=(.+)$/m.exec(await readFile(join(release, "release.env"), "utf8"))[1]
+
+// ---- What an agent works with, and people, in an installation on one machine ----
+
+/**
+ * The model and the API of one agent: it reads the stock, then orders if its input says for whom, which a person must
+ * approve, then ends. GET /orders tells the orders, and GET /alerts what the alarm of the copies said.
+ */
+export const stub = `
+const http = require("node:http")
+const orders = []
+const alerts = []
+http.createServer((request, response) => {
+  let body = ""
+  request.on("data", (d) => (body += d))
+  request.on("end", () => {
+    response.setHeader("content-type", "application/json")
+    if (request.url === "/alerts" && request.method === "POST") alerts.push(JSON.parse(body).text)
+    if (request.url === "/alerts") return response.end(JSON.stringify(alerts))
+    if (request.url.startsWith("/orders") && request.method === "POST") orders.push(JSON.parse(body))
+    if (request.url.startsWith("/orders")) return response.end(JSON.stringify(orders))
+    if (request.method === "GET") return response.end(JSON.stringify([{ id: "I-1", count: 0 }]))
+    const user = JSON.parse(body).messages[1].content
+    const done = user.split(/kind="tool_result/).length - 1
+    const who = /order-for-(\\w+)/.exec(user)?.[1]
+    const steps = [["stock__listItems", {}], ["stock__orderItem", { item: who }], ["finish_run", { answer: "done" }]]
+    const [name, args] = steps.filter((s) => who || s[0] !== "stock__orderItem")[done]
+    response.end(JSON.stringify({ choices: [{
+      finish_reason: "tool_calls",
+      message: { content: "", tool_calls: [{ function: { name, arguments: JSON.stringify(args) } }] }
+    }] }))
+  })
+}).listen(9000)`
+
+/**
+ * People at an installation, over HTTPS as the certificate in its folder allows, signed in by Dex. `address` is asked each
+ * time, as a machine may be replaced.
+ */
+export const people = (issuer, folder, address) => {
+  const tokens = {}
+  /** One request: its status and its body. */
+  const call = async (method, path, token, body, more = {}) => {
+    const ca = await readFile(join(folder, "gateway/tls.crt"))
+    return new Promise((resolve, reject) => {
+      const headers = {
+        "content-type": "application/json",
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...more
+      }
+      const request = https.request(`https://${address()}${path}`, { method, ca, headers, timeout: 5_000 }, (r) => {
+        let text = ""
+        r.on("data", (d) => (text += d))
+        r.on("end", () => resolve({ status: r.statusCode, text }))
+      })
+      request.on("timeout", () => request.destroy(new Error(`${method} ${path}: no answer`)))
+      request.on("error", reject)
+      request.end(body === undefined || typeof body === "string" ? body : JSON.stringify(body))
+    })
+  }
+  const signIn = async (who) => {
+    const answer = await fetch(`${issuer}/token`, {
+      method: "POST",
+      body: new URLSearchParams({
+        grant_type: "password",
+        client_id: "console",
+        username: `${who}@${who === "zed" ? "globex" : "acme"}.test`,
+        password: "password",
+        scope: "openid email profile"
+      })
+    })
+    tokens[who] = (await answer.json()).id_token
+  }
+  const ask = (who, method, path, body) => call(method, path, tokens[who], body)
+  const ok = async (...args) => {
+    const { status, text } = await ask(...args)
+    if (status !== 200) throw new Error(`${args[1]} ${args[2]}: ${status} ${text}`)
+    return JSON.parse(text)
+  }
+
+  /** The API and the agent of `stub`, made by a tenant admin. */
+  const stockClerk = async (admin, upstream) => {
+    await ok(admin, "POST", "/api/integrations", {
+      id: "stock",
+      baseUrl: `http://${upstream}:9000`,
+      document: {
+        openapi: "3.0.0",
+        info: { title: "Stock" },
+        paths: {
+          "/items": { get: { operationId: "listItems" } },
+          "/orders": {
+            post: {
+              operationId: "orderItem",
+              requestBody: {
+                content: {
+                  "application/json": {
+                    schema: { type: "object", required: ["item"], properties: { item: { type: "string" } } }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      operations: [
+        { id: "listItems", description: "Items", classification: "internal" },
+        { id: "orderItem", description: "Orders one", classification: "internal" }
+      ]
+    })
+    await ok(admin, "POST", "/api/definitions/agents", {
+      id: "stock-clerk",
+      name: "Stock clerk",
+      description: "Reads the stock and orders",
+      riskTier: "standard",
+      instructions: "Read, order, then answer.",
+      tools: ["stock.listItems", "stock.orderItem"],
+      output: { answer: { type: "string", description: "The answer" } },
+      limits: { maxSteps: 10, approvalTimeoutMs: 3_600_000 },
+      model: { provider: "ollama", id: "stand-in" }
+    })
+  }
+  /** Makes a job of that agent, and has a manager admit it once a worker serves the agent. */
+  const admitted = async (admin, manager, job) => {
+    await ok(admin, "POST", "/api/definitions/jobs", { name: job.id, agentId: "stock-clerk", manual: true, ...job })
+    const view = async () => (await ok(manager, "GET", "/api/jobs")).find((j) => j.id === job.id)
+    await until(`a worker serves the agent of ${job.id}`, 60, async () => (await view())?.agent)
+    await until(`${job.id} is admitted`, 30, async () =>
+      (await ask(manager, "POST", `/api/jobs/${job.id}/admit`, {
+        release: (await view()).release,
+        view: ["operator", "approver"],
+        edit: ["manager"],
+        run: ["operator"]
+      })).status === 200)
+  }
+  /** The approval that a run waits for, if it does. */
+  const waiting = async (approver, runId) =>
+    (await ok(approver, "GET", "/api/approvals?status=pending")).find((a) => a.runId === runId)
+  /** Starts a job that orders, and gives its run once it waits for its approval. */
+  const startOrder = async (operator, approver, job) => {
+    const { runId } = await ok(operator, "POST", `/api/jobs/${job}/run`, {})
+    // It asks first and says so in its record after that: only then does it write nothing more until it is answered.
+    await until(`the run of ${job} waits for its approval`, 60, async () => {
+      const { run } = await ok(operator, "GET", `/api/runs/${runId}`)
+      return run.status === "waiting_approval" && waiting(approver, runId)
+    })
+    return runId
+  }
+  /** Approves what a run waits for, and gives the run once it has ended. */
+  const approve = async (operator, approver, runId) => {
+    const { id } = await waiting(approver, runId)
+    await ok(approver, "POST", `/api/approvals/${id}/decision`, { approved: true })
+    return until(`${runId} ends`, 90, async () => {
+      const { run } = await ok(operator, "GET", `/api/runs/${runId}`)
+      return run.outcome !== undefined && run
+    })
+  }
+  return { call, signIn, ask, ok, stockClerk, admitted, startOrder, approve }
+}
 
 /** Runs `main` with a network and a folder of its own, and removes both and all that is on them after it. */
 export const test = async (main) => {

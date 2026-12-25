@@ -86,7 +86,14 @@ Then start the control API and the workers.
 2. Let its open runs end, or stop them. Stop its worker.
 3. Take it out of `scopes.json` and `INGEST_TOKENS`, sign the control API's credential again, and restart the API.
 
-The namespace stays, empty once the retention has passed. The platform's record of its runs stays too.
+The namespace stays, empty once the retention has passed. The platform's record of its runs stays too. To delete the namespace
+with every run in it, once the tenant is out of `scopes.json`:
+
+```bash
+temporal-access forget acme
+```
+
+A tenant that goes to another installation takes its record along: [Moving a tenant](hosts.md#moving-a-tenant).
 
 ## Renewing a credential
 

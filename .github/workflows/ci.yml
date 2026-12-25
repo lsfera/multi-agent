@@ -131,12 +131,24 @@ jobs:
           FROM: ghcr.io/${{ github.repository }}/platform/release:latest
           PLATFORMS: linux/amd64
 
+  # Two installations of one machine each: a tenant moves from the one it shares to its own and back, while the other tenant's
+  # runs go on (docs/hosts.md, "Moving a tenant").
+  move:
+    name: A tenant moved to another installation and back
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: node deploy/hosts/move-test.mjs
+        env:
+          PLATFORMS: linux/amd64
+
   # From main, once everything above has passed: the images and the release that names them, signed as this workflow. Nothing
   # is pushed when the last release was made from the same files. Cut short by a newer push, it leaves images without a
   # release, which nobody installs.
   release:
     name: Push a release
-    needs: [static, containers, images, one-machine, clusters, e2e]
+    needs: [static, containers, images, one-machine, clusters, move, e2e]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 30

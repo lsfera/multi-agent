@@ -2,8 +2,8 @@ import { AmountCapSchema, type TenantId } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
 import { nowIso } from "../domain/clock"
 import { BadRequest } from "../domain/errors"
-import type { TenantSettings, User } from "../domain/types"
-import type { AuditStore, ConfigStore, LockStore } from "../store/store"
+import type { Me, TenantSettings, User } from "../domain/types"
+import type { AuditStore, ConfigStore, LockStore, MoveStore } from "../store/store"
 import { parse, require_, settingsRef, store, StoreTag } from "./core"
 
 // A setting left out keeps its value; a body that changes nothing names nothing.
@@ -13,9 +13,18 @@ const SettingsBody = Schema.Struct({
   amountCap: Schema.optional(AmountCapSchema)
 })
 
-export const me = Effect.fn("api.me")((user: User) =>
-  Effect.map(store((s: ConfigStore) => s.getSettings(user.tenant)), (settings) => ({ user, settings }))
-)
+/** Who this is, and whether their tenant is being moved elsewhere, or was: then the console says so. */
+export const me = Effect.fn("api.me")(function*(user: User) {
+  const settings = yield* store((s: ConfigStore) => s.getSettings(user.tenant))
+  const move = yield* store((s: MoveStore) => s.getMove(user.tenant))
+  return {
+    user,
+    settings,
+    ...(move === undefined || move.state === "opening"
+      ? {}
+      : { move: { state: move.state, since: move.since, ...(move.to ? { to: move.to } : {}) } })
+  } satisfies Me
+})
 
 export const getSettings = Effect.fn("api.getSettings")(function*(user: User) {
   yield* require_(user, "settings/read", settingsRef(user))
@@ -57,7 +66,7 @@ export const putSettings = Effect.fn("api.putSettings")(function*(user: User, bo
   if (changed.length > 0) {
     const ts = yield* nowIso
     yield* store((s: AuditStore) =>
-      s.appendAudit({ runId: "-", ts, step: "settings.updated", outcome: `${changed.join(", ")} by ${user.id}` })
+      s.appendTenantAudit(user.tenant, { ts, step: "settings.updated", outcome: `${changed.join(", ")} by ${user.id}` })
     )
   }
   return next

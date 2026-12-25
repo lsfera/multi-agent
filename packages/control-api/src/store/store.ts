@@ -12,6 +12,7 @@ import { Unavailable } from "../domain/errors"
 import type { StoredEvent } from "../domain/events"
 import { runId } from "../domain/ids"
 import type { Job } from "../domain/jobs"
+import type { MoveState, TenantMove } from "../domain/moves"
 import type { Served, Standing } from "../domain/registrations"
 import type { TurnLimits } from "../domain/turns"
 import type {
@@ -91,7 +92,7 @@ export interface PackWrite extends PackDefinitions {
     readonly changed: PackDefinitions
     readonly removed: PackInstall["parts"]
   }
-  readonly audit: AuditEntry
+  readonly audit: TenantAuditEntry
 }
 
 /** A pack a tenant uploaded as a file: its id points at a version of kind `pack`, which holds it. */
@@ -219,10 +220,15 @@ export interface RunStore {
   appendRunEvent(e: RunEvent): Effect.Effect<void, Unavailable>
 }
 
+/** An audit entry about something else of a tenant's than a run. */
+export type TenantAuditEntry = Omit<AuditEntry, "runId">
+
 /** The audit log, append-only. */
 export interface AuditStore {
   listAudit(runId: RunId): Effect.Effect<ReadonlyArray<AuditEntry>, Unavailable>
   appendAudit(entry: AuditEntry): Effect.Effect<void, Unavailable>
+  /** One about something else of a tenant's than a run: its settings, what it has. */
+  appendTenantAudit(tenant: TenantId, entry: TenantAuditEntry): Effect.Effect<void, Unavailable>
   /**
    * Appends the entry unless the run already has one the same (time, step and words). Atomic: of any number at once,
    * one writes. Says whether it did.
@@ -355,17 +361,17 @@ export interface PackStore {
    * worker registered. Versions, runs and what was audited stay. False, and nothing is written, unless the record is
    * still this one.
    */
-  removePack(install: PackInstall, audit: AuditEntry): Effect.Effect<boolean, Unavailable>
+  removePack(install: PackInstall, audit: TenantAuditEntry): Effect.Effect<boolean, Unavailable>
   /** Takes the record away, with its audit entry, and leaves the parts. False, and nothing is written, without one. */
-  detachPack(tenant: TenantId, packId: string, audit: AuditEntry): Effect.Effect<boolean, Unavailable>
+  detachPack(tenant: TenantId, packId: string, audit: TenantAuditEntry): Effect.Effect<boolean, Unavailable>
   listPackUploads(tenant: TenantId): Effect.Effect<ReadonlyArray<PackUpload>, Unavailable>
   /**
    * Points the id at an uploaded pack, a newer file replacing an earlier one, with its audit entry. Its version is kept
    * first.
    */
-  putPackUpload(u: PackUpload, audit: AuditEntry): Effect.Effect<void, Unavailable>
+  putPackUpload(u: PackUpload, audit: TenantAuditEntry): Effect.Effect<void, Unavailable>
   /** With its audit entry. False, and nothing is written, when there was none. Its version stays. */
-  deletePackUpload(tenant: TenantId, id: string, audit: AuditEntry): Effect.Effect<boolean, Unavailable>
+  deletePackUpload(tenant: TenantId, id: string, audit: TenantAuditEntry): Effect.Effect<boolean, Unavailable>
 }
 
 /**
@@ -408,6 +414,17 @@ export interface LockStore {
   ): Effect.Effect<Option.Option<A>, E | Unavailable, R>
 }
 
+/** Which tenants are being moved to another installation, or were (domain/moves.ts). */
+export interface MoveStore {
+  /** None for a tenant that nobody is moving. */
+  getMove(tenant: TenantId): Effect.Effect<TenantMove | undefined, Unavailable>
+  listMoves(): Effect.Effect<ReadonlyArray<TenantMove>, Unavailable>
+  /** Writes it if the tenant still stands at `from` (undefined: nobody is moving it), and says whether it did. */
+  setMove(from: MoveState | undefined, move: TenantMove): Effect.Effect<boolean, Unavailable>
+  /** Takes the record away: the tenant is at work. False unless it stood at `from`. */
+  endMove(tenant: TenantId, from: MoveState): Effect.Effect<boolean, Unavailable>
+}
+
 /** Whether the database answers: readiness asks it (edge/health.ts). */
 export interface HealthStore {
   ping(): Effect.Effect<void, Unavailable>
@@ -425,6 +442,7 @@ export interface Store
     PackStore,
     OutboxStore,
     LockStore,
+    MoveStore,
     HealthStore
 {}
 

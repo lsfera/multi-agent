@@ -104,8 +104,7 @@ const findScope = (user: User, level: string, id: string) => Effect.gen(function
 
 const auditBinding = (user: User, b: { level: string; scopeId: string; slot: string }, what: string, ts: string) =>
   store((s: AuditStore) =>
-    s.appendAudit({
-      runId: "-",
+    s.appendTenantAudit(user.tenant, {
       ts,
       step: "config.binding",
       outcome: `${user.tenant} ${b.level}${b.scopeId ? ` ${b.scopeId}` : ""} ${b.slot} ${what} by ${user.id}`

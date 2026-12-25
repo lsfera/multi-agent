@@ -262,8 +262,7 @@ export const runTests = Effect.fn("api.runTests")(function*(user: User, agentId:
     }))
   const at = yield* nowIso
   yield* store((s: AuditStore) =>
-    s.appendAudit({
-      runId: "-",
+    s.appendTenantAudit(user.tenant, {
       ts: at,
       step: "tests.started",
       outcome: `${agentId} by ${user.id}: ${picked.length}x${times}`
@@ -279,7 +278,7 @@ export const deleteTest = Effect.fn("api.deleteTest")(function*(user: User, agen
   }
   const at = yield* nowIso
   yield* store((s: AuditStore) =>
-    s.appendAudit({ runId: "-", ts: at, step: "test.removed", outcome: `${agentId}/${id} by ${user.id}` })
+    s.appendTenantAudit(user.tenant, { ts: at, step: "test.removed", outcome: `${agentId}/${id} by ${user.id}` })
   )
   return { ok: true as const }
 })

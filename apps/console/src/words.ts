@@ -1,4 +1,4 @@
-import type { JobView, PluginView, Role, Run } from "@agent-platform/contracts"
+import type { JobView, Me, PluginView, Role, Run } from "@agent-platform/contracts"
 
 // What the platform holds, in the words of the person reading it. Names a program uses stay beside them where someone
 // has to match them with a file or a log.
@@ -53,6 +53,16 @@ export const aboutRun = (run: Run): string =>
     .join(" · ")
 
 const PROVIDERS: Readonly<Record<string, string>> = { anthropic: "Anthropic", openai: "OpenAI" }
+
+type MoveState = NonNullable<Me["move"]>["state"]
+const MOVE: Readonly<Record<MoveState, string>> = {
+  paused:
+    "Your organization is being moved to another installation. Nothing can be started or changed here until that is done; runs under way still finish, and their approvals can be answered.",
+  arriving: "Your organization is being moved here. Nothing can be started or changed until that is done.",
+  moved: "Your organization has moved. What you see here is how it was then, and nothing can be started or changed."
+}
+/** What a person is told while their organization does not work here. The address it works at now follows `moved`. */
+export const moveText = (state: MoveState): string => MOVE[state]
 
 /** What a key setting is for. */
 export const slotText = (slot: string): string => {

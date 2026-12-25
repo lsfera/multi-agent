@@ -13,6 +13,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 const { build } = createRequire(join(root, "apps/box/package.json"))("esbuild") // the repo's one esbuild
 const entries = {
   api: "packages/control-api/src/edge/server.ts",
+  move: "packages/control-api/src/edge/move/main.ts",
   worker: "apps/worker/src/main.ts",
   operator: "apps/operator/src/main.ts",
   "temporal-access": "apps/temporal-access/src/main.ts",

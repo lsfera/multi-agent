@@ -219,12 +219,24 @@ export class GetSettings extends Query.Service<GetSettings>()("console/GetSettin
   static readonly layer = this.toLayer(Effect.map(get("/api/settings", TenantSettingsSchema), (f) => () => f))
 }
 
+/** Who is signed in, and whether their organization works here: read again, as it may be moved while they are at work. */
+export class GetMe extends Query.Service<GetMe>()("console/GetMe", {
+  success: MeSchema,
+  error: ApiFailure,
+  staleTime: 0,
+  refetchInterval: SAFETY_NET,
+  reactivityKeys: () => ["settings"]
+}) {
+  static readonly layer = this.toLayer(Effect.map(get("/api/me", MeSchema), (f) => () => f))
+}
+
 export { MeSchema }
 
 /** Every read the console makes, for the root to provide once. */
 export const queriesLayer = Layer.mergeAll(
   GetAuthConfig.layer,
   GetDevUsers.layer,
+  GetMe.layer,
   GetRuns.layer,
   GetRun.layer,
   GetApprovals.layer,

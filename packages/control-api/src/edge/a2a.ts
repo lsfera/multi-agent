@@ -1,4 +1,4 @@
-import { type A2aOps, A2aRefusal, type A2aTask, agentCard, ENDED, serveRpc } from "@agent-platform/arc-a2a"
+import { type A2aOps, A2aRefusal, type A2aTask, agentCard, callableAt, ENDED, serveRpc } from "@agent-platform/arc-a2a"
 import type { SecretStore } from "@agent-platform/arc-config"
 import { Clock, Data, Effect, Redacted, Schema } from "effect"
 import { type Context, Hono } from "hono"
@@ -8,6 +8,7 @@ import { BadRequest, Conflict, NotFound, Unavailable } from "../domain/errors"
 import { runId as makeRunId } from "../domain/ids"
 import { inputFrom, readCapped } from "../domain/input"
 import { isJobId, type Job, type JobA2a, jobHash } from "../domain/jobs"
+import { isAtWork } from "../domain/moves"
 import { a2aRunId } from "../domain/run-ids"
 import type { Run } from "../domain/types"
 import { type ApiServices, StoreTag } from "../service"
@@ -28,7 +29,8 @@ import {
   tenantSources
 } from "../service"
 import { answerOf } from "../service/release-test"
-import type { AuditStore, ConfigStore, DefinitionStore, RunStore } from "../store/store"
+import type { AuditStore, ConfigStore, DefinitionStore, MoveStore, RunStore } from "../store/store"
+import { passOn } from "./pass-on"
 import { TokenBuckets } from "./throttle"
 
 // Inbound A2A: another agent, on this platform or another, calls an admitted job as a skill. Served beside the hooks,
@@ -49,6 +51,9 @@ export interface A2aDeps {
 }
 
 const MAX_BODY = 64 * 1024
+const CARD = "/.well-known/agent-card.json"
+/** How long a call may take that is passed on: a little longer than it may take where it goes. */
+const PASS_ON_SECONDS = 65
 /** A chain longer than this is refused: what stops two agents calling each other for ever. */
 export const MAX_HOPS = 3
 
@@ -210,6 +215,10 @@ const send = (
       yield* following(caller)
       return yield* taskOf(yield* ownRun(caller, runId))
     }
+    // What is under way can be followed and cancelled; a new task waits until the tenant works again, here or elsewhere.
+    if (!isAtWork(yield* store((s: MoveStore) => s.getMove(job.tenant)))) {
+      return yield* busy("this job takes no calls for now: try again later")
+    }
     const now = yield* admitted(job)
     if (!(yield* isClientAllowed(client, "a2a/call", resource(job, a2a, now.admitted), hops))) {
       return yield* bad(
@@ -346,6 +355,31 @@ export function createA2aRoutes(d: A2aDeps) {
   const buckets = d.buckets ?? new TokenBuckets()
   const app = new Hono()
 
+  const addressOf = (c: Context, jobId: string) =>
+    `${(d.publicUrl ?? new URL(c.req.url).origin).replace(/\/$/, "")}/a2a/${jobId}`
+
+  /** Calls for a tenant that has moved go on to where it works now: whose they are is for that place to say. */
+  app.use("/a2a/:jobId/*", async (c, next) => {
+    const jobId = c.req.param("jobId")
+    let to: string | undefined
+    try {
+      to = await d.api(Effect.gen(function*() {
+        const tenant = (yield* findJob(jobId))?.job.tenant
+        const move = tenant && (yield* store((s: MoveStore) => s.getMove(tenant)))
+        return move && move.state === "moved" ? move.to : undefined
+      }))
+    } catch (e) {
+      await logFailure(d, jobId, e)
+      return c.json({ error: "temporarily unavailable" }, 503)
+    }
+    if (to === undefined) return next()
+    const body = c.req.method === "GET" ? undefined : await readCapped(c.req.raw, MAX_BODY)
+    if (body === "too_large") return c.json({ error: "payload too large" }, 413)
+    // The card says where to call. A caller that was given this address sends its token to no other, so it stays this one.
+    const saying = c.req.path.endsWith(CARD) ? (card: string) => callableAt(card, addressOf(c, jobId)) : undefined
+    return passOn(c, { to, seconds: PASS_ON_SECONDS, body, saying })
+  })
+
   /** The caller, or the answer that turns it away. An unknown job and a wrong token look the same. */
   const callerOf = async (c: Context, jobId: string): Promise<Caller | Response> => {
     try {
@@ -363,7 +397,7 @@ export function createA2aRoutes(d: A2aDeps) {
     }
   }
 
-  app.get("/a2a/:jobId/.well-known/agent-card.json", async (c) => {
+  app.get(`/a2a/:jobId${CARD}`, async (c) => {
     const caller = await callerOf(c, c.req.param("jobId"))
     if (caller instanceof Response) return caller
     const { a2a, client, job } = caller
@@ -372,11 +406,10 @@ export function createA2aRoutes(d: A2aDeps) {
       .catch((e) => logFailure(d, job.id, e))
     if (open === undefined) return c.json({ error: "temporarily unavailable" }, 503)
     if (!open) return c.json({ error: "forbidden" }, 403)
-    const base = (d.publicUrl ?? new URL(c.req.url).origin).replace(/\/$/, "")
     return c.json(agentCard({
       name: job.name,
       description: job.description ?? job.name,
-      url: `${base}/a2a/${job.id}`,
+      url: addressOf(c, job.id),
       version: jobHash(job),
       skill: { id: job.id, name: job.name, description: job.description ?? job.name }
     }))

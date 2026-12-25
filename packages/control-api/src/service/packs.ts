@@ -47,7 +47,6 @@ const mayInstall = (user: User) =>
 
 /** An audit entry about a pack: ids and versions, never what a part says. */
 const entry = (user: User, ts: string, what: string) => ({
-  runId: "-",
   ts,
   step: "pack",
   outcome: `${user.tenant} pack ${what} by ${user.id}`

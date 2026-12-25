@@ -11,6 +11,7 @@ import {
   type StoredEvent,
   turnGranted
 } from "../domain/events"
+import type { MoveState, TenantMove } from "../domain/moves"
 import { announced, type Served } from "../domain/registrations"
 import { isEnded } from "../domain/run"
 import { jobOfRun } from "../domain/run-ids"
@@ -42,6 +43,7 @@ import type {
   SkillDefinition,
   Store,
   StoredVersion,
+  TenantAuditEntry,
   TestRun,
   VersionMeta
 } from "./store"
@@ -203,6 +205,14 @@ const PackUploadDoc = Schema.Struct({
   uploadedAt: Schema.String,
   summary: Schema.Unknown
 })
+const MoveDoc = Schema.Struct({
+  tenant: TenantIdSchema,
+  state: Schema.Literals(["paused", "arriving", "opening", "moved"]),
+  since: Schema.String,
+  to: Schema.optional(Schema.String),
+  schedules: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
+  erasedAt: Schema.optional(Schema.String)
+})
 const ReleaseTestRow = Schema.Struct({
   run_id: RunIdSchema,
   tenant: TenantIdSchema,
@@ -358,6 +368,7 @@ const jobDefinitionDocs = (rows: readonly unknown[]) =>
   Effect.map(decodeRows(Schema.Struct({ doc: JobDefinitionDoc }))(rows), docs)
 const packInstallDocs = (rows: readonly unknown[]) =>
   Effect.map(decodeRows(Schema.Struct({ doc: PackInstallSchema }))(rows), docs)
+const moveDocs = (rows: readonly unknown[]) => Effect.map(decodeRows(Schema.Struct({ doc: MoveDoc }))(rows), docs)
 const packUploadDocs = (rows: readonly unknown[]) =>
   Effect.map(decodeRows(Schema.Struct({ doc: PackUploadDoc }))(rows), docs)
 
@@ -380,9 +391,10 @@ const newJob = (d: JobDefinition): Statement => [
   "INSERT INTO job_definitions (id, tenant, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (id) DO NOTHING RETURNING id",
   [d.id, d.tenant, json(d)]
 ]
-const newAuditEntry = (e: AuditEntry): Statement => [
-  "INSERT INTO audit (run_id, ts, step, outcome) VALUES ($1,$2,$3,$4)",
-  [e.runId, e.ts, e.step, e.outcome]
+/** An entry of a run is its tenant's through the run; one about something else says whose it is. */
+const newTenantAudit = (tenant: TenantId, e: TenantAuditEntry): Statement => [
+  "INSERT INTO audit (run_id, ts, step, outcome, tenant) VALUES ('-',$1,$2,$3,$4)",
+  [e.ts, e.step, e.outcome, tenant]
 ]
 const noAdmission = (tenant: TenantId, jobId: JobId): Statement => [
   "DELETE FROM job_admissions WHERE tenant = $1 AND job_id = $2",
@@ -764,7 +776,11 @@ export class PostgresStore implements Store {
       return rows.length === 1
     })
 
-  appendAudit = (e: AuditEntry) => this.q(...newAuditEntry(e)).pipe(Effect.asVoid)
+  appendAudit = (e: AuditEntry) =>
+    this.q("INSERT INTO audit (run_id, ts, step, outcome) VALUES ($1,$2,$3,$4)", [e.runId, e.ts, e.step, e.outcome])
+      .pipe(Effect.asVoid)
+  appendTenantAudit = (tenant: TenantId, e: TenantAuditEntry) =>
+    this.q(...newTenantAudit(tenant, e)).pipe(Effect.asVoid)
 
   // The entry is kept as text: jsonb cannot hold a NUL character, which a tool's answer can. It is decoded on the way
   // out as on the way in, so a row this version cannot read is an error rather than a wrong shape.
@@ -991,6 +1007,24 @@ export class PostgresStore implements Store {
       b.slot
     ]).pipe(Effect.asVoid)
 
+  getMove = (tenant: TenantId) =>
+    this.q("SELECT doc FROM tenant_moves WHERE tenant = $1", [tenant]).pipe(
+      Effect.flatMap(moveDocs),
+      Effect.map(([found]) => found)
+    )
+  listMoves = () => this.q("SELECT doc FROM tenant_moves ORDER BY tenant COLLATE \"C\"").pipe(Effect.flatMap(moveDocs))
+  setMove = (from: MoveState | undefined, move: TenantMove) =>
+    this.q(
+      from === undefined
+        ? "INSERT INTO tenant_moves (tenant, state, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant) DO NOTHING RETURNING tenant"
+        : "UPDATE tenant_moves SET state = $2, doc = $3::jsonb WHERE tenant = $1 AND state = $4 RETURNING tenant",
+      [move.tenant, move.state, json(move), ...(from === undefined ? [] : [from])]
+    ).pipe(Effect.map((rows) => rows.length === 1))
+  endMove = (tenant: TenantId, from: MoveState) =>
+    this.q("DELETE FROM tenant_moves WHERE tenant = $1 AND state = $2 RETURNING tenant", [tenant, from]).pipe(
+      Effect.map((rows) => rows.length === 1)
+    )
+
   listGrants = () =>
     this.q("SELECT doc FROM plugin_grants ORDER BY tenant, server_id").pipe(
       Effect.flatMap(grantDocs)
@@ -1137,10 +1171,10 @@ export class PostgresStore implements Store {
         await add(newJob(d))
         await query(...noAdmission(d.tenant, d.id))
       }
-      await query(...newAuditEntry(w.audit))
+      await query(...newTenantAudit(tenant, w.audit))
       return true
     }).pipe(Effect.catch((e) => e.cause instanceof Taken ? Effect.succeed(false) : Effect.fail(e)))
-  removePack = (install: PackInstall, audit: AuditEntry) =>
+  removePack = (install: PackInstall, audit: TenantAuditEntry) =>
     this.atomically(async (query) => {
       const { packId, parts, tenant } = install
       const gone = await query(
@@ -1151,33 +1185,33 @@ export class PostgresStore implements Store {
       for (const p of parts) {
         for (const statement of withoutPart(tenant, p)) await query(...statement)
       }
-      await query(...newAuditEntry(audit))
+      await query(...newTenantAudit(tenant, audit))
       return true
     })
-  detachPack = (tenant: TenantId, packId: string, audit: AuditEntry) =>
+  detachPack = (tenant: TenantId, packId: string, audit: TenantAuditEntry) =>
     this.atomically(async (query) => {
       const gone = await query("DELETE FROM pack_installs WHERE tenant = $1 AND pack_id = $2 RETURNING pack_id", [
         tenant,
         packId
       ])
-      if (gone.rows.length === 1) await query(...newAuditEntry(audit))
+      if (gone.rows.length === 1) await query(...newTenantAudit(tenant, audit))
       return gone.rows.length === 1
     })
   listPackUploads = (tenant: TenantId) =>
     this.q("SELECT doc FROM pack_uploads WHERE tenant = $1 ORDER BY id", [tenant]).pipe(Effect.flatMap(packUploadDocs))
-  putPackUpload = (u: PackUpload, audit: AuditEntry) =>
+  putPackUpload = (u: PackUpload, audit: TenantAuditEntry) =>
     this.atomically(async (query) => {
       await query(
         `INSERT INTO pack_uploads (tenant, id, doc) VALUES ($1,$2,$3::jsonb)
          ON CONFLICT (tenant, id) DO UPDATE SET doc = EXCLUDED.doc`,
         [u.tenant, u.id, json(u)]
       )
-      await query(...newAuditEntry(audit))
+      await query(...newTenantAudit(u.tenant, audit))
     })
-  deletePackUpload = (tenant: TenantId, id: string, audit: AuditEntry) =>
+  deletePackUpload = (tenant: TenantId, id: string, audit: TenantAuditEntry) =>
     this.atomically(async (query) => {
       const gone = await query("DELETE FROM pack_uploads WHERE tenant = $1 AND id = $2 RETURNING id", [tenant, id])
-      if (gone.rows.length === 1) await query(...newAuditEntry(audit))
+      if (gone.rows.length === 1) await query(...newTenantAudit(tenant, audit))
       return gone.rows.length === 1
     })
 

@@ -199,6 +199,8 @@ Under **Tenant settings**, a tenant admin sets two rules for every agent:
 | A job says **changed since admitted** | something in it changed: a manager looks and admits it again |
 | A trial ends at a change | that is all it does: a trial never changes anything |
 | A server in the **Catalog** says **not answering** | the other system is down or its key is wrong; other tools go on working |
+| "Your organization is being moved" | whoever runs the platform is taking it to another installation. Runs under way finish and approvals can be answered; nothing new starts. It is usually a matter of minutes |
+| "Your organization has moved" | it works at another address now: **Go to its new address**, and keep that one. What you see at the old one no longer changes |
 | "The platform cannot be reached" | it is restarting, or your connection is down. **Try again** in a minute; runs go on without the console |
 
 When you ask for help with a run, send the address of its page. It holds everything, and only people who may read the run

@@ -10,13 +10,14 @@ import type { Authenticator } from "../domain/auth"
 import { type ConsoleAction, isAllowed, type ResourceRef } from "../domain/authz"
 import { nowIso } from "../domain/clock"
 import type { RunController } from "../domain/controller"
-import { BadRequest, Forbidden, type Unavailable } from "../domain/errors"
+import { BadRequest, Conflict, Forbidden, type Unavailable } from "../domain/errors"
 import type { Job } from "../domain/jobs"
+import { awayWords, isAtWork } from "../domain/moves"
 import { noScopes, type Scopes } from "../domain/scopes"
 import { isLimited, type TurnLimits } from "../domain/turns"
 import type { Approval, Run, User } from "../domain/types"
 import type { Version } from "../domain/versions"
-import type { LockStore, RunStore, Store, VersionStore } from "../store/store"
+import type { LockStore, MoveStore, RunStore, Store, VersionStore } from "../store/store"
 
 /** As long as anything a person types in a chat. */
 export const MAX_MESSAGE = 4000
@@ -117,6 +118,19 @@ export const require_ = (user: User, action: ConsoleAction, resource: ResourceRe
       }))
     }),
     Effect.filterOrFail((ok) => ok, () => new Forbidden())
+  )
+
+/**
+ * Refuses to start or change anything for a tenant that is being moved to another installation, or has been. While it is
+ * moved its runs under way finish, so what one of them needs of a person is still done (`forRun`).
+ */
+export const requireAtWork = (tenant: TenantId, forRun = false) =>
+  Effect.flatMap(
+    store((s: MoveStore) => s.getMove(tenant)),
+    (move) =>
+      move === undefined || isAtWork(move) || (forRun && move.state === "paused")
+        ? Effect.void
+        : Effect.fail(new Conflict({ reason: awayWords(move) }))
   )
 
 /**

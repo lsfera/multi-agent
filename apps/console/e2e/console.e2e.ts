@@ -51,6 +51,29 @@ test("with a keyboard and on a phone: the menu is skipped, opened and closed", a
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 
+test("while the organization is moved, every page says so, and then where it is", async ({ page }) => {
+  let move: object | undefined
+  await page.route("**/api/me", async (route) => {
+    const answer = await route.fetch()
+    await route.fulfill({ response: answer, json: { ...await answer.json(), ...(move && { move }) } })
+  })
+  await signIn(page, "Alice (approver)")
+  const notice = page.getByRole("status").filter({ hasText: "Your organization" })
+  await expect(notice).toHaveCount(0)
+  move = { state: "paused", since: "2026-12-25T10:00:00.000Z" }
+  await page.reload()
+  await expect(notice).toContainText("is being moved to another installation")
+  await expect(notice.getByRole("link")).toHaveCount(0)
+  move = { state: "moved", since: "2026-12-25T11:00:00.000Z", to: "https://own.example" }
+  await page.reload()
+  await page.getByRole("navigation").getByRole("link", { name: "Runs" }).click()
+  await expect(notice).toContainText("has moved")
+  await expect(notice.getByRole("link", { name: "Go to its new address" })).toHaveAttribute(
+    "href",
+    "https://own.example"
+  )
+})
+
 test("approver approves a pending request and it moves to history", async ({ page }) => {
   await signIn(page, "Alice (approver)")
   await expect(page.getByText("order-123")).toBeVisible()

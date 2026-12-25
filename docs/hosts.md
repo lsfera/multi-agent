@@ -10,6 +10,9 @@ ways, and one command, `release.sh`, for both:
 | When a machine is lost | you start another from a copy of the database | the others go on |
 | During a release | away for some seconds | nobody notices. With the database on them, nothing can be saved for some seconds when Postgres is replaced too |
 
+A tenant can go from an installation that it shares to one of its own, and back:
+[Moving a tenant](#moving-a-tenant).
+
 Sign-in is yours in both: any provider that speaks OpenID Connect. Why it is built this way is in
 [scaling-plan.md](scaling-plan.md). Installed tool servers on every worker host are its step S5; until then the installer runs
 on one host, as [mcp.md](mcp.md) says.
@@ -341,6 +344,102 @@ such a request again by itself.
 run `docker compose --project-name platform-control down` on it first, then delete its file and release: a host that only
 lost its file would go on answering, and could keep the shared address. One that is lost for good needs its file
 deleted, or the next release stops at it.
+
+## Moving a tenant
+
+From an installation that it shares with others to one of its own, or the other way: `move.sh` does both, as both are the same
+software. The tenant is away while its data is copied, usually for minutes. The others on the shared installation notice nothing.
+
+**Before.** You need the folders of both installations on the machine you release from, and Docker's access to both. In the
+folder it goes to:
+
+1. The tenant in `platform/scopes.json`, with all it may use where it is now, and its `tenants/<tenant>/` with the worker's
+   settings and secrets.
+2. Its secrets under the same names, in `platform/secrets/`. **No secret is ever copied for you.**
+3. `platform/ca.pem` on each side with the other's certificate, if that is not from a public authority: calls are passed on.
+4. The same release on both. If the content differs ([Content of your own](#get-a-release)), it holds the tenant's agents,
+   jobs and skills from git, unchanged.
+5. An installer ([mcp.md](mcp.md)), if the tenant has tool servers that are installed.
+
+**The steps.** Each can be done again, and says what stopped it:
+
+```bash
+release/move.sh plan   acme shared/ own/                       # what is not there yet. Changes nothing
+release/move.sh pause  acme shared/ 30                         # nothing new starts; what is under way has 30 minutes to end
+release/move.sh copy   acme shared/ own/                       # its data, compared row by row; its jobs are tried there
+release/move.sh switch acme shared/ own/ https://acme.example.com
+```
+
+| | What the tenant sees | What happens |
+|---|---|---|
+| **plan** | nothing | names what is missing: a secret, a skill, a database, a tool server, a worker's setting. It refuses what cannot be put right later: another version of the database, a job's name that another tenant has |
+| **pause** | the console says that the organization is being moved. Approvals can still be given and runs stopped, nothing else | schedules stop; senders of webhooks and calling agents are told to come back (503). **At the deadline the runs that are left are stopped**, and named: start them again afterwards |
+| **copy** | the same | the data goes over encrypted, for a key that stays on the other side. Then the test of each admitted job that has one runs there, as a trial that writes nothing |
+| **switch** | the console at the old address links to the new one | if anything changed since the copy, it refuses: copy again. Then the tenant works there, with its schedules as people had left them |
+
+- **Until the switch, the way back is `move.sh resume acme shared/`**: the tenant goes on where it was. After it, the way back
+  is another move.
+- **Admissions stay valid** when the agents, jobs and names of keys are the same on both sides. Otherwise a manager admits the
+  jobs again; `plan` and `copy` say which.
+- Between the two halves of a switch the tenant works in neither place. If the second fails, the command says so: run it again.
+- Tell the tenant's people the new address. If their sign-in differs there, so do their accounts: approvals and runs keep the names
+  they were made with.
+
+**Afterwards.** The old installation passes the tenant's webhooks and calls from other platforms on to the new one, so that their
+senders have time to change the address. When they have:
+
+1. Take the tenant out of the old folder, both `tenants/<tenant>/` and its entry in `platform/scopes.json`, and release. Its worker
+   goes, and nothing is passed on any more.
+2. `release/move.sh erase acme shared/` deletes the tenant's data there, and its namespace in Temporal. **There is no way back from
+   this.** A list of what was deleted, table by table with the number of rows, stays in the database.
+
+If the new installation is lost before that, the old one still has the data as it was at the switch:
+`release/move.sh --at shared/ open acme --lost` makes the tenant work there again.
+
+**What stays behind**, for you to see to:
+
+- **Copies of the old database** hold the tenant for as long as you keep them (14 days unless you changed it), and those that you
+  brought away.
+- **Traces** of its runs, where you collect them.
+- **What a tool server keeps in a database of its own** is not moved. At the old place the server is removed at the switch, if the
+  installer runs there, but not what it kept.
+- **Audit entries without a run from before 2026-12-25**, such as who changed a setting. They did not say whose they were, so they are
+  neither moved nor deleted.
+- Your sign-in provider's client, and the credentials that you made for the tenant.
+
+**How long it takes** depends on the runs that are under way, and on the data. Measured with 20,000 runs and 400,000 entries of
+their records and audit (150 MB, encrypted): 16 s to copy, 2 s to switch, 9 s to erase. The time grows evenly with the size. A pause
+takes 15 s at least, to be sure that nothing is under way any more, and the jobs' tests take as long as their runs.
+
+This is tried with every change (`deploy/hosts/move-test.mjs`): two installations on one machine each, a tenant that goes and
+comes back, while the other's runs go on. A tool server's part and calls from other platforms are tried without the machines.
+
+### When nobody has both folders
+
+The two sides may have different operators. Then each runs the commands of its own side, and hands over the files in between:
+
+```bash
+release/move.sh --at <folder> <command> <tenant> [...]      # its files are in <folder>/moves, or where MOVES says
+```
+
+| In order | Side | `<command> <tenant> ...` | Reads | Writes |
+|---|---|---|---|---|
+| 1 | old | `survey acme` | | `acme.survey.json` |
+| 2 | new | `plan acme` | `acme.survey.json` | |
+| 3 | old | `pause acme 30` | | |
+| 4 | new | `key acme` | | `acme.key.pub` |
+| 5 | old | `export acme` | `acme.key.pub` | `acme.age` |
+| 6 | new | `import acme` | `acme.age` | `acme.written.json` |
+| 7 | new | `test acme 10` | | |
+| 8 | old | `leave acme https://acme.example.com` | `acme.written.json` | |
+| 9 | new | `open acme` | | |
+
+- `acme.age` holds everything the tenant's agents read and wrote, encrypted with [age](https://age-encryption.org). Only the new
+  side can open it: its key never leaves that machine. `acme.survey.json` names secrets, and holds none.
+- On the old side, `open acme` ends a pause without a move. `open acme --lost` makes the tenant work there again although it had
+  moved, for a new installation that is no more: what the tenant did there is lost with it.
+- Where the platform does not run by `release.sh`, the same commands are in the API's image, to be run with the API's settings:
+  `node --env-file=/app/api.env /app/move.mjs`. Without arguments it lists them. Each then also takes the folder of its files.
 
 ## Limits to know
 
