@@ -107,9 +107,12 @@ const steps = (allowEagerDispatch: boolean) => {
   })
 
   // Model calls are slow and cost money: a longer timeout and a gentler backoff, and a refusal or invalid output is never retried.
+  // The worker says every 10 s that a call is still going. Without a sign for 30 s the call is lost, with its worker or on
+  // its way to one that was stopping, and another worker makes it.
   const think = proxyActivities<Pick<RuntimeActivities, "nextStep">>({
     allowEagerDispatch,
     startToCloseTimeout: "2 minutes",
+    heartbeatTimeout: "30 seconds",
     retry: {
       initialInterval: "1 second",
       backoffCoefficient: 2,
