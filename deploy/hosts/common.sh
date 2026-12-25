@@ -56,6 +56,15 @@ put_base() {
   cp "$here"/base/* "$folder"/base/* "$work/base/"
   put platform-base-settings "$work/base"
   export SETTINGS_HASH=$hash
+  # The alarm has a volume of its own: it is on the network, and the passwords are none of its business.
+  rm -rf "$work/alarm"; mkdir "$work/alarm"
+  cp "$here/alarm.sh" "$work/alarm/"
+  local address; address=$(value ALERT_URL "$folder/machine.env")
+  if [ -n "$address" ]; then printf 'url = "%s"\n' "$address"; fi >"$work/alarm/address"
+  put platform-alarm-settings "$work/alarm"
+  export ALARM_SETTINGS_HASH=$hash
+  MACHINE=$(docker info --format '{{.Name}}' | tr -cd 'A-Za-z0-9._-')
+  export MACHINE
 }
 copy_now() { # a copy of the database, in the machine's volume of them; its name is in $copied
   container=$(base run --detach --no-deps backup now 2>"$work/said") || { cat "$work/said" >&2; return 1; }

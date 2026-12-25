@@ -2,7 +2,8 @@
 // An installation on one machine, for real: a Docker daemon of its own in a container, brought up by release.sh from a
 // folder that names the tenants and a sign-in provider (Dex), and nothing else. A run waits for its approval while a new
 // release replaces everything. Then a copy of the database is fetched, the machine is thrown away with all that is on it,
-// and another is started from the copy: the record is whole, and what waited can still be approved.
+// and another is started from the copy: the record is whole, and what waited can still be approved. Whoever ALERT_URL names
+// is told when there was no copy for a day.
 //
 //   node deploy/hosts/one-machine-test.mjs
 //
@@ -13,15 +14,21 @@ import https from "node:https"
 import { join } from "node:path"
 import { certificate, docker, env, nameOf, ran, say, test, until } from "./test-kit.mjs"
 
-/** The model and the API: the agent reads, then orders, which a person must approve, then ends. GET /orders tells them. */
+/**
+ * The model and the API: the agent reads, then orders, which a person must approve, then ends. GET /orders tells them, and
+ * GET /alerts what the alarm of the copies said.
+ */
 const stub = `
 const http = require("node:http")
 const orders = []
+const alerts = []
 http.createServer((request, response) => {
   let body = ""
   request.on("data", (d) => (body += d))
   request.on("end", () => {
     response.setHeader("content-type", "application/json")
+    if (request.url === "/alerts" && request.method === "POST") alerts.push(JSON.parse(body).text)
+    if (request.url === "/alerts") return response.end(JSON.stringify(alerts))
     if (request.url.startsWith("/orders") && request.method === "POST") orders.push(JSON.parse(body))
     if (request.url.startsWith("/orders")) return response.end(JSON.stringify(orders))
     if (request.method === "GET") return response.end(JSON.stringify([{ id: "I-1", count: 0 }]))
@@ -73,7 +80,7 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
   for (const part of ["platform", "tenants/acme", "gateway"]) await mkdir(join(folder, part), { recursive: true })
   const put = (path, text) => writeFile(join(folder, path), text)
   const moveTo = async () => {
-    await put("machine.env", env({ DOCKER_HOST: machine.docker }))
+    await put("machine.env", env({ DOCKER_HOST: machine.docker, ALERT_URL: `http://${upstream}:9000/alerts` }))
     await certificate(machine.address, join(folder, "gateway"))
   }
   await moveTo()
@@ -317,6 +324,21 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
     old === "7" && now === "0",
     `in ${renewed.seconds} s; Temporal refuses the old credential (${old}) and takes the new one (${now})`
   )
+  check(renewed.seconds < 120, "the old workers, which nobody lets in any more, did not hold it up")
+
+  // ---- No copy for a day ----
+
+  say("the copies are a day and more old")
+  /** What the alarm says next: the last thing it said, once it is about `what`. */
+  const alarmed = (what) =>
+    until(`the alarm: ${what}`, 60, async () => {
+      const last = (await (await fetch(`http://${upstream}:9000/alerts`)).json()).at(-1)
+      return last?.includes(what) && last
+    })
+  await alarmed("are watched from now on")
+  const age = "touch -d '26 hours ago' /var/lib/postgresql/data/2*.tar.gz /var/tmp/newest"
+  await on(machine, "exec", "platform-base-backup-1", "sh", "-c", age)
+  check(true, `people are told: ${await alarmed("was last copied 26 hours ago")}`)
 
   // ---- The machine is lost ----
 
@@ -329,6 +351,7 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
   })
   const before = await seen()
   const copy = (await ran(join(next, "backup.sh"), [folder, join(around, "copies")])).trim().split("\n").at(-1)
+  check(true, `and that there is a new one: ${await alarmed("is copied again")}`)
   check((await refusalOf(next, "--restore", copy)).includes("there is a database"), "a copy is not put over a database")
   await docker(["rm", "--force", "--volumes", named("first")])
   machine = await kit.machine("second")

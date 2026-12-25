@@ -414,4 +414,23 @@ describe("a worker whose credential runs out", () => {
     expect(workers.acme.said()).toContain("the Temporal credential was replaced")
     for (const { said } of Object.values(workers)) expect(said()).not.toContain("eyJ") // no token is ever logged
   }, 90_000)
+
+  // As when every key is replaced: the old worker has nothing to finish, and must not hold up the one that comes after it.
+  it("stops within seconds although Temporal refuses it, and one that is let in stops at once", async () => {
+    await mount("acme", tokenOf("acme", 3))
+    await expect.poll(() => readiness("acme"), { timeout: 20_000, interval: 200 }).toMatchObject({ temporal: false })
+    const stopping = (tenant: Tenant) =>
+      new Promise<{ code: number | null; ms: number }>((resolve) => {
+        const asked = Date.now()
+        workers[tenant].process.once("exit", (code) => resolve({ code, ms: Date.now() - asked }))
+        workers[tenant].process.kill("SIGTERM")
+      })
+    const [refused, taken] = await Promise.all([stopping("acme"), stopping("globex")])
+    expect(refused.code).toBe(0)
+    expect(refused.ms).toBeLessThan(15_000)
+    expect(workers.acme.said()).toContain("Temporal did not answer this worker's leave")
+    expect(taken.code).toBe(0)
+    expect(taken.ms).toBeLessThan(5_000)
+    expect(workers.globex.said()).not.toContain("this worker's leave")
+  }, 60_000)
 })

@@ -293,7 +293,13 @@ that nobody touches for a year stops.
 
 **A backup each night** of both databases, kept for 14 days on a volume; `backup.sh` brings one away, and
 `release.sh --restore` starts an empty machine from it. *Con:* up to a day of the record is lost, and a write made since the
-copy is made again. Nothing raises an alarm yet when the nightly copy fails (S6).
+copy is made again.
+
+**An alarm when the copies stop** (built 2026-12-25): a message to one address, `ALERT_URL`. What makes the copies reads the
+whole database, so it stays without a network, and a container of its own that sees only the newest copy's name tells people.
+*Con:* it is on the same machine, so it is silent when the machine is off. A service that expects a sign of life each day
+would notice that too, but it is one more thing to have; `/readyz`, asked from elsewhere, covers it without one. Alarms for
+the rest are S6.
 
 **Measured** in the test, images already pulled: from nothing in about 20 s, a release without a change in 8 s, a restore in
 26 s.

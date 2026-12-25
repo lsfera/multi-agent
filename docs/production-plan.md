@@ -178,7 +178,8 @@ Four images and a content layer:
   live streams (a new one is refused with 503), waits `DRAIN_SECONDS` (0 by default; the chart sets about 5, for the
   endpoints to be taken away), then closes its servers. The worker's `HEALTH_PORT` (none by default) serves `/livez` and
   `/readyz`: ready while it polls its queue, Temporal answers it and the control API has each of its agents registered; it
-  stops being ready when it stops polling, before it drains its calls. The worker's grace period is the drain (2 minutes) plus a margin.
+  stops being ready when it stops polling, before it drains its calls. The worker's grace period is the drain (2 minutes) plus
+  a margin, of which 10 s are for a Temporal that does not answer.
 - Configuration is environment and files, as now. Secrets use the `file` provider on a mounted Secret. Native adapters
   for a cloud's secret service are item 9 of "Next" and stay out.
 

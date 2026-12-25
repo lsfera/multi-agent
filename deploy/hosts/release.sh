@@ -8,8 +8,9 @@
 # What is installed is beside this script, in release.env (deploy/release/push.sh writes it): RELEASE, the release's name,
 # and the images. The folder is the operator's (docs/hosts.md):
 #
-#   machine.env          one machine that runs everything, Postgres and Temporal too: DOCKER_HOST unless it is this one.
-#                        Its keys and passwords are made here, in base/, keys/ and the generated.env files
+#   machine.env          one machine that runs everything, Postgres and Temporal too: DOCKER_HOST unless it is this one,
+#                        ALERT_URL for who is told when the nightly copies stop. Its keys and passwords are made here, in
+#                        base/, keys/ and the generated.env files
 #   control/<host>.env   or several: for each control host DOCKER_HOST (ssh://...), and HOST_ADDRESS on machines of one's own
 #   workers/<host>.env   and for each worker host DOCKER_HOST, and TENANTS, those it works for
 #   own-machines.env     several machines of one's own: SHARED_ADDRESS
@@ -54,6 +55,9 @@ if [ $one = yes ]; then
     fail "machine.env is for one machine that runs everything: it does not go with control/, workers/ or own-machines.env"
   control=("$machine")
   workers=("$machine")
+  # It goes into a file of curl's, and must be nothing but an address there.
+  address=$(value ALERT_URL "$machine")
+  [ -z "$address" ] || [[ $address =~ ^https?://[^[:space:]\"\\]+$ ]] || fail "ALERT_URL in machine.env is no http address"
   files+=(-f "$here/one-machine.yml")
   worker_files+=(-f "$here/one-machine-worker.yml")
 else
@@ -163,8 +167,8 @@ if [ $one = yes ]; then
   fi
   say "$release: Postgres and Temporal"
   base "${up[@]}" || {
-    base logs --tail 12 databases temporal-schema temporal >&2 || true
-    fail "Postgres and Temporal are not ready"
+    base logs --tail 12 databases temporal-schema temporal backup >&2 || true
+    fail "Postgres and Temporal are not ready, or the database cannot be copied"
   }
   pack_folder
   run --network platform-base --env TEMPORAL_ADDRESS=temporal:7233 --env TEMPORAL_TLS_CA=/work/platform/temporal-ca.pem \
@@ -224,5 +228,7 @@ done
 if [ $one = yes ]; then
   [ -f "$folder/gateway/tls.crt" ] || say "there is no gateway/tls.crt, so it takes plain HTTP only: people cannot sign in from elsewhere"
   say "the nightly copies are on the same machine: fetch one with $here/backup.sh, and keep this folder elsewhere too"
+  use "$machine"
+  say "their alarm: $(docker logs --tail 1 platform-base-alarm-1 2>&1 || true)"
 fi
 say "$release: done"

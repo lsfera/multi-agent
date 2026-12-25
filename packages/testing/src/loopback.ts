@@ -5,12 +5,16 @@ import type { StartedTestContainer } from "testcontainers"
  * A container's port as this machine's own loopback address: what a hosted catalog entry may give without TLS, also
  * where the tests reach containers by another name (a devcontainer). `cut` makes it stop answering.
  */
-export const onLoopback = async (container: StartedTestContainer, port: number) => {
+export const onLoopback = (container: StartedTestContainer, port: number) =>
+  relay(container.getHost(), container.getMappedPort(port))
+
+/** The same for any address. */
+export const relay = async (host: string, port: number) => {
   let down = false
   const open = new Set<Socket>()
   const server = createServer((from) => {
     if (down) return void from.destroy()
-    const to = connect(container.getMappedPort(port), container.getHost())
+    const to = connect(port, host)
     for (const socket of [from, to]) {
       open.add(socket)
       socket.on("error", () => socket.destroy())
