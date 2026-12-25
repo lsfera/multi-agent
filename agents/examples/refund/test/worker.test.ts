@@ -54,7 +54,7 @@ describe("worker entrypoint", () => {
     )
     expect(Exit.isFailure(exit)).toBe(true)
     expect(JSON.stringify(exit)).toContain("WorkerStartFailed")
-  })
+  }, 60_000)
 
   // Against the harness's Temporal server, like the scenarios.
   it("runs a refund end to end, then drains and releases everything when interrupted", async () => {

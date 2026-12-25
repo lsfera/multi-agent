@@ -42,6 +42,12 @@ http.createServer((request, response) => {
   })
 }).listen(9000)`
 
+/** In a container of Patroni: gives the lock of its Postgres the number of an early thread of Patroni. */
+const STALE_LOCK = `
+threads=$(for t in /proc/[0-9]*/task; do echo "$(ls $t | wc -l) $(ls $t | sort -n | sed -n 5p)"; done)
+number=$(echo "$threads" | sort -n | tail -n 1 | cut -d" " -f2)
+sed -i "1s/.*/$number/" /var/run/postgresql/.s.PGSQL.5432.lock`
+
 /** The next to last address of the network: Docker gives out the first ones. */
 const spare = (subnet) => {
   const [base, bits] = subnet.split("/")
@@ -462,6 +468,9 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
   const refusal = await release(next, "--restore", backup).then(() => "", (e) => e.message)
   check(refusal.includes("there is a database on"), "it refuses machines that have a database")
   await Promise.all(hosts.map(async (h) => {
+    // The lock that a killed Postgres leaves beside its socket names it by its number. Here that is one that a thread of Patroni
+    // has in the next container too: postgres.sh has to clear it away, or Postgres waits for that thread to end.
+    await on(h, "exec", "platform-base-postgres-1", "sh", "-c", STALE_LOCK)
     const all = await on(h, "ps", "--all", "--quiet")
     await on(h, "rm", "--force", ...all.split("\n"))
     await on(h, "volume", "rm", "platform-database", "platform-etcd")
