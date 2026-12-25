@@ -63,4 +63,8 @@ postgresql:
     superuser: { username: postgres, password: "$(cat /settings/postgres-password)", $known }
     replication: { username: copies, password: "$(cat /settings/copies-password)", $known }
 CONF
+# No server runs on these volumes but this container's, and it has not started yet. A killed one left files that name it by a
+# number, and here that is another process, or a thread of Patroni. Postgres, or Patroni, would take that for the server at work,
+# and this copy would never start.
+rm -f /var/run/postgresql/.s.PGSQL.5432 /var/run/postgresql/.s.PGSQL.5432.lock /var/lib/postgresql/data/pg/postmaster.pid
 exec patroni /tmp/patroni.yml
