@@ -12,12 +12,14 @@
 #                        ALERT_URL for who is told when the nightly copies stop. Its keys and passwords are made here, in
 #                        base/, keys/ and the generated.env files
 #   control/<host>.env   or several: for each control host DOCKER_HOST (ssh://...), and HOST_ADDRESS on machines of one's own
-#   workers/<host>.env   and for each worker host DOCKER_HOST, and TENANTS, those it works for
+#   workers/<host>.env   and for each worker host DOCKER_HOST, and TENANTS, those it works for. TOOLS=off (here, or in
+#                        machine.env) for one that is to run no tool servers
 #   own-machines.env     several machines of one's own: SHARED_ADDRESS. With CLUSTERS=on the control hosts keep the database and
 #                        Temporal too, each a copy: then also ALERT_URL, and the same is made as for one machine
 #   platform/            the control API's: settings.env (OIDC_ISSUER, ...), secrets/<name>, scopes.json, ca.pem (an
 #                        authority of one's own, to trust beside the public ones), any other file
 #   tenants/<id>/        the same for a tenant's worker
+#   tools/config.json    logins to the registries of tools' images, as `docker login` writes them
 #   gateway/             tls.crt and tls.key, for HTTPS
 #   release.env          only for images of one's own: it is taken instead of the one beside this script
 #
@@ -44,6 +46,7 @@ workers=("$folder"/workers/*.env)
 
 files=(-f "$here/control.yml")
 worker_files=(-f "$here/worker.yml")
+tools_files=(-f "$here/tools.yml")
 settings=(--env-file "$images")
 if [ "$one" = yes ]; then
   [ "${#control[@]}" = 0 ] && [ "${#workers[@]}" = 0 ] && [ ! -f "$own" ] ||
@@ -52,6 +55,7 @@ if [ "$one" = yes ]; then
   workers=("$machine")
   files+=(-f "$here/one-machine.yml")
   worker_files+=(-f "$here/one-machine-worker.yml")
+  tools_files+=(-f "$here/one-machine-tools.yml")
 else
   [ "${#control[@]}" -gt 0 ] || fail "neither machine.env nor a control host (control/<host>.env) in $folder"
   [ -z "$copy" ] || [ "$clusters" = yes ] || fail "--restore is for machines that keep the database (machine.env, or CLUSTERS=on)"
@@ -89,6 +93,17 @@ if [ "$one" = no ]; then
     done
   done
 fi
+for h in ${workers[@]+"${workers[@]}"}; do
+  name=$(basename "$h" .env)
+  # People read it in the console, and the API keeps what the machine has by it.
+  [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$ ]] || fail "$name.env: a machine's name has letters, digits, dots and dashes only"
+  case $(value TOOLS "$h") in "" | on) ;; off) continue ;; *) fail "TOOLS in $(basename "$h") is on or off" ;; esac
+  use "$h"
+  # A host that does not answer is found out when its turn comes: the control hosts do not wait for it.
+  is=$(docker version --format '{{.Server.APIVersion}}' 2>/dev/null || true)
+  [ -z "$is" ] || [ "$(printf '%s\n' 1.48 "$is" | sort -t . -k 1,1n -k 2,2n | head -n 1)" = 1.48 ] ||
+    fail "$(basename "$h"): tool servers need Docker 28 or later. Update it, or put TOOLS=off there"
+done
 for f in "$folder"/platform/settings.env "$folder"/tenants/*/settings.env; do
   [ -f "$f" ] || continue
   # Node takes what follows a # for a comment, and a password would lose its end without a word.
@@ -118,7 +133,43 @@ stage() { # <folder of the installation> <where to>: what its containers read in
 on() { docker compose "${settings[@]}" --env-file "$host" "${files[@]}" "$@"; }
 for_tenant() { # <tenant> <compose's arguments>
   local tenant=$1; shift
-  TENANT=$tenant docker compose --env-file "$images" --env-file "$host" "${worker_files[@]}" "$@"
+  TENANT=$tenant docker compose --env-file "$images" --env-file "$host" "${its_files[@]}" "$@"
+}
+for_tools() { docker compose --env-file "$images" --env-file "$host" "${tools_files[@]}" "$@"; }
+put_tools() { # <its tenants>: the installer of the machine in use, and what it needs
+  local tenant
+  # A server's network has no way out, and no address of the machine on it either (docs/mcp.md).
+  docker network inspect platform-tools >/dev/null 2>&1 ||
+    docker network create --internal --opt com.docker.network.bridge.gateway_mode_ipv4=isolated platform-tools >/dev/null
+  rm -rf "$work/tools"; mkdir -p "$work/tools/tenants" "$work/tools/docker"
+  [ ! -f "$folder/tools/config.json" ] || cp "$folder/tools/config.json" "$work/tools/docker/"
+  for tenant in $1; do
+    stage "$folder/tenants/$tenant" "$work/tools/tenants/$tenant"
+    if [ -f "$folder/tenants/$tenant/ca.pem" ]; then { cat "$folder/tenants/$tenant/ca.pem"; echo; } >>"$work/tools/ca.pem"; fi
+    if [ -f "$folder/tenants/$tenant/secrets/installer" ]; then
+      # Outside of secrets/, as another one of these is taken up by other containers only.
+      cp "$folder/tenants/$tenant/secrets/installer" "$work/tools/tenants/$tenant/installer"
+    else
+      say "no tool servers for $tenant: there is no tenants/$tenant/secrets/installer (docs/hosts.md)"
+    fi
+  done
+  EXTRA_CA=""
+  [ ! -f "$work/tools/ca.pem" ] || EXTRA_CA=/settings/ca.pem
+  export EXTRA_CA
+  put platform-tools-settings "$work/tools"
+  export SETTINGS_HASH=$hash
+  for_tools "${up[@]}" || {
+    for_tools logs --tail 12 clients issuer installer >&2 || true
+    fail "the installer of tool servers on $name is not ready; the hosts after it were not touched"
+  }
+}
+no_tools() { # on the machine in use: neither an installer nor what it installed
+  [ -n "$(docker compose ls --all --quiet --filter name='^platform-tools$')" ] || return 0
+  say "worker host $name: no tool servers any more"
+  docker compose --project-name platform-tools down
+  docker volume rm --force platform-tools-settings platform-tools-issuer >/dev/null
+  docker ps --all --quiet --filter label=agent-platform.mcp.owner=this-machine >"$work/servers"
+  if [ -s "$work/servers" ]; then xargs docker rm --force <"$work/servers" >/dev/null; fi
 }
 put_control() {
   stage "$folder/platform" "$work/platform"
@@ -322,6 +373,13 @@ for h in ${workers[@]+"${workers[@]}"}; do
   name=$(basename "$h" .env)
   tenants=$(tenants_of "$h")
   use "$h"
+  export HOST_NAME=$name
+  its_files=("${worker_files[@]}")
+  if [ "$(value TOOLS "$h")" != off ] && [ -n "${tenants// /}" ]; then
+    say "$release: worker host $name, its tool servers"
+    put_tools "$tenants"
+    its_files+=(-f "$here/worker-tools.yml")
+  fi
   for tenant in $tenants; do
     say "$release: worker host $name, $tenant"
     stage "$folder/tenants/$tenant" "$work/tenant"
@@ -340,6 +398,8 @@ for h in ${workers[@]+"${workers[@]}"}; do
     docker compose --project-name "$project" down
     docker volume rm --force "worker-$tenant-settings" >/dev/null   # there is none from a release up to 2026-12-24
   done
+  # Last, as a worker is on the servers' network.
+  [ "${#its_files[@]}" -gt "${#worker_files[@]}" ] || no_tools
 done
 
 if [ "$clusters" = yes ]; then

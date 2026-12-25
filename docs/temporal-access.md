@@ -73,7 +73,7 @@ Then start the control API and the workers.
 
 ## Adding a tenant
 
-1. Add it to `scopes.json`, and its ingest token to `INGEST_TOKENS`.
+1. Add it to `scopes.json`, its ingest token to `INGEST_TOKENS` and its installer's, if it has one, to `INSTALLER_TOKENS`.
 2. `temporal-access namespace <tenant>`, and `temporal-access token <tenant>` for its worker.
 3. `temporal-access token --api` again: the control API's credential names each namespace, and the old one does not name
    the new tenant's.
@@ -84,7 +84,7 @@ Then start the control API and the workers.
 1. Have a manager revoke the admission of each of its jobs: that removes the schedules. Once the tenant is out of
    `scopes.json` the control API no longer looks at its namespace, and schedules left there go on firing.
 2. Let its open runs end, or stop them. Stop its worker.
-3. Take it out of `scopes.json` and `INGEST_TOKENS`, sign the control API's credential again, and restart the API.
+3. Take it out of `scopes.json`, `INGEST_TOKENS` and `INSTALLER_TOKENS`, sign the control API's credential again, and restart the API.
 
 The namespace stays, empty once the retention has passed. The platform's record of its runs stays too. To delete the namespace
 with every run in it, once the tenant is out of `scopes.json`:

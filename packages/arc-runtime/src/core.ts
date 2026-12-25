@@ -11,6 +11,7 @@ import {
   RecordFailed,
   RegistryError,
   ReportFailed,
+  ServedElsewhere,
   ToolFailed,
   WrongTenant
 } from "./errors"
@@ -576,6 +577,7 @@ export const callTool = Effect.fn("arc.callTool")(
     | InvalidArgs
     | RegistryError
     | DefinitionChanged
+    | ServedElsewhere
     | PolicyUnavailable
     | RecordFailed
     | WrongTenant,
@@ -594,6 +596,7 @@ export const callTool = Effect.fn("arc.callTool")(
     const registry = yield* Registry
     const policy = yield* Policy
     const { impl } = yield* registry.tool(r.agentId, r.tool)
+    if (impl.here && !(yield* impl.here)) return yield* Effect.fail(new ServedElsewhere({ tool: r.tool }))
     const req = yield* policyRequest(r.agentId, r.tool, r.args, r.budgetRemainingPct, r.tenant, r.depth)
     const allowed = !r.replaying && !(r.trial && req.tool.sideEffect === "write") &&
       (yield* policy.isAllowed(req, r.approved))

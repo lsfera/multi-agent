@@ -1,0 +1,9 @@
+# On top of worker.yml, for a host with tool servers (tools.yml): the worker calls them on their network.
+services:
+  worker:
+    networks: [default, tools]
+
+networks:
+  tools:
+    name: platform-tools
+    external: true

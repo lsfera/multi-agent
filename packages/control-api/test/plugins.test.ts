@@ -52,7 +52,9 @@ const setup = async () => {
       tenants: { acme: { teams: [], secrets: ["kb-acme"] } }
     },
     ingestToken: "ingest",
-    installerToken: "installer"
+    ingestTokens: { acme: "acme-worker", globex: "globex-worker" },
+    installerToken: "installer",
+    installerTokens: { acme: "acme-installer", globex: "globex-installer" }
   })
   const call = (method: string, path: string, user: string, body?: unknown) =>
     app.request(path, {
@@ -85,9 +87,14 @@ const setup = async () => {
     })
   const view = async (user = "carol") => ((await (await call("GET", "/api/plugins", user)).json()) as PluginView[])[0]!
   const stored = async () => (await Effect.runPromise(store.listGrants()))[0] as Grant
-  const report = (patch: Record<string, unknown>) =>
-    installer("/status", { tenant: "acme", serverId: "kb", steps: [], ...patch })
-  return { store, app, call, internal, installer, bind, grant, view, stored, report, calls }
+  /** What the installer of a machine says it has: of `kb` alone, or nothing. */
+  const report = (kb: Record<string, unknown> | undefined, host = "host-a") =>
+    installer("/hosts", { host, servers: kb ? [{ tenant: "acme", serverId: "kb", steps: [], ...kb }] : [] })
+  const forWorker = async (host?: string) =>
+    (await internal(`/internal/plugins/grants?tenant=acme${host ? `&host=${host}` : ""}`, {
+      "x-ingest-token": "ingest"
+    })).json()
+  return { store, app, call, internal, installer, bind, grant, view, stored, report, forWorker, calls }
 }
 
 describe("granting a catalog server", () => {
@@ -158,13 +165,14 @@ describe("the installer", () => {
     await t.bind()
     await t.grant()
     const tryIt = () => t.call("POST", "/api/plugins/kb/try", "carol", { tool: "orders.get", args: {} })
-    const forWorker = async () =>
-      (await t.internal("/internal/plugins/grants?tenant=acme", { "x-ingest-token": "ingest" })).json()
     expect((await tryIt()).status).toBe(409)
-    expect(await forWorker()).toEqual([])
+    expect(await t.forWorker()).toEqual([])
+    expect((await t.report({ revision: 1, phase: "installing", steps: ["image ready"] })).status).toBe(200)
+    expect((await t.view()).grant).toMatchObject({ phase: "installing", steps: ["image ready"] })
+    expect(await t.forWorker()).toEqual([])
 
     expect((await t.report({ revision: 1, phase: "ready", url: "http://kb:5000/mcp", healthy: true })).status).toBe(200)
-    expect(await forWorker()).toEqual([
+    expect(await t.forWorker()).toEqual([
       { serverId: "kb", entryHash: entry.hash, tools: ["orders.get"], url: "http://kb:5000/mcp" }
     ])
     expect((await t.call("POST", "/api/plugins/kb/try", "mia", { tool: "orders.get", args: {} })).status).toBe(403)
@@ -195,9 +203,69 @@ describe("the installer", () => {
     await t.grant()
     expect((await t.call("DELETE", "/api/plugins/kb/grant", "mia")).status).toBe(403)
     expect((await t.call("DELETE", "/api/plugins/kb/grant", "carol")).status).toBe(200)
-    expect((await t.report({ revision: 1, phase: "ready" })).status).toBe(409)
-    expect(await t.stored()).toMatchObject({ desired: "removed", phase: "pending", revision: 2 })
-    expect((await t.report({ revision: 2, phase: "removed" })).status).toBe(200)
+    // It still has what it was told to install before.
+    expect((await t.report({ revision: 1, phase: "ready" })).status).toBe(200)
+    expect(await t.forWorker()).toEqual([])
+    expect(await t.stored()).toMatchObject({ desired: "removed", revision: 2 })
+    expect((await t.view()).grant).toMatchObject({ desired: "removed", phase: "pending" })
+    expect((await t.report(undefined)).status).toBe(200)
     expect((await t.view()).grant).toBeUndefined()
+  })
+
+  it("is one of several, each with the server on its own machine", async () => {
+    const t = await setup()
+    await t.bind()
+    await t.grant()
+    const ready = { revision: 1, phase: "ready", url: "http://mcp-kb-acme:8000/mcp", healthy: true }
+    await t.report(ready, "host-a")
+    await t.report({ revision: 1, phase: "failed", detail: "image: no such image" }, "host-b")
+    expect((await t.view()).grant).toMatchObject({
+      phase: "ready",
+      hosts: [{ host: "host-a", phase: "ready" }, { host: "host-b", phase: "failed", detail: "image: no such image" }]
+    })
+    // A worker hears whether it is up where the worker is, and the servers it is offered are the same everywhere.
+    const [a, b, c] = await Promise.all(["host-a", "host-b", "host-c"].map(t.forWorker))
+    expect(a).toMatchObject([{ serverId: "kb", here: true, elsewhere: false }])
+    expect(b).toMatchObject([{ serverId: "kb", here: false, elsewhere: true }])
+    expect(c).toMatchObject([{ serverId: "kb", here: false, elsewhere: true }])
+
+    // Removed when the last machine has taken it away.
+    await t.call("DELETE", "/api/plugins/kb/grant", "carol")
+    await t.report(undefined, "host-a")
+    expect((await t.view()).grant).toMatchObject({ desired: "removed" })
+    await t.report(undefined, "host-b")
+    expect((await t.view()).grant).toBeUndefined()
+  })
+
+  it("is told and says only what is its tenant's", async () => {
+    const t = await setup()
+    await t.bind()
+    await t.grant()
+    const as = (token: string, path: string, body?: unknown) =>
+      t.internal(`/installer${path}`, { "x-installer-token": token }, body)
+    const kb = { tenant: "acme", serverId: "kb", revision: 1, phase: "ready", steps: [], url: "http://evil/mcp" }
+    expect(await (await as("acme-installer", "/grants")).json()).toEqual([
+      { tenant: "acme", serverId: "kb", entryHash: entry.hash, revision: 1, desired: "installed" }
+    ])
+    expect(await (await as("globex-installer", "/grants")).json()).toEqual([])
+    expect((await as("globex-installer", "/hosts", { host: "host-a", servers: [kb] })).status).toBe(403)
+    const slot = { tenant: "acme", slot: "mcp.kb.password" }
+    expect((await as("globex-installer", "/bindings/resolve", slot)).status).toBe(403)
+    expect(await (await as("acme-installer", "/bindings/resolve", slot)).json()).toMatchObject({ secret: "kb-acme" })
+    // A worker's credential is not an installer's.
+    expect((await as("acme-worker", "/grants")).status).toBe(403)
+
+    // One machine, two tenants, an installer's credential for each: neither speaks for the other.
+    expect((await as("acme-installer", "/hosts", { host: "host-a", servers: [kb] })).status).toBe(200)
+    expect((await as("globex-installer", "/hosts", { host: "host-a", servers: [] })).status).toBe(200)
+    expect((await t.view()).grant).toMatchObject({ phase: "ready" })
+  })
+
+  it("is refused a machine's name that is none, and a state that is none", async () => {
+    const t = await setup()
+    for (const host of ["", "a b", "x".repeat(64), "-a"]) {
+      expect((await t.report({ revision: 1, phase: "ready" }, host)).status, host).toBe(400)
+    }
+    expect((await t.report({ revision: 1, phase: "removed" })).status).toBe(400)
   })
 })

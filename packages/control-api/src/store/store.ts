@@ -11,6 +11,7 @@ import { Effect, type Option } from "effect"
 import { Unavailable } from "../domain/errors"
 import type { StoredEvent } from "../domain/events"
 import { runId } from "../domain/ids"
+import type { ToolHost } from "../domain/installs"
 import type { Job } from "../domain/jobs"
 import type { MoveState, TenantMove } from "../domain/moves"
 import type { Served, Standing } from "../domain/registrations"
@@ -262,13 +263,19 @@ export interface ConfigStore {
   /** Sets the binding of one slot at one scope, replacing an earlier one. */
   putBinding(b: Binding): Effect.Effect<void, Unavailable>
   deleteBinding(b: Pick<Binding, "tenant" | "level" | "scopeId" | "slot">): Effect.Effect<void, Unavailable>
-  /** Every tenant's grants: the installer serves them all. */
+  /** Every tenant's grants as they were decided. How they stand is `readGrants` (service/grants.ts). */
   listGrants(): Effect.Effect<ReadonlyArray<Grant>, Unavailable>
   /** Records an administrator's decision, replacing an earlier one for the same tenant and server. */
   putGrant(g: Grant): Effect.Effect<void, Unavailable>
-  /** Writes progress only if no newer decision replaced the grant (same revision). Returns false otherwise. */
-  updateGrant(g: Grant): Effect.Effect<boolean, Unavailable>
+  /** Drops a grant, unless a newer decision replaced it. */
   deleteGrant(g: Pick<Grant, "tenant" | "serverId" | "revision">): Effect.Effect<void, Unavailable>
+  /** What the machines have of the tenants' servers (domain/installs.ts). */
+  listToolHosts(): Effect.Effect<ReadonlyArray<ToolHost>, Unavailable>
+  /**
+   * What a machine has of a tenant's servers now, in place of what it said before; with none, it has no entry. The
+   * tenant's machines that are gone (`GONE_MS`) are forgotten with it. True when that changed anything but the time.
+   */
+  putToolHost(h: Omit<ToolHost, "unheardMs">): Effect.Effect<boolean, Unavailable>
   getSettings(tenant: TenantId): Effect.Effect<TenantSettings, Unavailable>
   putSettings(s: TenantSettings): Effect.Effect<void, Unavailable>
 }

@@ -3,6 +3,7 @@ export {
   fetchBinding,
   fetchDatabases,
   fetchGrants,
+  fetchGrantsAt,
   fetchIntegrations,
   fetchPeers,
   fetchSkills

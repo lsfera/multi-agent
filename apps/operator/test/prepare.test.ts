@@ -50,7 +50,7 @@ describe("the first time", () => {
       ...["authority.key", "authority.pem", "jwks.json"].map((f) => `keys/${f}`),
       ...["generated.env", "scopes.json", "secrets/temporal", "temporal-ca.pem"].map((f) => `platform/${f}`),
       ...["acme", "globex"].flatMap((t) =>
-        ["generated.env", "secrets/temporal", "temporal-ca.pem"].map((f) => `tenants/${t}/${f}`)
+        ["generated.env", "secrets/installer", "secrets/temporal", "temporal-ca.pem"].map((f) => `tenants/${t}/${f}`)
       )
     ])
     for (
@@ -73,6 +73,11 @@ describe("the first time", () => {
     ]
     expect(acme).not.toBe(globex)
     expect(await setting("platform/generated.env", "INGEST_TOKENS")).toBe(`acme=${acme},globex=${globex}`)
+    const installers = [await read("tenants/acme/secrets/installer"), await read("tenants/globex/secrets/installer")]
+    expect(await setting("platform/generated.env", "INSTALLER_TOKENS")).toBe(
+      `acme=${installers[0]},globex=${installers[1]}`
+    )
+    expect(new Set([acme, globex, ...installers]).size).toBe(4)
     // The private keys stay in keys/, which no machine gets.
     const elsewhere = Object.entries(await files()).filter(([p]) => !p.startsWith("keys/") && p !== "base/server.key")
     expect(elsewhere.filter(([, text]) => text.includes("PRIVATE KEY"))).toEqual([])
@@ -110,8 +115,19 @@ describe("again", () => {
     await run()
     expect(changed(before, await files())).toEqual([
       ...["generated.env", "scopes.json", "secrets/temporal"].map((f) => `platform/${f}`),
-      ...["generated.env", "secrets/temporal", "temporal-ca.pem"].map((f) => `tenants/initech/${f}`)
+      ...["generated.env", "secrets/installer", "secrets/temporal", "temporal-ca.pem"].map((f) =>
+        `tenants/initech/${f}`
+      )
     ])
+  })
+
+  it("makes a tenant's credentials at the API again when its generated.env was deleted", async () => {
+    await run()
+    const before = await files()
+    await rm(at("tenants/acme/generated.env"))
+    await run()
+    expect(changed(before, await files()))
+      .toEqual(["platform/generated.env", "tenants/acme/generated.env", "tenants/acme/secrets/installer"])
   })
 
   it("renews credentials when two months of them are gone, and nothing else", async () => {

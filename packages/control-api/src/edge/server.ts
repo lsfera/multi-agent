@@ -44,7 +44,8 @@ const main = Effect.scoped(Effect.gen(function*() {
     oidc: Option.isSome(issuer),
     ingest: Option.map(yield* Config.option(Config.Redacted("INGEST_TOKEN")), Redacted.value),
     ingestTokens: Option.map(yield* Config.option(Config.Redacted("INGEST_TOKENS")), Redacted.value),
-    installer: Option.map(yield* Config.option(Config.Redacted("INSTALLER_TOKEN")), Redacted.value)
+    installer: Option.map(yield* Config.option(Config.Redacted("INSTALLER_TOKEN")), Redacted.value),
+    installerTokens: Option.map(yield* Config.option(Config.Redacted("INSTALLER_TOKENS")), Redacted.value)
   })
   if (tokens instanceof MissingServiceTokens) return yield* Effect.fail(tokens)
   const secrets = yield* secretsProvider()
@@ -167,7 +168,8 @@ const main = Effect.scoped(Effect.gen(function*() {
         jobs,
         scopes,
         ...catalogs,
-        installerToken: tokens.installer,
+        ...(tokens.installer === undefined ? {} : { installerToken: tokens.installer }),
+        installerTokens: tokens.installerTokens,
         ...(tokens.ingest === undefined ? {} : { ingestToken: tokens.ingest }),
         ingestTokens: tokens.ingestTokens,
         ...(Option.isSome(traceUi) && ["http:", "https:"].includes(traceUi.value.protocol)

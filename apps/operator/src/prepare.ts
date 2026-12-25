@@ -14,7 +14,8 @@ import { promisify } from "node:util"
 //   keys/        the authorities that signed the certificates, and the keys that sign credentials: for this folder only
 //   base/        passwords, Temporal's certificate and the public keys: for Postgres and Temporal. With several control
 //                hosts also the certificate by which these know each other
-//   platform/, tenants/<id>/     generated.env, the authority's certificate and secrets/temporal: for the API and a worker
+//   platform/, tenants/<id>/     generated.env, the authority's certificate and secrets/temporal: for the API and a worker;
+//                and a tenant's secrets/installer, for its tool servers
 
 const NAMESPACE = "agents-{tenant}"
 const DAY = 86_400_000
@@ -203,11 +204,11 @@ export const prepare = (folder: string, clusters?: Clusters) =>
         textOf(at(path)),
         (is) => Option.isSome(is) && is.value === content ? Effect.void : writeWhole(at(path), content, 0o600)
       )
-    /** A random one, made once. */
-    const password = (path: string) =>
+    /** A random one, made once, or `anew`. */
+    const password = (path: string, anew = false) =>
       Effect.gen(function*() {
         const is = Option.getOrElse(yield* textOf(at(path)), () => "").trim()
-        if (is !== "") return is
+        if (is !== "" && !anew) return is
         const made = randomBytes(24).toString("hex")
         yield* writeWhole(at(path), made, 0o600)
         return made
@@ -274,11 +275,15 @@ export const prepare = (folder: string, clusters?: Clusters) =>
     const temporal = { TEMPORAL_ADDRESS: "temporal:7233", TEMPORAL_NAMESPACE: NAMESPACE }
 
     const ingest: string[] = []
+    const installers: string[] = []
     for (const [tenant, namespace] of tenants) {
       const part = `tenants/${tenant}`
+      // Who deletes generated.env wants every credential of the tenant's made again.
+      const anew = Option.isNone(yield* textOf(at(`${part}/generated.env`)))
       const own = yield* token(`${part}/generated.env`, "INGEST_TOKEN")
       ingest.push(`${tenant}=${own}`)
       yield* access(part, `worker-${tenant}`, [namespace])
+      installers.push(`${tenant}=${yield* password(`${part}/secrets/installer`, anew)}`)
       yield* put(
         `${part}/generated.env`,
         settingsOf({
@@ -297,7 +302,7 @@ export const prepare = (folder: string, clusters?: Clusters) =>
           clusters ? "?sslmode=verify-full&sslrootcert=/settings/postgres-ca.pem" : ""
         }`,
         INGEST_TOKENS: ingest.join(","),
-        INSTALLER_TOKEN: yield* token("platform/generated.env", "INSTALLER_TOKEN"),
+        INSTALLER_TOKENS: installers.join(","),
         ...temporal
       })
     )

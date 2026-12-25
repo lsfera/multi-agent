@@ -129,6 +129,6 @@ request, so it is not in recordings, Temporal history or logs.
 - No team membership for users: any manager of the tenant may set any team's binding.
 - No providers that call a cloud secret manager or configuration service.
 - The MCP catalog, Cedar policies and agent specs are not read through the configuration provider.
-- Deployment tokens (`INGEST_TOKEN`, `INSTALLER_TOKEN`), the database URL and provider keys used without
+- Deployment tokens (`INGEST_TOKEN`, `INSTALLER_TOKENS`), the database URL and provider keys used without
   `LLM_KEY_SCOPES` are still read from the environment directly.
 - [Unverified] against a live model key.

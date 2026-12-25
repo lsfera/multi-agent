@@ -128,6 +128,7 @@ export const MOVED: readonly MovedTable[] = [
 /** The tenant's too, but only this installation's business: not moved, and erased with the rest. */
 export const LEFT: Readonly<Record<string, string>> = {
   agents: "what this installation's workers registered; those of the other register there",
+  tool_hosts: "what the machines of this installation have of its tool servers",
   outbox: "what was still to be told to whom; a tenant that moves has nothing left to tell"
 }
 

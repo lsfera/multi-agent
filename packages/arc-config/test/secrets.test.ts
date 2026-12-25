@@ -60,9 +60,11 @@ describe("secret stores", () => {
     expect(await credential(envSecrets({ SECRET_TEMPORAL: "current", SECRET_TEMPORAL_NEXT: "next" }))).toBe("current")
     expect(await credential(envSecrets({}))).toBeUndefined()
     // Each of these reads the same variable, or the same file's next value.
-    for (const name of ["temporal", "Temporal", "temporal.next", "TEMPORAL_NEXT"]) {
+    for (const name of ["temporal", "Temporal", "temporal.next", "TEMPORAL_NEXT", "installer", "installer.next"]) {
       expect(isPlatformSecret(name), name).toBe(true)
     }
-    for (const name of ["temporal-acme", "my-temporal", "tickets"]) expect(isPlatformSecret(name), name).toBe(false)
+    for (const name of ["temporal-acme", "my-temporal", "installers", "tickets"]) {
+      expect(isPlatformSecret(name), name).toBe(false)
+    }
   })
 })

@@ -4,6 +4,7 @@
 #   docker build -f deploy/images/Dockerfile --target console -t agent-console .
 #   docker build -f deploy/images/Dockerfile --target content -t agent-content .      (--build-arg "TENANTS=acme": only theirs)
 #   docker build -f deploy/images/Dockerfile --target gateway -t agent-gateway .
+#   docker build -f deploy/images/Dockerfile --target installer -t agent-installer .
 #   docker build -f deploy/images/Dockerfile --target address -t agent-address .   (machines of one's own only)
 #   docker build -f deploy/images/Dockerfile --target database -t agent-database . (the same)
 # (The box has its own: apps/box/Dockerfile.) deploy/release/push.sh builds them all, and `release`, which names them.
@@ -23,6 +24,7 @@
 # Bases are pinned by digest: move them on purpose. Not root; nothing writes to the image.
 ARG NODE_IMAGE=node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 ARG NGINX_IMAGE=nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+ARG DOCKER_CLI_IMAGE=docker:29-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439
 ARG ALPINE_IMAGE=alpine:3.23@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 ARG POSTGRES_IMAGE=pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
 ARG ETCD_IMAGE=quay.io/coreos/etcd:v3.6.18@sha256:e7cdad1d740f7bc56a7a7e74fcb25a69da77cf73794d9c196023c9d848fc084f
@@ -40,6 +42,7 @@ RUN pnpm install --frozen-lockfile --ignore-scripts \
   --filter "@agent-platform/control-api..." \
   --filter "@agent-platform/box..." \
   --filter "@agent-platform/operator..." \
+  --filter "@agent-platform/installer..." \
   --filter "@agent-platform/console..." \
   --filter "@agent-platform/api-modules..." \
   --filter "@agent-platform/worker-modules..."
@@ -57,6 +60,10 @@ COPY deploy/bundle ./deploy/bundle
 RUN cd apps/operator && for program in operator temporal-access platform-config; do \
     node --import tsx ../../deploy/bundle/build.mjs $program /out || exit 1; \
   done
+
+FROM deps AS bundle-installer
+COPY deploy/bundle ./deploy/bundle
+RUN cd apps/installer && node --import tsx ../../deploy/bundle/build.mjs installer /out
 
 # Temporal's native worker comes for five kinds of machine, 30 MB each: the image keeps its own.
 FROM bundle AS worker-modules
@@ -91,6 +98,19 @@ USER node
 # A smaller space for new objects: a busy worker takes a quarter less memory for 7% more processor time, which it hardly
 # uses. The API gains nothing from it under load (docs/scaling-plan.md, "What was measured").
 ENTRYPOINT ["node", "--max-semi-space-size=2", "--env-file=/app/worker.env", "--env-file-if-exists=/settings/env", "/app/worker.mjs"]
+
+# ---- installer: has the Docker of a worker machine run the tool servers that its tenants were granted (deploy/hosts/tools.yml),
+# with Docker's own command: buildx is for an entry that adds a file to its image. ----
+FROM ${DOCKER_CLI_IMAGE} AS docker-cli
+FROM ${NODE_IMAGE} AS installer
+WORKDIR /app
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
+COPY --from=bundle-installer /out/installer.mjs ./
+ENV NODE_ENV=production CATALOG_DIR=/content/mcp-catalog
+RUN mkdir /issuer && chown node:node /issuer
+USER node
+ENTRYPOINT ["node", "/app/installer.mjs"]
 
 # ---- operator: what an operator runs, where neither this repository nor Node is. operator.mjs is release.sh's; the other two
 # are by hand: docker run --rm -it -v <folder>:/work <image> temporal-access.mjs key list --keys /work/keys ----

@@ -9,6 +9,7 @@ import type { Queryable } from "../store/migrations"
 import type { ApprovalStore, AuditStore, ConfigStore, DefinitionStore, MoveStore, RunStore } from "../store/store"
 import { type Digests, eraseTenant, importTenant, leaveTenant, NotMoved, tenantAt } from "../store/tenant-copy"
 import { ControllerTag, JobsTag, PluginsTag, ScopesTag, store } from "./core"
+import { grantsOf } from "./grants"
 import { NEEDS_A_PERSON, reconcileSchedules, startReleaseTest, tenantJobContexts, tenantJobs } from "./jobs"
 import { testResult } from "./release-test"
 import { stopRun } from "./runs"
@@ -116,9 +117,7 @@ export const surveyTenant = Effect.fn("move.survey")(function*(db: Queryable, se
   if (move?.state === "arriving") return yield* refused(`${tenant} has only arrived here, and does not work yet`)
   const allowed = yield* allowedTo(tenant)
   const jobs = yield* tenantJobContexts({ tenant })
-  const grants = (yield* store((s: ConfigStore) => s.listGrants())).filter((g) =>
-    g.tenant === tenant && g.desired === "installed"
-  )
+  const grants = (yield* grantsOf(tenant)).filter((g) => g.desired === "installed")
   return {
     tenant,
     database,
@@ -357,8 +356,12 @@ export const letTenantGo = Effect.fn("move.leave")(
 export const eraseLeftTenant = Effect.fn("move.erase")(function*(db: Queryable, tenant: TenantId, anyway: boolean) {
   const move = yield* moveOf(tenant)
   if (move?.state === "moved" && move.erasedAt) return undefined
-  const running = (yield* store((s: ConfigStore) => s.listGrants()))
-    .filter((g) => g.tenant === tenant && !g.hosted && g.phase !== "pending").map((g) => g.serverId)
+  const running = [
+    ...new Set(
+      (yield* store((s: ConfigStore) => s.listToolHosts())).filter((h) => h.tenant === tenant)
+        .flatMap((h) => Object.keys(h.servers))
+    )
+  ]
   if (move?.state === "moved" && running.length > 0 && !anyway) {
     return yield* refused(`the installer has not removed ${running.join(", ")} yet: is it at work?`)
   }
@@ -394,8 +397,8 @@ export const testTenant = Effect.fn("move.test")(function*(
   const began = yield* Clock.currentTimeMillis
   const late = Effect.map(Clock.currentTimeMillis, (now) => now - began >= waitMs)
   const servers = Effect.map(
-    store((s: ConfigStore) => s.listGrants()),
-    (all) => all.filter((g) => g.tenant === tenant && g.desired === "installed" && !g.hosted)
+    grantsOf(tenant),
+    (all) => all.filter((g) => g.desired === "installed" && !g.hosted)
   )
   const isOnItsWay = (phase: string) => phase === "pending" || phase === "installing"
   while ((yield* servers).some((g) => isOnItsWay(g.phase)) && !(yield* late)) yield* Effect.sleep(everyMs)

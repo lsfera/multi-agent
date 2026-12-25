@@ -7,16 +7,18 @@ import { Html } from "effect/ui/html"
 import { Bind, GrantPlugin, RemovePlugin, TryPluginTool } from "../api/commands"
 import { GetConfig, GetPlugins } from "../api/queries"
 import { ConfirmButton, EmptyState, failureText, Loading, PageHeader, Problem } from "../ui"
-import { reachText, shareText } from "../words"
+import { installText, machineText, partlyInstalled, reachText, shareText } from "../words"
 
 const statusOf = (p: PluginView): { text: string; badge: string } => {
   const g = p.grant
   if (!g) return { text: "not installed", badge: "" }
   if (g.desired === "removed") return { text: g.phase === "failed" ? "removal failed" : "removing", badge: "pending" }
-  if (g.phase === "failed") return { text: "install failed", badge: "failed" }
+  if (g.phase === "failed") return { text: installText(g), badge: "failed" }
   if (p.stale) return { text: "changed since granted", badge: "pending" }
-  if (g.phase !== "ready") return { text: "installing", badge: "installing" }
-  return g.healthy === false ? { text: "not answering", badge: "failed" } : { text: "installed", badge: "ready" }
+  if (g.phase !== "ready") return { text: installText(g), badge: "installing" }
+  if (g.healthy === false) return { text: installText(g), badge: "failed" }
+  const partly = partlyInstalled(g.hosts ?? [])
+  return partly ? { text: partly, badge: "pending" } : { text: installText(g), badge: "ready" }
 }
 
 /** The server's secret slots as the tenant sees them. */
@@ -265,6 +267,7 @@ const PluginCard = Html.component({
     const { grant } = plugin
     const status = statusOf(plugin)
     const installed = grant?.desired === "installed"
+    const machines = grant?.hosts ?? []
     const offerInstall = plugin.canGrant && (!installed || plugin.stale || grant.phase === "failed")
     return h.div.class("card").attr("aria-label", `server ${plugin.id}`).children(
       h.div(
@@ -284,8 +287,12 @@ const PluginCard = Html.component({
           grant.steps.map((s) => h.li.key(s).children(s))
         ),
       grant?.detail !== undefined && h.p.class("error").children(grant.detail),
+      // With one machine, what is said above is said of it.
+      installed && machines.length > 1 && h.ul.attr("aria-label", "machines").children(
+        machines.map((x) => h.li.key(x.host).children(machineText(x)))
+      ),
       installed && grant.phase === "pending" && plugin.hosted === undefined && h.p.class("muted").children(
-        "Waiting for the installer (pnpm --filter @agent-platform/installer serve)."
+        "Waiting for an installer to take it up. In development you start it: pnpm --filter @agent-platform/installer serve."
       ),
       h.div.class("row").children(
         offerInstall && !m.installing && h.button.class("primary").attr("type", "button")

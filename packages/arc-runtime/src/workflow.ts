@@ -137,13 +137,15 @@ const { peers, tell } = near
 const failureOf = (e: unknown) =>
   e instanceof ActivityFailure && e.cause instanceof ApplicationFailure ? e.cause : undefined
 const definitionsChanged = (e: unknown) => failureOf(e)?.type === "DefinitionChanged"
+/** The worker that was asked cannot do this step, and has done nothing of it: another one may. */
+const forAnotherWorker = (e: unknown) => definitionsChanged(e) || failureOf(e)?.type === "ServedElsewhere"
 const recordFailed = (e: unknown) => failureOf(e)?.type === "RecordFailed"
 
 /**
- * How a step looks for a worker with its run's versions. Which worker takes a try is chance, so the first ones follow each
- * other at once: where one worker in two has the version they nearly always do, and a wait costs a second at least, as
- * Temporal's timers are no finer. Then one every 2 s for a minute, for a worker that is about to have it. With one worker
- * in three that has it, all of them miss it less than once in 100,000 times.
+ * How a step looks for a worker with its run's versions, or on a host whose tool server is up. Which worker takes a try is
+ * chance, so the first ones follow each other at once: where one worker in two will do they nearly always find it, and a
+ * wait costs a second at least, as Temporal's timers are no finer. Then one every 2 s for a minute, for a worker that is
+ * about to have it. With one worker in three that has it, all of them miss it less than once in 100,000 times.
  */
 const OTHER_VERSION_AT_ONCE = 6
 const OTHER_VERSION_WAIT_MS = 2_000
@@ -239,8 +241,9 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
 
   /**
    * An activity that is held to a version of the agent, on whichever worker has it. A worker that has another one says so
-   * before it does anything, so the activity is asked for again: another worker may take it, or that one catch up. Runs
-   * that gave up at once under the earlier workflow replay as they did.
+   * before it does anything, so the activity is asked for again: another worker may take it, or that one catch up. The same
+   * for a tool call that a worker on another host has to make. Runs that gave up at once under the earlier workflow replay
+   * as they did.
    */
   let on = near // from the first miss on, anywhere: the worker that has the workflow is not one that has the version
   const held = async <A>(activity: (on: Steps) => Promise<A>): Promise<A> => {
@@ -248,7 +251,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       try {
         return await activity(on)
       } catch (e) {
-        if (!definitionsChanged(e) || waited >= OTHER_VERSION_MS || killed || !patched("other-version")) throw e
+        if (!forAnotherWorker(e) || waited >= OTHER_VERSION_MS || killed || !patched("other-version")) throw e
       }
       on = anywhere
       if (tries < OTHER_VERSION_AT_ONCE) continue

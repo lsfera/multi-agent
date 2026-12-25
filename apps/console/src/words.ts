@@ -1,4 +1,4 @@
-import type { JobView, Me, PluginView, Role, Run } from "@agent-platform/contracts"
+import type { HostInstall, JobView, Me, PluginView, Role, Run } from "@agent-platform/contracts"
 
 // What the platform holds, in the words of the person reading it. Names a program uses stay beside them where someone
 // has to match them with a file or a log.
@@ -88,6 +88,24 @@ const processors = (n: number): string =>
 /** Its share of the machine it runs on. */
 export const shareText = (c: Confinement): string =>
   `${c.memoryMb} MB of memory and ${processors(c.cpus)}. It cannot write to its disk.`
+
+/** How a server stands on one machine, or on them all. */
+export const installText = (g: Pick<HostInstall, "phase" | "healthy">): string =>
+  g.phase === "failed"
+    ? "install failed"
+    : g.phase !== "ready"
+    ? "installing"
+    : g.healthy === false
+    ? "not answering"
+    : "installed"
+/** One machine's line where there are several: what it has, or that nothing is heard of it, and what is wrong. */
+export const machineText = (h: HostInstall): string =>
+  `${h.host}: ${h.away ? "nothing heard of this machine" : installText(h)}${h.detail ? `: ${h.detail}` : ""}`
+/** For a server that runs, but not on every machine: on how many it does. */
+export const partlyInstalled = (hosts: readonly HostInstall[]): string | undefined => {
+  const up = hosts.filter((h) => !h.away && installText(h) === "installed").length
+  return up > 0 && up < hosts.length ? `installed on ${up} of ${hosts.length} machines` : undefined
+}
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const
 const whole = (field: string) => /^\d{1,2}$/.test(field) ? Number(field) : undefined

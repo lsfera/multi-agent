@@ -341,5 +341,15 @@ export const migrations: readonly Migration[] = [
            RAISE EXCEPTION '${words}';
          END $$`)
     ]
+  },
+  {
+    version: 28,
+    name: "tool servers on every worker machine",
+    statements: [
+      // What each machine has of a tenant's tool servers, as its installer says it (domain/installs.ts). A grant is the
+      // administrator's decision only, from here on.
+      `CREATE TABLE IF NOT EXISTS tool_hosts (tenant text NOT NULL, host text NOT NULL, heard_at timestamptz NOT NULL,
+         servers jsonb NOT NULL, PRIMARY KEY (tenant, host))`
+    ]
   }
 ]

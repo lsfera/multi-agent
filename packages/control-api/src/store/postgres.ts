@@ -11,6 +11,7 @@ import {
   type StoredEvent,
   turnGranted
 } from "../domain/events"
+import { GONE_MS, type ToolHost } from "../domain/installs"
 import type { MoveState, TenantMove } from "../domain/moves"
 import { announced, type Served } from "../domain/registrations"
 import { isEnded } from "../domain/run"
@@ -59,6 +60,7 @@ import {
   ApprovalStatusSchema,
   DEFAULT_AMOUNT_CAP,
   GrantSchema,
+  HostServerSchema,
   JobGrantsSchema,
   type JobId,
   JobIdSchema,
@@ -358,6 +360,12 @@ const AnnouncedRow = Schema.Struct({
 })
 const agentDocs = (rows: readonly unknown[]) => Effect.map(decodeRows(Schema.Struct({ doc: AgentSchema }))(rows), docs)
 const grantDocs = (rows: readonly unknown[]) => Effect.map(decodeRows(Schema.Struct({ doc: GrantSchema }))(rows), docs)
+const toolHostRows = decodeRows(Schema.Struct({
+  tenant: TenantIdSchema,
+  host: Schema.String,
+  unheardMs: Schema.Number,
+  servers: Schema.Record(Schema.String, HostServerSchema)
+}))
 const integrationDocs = (rows: readonly unknown[]) =>
   Effect.map(decodeRows(Schema.Struct({ doc: ApiIntegrationSchema }))(rows), docs)
 const skillDefinitionDocs = (rows: readonly unknown[]) =>
@@ -1035,17 +1043,30 @@ export class PostgresStore implements Store {
      ON CONFLICT (tenant, server_id) DO UPDATE SET revision = EXCLUDED.revision, doc = EXCLUDED.doc`,
       [g.tenant, g.serverId, g.revision, json(g)]
     ).pipe(Effect.asVoid)
-  updateGrant = (g: Grant) =>
-    this.q(
-      "UPDATE plugin_grants SET doc = $4::jsonb WHERE tenant = $1 AND server_id = $2 AND revision = $3 RETURNING tenant",
-      [g.tenant, g.serverId, g.revision, json(g)]
-    ).pipe(Effect.map((rows) => rows.length === 1))
   deleteGrant = (g: Pick<Grant, "tenant" | "serverId" | "revision">) =>
     this.q("DELETE FROM plugin_grants WHERE tenant = $1 AND server_id = $2 AND revision = $3", [
       g.tenant,
       g.serverId,
       g.revision
     ]).pipe(Effect.asVoid)
+  listToolHosts = () =>
+    this.q(
+      `SELECT tenant, host, servers, (extract(epoch FROM now() - heard_at) * 1000)::float8 AS "unheardMs"
+       FROM tool_hosts ORDER BY tenant COLLATE "C", host COLLATE "C"`
+    ).pipe(Effect.flatMap(toolHostRows))
+  // One statement, which sees the rows as they were before it: only this machine's installer writes its row.
+  putToolHost = (h: Omit<ToolHost, "unheardMs">) =>
+    this.q(
+      `WITH before AS (SELECT servers FROM tool_hosts WHERE tenant = $1 AND host = $2),
+         gone AS (DELETE FROM tool_hosts WHERE tenant = $1 AND (
+           CASE WHEN host = $2 THEN $3::jsonb = '{}' ELSE heard_at < now() - $4::int * interval '1 millisecond' END)
+           RETURNING host),
+         kept AS (INSERT INTO tool_hosts (tenant, host, heard_at, servers)
+           SELECT $1, $2, now(), $3::jsonb WHERE $3::jsonb <> '{}'
+           ON CONFLICT (tenant, host) DO UPDATE SET heard_at = EXCLUDED.heard_at, servers = EXCLUDED.servers)
+       SELECT coalesce((SELECT servers FROM before), '{}') <> $3::jsonb OR EXISTS (SELECT 1 FROM gone) AS changed`,
+      [h.tenant, h.host, json(h.servers), GONE_MS]
+    ).pipe(Effect.map((rows) => (rows[0] as { changed: boolean }).changed))
 
   listIntegrations = (tenant: TenantId) =>
     this.q("SELECT doc FROM api_integrations WHERE tenant = $1 ORDER BY id", [tenant]).pipe(

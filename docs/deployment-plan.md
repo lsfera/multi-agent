@@ -17,7 +17,7 @@ clusters run and for whom.
 | Iteration | Status |
 |---|---|
 | D1 A release that can be installed, on one machine | built 2026-12-24: [the release](hosts.md#get-a-release) and [one machine](hosts.md#one-machine) with its own Postgres, Temporal and backup, and [content by tenant](hosts.md#get-a-release) |
-| D2 Own machines, three hosts (S3 to S5 of the scaling plan) | S3 and S4 built ([hosts.md](hosts.md)); S5 is left |
+| D2 Own machines, three hosts (S3 to S5 of the scaling plan) | S3, S4 and the tool servers of S5 built ([hosts.md](hosts.md)); pools and workers on demand are left |
 | D3 Moving a tenant, in both directions | built 2026-12-25: [the operator's guide](hosts.md#moving-a-tenant), and [what differs from the design](#built) |
 | D4 Kubernetes: the chart, and tool servers on it | |
 | D5 The first cloud, with and without Kubernetes | |
@@ -78,7 +78,7 @@ ours. Four things in our code are not all ready for that:
   comes when a customer asks.
 - **Models.** No adapter for Bedrock, Vertex AI or Foundry, only Anthropic's own API and what speaks OpenAI's. A
   customer whose data may not leave its cloud needs one.
-- **Tool servers.** The installer drives Docker on its own host. It stays so, on every worker host (S5). Kubernetes
+- **Tool servers.** The installer drives Docker on its own host, on every worker host (S5, built). Kubernetes
   needs a second driver (D4).
 
 ### Without Kubernetes: groups of machines
@@ -357,5 +357,5 @@ nothing but the review checks that.
 
 - One installation over several regions, or over several clouds.
 - A control plane of ours with the worker plane in the customer's network. The design allows it, as a worker only
-  calls out (the API, Temporal, its tools); the installer's credential would have to be one for each tenant.
+  calls out (the API, Temporal, its tools). The installer's credential is one for each tenant since S5.
 - What a model costs, and who is on call.

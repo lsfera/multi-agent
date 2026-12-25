@@ -463,7 +463,7 @@ describe("a request's body", () => {
   })
 
   it("is not read at all from a service without its credential, and has a limit with it", async () => {
-    for (const [path, header] of [["/internal/events", "x-ingest-token"], ["/installer/status", "x-installer-token"]]) {
+    for (const [path, header] of [["/internal/events", "x-ingest-token"], ["/installer/hosts", "x-installer-token"]]) {
       const stranger = endless()
       expect((await send("POST", path!, stranger.body, { [header!]: "guess" })).status, path).toBe(403)
       expect(stranger.sent(), path).toBeLessThan(512 * 1024)

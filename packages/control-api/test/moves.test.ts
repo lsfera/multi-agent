@@ -455,10 +455,8 @@ describe("the switch", () => {
     await from.run(pauseTenant(acme))
     const { tables } = await there.run(takeTenant(there.db, acme, fileOf(await lines(from))))
     await from.run(letTenantGo(from.db, acme, to, tables))
-    await from.pool.query(
-      `INSERT INTO plugin_grants VALUES ('acme','kb',1,'{"tenant":"acme","serverId":"kb","entryHash":"h","tools":[],
-      "reason":"r","grantedBy":"c","grantedAt":"x","desired":"installed","revision":1,"phase":"ready","steps":[],"updatedAt":"x"}')`
-    )
+    const kb = { revision: 1, phase: "ready" as const, steps: [] }
+    await from.run(from.store.putToolHost({ tenant: acme, host: "host-a", servers: { kb } }))
     await expect(from.run(eraseLeftTenant(from.db, acme, false))).rejects.toThrow(
       "the installer has not removed kb yet"
     )

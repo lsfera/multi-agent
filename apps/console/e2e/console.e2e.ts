@@ -319,13 +319,22 @@ test("tenant admin reviews, connects and grants a catalog server, and can remove
   const headers = { "x-installer-token": "dev-installer" }
   const base = "http://localhost:8787/installer"
   const [grant] = await (await request.get(`${base}/grants`, { headers })).json() as Array<{ revision: number }>
-  const report = { tenant: "acme", serverId: "fake-kb", revision: grant!.revision }
-  await request.post(`${base}/status`, {
-    headers,
-    data: { ...report, phase: "ready", steps: ["server started"], url: "http://127.0.0.1:1/mcp", healthy: true }
-  })
+  const server = { tenant: "acme", serverId: "fake-kb", revision: grant!.revision }
+  const says = async (host: string, state: Record<string, unknown>) => {
+    const res = await request.post(`${base}/hosts`, { headers, data: { host, servers: [{ ...server, ...state }] } })
+    expect(res.status()).toBe(200)
+  }
+  const ready = { phase: "ready", steps: ["server started"], url: "http://127.0.0.1:1/mcp", healthy: true }
+  await says("host-a", ready)
   await expect(card.getByText("installed", { exact: true })).toBeVisible()
   await expect(card).toContainText("server started")
+  // One machine is all there is to say; a second one is named, and what is wrong there.
+  await expect(card.getByLabel("machines")).toHaveCount(0)
+  await says("host-b", { phase: "failed", steps: [], detail: "image: no such image" })
+  await expect(card.getByText("installed on 1 of 2 machines")).toBeVisible()
+  const machines = card.getByLabel("machines")
+  await expect(machines).toContainText("host-a: installed")
+  await expect(machines).toContainText("host-b: install failed: image: no such image")
 
   await card.getByRole("button", { name: "Remove" }).click()
   await card.getByRole("button", { name: "Click again to remove this server" }).click()

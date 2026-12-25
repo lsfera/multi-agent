@@ -1,7 +1,7 @@
 # On top of worker.yml, for one machine that runs everything: the API and Temporal are on the network of base.yml.
 services:
   worker:
-    networks: [default, base]
+    networks: [default, base]   # and with worker-tools.yml also `tools`
 
 networks:
   base:

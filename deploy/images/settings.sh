@@ -15,4 +15,5 @@ while read -r file; do
 done < /tmp/new
 rm -rf .next
 find . -type f | grep -vxFf /tmp/new | while read -r file; do rm -f "$file"; done
-find . -type f ! -path './secrets/*' | sort | tr '\n' '\0' | xargs -0 -r sha256sum | sha256sum | cut -c1-16
+find . -mindepth 1 -depth -type d -empty -delete   # a tenant that is gone is told by its folder
+find . -type f ! -path '*/secrets/*' | sort | tr '\n' '\0' | xargs -0 -r sha256sum | sha256sum | cut -c1-16

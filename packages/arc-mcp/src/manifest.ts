@@ -117,7 +117,9 @@ export const ConnectionSchema = Schema.Union([
     oauth: Schema.optional(Schema.Struct({
       issuer: Schema.NonEmptyString,
       clientId: Schema.NonEmptyString,
-      clientSecret: SecretName
+      clientSecret: SecretName,
+      /** What has that name is the tenant's, and the client's own secret is made from it (`clientSecretFrom`). */
+      made: Schema.optional(Schema.Literal(true))
     }))
   }),
   Schema.Struct({

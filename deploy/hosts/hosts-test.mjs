@@ -13,16 +13,20 @@ import { existsSync } from "node:fs"
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import https from "node:https"
 import { join } from "node:path"
-import { certificate, docker, env, nameOf, pause, ran, say, test, until } from "./test-kit.mjs"
+import { certificate, docker, dueDates, env, nameOf, pause, ran, say, test, until, upOn } from "./test-kit.mjs"
 
 const CLUSTERS = process.argv.includes("--clusters")
 const HOSTS = ["one", "two", "three"]
 const LIMIT = 3 // runs of the job at work at once
+const GOING = 20 // runs started and not ended, at most: some always wait, however long a release takes
 const RETRY_AFTER_MS = 5_000 // what a person or a sender of events does when a request fails: tries again
 
 // ---- What stands next to the machines ----
 
-/** The model and the API that the agent reads. A run makes READS reads, and its model thinks before each. */
+/**
+ * The model and the API that the agent reads. A run makes READS reads, and its model thinks before each. An agent with the tool
+ * server `due-date` asks that one as often.
+ */
 const READS = 8
 const stub = `
 const http = require("node:http")
@@ -32,9 +36,11 @@ http.createServer((request, response) => {
   request.on("end", () => {
     response.setHeader("content-type", "application/json")
     if (request.method === "GET") return response.end(JSON.stringify([{ id: "I-1", count: 0 }]))
-    const user = JSON.parse(body).messages[1].content
-    const reads = user.split(/kind="tool_result/).length - 1
-    const [name, args] = reads < ${READS} ? ["stock__listItems", { page: reads }] : ["finish_run", { answer: "done" }]
+    const { messages, tools } = JSON.parse(body)
+    const reads = messages[1].content.split(/kind="tool_result/).length - 1
+    const due = tools.map((t) => t.function.name).find((name) => name.startsWith("due-date"))
+    const read = due ? [due, { invoice_date: "2026-11-25", days: 30 + reads, country: "IT" }] : ["stock__listItems", { page: reads }]
+    const [name, args] = reads < ${READS} ? read : ["finish_run", { answer: "done" }]
     setTimeout(() => response.end(JSON.stringify({ choices: [{
       finish_reason: "tool_calls",
       message: { content: "", tool_calls: [{ function: { name, arguments: JSON.stringify(args) } }] }
@@ -74,6 +80,7 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
     hosts[0],
     async (r) => !CLUSTERS || existsSync(join(r, "clusters.yml"))
   )
+  if (CLUSTERS) await kit.stocked(hosts[0], earlier, next)
   /** Runs a release's release.sh, and gives how long it took. */
   const release = async (from, ...more) => {
     const started = Date.now()
@@ -102,6 +109,7 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
   )
   // With clusters release.sh makes what these say, and Temporal asks everyone for a credential.
   const temporalAt = CLUSTERS ? {} : { TEMPORAL_ADDRESS: `${temporal}:7233`, INGEST_TOKEN: "dev-ingest" }
+  const installers = { acme: "installs-for-acme", globex: "installs-for-globex" }
   if (CLUSTERS) {
     const none = { teams: [], secrets: [] }
     await writeFile(
@@ -118,6 +126,7 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
       AUTH_MODE: "dev",
       ...(CLUSTERS ? {} : { DATABASE_URL: `postgres://platform:platform@${postgres}:5432/platform` }),
       ...temporalAt,
+      ...(CLUSTERS ? {} : { INSTALLER_TOKENS: Object.entries(installers).map((i) => i.join("=")).join(",") }),
       ...settings
     })
   await platform({})
@@ -128,6 +137,10 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
     const secure = { CONTROL_API_URL: `https://${shared.address}:8444`, ...settings }
     await writeFile(join(folder, "tenants", tenant, "settings.env"), env(secure))
     await cp(join(folder, "gateway/tls.crt"), join(folder, "tenants", tenant, "ca.pem"))
+    if (!CLUSTERS) {
+      await mkdir(join(folder, "tenants", tenant, "secrets"))
+      await writeFile(join(folder, "tenants", tenant, "secrets/installer"), installers[tenant])
+    }
   }
   const at = (h) => ({ DOCKER_HOST: h.docker })
   const worksFor = (h, tenants) => writeFile(join(folder, `workers/${h.name}.env`), env({ ...at(h), TENANTS: tenants }))
@@ -270,15 +283,18 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
     manual: true,
     concurrentRuns: LIMIT
   })
-  const job = async () => (await ok("mia", "GET", "/api/jobs")).find((j) => j.id === "count-stock")
-  await until("the workers serve the agent", 60, async () => (await job())?.agent)
-  await until("the job is admitted", 30, async () =>
-    (await ask("mia", "POST", "/api/jobs/count-stock/admit", {
-      release: (await job()).release,
-      view: ["operator"],
-      edit: [],
-      run: ["operator"]
-    })).ok)
+  const admitted = async (id) => {
+    const job = async () => (await ok("mia", "GET", "/api/jobs")).find((j) => j.id === id)
+    await until(`the workers serve the agent of ${id}`, 60, async () => (await job())?.agent)
+    await until(`${id} is admitted`, 30, async () =>
+      (await ask("mia", "POST", `/api/jobs/${id}/admit`, {
+        release: (await job()).release,
+        view: ["operator"],
+        edit: [],
+        run: ["operator"]
+      })).ok)
+  }
+  await admitted("count-stock")
 
   // ---- People, senders of events and runs, for as long as something goes on ----
 
@@ -289,6 +305,17 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
     "an event": { path: "/hooks/none", method: "POST", wanted: 404 } // no such job: the hook port answered
   }
   const runs = []
+  const jobs = ["count-stock"]
+  /** Until all of these runs have ended: how many did not succeed, and how long it took. */
+  const ended = async (mine) => {
+    const began = Date.now()
+    const outcomes = await until("every run ends", 420, async () => {
+      const now = await Promise.all(mine.map((r) => ok("dave", "GET", `/api/runs/${r}`)))
+      return now.every((r) => r.run.outcome !== undefined) && now.map((r) => r.run.outcome)
+    })
+    const bad = outcomes.filter((o) => o !== "succeeded")
+    return { bad, seconds: Math.round((Date.now() - began) / 1000) }
+  }
   const during = async (what, f, retries = 1) => {
     say(what)
     let going = true
@@ -322,21 +349,27 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
       })())
     }
     let most = 0
+    let unended = 0
     all.push((async () => {
       while (going) {
-        const n = await sql("SELECT count(*) FROM runs WHERE status = 'running' AND parent IS NULL")
-        most = Math.max(most, Number(n))
+        const counts = await sql(
+          "SELECT count(*) FILTER (WHERE status = 'running' AND agent_id = 'stock-clerk') || ' ' ||"
+            + " count(*) FILTER (WHERE status IN ('queued', 'running')) FROM runs"
+        )
+        const [working, open = 0] = counts.split(" ").map(Number)
+        most = Math.max(most, working)
+        unended = open
         await pause(300)
       }
     })())
     const mine = []
     all.push((async () => {
-      while (going) {
+      for (let n = 0; going; await pause(2_000)) {
+        if (unended >= GOING) continue
         // While a machine goes, a gateway may answer with a page of its own.
-        const started = await ask("dave", "POST", "/api/jobs/count-stock/run", {}).then((r) => r.json())
+        const started = await ask("dave", "POST", `/api/jobs/${jobs[n++ % jobs.length]}/run`, {}).then((r) => r.json())
           .catch(() => undefined)
         if (started?.runId) mine.push(started.runId)
-        await pause(2_000)
       }
     })())
     try {
@@ -358,17 +391,10 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
         ]}), ${s.lost.length} lost ${s.lost.slice(0, 5)}`
       )
     }
-    const began = Date.now()
-    const outcomes = await until("every run ends", 420, async () => {
-      const now = await Promise.all(mine.map((r) => ok("dave", "GET", `/api/runs/${r}`)))
-      return now.every((r) => r.run.outcome !== undefined) && now.map((r) => r.run.outcome)
-    })
-    const bad = outcomes.filter((o) => o !== "succeeded")
+    const { bad, seconds } = await ended(mine)
     check(
       mine.length > 0 && bad.length === 0,
-      `${mine.length} runs, ${bad.length} of them not succeeded ${bad}; the last ended ${
-        Math.round((Date.now() - began) / 1000)
-      } s later`
+      `${mine.length} runs, ${bad.length} of them not succeeded ${bad}; the last ended ${seconds} s later`
     )
     check(most > 0 && most <= LIMIT, `at most ${most} runs at work at once, of ${LIMIT} allowed`)
   }
@@ -397,6 +423,45 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
     check(left.every((l) => !l.includes(old) && l.includes("content-next")), "no container reads the old release")
     check(!left[2].includes("worker-globex"), "a tenant that a machine no longer works for has no worker there")
   })
+
+  say("a tool server is granted, and one machine loses its own")
+  const granted = Date.now()
+  const standing = await dueDates(ok, "carol")
+  const runsOn = (n) =>
+    until(`the tool server runs on ${n} machines`, 180, async () => upOn(await standing()).length === n)
+  await runsOn(3)
+  check(true, `it runs on each of the three after ${Math.round((Date.now() - granted) / 1000)} s`)
+  const [inspected] = JSON.parse(await on(hosts[0], "inspect", "mcp-due-date-acme"))
+  check(
+    `${Object.keys(inspected.NetworkSettings.Networks)}` === "platform-tools"
+      && Object.keys(inspected.HostConfig.PortBindings ?? {}).length === 0,
+    "it is on the servers' network only, and has no port"
+  )
+  await ok("carol", "POST", "/api/definitions/jobs", {
+    id: "when-to-pay",
+    name: "When to pay",
+    agentId: "due-clerk",
+    input: { what: "all" },
+    manual: true
+  })
+  await admitted("when-to-pay")
+  const startsMany = (n) =>
+    Promise.all(
+      Array.from({ length: n }, async () => (await ok("dave", "POST", "/api/jobs/when-to-pay/run", {})).runId)
+    )
+  // Its installer first, which would put the server back within seconds.
+  await on(hosts[0], "stop", "platform-tools-installer-1")
+  await on(hosts[0], "rm", "--force", "mcp-due-date-acme")
+  const { bad, seconds } = await ended(await startsMany(9))
+  check(
+    bad.length === 0,
+    `9 runs of ${READS} calls each went on where the server is, ${bad.length} not succeeded ${bad}; ${seconds} s`
+  )
+  await on(hosts[0], "start", "platform-tools-installer-1")
+  await until("the server is there again", 60, () => on(hosts[0], "inspect", "mcp-due-date-acme"))
+  await runsOn(3)
+  check(true, "its installer is back, and so is the server")
+  jobs.push("when-to-pay")
 
   const [holder] = await holders()
   const lost = CLUSTERS ? await writer() : holder
@@ -432,6 +497,8 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
   }
   await pause(4_000)
   check((await holders()).length === 1, "one machine has the shared address")
+  await runsOn(3)
+  check(true, "and it has its tool server")
   if (!CLUSTERS) return
 
   const counted = () => sql("SELECT (SELECT count(*) FROM runs) || ' ' || (SELECT count(*) FROM run_events)")
@@ -445,6 +512,8 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
     await worksFor(four, "acme")
     check(true, `release.sh put it there in ${await release(next)} s`)
     check((await followers()) === 2, "both other copies of Postgres follow")
+    await until("the new machine has the tool server", 120, async () => upOn(await standing()).includes("four"))
+    check(true, "the new machine has the tool server too")
     const members = await on(
       four,
       "exec",

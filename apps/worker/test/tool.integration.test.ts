@@ -198,7 +198,7 @@ describe("a tool of our own", () => {
     // What the installer does with a grant (its own process is tested in apps/installer), told where this test finds a
     // server that is on a network this process is not on.
     const [grant] = await installer("GET", "/grants")
-    expect(grant).toMatchObject({ tenant: TENANT, serverId: TOOL, entryHash: plugin.hash, phase: "pending" })
+    expect(grant).toMatchObject({ tenant: TENANT, serverId: TOOL, entryHash: plugin.hash, desired: "installed" })
     const loaded = await Effect.runPromise(loadInstalledEntry(catalog, TOOL))
     const url = `${await closed.near(CLIENT, loaded.entry.port)}/mcp`
     await Effect.runPromise(
@@ -217,9 +217,9 @@ describe("a tool of our own", () => {
       )
     )
     const { revision } = grant
-    await installer("POST", "/status", {
-      ...{ tenant: TENANT, serverId: TOOL, revision },
-      ...{ phase: "ready", steps: [], url, healthy: true }
+    await installer("POST", "/hosts", {
+      host: "this-machine",
+      servers: [{ tenant: TENANT, serverId: TOOL, revision, phase: "ready", steps: [], url, healthy: true }]
     })
 
     // An agent and a job written in the console, admitted once a worker serves them.

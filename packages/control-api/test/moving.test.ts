@@ -363,19 +363,21 @@ describe("a tenant that has moved", () => {
     ).toBe(200)
     const grants = async () => await (await t.installer("/grants")).json() as Grant[]
     const [granted] = await grants()
-    const report = (phase: string) =>
-      t.installer("/status", { tenant: "acme", serverId: "kb", revision: granted!.revision, phase, steps: [] })
-    expect((await report("ready")).status).toBe(200)
+    const kb = { tenant: "acme", serverId: "kb", revision: granted!.revision, phase: "ready", steps: [] }
+    const report = (servers: unknown[]) => t.installer("/hosts", { host: "a", servers })
+    const known = async () => (await Effect.runPromise(t.store.listToolHosts())).length
+    expect((await report([kb])).status).toBe(200)
+    expect(await known()).toBe(1)
 
     await t.stands("moved", { to: "https://acme.example.com" })
     expect((await grants()).map((g) => g.desired)).toEqual(["removed"])
-    expect((await report("removed")).status).toBe(200)
-    expect(await grants()).toEqual([])
+    expect((await report([])).status).toBe(200)
+    expect(await known()).toBe(0)
     expect(await Effect.runPromise(t.store.listGrants())).toMatchObject([{ desired: "installed", phase: "pending" }])
 
     // It comes back: installed again.
     await t.stands("opening")
-    expect((await grants()).map((g) => [g.desired, g.phase])).toEqual([["installed", "pending"]])
+    expect((await grants()).map((g) => g.desired)).toEqual(["installed"])
   })
 })
 

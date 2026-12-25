@@ -65,10 +65,19 @@ export const temporalCredential = (secrets: SecretStore) =>
   Effect.map(secrets.get(TEMPORAL), ([value]) => Option.fromUndefinedOr(value))
 
 /**
+ * A tenant's credential at the control API for the installers of its worker machines. Its clients at the token issuer of
+ * such a machine have secrets made from it too (arc-mcp, `clientSecretFrom`). No tenant's to use, as the one above.
+ */
+const INSTALLER = "installer"
+export const installerCredential = (secrets: SecretStore) =>
+  Effect.map(secrets.get(INSTALLER), ([value]) => Option.fromUndefinedOr(value))
+
+const PLATFORM = [TEMPORAL, INSTALLER].map(envKey)
+/**
  * Whether a name reads one of the platform's own secrets, under any adapter: `Temporal` is the same variable, and
  * `temporal.next` is its next value.
  */
-export const isPlatformSecret = (name: string) => [envKey(TEMPORAL), `${envKey(TEMPORAL)}_NEXT`].includes(envKey(name))
+export const isPlatformSecret = (name: string) => PLATFORM.some((p) => [p, `${p}_NEXT`].includes(envKey(name)))
 
 /**
  * One file per secret: `<dir>/tickets-hook`, and `<dir>/tickets-hook.next` while rotating. Read on every call, so a
