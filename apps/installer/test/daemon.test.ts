@@ -302,12 +302,8 @@ describe("the installer", () => {
       ...{ tenant, apiUrl, token: tokenOf(tenant) },
       secrets: staticSecrets({ "kb-reader": ["pw"], [containerName("fake-kb", tenant)]: ["s"] })
     })
-    process.env.MCP_OIDC_ISSUER = "http://issuer.invalid/dex"
-    try {
-      await Effect.runPromise(round)
-    } finally {
-      delete process.env.MCP_OIDC_ISSUER
-    }
+    const settings = ConfigProvider.fromEnv({ env: { MCP_OIDC_ISSUER: "http://issuer.invalid/dex" } })
+    await Effect.runPromise(Effect.provide(round, ConfigProvider.layer(settings)))
     expect((await seen(tenant))?.detail).toMatch(/sets up a database, and this installer has none/)
   })
 })

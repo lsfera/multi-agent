@@ -18,6 +18,7 @@ import { certificate, docker, dueDates, env, nameOf, pause, ran, say, test, unti
 const CLUSTERS = process.argv.includes("--clusters")
 const HOSTS = ["one", "two", "three"]
 const LIMIT = 3 // runs of the job at work at once
+const GOING = 20 // runs started and not ended, at most: some always wait, however long a release takes
 const RETRY_AFTER_MS = 5_000 // what a person or a sender of events does when a request fails: tries again
 
 // ---- What stands next to the machines ----
@@ -348,21 +349,27 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
       })())
     }
     let most = 0
+    let unended = 0
     all.push((async () => {
       while (going) {
-        const n = await sql("SELECT count(*) FROM runs WHERE status = 'running' AND agent_id = 'stock-clerk'")
-        most = Math.max(most, Number(n))
+        const counts = await sql(
+          "SELECT count(*) FILTER (WHERE status = 'running' AND agent_id = 'stock-clerk') || ' ' ||"
+            + " count(*) FILTER (WHERE status IN ('queued', 'running')) FROM runs"
+        )
+        const [working, open = 0] = counts.split(" ").map(Number)
+        most = Math.max(most, working)
+        unended = open
         await pause(300)
       }
     })())
     const mine = []
     all.push((async () => {
-      for (let n = 0; going; n++) {
+      for (let n = 0; going; await pause(2_000)) {
+        if (unended >= GOING) continue
         // While a machine goes, a gateway may answer with a page of its own.
-        const started = await ask("dave", "POST", `/api/jobs/${jobs[n % jobs.length]}/run`, {}).then((r) => r.json())
+        const started = await ask("dave", "POST", `/api/jobs/${jobs[n++ % jobs.length]}/run`, {}).then((r) => r.json())
           .catch(() => undefined)
         if (started?.runId) mine.push(started.runId)
-        await pause(2_000)
       }
     })())
     try {
