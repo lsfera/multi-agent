@@ -10,6 +10,21 @@ images=$folder/release.env
 [ -f "$images" ] || images=$here/release.env
 [ -f "$images" ] || fail "no release.env, neither beside this script nor in $folder"
 
+# Which machines there are, and which of them keep the database and Temporal: none, the one that runs everything, or the
+# control hosts (CLUSTERS=on in own-machines.env).
+shopt -s nullglob
+machine=$folder/machine.env
+own=$folder/own-machines.env
+control=("$folder"/control/*.env)
+one=no
+[ ! -f "$machine" ] || one=yes
+clusters=no
+if [ -f "$own" ]; then
+  case $(value CLUSTERS "$own") in on) clusters=yes ;; "" | off) ;; *) fail "CLUSTERS in own-machines.env is on or off" ;; esac
+  CONTROL_HOSTS=$(for h in ${control[@]+"${control[@]}"}; do needed HOST_ADDRESS "$h"; done | tr '\n' ' ')
+  export CONTROL_HOSTS
+fi
+
 # From here on Docker's commands are for this machine. A file without DOCKER_HOST means the Docker that is used here.
 use() { # <host file>
   host=$1
@@ -49,22 +64,30 @@ put() { # <volume> <folder>
   hash=$(cat "$work/hash")
 }
 
-# One machine that runs everything has Postgres and Temporal too: base.yml. <compose's arguments>
-base() { docker compose --env-file "$images" --env-file "$folder/machine.env" -f "$here/base.yml" "$@"; }
+# Postgres and Temporal on machines of one's own: base.yml, and clusters.yml on top of it for several. <compose's arguments>
+base() {
+  if [ "$one" = yes ]; then docker compose --env-file "$images" --env-file "$machine" -f "$here/base.yml" "$@"
+  else docker compose --env-file "$images" --env-file "$own" --env-file "$host" -f "$here/base.yml" -f "$here/clusters.yml" "$@"; fi
+}
 put_base() {
   rm -rf "$work/base"; mkdir "$work/base"
   cp "$here"/base/* "$folder"/base/* "$work/base/"
   put platform-base-settings "$work/base"
-  export SETTINGS_HASH=$hash
+  export BASE_SETTINGS_HASH=$hash      # not SETTINGS_HASH, which is that of whatever else is started in between
   # The alarm has a volume of its own: it is on the network, and the passwords are none of its business.
   rm -rf "$work/alarm"; mkdir "$work/alarm"
   cp "$here/alarm.sh" "$work/alarm/"
-  local address; address=$(value ALERT_URL "$folder/machine.env")
+  local address
+  if [ "$one" = yes ]; then address=$(value ALERT_URL "$machine"); else address=$(value ALERT_URL "$own"); fi
   if [ -n "$address" ]; then printf 'url = "%s"\n' "$address"; fi >"$work/alarm/address"
   put platform-alarm-settings "$work/alarm"
   export ALARM_SETTINGS_HASH=$hash
-  MACHINE=$(docker info --format '{{.Name}}' | tr -cd 'A-Za-z0-9._-')
+  if [ "$one" = yes ]; then MACHINE=$(docker info --format '{{.Name}}' | tr -cd 'A-Za-z0-9._-')
+  else MACHINE=$(basename "$host" .env); fi
   export MACHINE
+}
+healthy() { # <container of base>: whether it runs and is well
+  [ "$(docker inspect "platform-base-$1-1" --format '{{.State.Health.Status}}' 2>/dev/null)" = healthy ]
 }
 copy_now() { # a copy of the database, in the machine's volume of them; its name is in $copied
   container=$(base run --detach --no-deps backup now 2>"$work/said") || { cat "$work/said" >&2; return 1; }

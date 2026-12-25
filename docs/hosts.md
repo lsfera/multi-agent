@@ -6,13 +6,13 @@ ways, and one command, `release.sh`, for both:
 | | [One machine](#one-machine) | [Several hosts](#several-hosts) |
 |---|---|---|
 | For | a pilot, a small installation | what must survive the loss of a machine |
-| Postgres and Temporal | on the machine, set up for you | yours, or a cloud's: you give their addresses and credentials |
+| Postgres and Temporal | on the machine, set up for you | [on three control hosts](#postgres-and-temporal-on-the-control-hosts), a copy on each, set up for you; or yours, or a cloud's: you give their addresses and credentials |
 | When a machine is lost | you start another from a copy of the database | the others go on |
-| During a release | away for some seconds | nobody notices |
+| During a release | away for some seconds | nobody notices. With the database on them, nothing can be saved for some seconds when Postgres is replaced too |
 
-Sign-in is yours in both: any provider that speaks OpenID Connect. Clusters of Postgres and Temporal on your own machines
-are step S4 of [scaling-plan.md](scaling-plan.md), which also says why it is built this way. Installed tool servers on every
-worker host are S5; until then the installer runs on one host, as [mcp.md](mcp.md) says.
+Sign-in is yours in both: any provider that speaks OpenID Connect. Why it is built this way is in
+[scaling-plan.md](scaling-plan.md). Installed tool servers on every worker host are its step S5; until then the installer runs
+on one host, as [mcp.md](mcp.md) says.
 
 ## Several hosts, the idea
 
@@ -86,7 +86,7 @@ machine.env            one machine that runs everything: DOCKER_HOST=ssh://ops@1
 
 control/<host>.env     several: DOCKER_HOST=ssh://ops@10.0.0.11, and HOST_ADDRESS=10.0.0.11 without a balancer
 workers/<host>.env     DOCKER_HOST=ssh://ops@10.0.0.21 and TENANTS=acme globex
-own-machines.env       only without a balancer: SHARED_ADDRESS
+own-machines.env       only without a balancer: SHARED_ADDRESS, and CLUSTERS=on to keep Postgres and Temporal there too
 ```
 
 - **A container reads its folder in `/settings`**, and only its own: a setting that names a file says `/settings/<file>`.
@@ -177,8 +177,11 @@ waits for its approval, the machine thrown away, another started from the copy, 
 
 ### From one machine to several
 
-Not tried yet. The folder stays: replace `machine.env` by `control/` and `workers/`, and give `platform/` and each tenant the
-addresses of a Postgres and a Temporal of your own (S4), after moving the database there.
+The folder stays: fetch a copy with `backup.sh`, replace `machine.env` by `control/`, `workers/` and `own-machines.env` with
+`CLUSTERS=on` ([below](#postgres-and-temporal-on-the-control-hosts)), and start the new machines from the copy with
+`--restore`. The name that people use then leads to `SHARED_ADDRESS`. Tried by hand on 2026-12-25, not with every change: it
+took 74 s with a small database. What happens on the old machine after the copy is forgotten, so stop it before you make one:
+`docker compose --project-name platform-control down`, and the same for each `worker-<tenant>`.
 
 ## Release
 
@@ -198,7 +201,8 @@ reaches the hosts through Docker (`DOCKER_HOST`), so they need nothing but Docke
 5. removes the worker of a tenant that a host no longer works for.
 
 If a host does not get ready, it stops there, shows what that host's API or worker said, and leaves the others as they
-were. Correct the folder and run it again. On one machine it makes the keys and sees to Postgres and Temporal before step 2.
+were. Correct the folder and run it again. Where Postgres and Temporal are on your machines it makes the keys and sees to both
+before step 2: with several machines, only to the copies that are not well, and to the others with their machine in step 3.
 
 **Going back** is running the earlier release's `release.sh`. The database is left as the later one made it, and
 `DATABASE_VERSION` in both `release.env` files says whether that differs. *Con:* one release back is what every update
@@ -235,6 +239,8 @@ lost or not ready, another takes the address within seconds.
 
 - All control hosts must be on one network, `SHARED_ADDRESS` must be free on it, and each host's `HOST_ADDRESS` is its own
   address there. Most clouds' networks do not let an address move this way: use their balancer.
+- **`HOST_ADDRESS` must be fixed**, and there before Docker starts. When a machine comes up without it, the containers that
+  others reach at it do not start, and Docker does not try again: the next release does.
 - The hosts agree over the VRRP protocol (IP protocol 112), so a firewall between them must let it through. If another
   group on the network uses VRRP too, give this one its own `ADDRESS_ID` (1 to 255) in `own-machines.env`.
 - With `gateway/tls.crt` and `gateway/tls.key` the gateway takes HTTPS. A renewed certificate needs a release.
@@ -246,20 +252,87 @@ lost or not ready, another takes the address within seconds.
 | 8444, 8081 | what workers and the installer call, over HTTPS and over plain HTTP | worker hosts |
 | 8787, 8788 | the API and the webhooks, from one control host's gateway to another's | control hosts only |
 
+The ports of Postgres and Temporal on the control hosts are [below](#postgres-and-temporal-on-the-control-hosts).
+
 **The firewall is yours to set.** Docker opens the ports it publishes past `ufw` and `firewalld`, so filter in front of the
 machines, or in Docker's `DOCKER-USER` chain.
 
+### Postgres and Temporal on the control hosts
+
+With `CLUSTERS=on` in `own-machines.env`, each control host also keeps a copy of the database and runs a Temporal. Any one of
+them can be lost, database and all. You need:
+
+- **Three control hosts.** With two, the one left could not know whether the other is lost or only out of reach. More of them
+  share the API's and Temporal's work, but do not let you lose two at once: a write counts when it is on two disks.
+- `platform/scopes.json`, as for one machine. The passwords, keys, certificates, credentials and the settings that name them
+  are made by `release.sh` and kept in your folder, as [for one machine](#one-machine); what is said there of `keys/`, of
+  another tenant and of the credentials' end holds here too.
+- Disks that write at once (SSD), and some 1.2 GB of memory on each control host for these parts [Unverified for a large
+  installation].
+
+| On every control host | What it does |
+|---|---|
+| Postgres, run by Patroni | one copy writes, the others follow it. A write counts only when a second machine has it on its disk |
+| etcd | where the machines agree which copy writes. More than half of them must be there |
+| Temporal | shares the runs out with the others |
+| HAProxy | leads the containers beside it to the copy that writes, and to any Temporal; and the workers to Temporal |
+
+One database holds both the platform's and Temporal's tables, as on one machine, so that a copy of it is of one moment.
+
+| Port | What | Who may reach it |
+|---|---|---|
+| 7233 | Temporal, for the workers: over TLS, with a credential | worker hosts and control hosts |
+| 2379, 2380, 5432, 8008, 7234 to 7236, 7239, 7243, 6933 to 6936, 6939 | the copies, from one machine to another | control hosts only |
+
+All but 6933 to 6939 speak TLS. They ask for a certificate that only the control hosts have, except Postgres, which asks for
+a password, 7243, which asks for a credential, and 8008, where anyone may read how a copy is, but only a certificate changes
+anything. **6933 to 6939 take anyone's word for which machines there are, in plain text.** They carry no data and no
+credentials, but who reaches them could disturb Temporal: so the firewall matters here.
+
+Workers know Temporal by a name, which `release.sh` gives them the shared address for.
+
+**When a machine is lost** while its copy of Postgres is the one that writes, another one takes over after 18 to 25 s (measured), and
+the API is ready some seconds later. Until then nothing can be saved: people see an error or wait, runs stand still and go on
+by themselves, and a sender of events must send again. Nothing that was confirmed is lost. When the machine comes back, its copy follows the new one by itself.
+
+**A machine that is lost for good** is replaced: delete its two files, write those of the new one, and release. The new machine
+takes the old one's place, and copies the database from the others. `release.sh` changes nothing while a control host does not
+answer, so do this before the next release.
+
+**When two of three are lost at once**, nothing writes any more, to be safe. `backup.sh` still fetches a copy from the last
+one, and three machines can start from that. What was written in the last moment may be missing: it had to reach two machines,
+and those can be the two that are lost.
+
+**A release** replaces Postgres and Temporal only when their version or their settings changed, one host at a time with the
+rest. When it comes to the copy that writes, another takes over in good order: nothing could be saved for some 6 s of a
+release that took 107 s (measured).
+
+**Copies of the database** are made every night by every control host, of its own copy, as [described for one
+machine](#copies-of-the-database): `BACKUP_AT`, `BACKUP_DAYS` and `ALERT_URL` go in `own-machines.env`. So they survive the loss
+of a machine, but not of the room it stands in: bring one away with `backup.sh`, which takes it from the first host that is well.
+`release.sh <folder> --restore <copy>` starts from one. It refuses machines that have a database: to put a copy over one, run on
+every control host `docker compose --project-name platform-control down`, the same for `platform-base`, and
+`docker volume rm platform-database platform-etcd`. **That deletes the database.**
+
+**If the folder gets into the wrong hands**, do as for one machine. The machines cannot talk to each other with half of them
+on the new certificate, so this release stops all of them for a minute or two.
+
 ### When a host is lost
 
-Tried with three machines, each of them control and worker host, with runs under way
-(`deploy/hosts/hosts-test.mjs`, in CI). The machine that had the shared address was killed:
+Tried with three machines, each of them control and worker host, with runs under way (`deploy/hosts/hosts-test.mjs`, in CI),
+once with Postgres and Temporal elsewhere and once with a copy of each on every machine. The machine that had the shared
+address was killed, or the one whose Postgres wrote:
 
 - Another had the address after about 3 s. Requests in between waited or failed, and each that failed succeeded when it was
   tried again 5 s later.
 - No run was lost, and there were never more at work than their job allows.
 - **A run whose model call was on the lost machine waits up to half a minute** before another worker makes the call again: a
   worker says every 10 s that a call is still going, and Temporal gives the call up after 30 s without a sign.
-- When the machine came back, its containers started by themselves. The address stayed where it was.
+- When the machine came back, its containers started by themselves. The address stayed where it was, and its Postgres
+  followed the new one.
+- **With the database on the machines**, requests that save something failed for up to half a minute, and every one succeeded
+  when it was tried again. A machine replaced for good was in its place after some two minutes, with a small database, and
+  all three were back from a fetched copy after 74 to 90 s.
 
 In a release of all three machines a caller had at most one connection cut each time the address moved. A browser makes
 such a request again by itself.

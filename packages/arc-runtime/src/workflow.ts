@@ -1,5 +1,6 @@
 import {
   ActivityFailure,
+  type ActivityOptions,
   ApplicationFailure,
   CancellationScope,
   condition,
@@ -33,20 +34,26 @@ export const messageSignal = defineSignal<[MessageSignal]>("message")
 export const turnSignal = defineSignal("turn")
 
 /**
+ * A tool call's. A tool that fails is asked three times, soon after one another: the worker counts (`atTry`,
+ * activities.ts). The other tries are for a call that was lost, and for a control API that is away: the worker then says
+ * how long to wait, some two minutes in all, so that it costs a run time and not its life. Running out is handled below.
+ */
+const TOOL_TRIES: NonNullable<ActivityOptions["retry"]> = {
+  initialInterval: "50 milliseconds",
+  backoffCoefficient: 1,
+  maximumAttempts: 10,
+  nonRetryableErrorTypes: ["PolicyViolation"]
+}
+
+/**
  * The steps of a run, each with its own time and retries. `allowEagerDispatch`: Temporal may hand a step straight back to
  * the worker that asks for it, which saves a round trip. Without it any worker of the queue may take the step.
  */
 const steps = (allowEagerDispatch: boolean) => {
-  // A tool call. Short bounded retries; exhausting them is handled below, never retried forever.
   const act = proxyActivities<Pick<RuntimeActivities, "callTool">>({
     allowEagerDispatch,
     startToCloseTimeout: "5 seconds",
-    retry: {
-      initialInterval: "50 milliseconds",
-      backoffCoefficient: 1,
-      maximumAttempts: 3,
-      nonRetryableErrorTypes: ["PolicyViolation"]
-    }
+    retry: TOOL_TRIES
   })
 
   // What needs the control API and nothing else: how the run stands, its record, the questions to policy (the tenant's
@@ -79,12 +86,7 @@ const steps = (allowEagerDispatch: boolean) => {
     proxyActivities<Pick<RuntimeActivities, "callTool">>({
       allowEagerDispatch,
       startToCloseTimeout: timeoutMs + 1000,
-      retry: {
-        initialInterval: "50 milliseconds",
-        backoffCoefficient: 1,
-        maximumAttempts: 3,
-        nonRetryableErrorTypes: ["PolicyViolation"]
-      }
+      retry: TOOL_TRIES
     })
 
   // Asking a peer. Sent once: not every peer knows a repeat from a new request, so a lost answer goes to a person.
@@ -108,7 +110,9 @@ const steps = (allowEagerDispatch: boolean) => {
 
   // Model calls are slow and cost money: a longer timeout and a gentler backoff, and a refusal or invalid output is never retried.
   // The worker says every 10 s that a call is still going. Without a sign for 30 s the call is lost, with its worker or on
-  // its way to one that was stopping, and another worker makes it.
+  // its way to one that was stopping, and another worker makes it. A machine that is lost can cost one call several tries:
+  // until Temporal notices, it hands steps to that machine's worker. So these are more than a model that fails gets, which
+  // is three (`atTry`, activities.ts).
   const think = proxyActivities<Pick<RuntimeActivities, "nextStep">>({
     allowEagerDispatch,
     startToCloseTimeout: "2 minutes",
@@ -116,7 +120,7 @@ const steps = (allowEagerDispatch: boolean) => {
     retry: {
       initialInterval: "1 second",
       backoffCoefficient: 2,
-      maximumAttempts: 3,
+      maximumAttempts: 6,
       nonRetryableErrorTypes: ["BrainFailedFatal"]
     }
   })

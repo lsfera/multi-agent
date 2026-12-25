@@ -1,0 +1,7 @@
+# What Temporal's server reads beside temporal.yaml.
+# It asks whoever is connected for a sign of life this often. A worker whose machine is gone is then forgotten after some
+# 15 s, and not after more than a minute: until then steps are handed to it, and each is lost for as long as it may take.
+frontend.keepAliveTime:
+  - value: 10s
+frontend.keepAliveTimeout:
+  - value: 5s

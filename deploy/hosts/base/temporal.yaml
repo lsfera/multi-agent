@@ -1,6 +1,9 @@
 # enable-template
-# Temporal for one machine (docs/hosts.md): every part of the server in one process, its data in the machine's Postgres.
+# Temporal for machines of one's own (docs/hosts.md): every part of the server in one process, its data in their Postgres.
+# With HOST_ADDRESS it is one of several (clusters.yml), which share the runs out and know each other by a certificate.
 # What is marked "Access" is that of deploy/temporal/server.yaml, where each line is explained.
+{{- $here := env "HOST_ADDRESS" }}
+{{- $listen := "127.0.0.1" }}{{ $port := 7233 }}{{ if $here }}{{ $listen = "0.0.0.0" }}{{ $port = 7243 }}{{ end }}
 
 global:
   authorization:                 # Access
@@ -15,21 +18,32 @@ global:
       server:
         certFile: /settings/server.pem
         keyFile: /settings/server.key
+    {{- if $here }}
+    internode:                   # whoever has no certificate of the machines is not talked to
+      server:
+        certFile: /settings/node.pem
+        keyFile: /settings/node.key
+        clientCaFiles: [/settings/nodes.pem]
+        requireClientAuth: true
+      client:
+        serverName: temporal-node
+        rootCaFiles: [/settings/nodes.pem]
+    {{- end }}
   membership:
     maxJoinDuration: 30s
-    broadcastAddress: "127.0.0.1"
+    broadcastAddress: "{{ $here | default "127.0.0.1" }}"
 
 services:
   frontend:
-    rpc: { grpcPort: 7233, membershipPort: 6933, bindOnIP: "0.0.0.0" }
-  internal-frontend:             # Access: takes calls without a credential, from this container only
-    rpc: { grpcPort: 7236, membershipPort: 6936, bindOnLocalHost: true }
+    rpc: { grpcPort: {{ $port }}, membershipPort: 6933, bindOnIP: "0.0.0.0" }
+  internal-frontend:             # Access: takes calls without a credential: from this container, or from the other Temporals
+    rpc: { grpcPort: 7236, membershipPort: 6936, bindOnIP: "{{ $listen }}" }
   history:
-    rpc: { grpcPort: 7234, membershipPort: 6934, bindOnLocalHost: true }
+    rpc: { grpcPort: 7234, membershipPort: 6934, bindOnIP: "{{ $listen }}" }
   matching:
-    rpc: { grpcPort: 7235, membershipPort: 6935, bindOnLocalHost: true }
+    rpc: { grpcPort: 7235, membershipPort: 6935, bindOnIP: "{{ $listen }}" }
   worker:
-    rpc: { grpcPort: 7239, membershipPort: 6939, bindOnLocalHost: true }
+    rpc: { grpcPort: 7239, membershipPort: 6939, bindOnIP: "{{ $listen }}" }
 
 persistence:
   defaultStore: data
@@ -40,13 +54,16 @@ persistence:
       sql: &postgres
         pluginName: postgres12
         databaseName: temporal
-        connectAddr: "postgres:5432"
+        connectAddr: "{{ if $here }}balancer{{ else }}postgres{{ end }}:5432"
         connectProtocol: tcp
         user: temporal
         password: "{{ env "TEMPORAL_PASSWORD" }}"
         maxConns: 20
         maxIdleConns: 20
         maxConnLifetime: 1h
+        {{- if $here }}
+        tls: { enabled: true, caFile: /settings/nodes.pem, enableHostVerification: true }   # for the name it is asked by
+        {{- end }}
     visibility:
       sql:
         <<: *postgres
@@ -61,5 +78,9 @@ clusterMetadata:
   currentClusterName: active
   clusterInformation:
     active: { enabled: true, initialFailoverVersion: 1, rpcName: frontend, rpcAddress: "localhost:7236" }
+
+dynamicConfigClient:
+  filepath: /settings/temporal-dynamic.yaml
+  pollInterval: 1m
 
 log: { stdout: true, level: warn }

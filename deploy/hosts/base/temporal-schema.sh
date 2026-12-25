@@ -3,6 +3,9 @@
 set -eu
 SQL_PASSWORD=$(cat /settings/temporal-password)
 export SQL_PASSWORD SQL_PLUGIN=postgres12 SQL_HOST=postgres SQL_PORT=5432 SQL_USER=temporal
+if [ -n "${HOST_ADDRESS:-}" ]; then   # the copy that writes may be on another machine
+  export SQL_TLS=true SQL_TLS_CA_FILE=/settings/nodes.pem SQL_TLS_SERVER_NAME=postgres
+fi
 schema=/etc/temporal/schema/postgresql/v12
 for part in temporal visibility; do
   database=temporal

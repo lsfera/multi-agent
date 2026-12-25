@@ -5,6 +5,7 @@
 #   docker build -f deploy/images/Dockerfile --target content -t agent-content .      (--build-arg "TENANTS=acme": only theirs)
 #   docker build -f deploy/images/Dockerfile --target gateway -t agent-gateway .
 #   docker build -f deploy/images/Dockerfile --target address -t agent-address .   (machines of one's own only)
+#   docker build -f deploy/images/Dockerfile --target database -t agent-database . (the same)
 # (The box has its own: apps/box/Dockerfile.) deploy/release/push.sh builds them all, and `release`, which names them.
 #
 # api and worker: our code and its third-party code are one bundled file (deploy/bundle/build.mjs). Only Temporal's native
@@ -23,6 +24,8 @@
 ARG NODE_IMAGE=node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 ARG NGINX_IMAGE=nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
 ARG ALPINE_IMAGE=alpine:3.23@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+ARG POSTGRES_IMAGE=pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
+ARG ETCD_IMAGE=quay.io/coreos/etcd:v3.6.18@sha256:e7cdad1d740f7bc56a7a7e74fcb25a69da77cf73794d9c196023c9d848fc084f
 
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS deps
 WORKDIR /src
@@ -119,6 +122,18 @@ FROM ${ALPINE_IMAGE} AS address
 RUN apk add --no-cache keepalived
 COPY deploy/images/address.sh /address.sh
 ENTRYPOINT ["/address.sh"]
+
+# ---- database: the Postgres of machines of one's own that keep several copies (deploy/hosts/clusters.yml), with Patroni,
+# which runs it and chooses the copy that writes, and etcd, where the machines agree on that. The same Postgres as one
+# machine's (deploy/release/push.sh). Its user is that of the settings (1000). ----
+FROM ${ETCD_IMAGE} AS etcd
+FROM ${POSTGRES_IMAGE} AS database
+RUN apt-get update && apt-get install --yes --no-install-recommends patroni python3-psycopg2 && rm -r /var/lib/apt/lists/* \
+  && groupmod --gid 1000 postgres && usermod --uid 1000 postgres && install -d -o postgres -g postgres /var/lib/etcd \
+  && chown postgres:postgres /var/lib/postgresql /var/lib/postgresql/data /var/run/postgresql
+COPY --from=etcd /usr/local/bin/etcd /usr/local/bin/etcdctl /usr/local/bin/
+USER postgres
+ENTRYPOINT ["patroni"]
 
 # ---- content: copy it to a shared volume, then stop. settings.sh does the same for an installation's settings. ----
 # content.mjs says what is in it: for every tenant of config/scopes.json, or for those in TENANTS only.

@@ -2,7 +2,7 @@ import { ApplicationFailure, Context } from "@temporalio/activity"
 import { Cause, Effect, Exit, Layer, ManagedRuntime, Match, Option } from "effect"
 import { CaptureContentFromEnv } from "./content"
 import * as core from "./core"
-import type { RuntimeError } from "./errors"
+import { apiAway, type RuntimeError } from "./errors"
 import { recorderFor } from "./record"
 import { type BrainContext, CurrentRun, Recorder, RecordNone, Reporter, type RuntimeServices } from "./services"
 import { runTrace } from "./trace"
@@ -45,6 +45,31 @@ export const toTemporalError = (e: RuntimeError): Error =>
     ReportFailed: (e) => e
   })
 
+/**
+ * How often a model, or a tool, that fails is asked. Temporal makes those steps more often than this (workflow.ts), for
+ * what is no failure of theirs: a step lost on its way to a worker, or with it, and a control API that is away.
+ */
+const OWN_TRIES = 3
+/** How long before a step that waits for the control API is made again: twice as long each time. */
+const AWAY_MS = 500
+const AWAY_MAX_MS = 30_000
+
+/** The failure of a model's or a tool's step at this try, so that it is made again as often as its reason deserves. */
+export const atTry = (attempt: number, waitsForApi: boolean) => (e: RuntimeError): Error => {
+  const error = toTemporalError(e)
+  if (error instanceof ApplicationFailure && error.nonRetryable) return error
+  const failure = {
+    message: error.message,
+    type: e._tag,
+    ...(error.cause instanceof Error ? { cause: error.cause } : {})
+  }
+  if (waitsForApi && apiAway(e)) {
+    const nextRetryDelay = Math.min(AWAY_MS * 2 ** (attempt - 1), AWAY_MAX_MS)
+    return ApplicationFailure.create({ ...failure, nextRetryDelay })
+  }
+  return attempt < OWN_TRIES ? error : ApplicationFailure.create({ ...failure, nonRetryable: true })
+}
+
 /** A defect or an interruption: no typed error to map. Its text is not sent on, as it could quote anything. */
 const unexpected = (cause: Cause.Cause<unknown>): Error => {
   const d = Cause.squash(cause)
@@ -67,7 +92,9 @@ export function createRuntimeActivities<E>(layer: Layer.Layer<RuntimeServices, E
   const runtime = ManagedRuntime.make(CaptureContentFromEnv.pipe(Layer.provideMerge(layer)))
   const run = async <A, E extends RuntimeError>(
     name: string,
-    program: Effect.Effect<A, E, RuntimeServices | Recorder>
+    program: Effect.Effect<A, E, RuntimeServices | Recorder>,
+    /** `model`: its answer is kept until it is recorded, as another try would pay for another one. */
+    asks?: "model" | "tool"
   ): Promise<A> => {
     // Temporal cancels or times out an activity through this signal; passing it interrupts the fiber, so a
     // cancelled call does not keep running (a payment call, for example) after the activity is gone.
@@ -89,7 +116,8 @@ export function createRuntimeActivities<E>(layer: Layer.Layer<RuntimeServices, E
           runId,
           activityId: info.activityId,
           attempt: info.attempt,
-          write: reporter.event
+          write: reporter.event,
+          patient: asks === "model"
         })
         return yield* program.pipe(
           Effect.provideService(Recorder, recorder),
@@ -112,7 +140,8 @@ export function createRuntimeActivities<E>(layer: Layer.Layer<RuntimeServices, E
     // Temporal's answer to a sign of life may be that it has given the step up: `signal` then breaks it off here too.
     const alive = info?.heartbeatTimeoutMs ? setInterval(() => context?.heartbeat(), SIGN_OF_LIFE_MS) : undefined
     // The program's own errors are mapped here; what is left (building the layers) is thrown as it is.
-    const exit = await runtime.runPromiseExit(prepared.pipe(Effect.mapError(toTemporalError)), signal ? { signal } : {})
+    const failed = asks && info ? atTry(info.attempt, asks === "tool") : toTemporalError
+    const exit = await runtime.runPromiseExit(prepared.pipe(Effect.mapError(failed)), signal ? { signal } : {})
       .finally(() => clearInterval(alive))
     if (Exit.isSuccess(exit)) return exit.value
     const failure = Cause.findErrorOption(exit.cause)
@@ -127,7 +156,7 @@ export function createRuntimeActivities<E>(layer: Layer.Layer<RuntimeServices, E
     activities: {
       startRun: (input: unknown, options?: Parameters<typeof core.startRun>[1]) =>
         run("startRun", core.startRun(input, options)),
-      nextStep: (ctx: BrainContext) => run("nextStep", core.nextStep(ctx)),
+      nextStep: (ctx: BrainContext) => run("nextStep", core.nextStep(ctx), "model"),
       checkPolicy: (r: Parameters<typeof core.checkPolicy>[0]) => run("checkPolicy", core.checkPolicy(r)),
       authorizeDelegation: (r: Parameters<typeof core.authorizeDelegation>[0]) =>
         run("authorizeDelegation", core.authorizeDelegation(r)),
@@ -137,7 +166,7 @@ export function createRuntimeActivities<E>(layer: Layer.Layer<RuntimeServices, E
       peerGet: (r: Parameters<typeof core.peerGet>[0]) => run("peerGet", core.peerGet(r)),
       peerCancel: (r: Parameters<typeof core.peerCancel>[0]) => run("peerCancel", core.peerCancel(r)),
       peerEnded: (r: Parameters<typeof core.peerEnded>[0]) => run("peerEnded", core.peerEnded(r)),
-      callTool: (r: Parameters<typeof core.callTool>[0]) => run("callTool", core.callTool(r)),
+      callTool: (r: Parameters<typeof core.callTool>[0]) => run("callTool", core.callTool(r), "tool"),
       describeTool: (r: Parameters<typeof core.describeTool>[0]) => run("describeTool", core.describeTool(r)),
       holdWrite: (r: Parameters<typeof core.holdWrite>[0]) => run("holdWrite", core.holdWrite(r)),
       replayTool: (r: Parameters<typeof core.replayTool>[0]) => run("replayTool", core.replayTool(r)),

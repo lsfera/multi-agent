@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tells people when the nightly copies of the database stop: at the address that machine.env gives as ALERT_URL
+# Tells people when the nightly copies of the database stop: at the ALERT_URL of machine.env, or of own-machines.env
 # (docs/hosts.md), when the newest is older than a day and an hour, again each day while that lasts, and when there is a new
 # one. It also says that it began, so that a wrong address is found on the first day and not on the bad one.
 #
@@ -9,7 +9,7 @@ set -u
 newest=/var/tmp/newest
 trap 'exit 0' TERM INT
 if [ ! -s /settings/address ]; then
-  echo "nobody is told when the nightly copies stop: machine.env has no ALERT_URL"
+  echo "nobody is told when the nightly copies stop: there is no ALERT_URL"
   sleep infinity & wait $!
 fi
 

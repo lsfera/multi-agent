@@ -10,7 +10,7 @@ x-container: &container
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
   logging: { driver: local }
-  labels: { settings: "${SETTINGS_HASH:-}" }   # other settings: another container
+  labels: { settings: "${BASE_SETTINGS_HASH:-}" }   # other settings: another container
 
 x-postgres: &postgres
   <<: *container

@@ -1,5 +1,5 @@
 import type { ModelCall, RunEvent } from "@agent-platform/contracts"
-import { Clock, Effect, Ref } from "effect"
+import { Clock, Effect, Ref, Schedule } from "effect"
 import { RecordFailed, type ReportFailed } from "./errors"
 import { Recorder } from "./services"
 import { cutAt } from "./text"
@@ -38,11 +38,13 @@ export const recorderFor = (at: {
   activityId: string
   attempt: number
   write: (e: RunEvent) => Effect.Effect<void, ReportFailed>
+  /** Keep an entry that is refused, and send it again for some 40 s: for what was paid for, as a model's answer is. */
+  patient?: boolean
 }) =>
-  Effect.map(Ref.make(0), (written) => ({
+  Effect.map(Ref.make(0), (count) => ({
     write: (body: RunEventBody) =>
       Effect.gen(function*() {
-        const n = yield* Ref.getAndUpdate(written, (k) => k + 1)
+        const n = yield* Ref.getAndUpdate(count, (k) => k + 1)
         const now = yield* Clock.currentTimeMillis
         const event = {
           ...body,
@@ -51,6 +53,9 @@ export const recorderFor = (at: {
           ts: new Date(now).toISOString(),
           attempt: at.attempt
         } satisfies RunEvent
-        yield* at.write(event).pipe(Effect.mapError((e) => new RecordFailed({ cause: e.cause })))
+        const written = at.patient
+          ? at.write(event).pipe(Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 20 }))
+          : at.write(event)
+        yield* written.pipe(Effect.mapError((e) => new RecordFailed({ cause: e.cause })))
       })
   }))

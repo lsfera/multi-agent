@@ -83,12 +83,33 @@ describe("use case 01: refund agent", () => {
     const t = await setup({ paymentsDown: true })
     expect((await result(await t.start())).status).toBe("escalated")
     expect(t.mocks.state.refunds.size).toBe(0)
+    expect(t.mocks.state.asked.payments).toBe(3)
   }, 30_000)
 
-  it("10 model unavailable: run is parked", async () => {
+  it("10 model unavailable: asked three times, then the run is parked", async () => {
     const t = await setup({ modelDown: true })
     expect((await result(await t.start())).status).toBe("parked")
+    expect(t.mocks.state.asked.model).toBe(3)
   }, 30_000)
+
+  it("a model's answer that cannot be recorded for some seconds is kept, not paid for again", async () => {
+    const t = await setup({ recordsLost: { kind: "model", times: 2 } })
+    expect((await result(await t.start())).status).toBe("succeeded")
+    const { asked, record } = t.mocks.state
+    // The three steps of the script, each asked for and recorded once.
+    expect(asked.model).toBe(3)
+    expect(record.filter((e) => e.kind === "model").map((e) => e.step)).toEqual([0, 1, 2])
+  }, 30_000)
+
+  it.each(["tool_call", "tool_result"] as const)(
+    "a control API that is away for some seconds at a call's %s ends no run, and one refund is made",
+    async (kind) => {
+      const t = await setup({ recordsLost: { kind, times: 4 } })
+      expect((await result(await t.start())).status).toBe("succeeded")
+      expect(t.mocks.state.refunds.size).toBe(1)
+    },
+    30_000
+  )
 
   it("11 runaway loop: step limit ends the run", async () => {
     const t = await setup({ runawayModel: true })

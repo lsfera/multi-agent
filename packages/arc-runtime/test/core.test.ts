@@ -1,11 +1,12 @@
 import { Effect, Layer } from "effect"
 import { describe, expect, it } from "vitest"
-import { toTemporalError } from "../src/activities"
+import { atTry, toTemporalError } from "../src/activities"
 import {
   AgentRegistry,
   type ApprovalRecord,
   type AuditRecord,
   Brain,
+  BrainFailed,
   core,
   CurrentRun,
   fixedLimits,
@@ -13,6 +14,7 @@ import {
   Policy,
   type PolicyDecision,
   PolicyUnavailable,
+  PolicyViolation,
   Recorder,
   recorderFor,
   RecordFailed,
@@ -24,6 +26,7 @@ import {
   runtimeLayer,
   type RunUpdate,
   type ToolDescriptor,
+  ToolFailed,
   WrongTenant
 } from "../src/index"
 
@@ -639,5 +642,41 @@ describe("the run record", () => {
     const report = toTemporalError(new ReportFailed({ cause: "down" }))
     expect(report).toBeInstanceOf(ReportFailed)
     expect((report as { type?: string }).type).toBeUndefined()
+  })
+})
+
+describe("how often a step is made again", () => {
+  const tool = (cause: unknown) => new ToolFailed({ tool: "tickets.get", cause })
+  const model = new BrainFailed({ cause: "overloaded" })
+
+  it("asks a model or a tool that fails three times", () => {
+    for (const e of [model, tool("timeout"), tool(new Error("refused"))]) {
+      expect(atTry(2, true)(e)).toBe(e)
+      expect(atTry(3, true)(e)).toMatchObject({ type: e._tag, nonRetryable: true })
+    }
+  })
+
+  it("waits for a control API that is away, longer each time, and so for what a call must ask it first", () => {
+    const away = [
+      new RecordFailed({ cause: "down" }),
+      new PolicyUnavailable({ cause: "down" }),
+      ...["control_api_unavailable", "login_unavailable", "no_ledger"].map(tool)
+    ]
+    for (const e of away) {
+      const waits = [1, 3, 9].map((n) => atTry(n, true)(e))
+      expect(waits.map((f) => (f as { nextRetryDelay?: unknown }).nextRetryDelay)).toEqual([500, 2_000, 30_000])
+      expect(waits[2]).toMatchObject({ type: e._tag, nonRetryable: false })
+    }
+  })
+
+  it("does not pay a model a fourth time for an answer nobody can keep", () => {
+    expect(atTry(3, false)(new RecordFailed({ cause: "down" }))).toMatchObject({
+      type: "RecordFailed",
+      nonRetryable: true
+    })
+  })
+
+  it("never makes again what policy refused", () => {
+    expect(atTry(1, true)(new PolicyViolation({ tool: "tickets.get" }))).toMatchObject({ nonRetryable: true })
   })
 })
