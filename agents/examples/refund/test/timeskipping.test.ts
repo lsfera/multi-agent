@@ -14,7 +14,7 @@ import { TestWorkflowEnvironment } from "@temporalio/testing"
 import { Worker } from "@temporalio/worker"
 import { Effect, Layer } from "effect"
 import { randomUUID } from "node:crypto"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { refundAgent } from "../src/declaration"
 import { buildRegistry, refundTools } from "../src/domain"
 import { createMocks, defaultFaults, type Faults } from "../src/mocks"
@@ -37,6 +37,20 @@ const HOUR = 3_600_000 // the declared approval window of the refund agent
 async function lasted(h: { readonly workflowId: string }) {
   const { startTime, closeTime } = await env.client.workflow.getHandle(h.workflowId).describe()
   return closeTime!.getTime() - startTime.getTime()
+}
+
+/**
+ * Until the run has just begun to wait for its next try, which is 2 s of real time away: what is sent now finds it waiting.
+ * A run that is stopped just as that wait ends asks for a timer to be cancelled that is over. Temporal takes that. The test
+ * server refuses it, never asks the run again and keeps its clock still, so this test and those after it wait for ever.
+ */
+async function waitsAgain(h: { readonly workflowId: string }) {
+  const waits = async () => {
+    const { events } = await env.client.workflow.getHandle(h.workflowId).fetchHistory()
+    return events!.filter((e) => e.timerStartedEventAttributes).length
+  }
+  const before = await waits()
+  await vi.waitFor(async () => expect(await waits()).toBeGreaterThan(before), { timeout: 20_000, interval: 25 })
 }
 
 /** An agent that asks a person, and nothing else. */
@@ -180,6 +194,7 @@ describe("a run that is stopped while it looks for a worker with its version", (
     await withRun({}, async (t) => {
       const h = await t.start({ release: { id: "sha256:release", agent: "sha256:of-another-worker" } })
       await env.sleep("20 seconds")
+      await waitsAgain(h)
       await h.signal("kill", undefined)
       expect(((await h.result()) as RunResult).status).toBe("cancelled")
       expect(await lasted(h)).toBeLessThan(40_000)
@@ -193,6 +208,7 @@ describe("a run that is stopped while it looks for a worker with its version", (
       change = t.change // it has begun, and has asked its model nothing yet
       const h = await t.start({ agentId: VERSIONED })
       await env.sleep("20 seconds")
+      await waitsAgain(h)
       await h.signal("kill", undefined)
       expect(((await h.result()) as RunResult).status).toBe("cancelled")
       expect(ends(t)).toEqual(["definitions_changed cancelled"])
@@ -211,6 +227,7 @@ describe("a run that is stopped while it looks for a worker with its version", (
       t.change()
       await h.signal("approval", { approvalId: `appr-${h.workflowId}-1`, approved: true, approver: "alice" })
       await env.sleep("20 seconds")
+      await waitsAgain(h)
       await h.signal("kill", undefined)
       expect(((await h.result()) as RunResult).status).toBe("escalated")
       expect(ends(t)).toEqual(["definitions_changed escalated"])
