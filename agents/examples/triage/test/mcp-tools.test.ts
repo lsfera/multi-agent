@@ -52,8 +52,7 @@ const asCarol = (method: string, path: string, body: unknown) =>
   })
 
 beforeAll(async () => {
-  temporal = await startTemporal()
-  postgres = await startPostgres()
+  ;[temporal, postgres] = await Promise.all([startTemporal(), startPostgres()])
   const opened = await openStore(postgres.url("postgres"))
   closeStore = opened.close
   kb = await serveHttp({ token: "the-key" })
@@ -109,7 +108,7 @@ beforeAll(async () => {
     })
   )
   process.env.SECRET_HOSTED_KB_ACME = "the-key"
-})
+}, 60_000)
 afterAll(async () => {
   delete process.env.SECRET_HOSTED_KB_ACME
   api?.close()

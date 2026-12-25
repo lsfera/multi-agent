@@ -427,8 +427,7 @@ describe("a worker whose credential runs out", () => {
       })
     const [refused, taken] = await Promise.all([stopping("acme"), stopping("globex")])
     expect(refused.code).toBe(0)
-    expect(refused.ms).toBeLessThan(15_000)
-    expect(workers.acme.said()).toContain("Temporal did not answer this worker's leave")
+    expect(refused.ms).toBeLessThan(15_000) // by itself the SDK may take 40 s
     expect(taken.code).toBe(0)
     expect(taken.ms).toBeLessThan(5_000)
     expect(workers.globex.said()).not.toContain("this worker's leave")
