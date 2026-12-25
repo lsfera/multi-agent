@@ -3,7 +3,10 @@
 const DEFAULT_MAX_STRING = 500
 
 /** The body as text, read no further than `max` bytes. */
-export const readCapped = async (req: Request, max: number): Promise<string | "too_large"> => {
+export const readCapped = async (
+  req: Pick<Request, "body" | "headers">,
+  max: number
+): Promise<string | "too_large"> => {
   const declared = Number(req.headers.get("content-length") ?? 0)
   if (declared > max) return "too_large"
   const reader = req.body?.getReader()

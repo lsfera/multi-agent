@@ -37,7 +37,21 @@ export const TenantSettingsSchema = Schema.Struct({
   amountCapped: Schema.Boolean,
   amountCap: AmountCapSchema
 })
-export const MeSchema = Schema.Struct({ user: UserSchema, settings: TenantSettingsSchema })
+/**
+ * A tenant that is being moved to another installation (`paused` where it leaves, `arriving` where it goes), or that
+ * works elsewhere now (`moved`, `to` its address).
+ */
+export const TenantMoveSchema = Schema.Struct({
+  state: Schema.Literals(["paused", "arriving", "moved"]),
+  since: Schema.String,
+  to: Schema.optional(Schema.String)
+})
+export const MeSchema = Schema.Struct({
+  user: UserSchema,
+  settings: TenantSettingsSchema,
+  /** Absent: the tenant is at work here. */
+  move: Schema.optional(TenantMoveSchema)
+})
 
 /** How the console signs in: told by the API before anyone is signed in. */
 export const OidcConfigSchema = Schema.Struct({

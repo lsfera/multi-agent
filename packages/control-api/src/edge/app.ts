@@ -45,6 +45,13 @@ const LARGE_ROUTES: ReadonlyMap<string, ReturnType<typeof limit>> = new Map([
   ["/api/integrations/preview", documentLimit],
   ["/api/packs", limit(1024 * 1024, "the file is larger than 1 MiB")]
 ])
+/** What a run under way may still need of a person while its tenant is being moved elsewhere. Anything else is a read. */
+const WHILE_PAUSED: ReadonlySet<string> = new Set([
+  "/api/approvals/:id/decision",
+  "/api/runs/:id/end",
+  "/api/runs/:id/kill",
+  "/api/runs/:id/messages"
+])
 /** What the platform's own services report: a step's record holds its prompts and results. */
 const reportLimit = limit(16 * 1024 * 1024, "too large")
 
@@ -263,8 +270,15 @@ export function createApp(rawDeps: Deps) {
   const api = new Hono()
   // A body is read before the person is known, so every route has a limit, a new one included.
   api.use("*", (c, next) => (LARGE_ROUTES.get(c.req.path) ?? formLimit)(c, next))
+  // Whatever is not a read is refused for a tenant that does not work here, a new route included.
   const withUser = <A>(c: Context, f: (u: User) => Effect.Effect<A, ApiError, svc.ApiServices>) =>
-    respond(c, Effect.flatMap(svc.authenticate(c.req.header("authorization")), f))
+    respond(
+      c,
+      Effect.flatMap(svc.authenticate(c.req.header("authorization")), (u) =>
+        c.req.method === "GET"
+          ? f(u)
+          : Effect.andThen(svc.requireAtWork(u.tenant, WHILE_PAUSED.has(routePath(c))), f(u)))
+    )
   // An id in the path is decoded before it reaches a program; one that is not an id names nothing, so it is a 404.
   const withId = <S extends Schema.Decoder<unknown>, A>(
     c: Context,

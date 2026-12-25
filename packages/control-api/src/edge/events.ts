@@ -106,6 +106,7 @@ export function withChangeEvents(inner: Store, hub: ChangeBus): Store {
     listAudit: (id) => inner.listAudit(id),
     // an audit entry belongs to a run, and the run knows its tenant
     appendAudit: (e: AuditEntry) => after(inner.appendAudit(e), () => {}).pipe(Effect.tap(() => runsChanged(e))),
+    appendTenantAudit: (t, e) => inner.appendTenantAudit(t, e),
     appendAuditOnce: (e: AuditEntry) =>
       inner.appendAuditOnce(e).pipe(Effect.tap((wrote) => wrote ? runsChanged(e) : Effect.void)),
     claimWrite: (w) => inner.claimWrite(w), // nothing the console shows
@@ -160,6 +161,17 @@ export function withChangeEvents(inner: Store, hub: ChangeBus): Store {
     listBindings: (t) => inner.listBindings(t),
     putBinding: (b) => after(inner.putBinding(b), () => hub.publish(b.tenant, "config")),
     deleteBinding: (b) => after(inner.deleteBinding(b), () => hub.publish(b.tenant, "config")),
+    getMove: (t) => inner.getMove(t),
+    listMoves: () => inner.listMoves(),
+    // Under "settings", which every page of the console reads its frame from.
+    setMove: (from, m) =>
+      after(inner.setMove(from, m), (won) => {
+        if (won) hub.publish(m.tenant, "settings")
+      }),
+    endMove: (t, from) =>
+      after(inner.endMove(t, from), (won) => {
+        if (won) hub.publish(t, "settings")
+      }),
     listGrants: () => inner.listGrants(),
     putGrant: (g) => after(inner.putGrant(g), () => hub.publish(g.tenant, "plugins")),
     updateGrant: (g) =>

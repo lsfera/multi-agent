@@ -21,6 +21,7 @@ import {
   turnGranted
 } from "../domain/events"
 import { runId } from "../domain/ids"
+import type { MoveState, TenantMove } from "../domain/moves"
 import { announced, type OnRecord, type Served } from "../domain/registrations"
 import { applyReport, isEnded } from "../domain/run"
 import { jobOfRun } from "../domain/run-ids"
@@ -53,6 +54,7 @@ import type {
   SkillDefinition,
   Store,
   StoredVersion,
+  TenantAuditEntry,
   TestRun,
   VersionMeta
 } from "./store"
@@ -60,6 +62,9 @@ import { MAX_APPROVALS, newestFirst } from "./store-rules"
 
 const bindingKey = (b: Pick<Binding, "tenant" | "level" | "scopeId" | "slot">) =>
   JSON.stringify([b.tenant, b.level, b.scopeId, b.slot])
+
+/** An audit entry about no run, as every store gives it back. */
+const ofTenant = (e: TenantAuditEntry): AuditEntry => ({ runId: "-", ...e })
 
 const grantKey = (g: Pick<Grant, "tenant" | "serverId">) => JSON.stringify([g.tenant, g.serverId])
 
@@ -366,21 +371,21 @@ export class MemoryStore implements Store {
         this.admissions.delete(`${d.tenant}/${d.id}`)
       }
       this.packInstalls.set(pack, w.install)
-      this.audit.push(w.audit)
+      this.audit.push(ofTenant(w.audit))
       return true
     })
-  removePack = (install: PackInstall, audit: AuditEntry) =>
+  removePack = (install: PackInstall, audit: TenantAuditEntry) =>
     Effect.sync(() => {
       if (!this.hasInstall(install)) return false
       this.packInstalls.delete(JSON.stringify([install.tenant, install.packId]))
       for (const p of install.parts) this.withoutPart(install.tenant, p)
-      this.audit.push(audit)
+      this.audit.push(ofTenant(audit))
       return true
     })
-  detachPack = (tenant: TenantId, packId: string, audit: AuditEntry) =>
+  detachPack = (tenant: TenantId, packId: string, audit: TenantAuditEntry) =>
     Effect.sync(() => {
       if (!this.packInstalls.delete(JSON.stringify([tenant, packId]))) return false
-      this.audit.push(audit)
+      this.audit.push(ofTenant(audit))
       return true
     })
   packUploads = new Map<string, PackUpload>()
@@ -388,17 +393,29 @@ export class MemoryStore implements Store {
     Effect.sync(() =>
       [...this.packUploads.values()].filter((u) => u.tenant === tenant).sort((a, b) => a.id.localeCompare(b.id))
     )
-  putPackUpload = (u: PackUpload, audit: AuditEntry) =>
+  putPackUpload = (u: PackUpload, audit: TenantAuditEntry) =>
     Effect.sync(() => {
       this.packUploads.set(JSON.stringify([u.tenant, u.id]), u)
-      this.audit.push(audit)
+      this.audit.push(ofTenant(audit))
     })
-  deletePackUpload = (tenant: TenantId, id: string, audit: AuditEntry) =>
+  deletePackUpload = (tenant: TenantId, id: string, audit: TenantAuditEntry) =>
     Effect.sync(() => {
       if (!this.packUploads.delete(JSON.stringify([tenant, id]))) return false
-      this.audit.push(audit)
+      this.audit.push(ofTenant(audit))
       return true
     })
+
+  moves = new Map<TenantId, TenantMove>()
+  getMove = (tenant: TenantId) => Effect.sync(() => this.moves.get(tenant))
+  listMoves = () => Effect.sync(() => [...this.moves.values()].sort((a, b) => a.tenant < b.tenant ? -1 : 1))
+  setMove = (from: MoveState | undefined, move: TenantMove) =>
+    Effect.sync(() => {
+      if (this.moves.get(move.tenant)?.state !== from) return false
+      this.moves.set(move.tenant, move)
+      return true
+    })
+  endMove = (tenant: TenantId, from: MoveState) =>
+    Effect.sync(() => this.moves.get(tenant)?.state === from && this.moves.delete(tenant))
 
   listGrants = () => Effect.sync(() => [...this.grants.values()])
   putGrant = (g: Grant) =>
@@ -509,6 +526,10 @@ export class MemoryStore implements Store {
   appendAudit = (entry: AuditEntry) =>
     Effect.sync(() => {
       this.audit.push(entry)
+    })
+  appendTenantAudit = (_tenant: TenantId, entry: TenantAuditEntry) =>
+    Effect.sync(() => {
+      this.audit.push(ofTenant(entry))
     })
   appendAuditOnce = (entry: AuditEntry) =>
     Effect.sync(() => {

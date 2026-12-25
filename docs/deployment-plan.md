@@ -10,7 +10,7 @@ Written 2026-12-24, from Luca's requests of that day:
 - "we need to accommodate our images on the cheapest services available considering the workloads are mainly i/o
   intensive".
 
-A design, of which D1 is built. The decisions at the end are open. Items marked [Unverified] are not confirmed. How each part
+A design, of which D1 and D3 are built. Decisions 5 and 6 at the end are taken, the others are open. Items marked [Unverified] are not confirmed. How each part
 becomes a cluster, and the limits for tenants and jobs, are in [scaling-plan.md](scaling-plan.md); this plan says where those
 clusters run and for whom.
 
@@ -18,7 +18,7 @@ clusters run and for whom.
 |---|---|
 | D1 A release that can be installed, on one machine | built 2026-12-24: [the release](hosts.md#get-a-release) and [one machine](hosts.md#one-machine) with its own Postgres, Temporal and backup, and [content by tenant](hosts.md#get-a-release) |
 | D2 Own machines, three hosts (S3 to S5 of the scaling plan) | S3 and S4 built ([hosts.md](hosts.md)); S5 is left |
-| D3 Moving a tenant, in both directions | |
+| D3 Moving a tenant, in both directions | built 2026-12-25: [the operator's guide](hosts.md#moving-a-tenant), and [what differs from the design](#built) |
 | D4 Kubernetes: the chart, and tool servers on it | |
 | D5 The first cloud, with and without Kubernetes | |
 | D6 The other two clouds | |
@@ -30,7 +30,7 @@ secrets from files, readiness and draining, the migration as a job, and images o
 
 - The platform's images are built in CI and pushed nowhere. Nothing names what makes up a release. *(Built since: D1.)*
 - `stack.yml` runs them with development sign-in, development tokens and a development Temporal.
-- There is nothing for any cloud, no chart, no backup, and no way to move a tenant.
+- There is nothing for any cloud, no chart, no backup, and no way to move a tenant. *(Built since: a backup, D1; a move, D3.)*
 
 ## Three questions make a deployment
 
@@ -199,9 +199,9 @@ serves them. An image is built for an installation from what its tenants have: `
 
 | Fact | So |
 |---|---|
-| 19 tables name their tenant; the audit and the run record belong to one through their run | a tenant's data can be picked out whole |
+| 19 tables name their tenant; the audit and the run record belong to one through their run | a tenant's data can be picked out whole. Audit entries without a run named nobody; those written since D3 do |
 | Append-only tables take new rows and refuse to delete | a tenant can be copied in, but not taken out (decision 5) |
-| A definition is stored under the hash of its content | it has the same name on both sides, so admissions can stay valid [Unverified] |
+| A definition is stored under the hash of its content | it has the same name on both sides, so admissions stay valid (tried) |
 | A job's id is unique in an installation, not in a tenant | joining a shared one can meet a name that is taken |
 | An event's run id comes from the job and the event | an event sent again after the move is known, and starts nothing |
 | Secrets are encrypted with the installation's key, by name, not by tenant | they are not moved: the target is given its own |
@@ -209,7 +209,8 @@ serves them. An image is built for an installation from what its tenants have: `
 
 ### The steps
 
-One operator's command, `tenant-move`, with the same steps in both directions, as both sides are the same software.
+One operator's command, `move.sh` (`tenant-move` in the design), with the same steps in both directions, as both sides are the
+same software.
 
 1. **Prepare the target**: the same release, the tenant in its `scopes.json`, its credentials, its secrets under the
    same names, its content, its tool servers.
@@ -237,7 +238,29 @@ Until step 7 the way back is to end the pause at the source. After it, the way b
 | Afterwards | the tenant's rows in the shared database | the whole installation is taken down, once a backup is kept |
 
 Not moved: traces (they stay where they were), and what a tool server keeps in a database of its own, which is the
-operator's to copy. The time from pause to switch depends on the runs still open and on the data; D3 measures it.
+operator's to copy. The time from pause to switch depends on the runs still open and on the data.
+
+### Built
+
+On 2026-12-25; how to use it is in [hosts.md](hosts.md#moving-a-tenant). What the design left open, or what turned out otherwise:
+
+- **`move.mjs` in the API's image does each step on one side**, with that side's settings, and knows nothing of the other.
+  `move.sh` runs it on the machines and carries the files. So the same steps serve a cloud, and two operators who do not let each
+  other in. *Con:* one more program in that image, 7 MB.
+- **A tenant has a state**, in a table of its own: paused, arriving, opening or moved. Every door asks for it: people, webhooks, calling
+  agents, workers' reports, the installer and the schedules. So a new way to start a run must ask too, and a test goes through
+  every route that changes something.
+- **The file is encrypted with [age](https://age-encryption.org)**, for a key made on the target's machine for this one move. It is a new
+  dependency (`age-encryption`), taken so that we have no cryptography of our own.
+- **The switch compares the source with what was imported**, table by table, in the transaction that ends the tenant there. A
+  change that got in between, such as one made by hand in the database, stops it.
+- **Erasing is the one exception to append-only.** The database allows it only for a tenant that has moved, and only to that
+  command; what went is listed in a table that nothing can change.
+- **Calls are passed on until the tenant is out of the old folder**, instead of for a time given beforehand: the operator sees when the
+  last sender has changed the address, and a date could pass unnoticed.
+- **The way back after a switch is another move.** Only for a new installation that is lost there is `open --lost`.
+- *Con:* a tool server's data, traces and copies of the database are left to the operator, as [hosts.md](hosts.md#moving-a-tenant)
+  lists.
 
 ## Iterations
 
@@ -252,7 +275,7 @@ operator's to copy. The time from pause to switch depends on the runs still open
    machines, upgraded from the last release. An earlier release starts on a later one's database.
    *The other half* is described below, in [One machine](#one-machine).
 2. **D2, own machines.** S3 to S5 of the scaling plan. Their stack file starts from D1's.
-3. **D3, moving a tenant.** Two installations in containers, real Postgres and Temporal. A tenant with an agent, a
+3. **D3, moving a tenant** (built, [above](#built)). Two installations in containers, real Postgres and Temporal. A tenant with an agent, a
    job, a schedule, a webhook, a tool server and an open approval goes to its own, works there, and comes back. The
    other tenant notices nothing. Broken on purpose: the import cut midway, a job id taken, another release, a row
    changed in the file.
@@ -324,10 +347,10 @@ nothing but the review checks that.
    date.
 4. **Whose account is an own installation in?** Recommended: build it for the customer's. Ours is then the easier
    case. *Con:* we work with the rights they give us, and upgrades need their agreement.
-5. **What happens to a moved tenant's data at the source?** Recommended: deleted after an agreed time, by a command of
+5. **What happens to a moved tenant's data at the source?** *Accepted by Luca on 2026-12-25.* Recommended: deleted after an agreed time, by a command of
    its own that keeps a list of what went. Leaving prompts and replies in a shared database is what such a customer
    wants to avoid. *Con:* the audit and the run record are append-only today, and this would be the one exception.
-6. **Runs still open when a tenant moves: wait, or stop?** Recommended: wait until a deadline, then stop them and list
+6. **Runs still open when a tenant moves: wait, or stop?** *Accepted by Luca on 2026-12-25.* Recommended: wait until a deadline, then stop them and list
    them. *Con:* a run that waits for an approval may have to be started again.
 
 ## Not in this plan

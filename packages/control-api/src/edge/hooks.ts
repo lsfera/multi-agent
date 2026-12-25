@@ -8,6 +8,7 @@ import { noPlugins, type PluginCatalog } from "../catalog/plugins"
 import { noSkills, type SkillCatalog } from "../catalog/skills"
 import { inputFrom, readCapped } from "../domain/input"
 import { isJobId, type Job, jobHash, type JobPush } from "../domain/jobs"
+import { isAtWork } from "../domain/moves"
 import { hookRunId } from "../domain/run-ids"
 import { noScopes, type Scopes } from "../domain/scopes"
 import {
@@ -25,6 +26,7 @@ import type { Store } from "../store/store"
 import { type A2aDeps, createA2aRoutes } from "./a2a"
 import type { RunController } from "./controller"
 import type { Health } from "./health"
+import { passOn } from "./pass-on"
 import { TokenBuckets } from "./throttle"
 
 // Hook ingress (push mode): an external system starts a run by POSTing an event to /hooks/{jobId}: a CloudEvent signed
@@ -60,6 +62,11 @@ export interface HookDeps {
   /** Calls from other agents (A2A), served here too. Needs the API's services, for its policy. */
   a2a?: Pick<A2aDeps, "api" | "publicUrl">
 }
+
+/** When a sender should try again whose event came while the tenant was being moved to another installation. */
+const MOVING_SECONDS = 60
+/** How long an event may take that is passed on: a little longer than it may take where it goes. */
+const PASS_ON_SECONDS = 15
 
 const CloudEvent = Schema.Struct({
   specversion: Schema.Literal("1.0"),
@@ -323,11 +330,24 @@ export function createHookApp(deps: HookDeps) {
       ))
     // Which job, before the body: its own size limit applies. A store that cannot say is a 503, not a 404.
     const found = await safely(
-      findHookJob(deps, c.req.param("jobId")).pipe(Effect.map((f) => ({ f }))),
+      Effect.gen(function*() {
+        const f = yield* findHookJob(deps, c.req.param("jobId"))
+        return { f, move: f && (yield* deps.store.getMove(f.job.tenant)) }
+      }),
       "unavailable" as const
     )
     if (found === "unavailable") return c.json({ error: "temporarily unavailable" }, 503)
+    const { move } = found
+    if (!isAtWork(move) && !move?.to) {
+      c.header("retry-after", String(MOVING_SECONDS))
+      return c.json({ error: "temporarily unavailable" }, 503)
+    }
     const body = await readCapped(c.req.raw, found.f?.push.maxBodyBytes ?? DEFAULT_MAX_BODY)
+    if (move?.state === "moved" && move.to) {
+      return body === "too_large"
+        ? c.json({ error: "payload too large" }, 413)
+        : passOn(c, { to: move.to, seconds: PASS_ON_SECONDS, body })
+    }
     const out = await safely(
       handle(deps, buckets, found.f, (n) => c.req.header(n), body),
       reject(503, "temporarily unavailable")

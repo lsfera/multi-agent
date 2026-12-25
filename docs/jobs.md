@@ -164,7 +164,7 @@ answer, or when it was a trial that stopped at a write.
 - A test is a version (kind `test`, under the hash of its content) and its runs are kept in `test_runs` (append-only,
   migration 14). Keeping it again under the same id makes a new version; a changed test is not another release.
   Removing a test (or its agent) removes the pointer; its versions stay.
-- A test holds whatever the run read, customer data included, and nothing can be erased. Whoever may read runs
+- A test holds whatever the run read, customer data included, and nothing can be erased while the tenant is here. Whoever may read runs
   (approver, operator, tenant admin) may read it.
 - [Unverified] A replay only works while the agent makes the same calls with the same arguments: a changed prompt that
   words a query differently fails the test, which is the point, but may also be noise.

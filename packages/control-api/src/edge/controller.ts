@@ -7,7 +7,14 @@ import {
   tenantNamespace,
   tenantQueue
 } from "@agent-platform/arc-runtime"
-import type { ApprovalId, JobId, Recording, RunId, TenantId } from "@agent-platform/contracts"
+import {
+  type ApprovalId,
+  type JobId,
+  type Recording,
+  type RunId,
+  RunIdSchema,
+  type TenantId
+} from "@agent-platform/contracts"
 import {
   Client,
   Connection,
@@ -169,7 +176,7 @@ const syncSpace = (client: Client, jobs: readonly ScheduledJob[], queueBase: str
             client.schedule.create({
               scheduleId: id,
               ...def,
-              state: { paused: schedule.startPaused ?? false, note: "created from git" }
+              state: { paused: scheduled.paused ?? schedule.startPaused ?? false, note: "created from git" }
             })
           )),
         Effect.catch((e) =>
@@ -255,6 +262,14 @@ const overSpaces = (
     isOpen: (runId, tenant) => Effect.map(found(runId, tenant), (w) => w !== undefined && !CLOSED.has(w.status.name)),
     isRunOf: (runId, tenant) =>
       Effect.map(found(runId, tenant), (w) => w?.taskQueue === tenantQueue(queueBase, tenant)),
+    openRuns: (tenant) =>
+      Effect.flatMap(clientOf(tenant), (client) =>
+        call(async () => {
+          const ids: RunId[] = []
+          const query = `ExecutionStatus = 'Running' AND TaskQueue = '${tenantQueue(queueBase, tenant)}'`
+          for await (const w of client.workflow.list({ query })) ids.push(RunIdSchema.make(w.workflowId))
+          return ids
+        })),
     // REJECT_DUPLICATE: a second start with the same id is not run again, even after the first finished (retention permitting).
     start: (runId, input) =>
       Effect.flatMap(clientOf(input.tenant), (client) => Effect.tryPromise({
@@ -427,6 +442,8 @@ export class RecordingController implements RunController {
   isOpen: RunController["isOpen"] = (runId) => Effect.sync(() => !this.closed.has(runId))
   isRunOf: RunController["isRunOf"] = (runId, tenant) =>
     Effect.sync(() => this.started.some((s) => s.runId === runId && s.tenant === tenant))
+  openRuns: RunController["openRuns"] = (tenant) =>
+    Effect.sync(() => this.started.filter((s) => s.tenant === tenant && !this.closed.has(s.runId)).map((s) => s.runId))
   messages: Array<{ runId: RunId; step: number; text: string; by: string }> = []
   started: Array<
     {

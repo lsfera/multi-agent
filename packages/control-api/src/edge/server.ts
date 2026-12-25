@@ -1,23 +1,13 @@
-import { peersRoot } from "@agent-platform/arc-a2a/peers"
-import { configProvider, secretsProvider, temporalCredential, tenantsRoot } from "@agent-platform/arc-config"
-import { dbCatalogRoot } from "@agent-platform/arc-db"
-import { skillsRoot } from "@agent-platform/arc-llm/skills"
+import { secretsProvider, temporalCredential } from "@agent-platform/arc-config"
 import { connectionTo, isNamespacePerTenant, temporalAccess, tenantNamespace } from "@agent-platform/arc-runtime"
 import { TelemetryLive } from "@agent-platform/telemetry"
 import { serve } from "@hono/node-server"
 import { Cause, Clock, Config, Effect, Exit, Fiber, Option, Redacted, Schedule } from "effect"
 import { readFile } from "node:fs/promises"
-import { loadDataSources } from "../catalog/data-sources"
-import { loadPackCatalog, packsRoot } from "../catalog/packs"
-import { loadPeerCatalog } from "../catalog/peers"
-import { loadPluginCatalog } from "../catalog/plugins-mcp"
-import { loadSkillCatalog } from "../catalog/skills"
 import { authMode, demoUsers, DevAuthenticator, listenHost, NoSignIn } from "../domain/auth"
 import { Unavailable } from "../domain/errors"
 import { tenantId } from "../domain/ids"
-import { type Job, loadJobs } from "../domain/jobs"
-import { loadScopes } from "../domain/scopes"
-import { poolQueryable, storePool } from "../store/migrations"
+import { poolQueryable } from "../store/migrations"
 import { PostgresStore } from "../store/postgres"
 import { MemoryStore, seedDemo, type Store } from "../store/store"
 import { createApp, type Deps } from "./app"
@@ -29,6 +19,7 @@ import { directoryMapping, discover, groupsMapping, OidcAuthenticator } from "./
 import { PgChangeBus } from "./pg-bus"
 import { isProduction, requireProduction } from "./production"
 import { MissingServiceTokens, resolveServiceTokens } from "./service-tokens"
+import { databasePool, deployedContent } from "./setup"
 import { dispatchOnWake, Wake } from "./wake"
 
 // The control API's process, in development and in production alike: what it runs on (memory or Postgres, dev login or
@@ -90,10 +81,7 @@ const main = Effect.scoped(Effect.gen(function*() {
       }),
     onSome: (url) => Effect.gen(function*() {
       const poolMax = yield* Config.Number("DATABASE_POOL_MAX").pipe(Config.withDefault(10))
-      const pool = yield* Effect.acquireRelease(
-        Effect.sync(() => storePool(Redacted.value(url), poolMax)),
-        (p) => Effect.promise(() => p.end().catch(() => {})) // a finalizer never fails
-      )
+      const pool = yield* databasePool(url, poolMax)
       const pgStore = new PostgresStore(poolQueryable(pool), Math.max(1, Math.floor(poolMax / 2)))
       // MIGRATE=off: the schema was made once by a job of its own (MIGRATE=only), so no instance changes it; each only checks.
       const migrateMode = yield* Config.Literals(["on", "off"], "MIGRATE").pipe(Config.withDefault("on"))
@@ -150,37 +138,7 @@ const main = Effect.scoped(Effect.gen(function*() {
   })
   // Jobs live in git. `app.ready()` makes Temporal's schedules match the admitted ones before we accept traffic. It stops
   // startup when none could be checked; a tenant whose own could not is tried again below.
-  // CONFIG_PROVIDER says where the documents are; SCOPES_FILE, TENANTS_DIR and JOBS_DIR locate them for the file provider.
-  // TENANTS_DIR (the repository's tenants/, unless JOBS_DIR says where the jobs are): a folder for each tenant, with the
-  // agents, jobs and skills that are only its own.
-  const jobsDir = yield* Config.option(Config.String("JOBS_DIR"))
-  const tenantsDir = Option.orElse(
-    yield* Config.option(Config.String("TENANTS_DIR")),
-    () => Option.isSome(jobsDir) ? Option.none() : Option.some(tenantsRoot)
-  )
-  const scopesFile = yield* Config.String("SCOPES_FILE").pipe(
-    Config.withDefault(new URL("../../../../config/scopes.json", import.meta.url).pathname)
-  )
-  const documents = yield* configProvider({
-    documents: { "scopes.json": scopesFile },
-    folders: {
-      ...(Option.isSome(jobsDir) ? { jobs: jobsDir.value } : {}),
-      ...(Option.isSome(tenantsDir) ? { tenants: tenantsDir.value } : {})
-    }
-  })
-  const scopes = yield* loadScopes(documents)
-  // Right for content that serves several installations, and what a misspelt name looks like. (A tenant has no dot in its
-  // name here: README.md is not one.)
-  const strangers = (yield* documents.list("tenants").pipe(Effect.mapError((cause) => new Unavailable({ cause }))))
-    .filter((t) => !t.includes(".") && !Object.hasOwn(scopes.tenants, t))
-  if (strangers.length > 0) {
-    yield* Effect.logWarning(`not used, as scopes.json has no such tenant: the content of ${strangers.join(", ")}`)
-  }
-  const jobs: readonly Job[] = yield* loadJobs(documents, Object.keys(scopes.tenants))
-  const unknownTeam = jobs.find((j) => j.team && !scopes.tenants[j.tenant]?.teams.includes(j.team))
-  if (unknownTeam) {
-    return yield* Effect.fail(new Unavailable({ cause: `job ${unknownTeam.id}: unknown team ${unknownTeam.team}` }))
-  }
+  const { jobs, scopes, ...catalogs } = yield* deployedContent(secrets)
   // Where each tenant has a Temporal namespace (TEMPORAL_NAMESPACE with {tenant}), those of scopes.json do.
   const tenants = Object.keys(scopes.tenants).map(tenantId)
   const controller: RunController = yield* Option.match(temporal, {
@@ -191,28 +149,6 @@ const main = Effect.scoped(Effect.gen(function*() {
         return yield* temporalControllerScoped(access, tenants)
       })
   })
-
-  const catalogDir = yield* Config.String("CATALOG_DIR").pipe(
-    Config.withDefault(new URL("../../../../mcp-catalog", import.meta.url).pathname)
-  )
-  const plugins = yield* loadPluginCatalog(catalogDir, secrets)
-  const dataSources = yield* loadDataSources(
-    yield* Config.String("DB_CATALOG_DIR").pipe(Config.withDefault(dbCatalogRoot))
-  )
-  // A release holds each source of tools under its id: a data source and a catalog server cannot share one.
-  const shared = dataSources.list().find((d) => plugins.list().some((p) => p.id === d.id))
-  if (shared) {
-    return yield* Effect.fail(new Unavailable({ cause: `${shared.id} is both a data source and a catalog server` }))
-  }
-
-  const skills = yield* loadSkillCatalog(
-    yield* Config.String("SKILLS_DIR").pipe(Config.withDefault(skillsRoot)),
-    Option.isSome(tenantsDir) ? { folder: tenantsDir.value, tenants: Object.keys(scopes.tenants) } : undefined
-  )
-
-  const peers = yield* loadPeerCatalog(yield* Config.String("PEER_CATALOG_DIR").pipe(Config.withDefault(peersRoot)))
-
-  const packs = yield* loadPackCatalog(yield* Config.String("PACKS_DIR").pipe(Config.withDefault(packsRoot)))
 
   const wake = yield* Wake.make
   // A write on another instance nudges this one's dispatcher, and a write here nudges theirs.
@@ -230,11 +166,7 @@ const main = Effect.scoped(Effect.gen(function*() {
         controller,
         jobs,
         scopes,
-        plugins,
-        dataSources,
-        skills,
-        peers,
-        packs,
+        ...catalogs,
         installerToken: tokens.installer,
         ...(tokens.ingest === undefined ? {} : { ingestToken: tokens.ingest }),
         ingestTokens: tokens.ingestTokens,
@@ -272,10 +204,7 @@ const main = Effect.scoped(Effect.gen(function*() {
     const hooks = createHookApp({
       jobs,
       scopes,
-      dataSources,
-      skills,
-      peers,
-      plugins,
+      ...catalogs,
       store: app.store,
       controller,
       secrets,

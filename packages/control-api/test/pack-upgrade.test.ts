@@ -287,7 +287,6 @@ describe("upgrading a pack", () => {
     t.release(next(later("late-parcels", { name: "Three" })))
     const third = await t.plan("parcel-desk", { address })
     meanwhile = t.store.detachPack(acme, "parcel-desk", {
-      runId: "-",
       ts: "2026-12-23T10:00:00.000Z",
       step: "pack",
       outcome: "detached"

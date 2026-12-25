@@ -5,7 +5,7 @@ import { nowIso } from "../domain/clock"
 import { BadRequest, Conflict, NotFound } from "../domain/errors"
 import { resolve } from "../domain/scopes"
 import type { Grant, PluginView, User } from "../domain/types"
-import type { AuditStore, ConfigStore, DefinitionStore } from "../store/store"
+import type { AuditStore, ConfigStore, DefinitionStore, MoveStore } from "../store/store"
 import { allowed, filterAllowed, oneAtATime, parse, PluginsTag, require_, ScopesTag, store } from "./core"
 import { reconcileSchedules, thenSchedules } from "./jobs"
 import { tenantSources } from "./sources"
@@ -42,7 +42,7 @@ const ownPlugin = (user: User, id: string) => Effect.gen(function*() {
 
 const auditPlugin = (user: User, what: string, ts: string) =>
   store((s: AuditStore) =>
-    s.appendAudit({ runId: "-", ts, step: "plugin", outcome: `${user.tenant} ${what} by ${user.id}` })
+    s.appendTenantAudit(user.tenant, { ts, step: "plugin", outcome: `${user.tenant} ${what} by ${user.id}` })
   )
 
 const GrantBody = Schema.Struct({
@@ -191,13 +191,22 @@ export const workerGrants = Effect.fn("api.workerGrants")((tenant: TenantId) =>
   )
 )
 
-/** For the installer: every grant of a server it installs, to install, remove or check. Grants of hosted ones are not its. */
-export const installerGrants = Effect.map(
-  store((s: ConfigStore) => s.listGrants()),
-  (all) => all.filter((g) => !g.hosted)
-).pipe(
-  Effect.withSpan("api.installerGrants")
+/** The tenants that have moved away: what is installed for them here is to go. */
+const movedAway = Effect.map(
+  store((s: MoveStore) => s.listMoves()),
+  (all) => new Set(all.filter((m) => m.state === "moved").map((m) => m.tenant))
 )
+
+/**
+ * For the installer: every grant of a server it installs, to install, remove or check. Grants of hosted ones are not its.
+ * The servers of a tenant that has moved are to be removed; the grant stays as it is, as the tenant may come back.
+ */
+export const installerGrants = Effect.gen(function*() {
+  const away = yield* movedAway
+  return (yield* store((s: ConfigStore) => s.listGrants())).filter((g) => !g.hosted).flatMap((g) =>
+    !away.has(g.tenant) ? [g] : g.phase === "pending" ? [] : [{ ...g, desired: "removed" as const }]
+  )
+}).pipe(Effect.withSpan("api.installerGrants"))
 
 const ReportBody = Schema.Struct({
   tenant: TenantIdSchema,
@@ -217,6 +226,11 @@ export const installerReport = Effect.fn("api.installerReport")(function*(body: 
   const superseded = () => Effect.fail(new Conflict({ reason: "superseded" }))
   if (!grant || grant.revision !== r.revision) return yield* superseded()
   if (r.phase === "removed") {
+    if (grant.desired !== "removed" && (yield* movedAway).has(r.tenant)) {
+      const { detail: _, healthy: __, url: ___, ...kept } = grant
+      yield* store((s: ConfigStore) => s.updateGrant({ ...kept, phase: "pending", steps: [] }))
+      return { ok: true }
+    }
     if (grant.desired !== "removed") return yield* superseded()
     yield* store((s: ConfigStore) => s.deleteGrant(grant))
     yield* reconcileSchedules(r.tenant)

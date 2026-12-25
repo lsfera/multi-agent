@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# What release.sh and backup.sh share. They set `here`, where the release's files are, and `folder`, the installation's.
+# What release.sh, backup.sh and move.sh share. They set `here`, where the release's files are, and `folder`, the installation's.
 
 fail() { echo "${0##*/}: $*" >&2; exit 1; }
 say() { echo "== $*"; }
@@ -62,6 +62,18 @@ put() { # <volume> <folder>
     "$(needed CONTENT_IMAGE "$images")" <"$work/in" >"$work/hash" || fail "the settings are not on the machine"
   finish
   hash=$(cat "$work/hash")
+}
+
+# The operator's program (apps/operator), on a copy of the folder and beside the Temporal of the machine in use.
+pack_folder() {
+  local parts=(platform) part
+  for part in tenants base keys; do [ ! -d "$folder/$part" ] || parts+=("$part"); done
+  pack -C "$folder" "${parts[@]}"
+}
+operate() { # <command> /work <arguments>
+  pack_folder
+  run --network platform-base --env TEMPORAL_ADDRESS=temporal:7233 --env TEMPORAL_TLS_CA=/work/platform/temporal-ca.pem \
+    --entrypoint sh "$(needed OPERATOR_IMAGE "$images")" -c 'tar -x -C /work && exec node operator.mjs "$@"' sh "$@" <"$work/in"
 }
 
 # Postgres and Temporal on machines of one's own: base.yml, and clusters.yml on top of it for several. <compose's arguments>

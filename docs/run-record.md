@@ -54,7 +54,9 @@ workflow tells apart from a failure to report the run's status (`ReportFailed`).
   limit may make it wait ([jobs.md](jobs.md#how-many-runs-at-once)), before a worker has reported it: it can be opened
   and killed also when no worker is there to take it up.
 - **Append only.** PostgreSQL refuses to update, delete or truncate it (migration 11). So **nothing can be erased**: a
-  secret or personal data typed into a chat stays. Without `DATABASE_URL` it is in memory and lost on restart.
+  secret or personal data typed into a chat stays. The one exception is a whole tenant that has moved to another
+  installation, which takes its record along: what it left is erased by a command of its own, and what went is listed
+  ([hosts.md](hosts.md#moving-a-tenant)). Without `DATABASE_URL` it is in memory and lost on restart.
 - **Anyone who may see a run sees its content** (Luca): the tenant's approvers, operators and administrators, and the
   person who started it (Cedar `runs/read`). There is no narrower permission for content.
 - Error messages are not recorded, only our own words for what went wrong, because an error can quote a credential.

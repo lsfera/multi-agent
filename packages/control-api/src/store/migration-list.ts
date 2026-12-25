@@ -290,5 +290,56 @@ export const migrations: readonly Migration[] = [
          ADD COLUMN IF NOT EXISTS served_by text,
          ADD COLUMN IF NOT EXISTS contested_at timestamptz`
     ]
+  },
+  {
+    version: 27,
+    name: "moving a tenant to another installation",
+    statements: [
+      // A tenant that is being moved, or has been (domain/moves.ts). One without a row is at work.
+      `CREATE TABLE IF NOT EXISTS tenant_moves (tenant text PRIMARY KEY, state text NOT NULL
+         CHECK (state IN ('paused', 'arriving', 'opening', 'moved')), doc jsonb NOT NULL)`,
+      // What was deleted of a tenant that has moved: how many rows of each table, and their hash. Never what was in them.
+      `CREATE TABLE IF NOT EXISTS tenant_erasures (seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+         tenant text NOT NULL, erased_at timestamptz NOT NULL DEFAULT now(), doc jsonb NOT NULL)`,
+      `CREATE OR REPLACE FUNCTION tenant_erasures_are_kept() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'erasures are append-only'; END $$`,
+      `DROP TRIGGER IF EXISTS tenant_erasures_no_change ON tenant_erasures`,
+      `CREATE TRIGGER tenant_erasures_no_change BEFORE UPDATE OR DELETE ON tenant_erasures
+         FOR EACH ROW EXECUTE FUNCTION tenant_erasures_are_kept()`,
+      `DROP TRIGGER IF EXISTS tenant_erasures_no_truncate ON tenant_erasures`,
+      `CREATE TRIGGER tenant_erasures_no_truncate BEFORE TRUNCATE ON tenant_erasures
+         FOR EACH STATEMENT EXECUTE FUNCTION tenant_erasures_are_kept()`,
+      // An entry about no run said whose it was only in its words. Those written before this stay without a tenant.
+      `ALTER TABLE audit ADD COLUMN IF NOT EXISTS tenant text`,
+      // The one exception to append-only: the rows of a tenant that does not work here, in a transaction that names it.
+      `CREATE OR REPLACE FUNCTION may_erase(owner text) RETURNS boolean LANGUAGE sql STABLE AS
+         $$ SELECT coalesce(owner = current_setting('platform.erase', true), false) AND EXISTS (
+              SELECT 1 FROM tenant_moves WHERE tenant = owner AND state IN ('arriving', 'moved')) $$`,
+      `CREATE OR REPLACE FUNCTION audit_is_append_only() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+           IF TG_OP = 'DELETE' THEN
+             IF may_erase(coalesce(OLD.tenant, (SELECT tenant FROM runs WHERE id = OLD.run_id))) THEN RETURN OLD; END IF;
+           END IF;
+           RAISE EXCEPTION 'audit is append-only';
+         END $$`,
+      `CREATE OR REPLACE FUNCTION run_events_is_append_only() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+           IF TG_OP = 'DELETE' THEN
+             IF may_erase((SELECT tenant FROM runs WHERE id = OLD.run_id)) THEN RETURN OLD; END IF;
+           END IF;
+           RAISE EXCEPTION 'the run record is append-only';
+         END $$`,
+      ...[
+        ["definition_version_is_immutable", "definition versions are immutable"],
+        ["release_tests_are_kept", "release tests are append-only"],
+        ["test_runs_are_kept", "test runs are append-only"]
+      ].map(([name, words]) => `CREATE OR REPLACE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN
+           IF TG_OP = 'DELETE' THEN
+             IF may_erase(OLD.tenant) THEN RETURN OLD; END IF;
+           END IF;
+           RAISE EXCEPTION '${words}';
+         END $$`)
+    ]
   }
 ]

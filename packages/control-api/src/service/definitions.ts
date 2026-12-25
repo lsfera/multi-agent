@@ -60,7 +60,7 @@ const ref = (user: User, id: string): ResourceRef => ({ type: "Definition", id, 
 
 const audit = (user: User, what: string, ts: string) =>
   store((s: AuditStore) =>
-    s.appendAudit({ runId: "-", ts, step: "definition", outcome: `${user.tenant} ${what} by ${user.id}` })
+    s.appendTenantAudit(user.tenant, { ts, step: "definition", outcome: `${user.tenant} ${what} by ${user.id}` })
   )
 
 const bad = (reason: string) => Effect.fail(new BadRequest({ reason }))

@@ -19,6 +19,7 @@ import {
 } from "../src"
 import { MAX_DELIVERY_ATTEMPTS } from "../src/domain/events"
 import { approvalId, jobId, runId as toRunId, tenantId } from "../src/domain/ids"
+import type { TenantMove } from "../src/domain/moves"
 import { manualRunId } from "../src/domain/run-ids"
 import {
   agentVersion,
@@ -116,6 +117,50 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
     it("answers a ping while the database is there", async () => {
       const { store } = await make()
       await expect(run(store.ping())).resolves.toBeUndefined()
+    })
+  })
+
+  describe("MoveStore", () => {
+    it("moves a tenant's standing on only from where it was, and keeps tenants apart", async () => {
+      const { store } = await make()
+      const [t, other] = [tenantOf(), tenantOf()]
+      const paused: TenantMove = {
+        tenant: t,
+        state: "paused",
+        since: "2026-12-25T10:00:00.000Z",
+        schedules: { digest: true, "stock-check": false }
+      }
+      expect(await run(store.getMove(t))).toBeUndefined()
+      expect(await run(store.setMove("paused", paused))).toBe(false) // nobody is moving it
+      expect(await run(store.setMove(undefined, paused))).toBe(true)
+      expect(await run(store.setMove(undefined, { ...paused, state: "arriving" }))).toBe(false)
+      expect(await run(store.getMove(t))).toEqual(paused)
+      expect(await run(store.getMove(other))).toBeUndefined()
+
+      const moved: TenantMove = { ...paused, state: "moved", to: "https://own.example" }
+      expect(await run(store.setMove("arriving", moved))).toBe(false)
+      expect(await run(store.setMove("paused", moved))).toBe(true)
+      await run(store.setMove(undefined, { tenant: other, state: "arriving", since: paused.since }))
+      expect(await run(store.listMoves())).toEqual(
+        expect.arrayContaining([moved, { tenant: other, state: "arriving", since: paused.since }])
+      )
+      expect(await run(store.endMove(t, "paused"))).toBe(false)
+      expect(await run(store.endMove(other, "arriving"))).toBe(true)
+      expect(await run(store.getMove(other))).toBeUndefined()
+      expect(await run(store.getMove(t))).toEqual(moved)
+    })
+
+    it("lets one of many that move it at once win", async () => {
+      const { another, store } = await make()
+      const t = tenantOf()
+      const stores = [store, await another()]
+      const won = await Promise.all(
+        Array.from(
+          { length: 8 },
+          (_, i) => run(stores[i % 2]!.setMove(undefined, { tenant: t, state: "paused", since: String(i) }))
+        )
+      )
+      expect(won.filter((w) => w)).toHaveLength(1)
     })
   })
 
@@ -1300,7 +1345,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
           id: name,
           job: { id: name, tenant, name: "J", agentId: agent, input: { days: 5 }, manual: true }
         }],
-        audit: { runId: "-", ts: at, step: "pack", outcome: `${tenant} pack ${packId} installed by carol` }
+        audit: { ts: at, step: "pack", outcome: `${tenant} pack ${packId} installed by carol` }
       }
     }
     /** All a tenant has that an install writes. */
@@ -1311,6 +1356,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       agents: await run(store.listAgentDefinitions(tenant)),
       jobs: await run(store.listJobDefinitions(tenant)),
       audit: (await run(store.listAudit("-" as Run["id"]))).filter((e) => e.outcome.startsWith(tenant))
+        .map(({ runId: _, ...e }) => e)
     })
     const nothing = { installs: [], integrations: [], skills: [], agents: [], jobs: [], audit: [] }
 
@@ -1571,8 +1617,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
         summary: { title: "Desk" }
       }
       const two = { ...one, hash: "sha256:2", uploadedAt: "2026-12-23T11:00:00.000Z" }
-      const wrote = runOf()
-      const entry = (outcome: string) => ({ runId: wrote, ts: at, step: "pack", outcome })
+      const entry = (outcome: string) => ({ ts: at, step: "pack", outcome: `${tenant} ${outcome}` })
       await run(store.putPackUpload(one, entry("one")))
       await run(store.putPackUpload({ ...one, id: "audit" }, entry("audit")))
       await run(store.putPackUpload({ ...one, tenant: other }, entry("other")))
@@ -1583,13 +1628,10 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       expect(await run(store.listPackUploads(tenant))).toHaveLength(1)
       expect(await run(store.listPackUploads(other))).toHaveLength(1)
       // Each write with its entry, and none for a file that was not there.
-      expect((await run(store.listAudit(wrote))).map((e) => e.outcome)).toEqual([
-        "one",
-        "audit",
-        "other",
-        "two",
-        "gone"
-      ])
+      const written = (await run(store.listAudit("-" as Run["id"]))).filter((e) => e.outcome.startsWith(tenant))
+      expect(written.map((e) => e.outcome)).toEqual(
+        ["one", "audit", "other", "two", "gone"].map((what) => `${tenant} ${what}`)
+      )
     })
   })
 

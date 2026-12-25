@@ -85,7 +85,7 @@ export const draftIntegration = Effect.fn("api.draftIntegration")(function*(body
 
 const audit = (user: User, what: string, ts: string) =>
   store((s: AuditStore) =>
-    s.appendAudit({ runId: "-", ts, step: "integration", outcome: `${user.tenant} ${what} by ${user.id}` })
+    s.appendTenantAudit(user.tenant, { ts, step: "integration", outcome: `${user.tenant} ${what} by ${user.id}` })
   )
 
 export const createIntegration = Effect.fn("api.createIntegration")(

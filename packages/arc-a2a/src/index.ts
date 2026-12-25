@@ -192,6 +192,12 @@ export const agentCard = (card: {
     skills: [{ ...card.skill, tags: ["job"] }]
   })) as object
 
+/** Another server's card, with this address to call it at: for a server that passes its calls on. */
+export const callableAt = (card: string, url: string): string => {
+  const read = JSON.parse(card) as { supportedInterfaces?: object[] }
+  return JSON.stringify({ ...read, supportedInterfaces: read.supportedInterfaces?.map((i) => ({ ...i, url })) })
+}
+
 const fromTask = (task: Task): A2aTask => {
   const json = Task.toJSON(task) as {
     id: string

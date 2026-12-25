@@ -66,7 +66,7 @@ pnpm --filter @agent-platform/console build
 - Tools: [MCP servers](docs/mcp.md), [databases](docs/database.md)
 - Operations: [keys by scope](docs/config-scopes.md), [traces and logs](docs/observability.md),
   [debugging](docs/debugging.md), [the box](docs/box.md), [access to Temporal](docs/temporal-access.md),
-  [running on several hosts](docs/hosts.md)
+  [running on one machine or several, and moving a tenant](docs/hosts.md)
 - Plans: [current](docs/dev-experience-plan.md), [orchestration](docs/orchestration-plan.md),
   [job input modes](docs/job-input-modes.md), [web search](docs/web-search-plan.md),
   [tools in any language](docs/mcp-tools-plan.md), [scaling out](docs/scaling-plan.md), [deployment](docs/deployment-plan.md),

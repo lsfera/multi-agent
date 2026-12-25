@@ -56,6 +56,10 @@ const textOf = (path: string) =>
 
 const Scopes = Schema.fromJsonString(Schema.Struct({ tenants: Schema.Record(Schema.String, Schema.Unknown) }))
 
+/** A tenant's Temporal namespace, whether or not it is in `scopes.json`. */
+export const namespaceOf = (tenant: string) =>
+  Effect.try({ try: () => tenantNamespace(NAMESPACE, tenant), catch: fault("Temporal") })
+
 /** The tenants of `platform/scopes.json`, each with its Temporal namespace. */
 export const tenantsOf = (folder: string) =>
   Effect.gen(function*() {

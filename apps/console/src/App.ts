@@ -1,10 +1,10 @@
 import type { User } from "@agent-platform/contracts"
 import { MeSchema } from "@agent-platform/contracts"
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Head, Query, Router, UiSchema } from "effect/ui"
 import { Html, HtmlCommand, HtmlHead } from "effect/ui/html"
-import { GetApprovals, GetAuthConfig, GetDevUsers } from "./api/queries"
+import { GetApprovals, GetAuthConfig, GetDevUsers, GetMe } from "./api/queries"
 import { ResumeSession, SignInAsDevUser, SignOut, StartOidcSignIn } from "./api/session"
 import { type NavGroup, pageFor, pageHref, pageOf, titleOf, visiblePages } from "./nav"
 import { AgentsPage } from "./pages/AgentsPage"
@@ -23,6 +23,7 @@ import { AppRoute } from "./routes"
 import { RunView } from "./run/RunView"
 import { ThemePicker } from "./theme"
 import { aria, Now, Problem } from "./ui"
+import { moveText } from "./words"
 
 /** Reads everything again, as the browser's own button does. */
 const ReloadPage = Command.make(
@@ -146,6 +147,7 @@ const Shell = Html.component({
   message: ShellMessage,
   events: ShellEvents,
   queries: {
+    me: { query: GetMe, args: () => ({}) },
     // How many approvals wait for this person, shown on the menu so they are seen from any page.
     pending: {
       query: GetApprovals,
@@ -169,6 +171,7 @@ const Shell = Html.component({
     const current = route === undefined ? undefined : pageOf(route)
     const waiting = AsyncResult.isSuccess(h.queries.pending) ? h.queries.pending.value.length : 0
     const wide = route?._tag === "ChatRun"
+    const { move } = Option.getOrElse(AsyncResult.value(h.queries.me), () => h.props.me)
     const groupTitle: Record<NavGroup, string> = { work: "Work", build: "Build", govern: "Govern" }
     const groups = (["work", "build", "govern"] as const)
       .map((g) => ({ group: g, items: tabs.filter((t) => t.group === g) }))
@@ -219,6 +222,10 @@ const Shell = Html.component({
         )
       ),
       h.main.ref(Main).attr("tabindex", "-1").class(wide && "wide").children(
+        move !== undefined && h.p.class("notice").attr("role", "status").children(
+          moveText(move.state),
+          move.to !== undefined && [" ", h.a.attr("href", move.to).children("Go to its new address"), "."]
+        ),
         tabs.length === 0 && h.p("Your account has no console role."),
         route === undefined ? null : AppRoute.match(route, {
           Root: () => null,

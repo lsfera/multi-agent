@@ -4,7 +4,7 @@ import { Cause, Config, Effect, Exit, Option, Schema } from "effect"
 import { resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { AccessError, keyIds, newKey, retireKey, signCredential, writeWhole } from "./keys"
-import { makeNamespace } from "./namespace"
+import { makeNamespace, removeNamespace } from "./namespace"
 
 // Sets up who may call a Temporal server of the operator's own (docs/temporal-access.md). It is run by hand, by whoever
 // holds the signing keys: neither the control API nor a worker ever does.
@@ -14,11 +14,12 @@ const USAGE = `temporal-access, for a Temporal server of your own that checks it
   key list               the keys the server takes, the one that signs last
   key retire <id>        have the server refuse everything this key signed
   namespace <tenant>     make the tenant's namespace [--retention-days 30]
+  forget <tenant>        delete the namespace of a tenant that is not in scopes.json any more, with all its runs
   token <tenant>         a credential for the tenant's worker [--days 90] [--out <file>]
   token --api            the control API's, for every tenant of scopes.json
 
 The keys are in --keys <folder>, or TEMPORAL_KEYS. The rest is read as the control API reads it: TEMPORAL_NAMESPACE
-(with {tenant}), SCOPES_FILE, and for "namespace" TEMPORAL_ADDRESS and TEMPORAL_TLS_CA.`
+(with {tenant}), SCOPES_FILE, and for "namespace" and "forget" TEMPORAL_ADDRESS and TEMPORAL_TLS_CA.`
 
 /** pnpm runs this in the package's folder; INIT_CWD is where the command was typed. */
 const pathOf = (path: string) => resolve(process.env.INIT_CWD ?? process.cwd(), path)
@@ -50,14 +51,16 @@ const wholeDays = (name: string, value: string, most: number) => {
 
 const Tenants = Schema.fromJsonString(Schema.Struct({ tenants: Schema.Record(Schema.String, Schema.Unknown) }))
 
+const patternOfAll = Effect.flatMap(
+  Config.String("TEMPORAL_NAMESPACE").pipe(Config.withDefault("default")),
+  (pattern) =>
+    isNamespacePerTenant(pattern)
+      ? Effect.succeed(pattern)
+      : refuse("TEMPORAL_NAMESPACE must have {tenant} in it: tenants that share a namespace cannot be kept apart")
+)
 /** The namespace of each tenant of `scopes.json`, by tenant: a name mistyped here must not become a namespace. */
 const namespaces = Effect.gen(function*() {
-  const pattern = yield* Config.String("TEMPORAL_NAMESPACE").pipe(Config.withDefault("default"))
-  if (!isNamespacePerTenant(pattern)) {
-    return yield* refuse(
-      "TEMPORAL_NAMESPACE must have {tenant} in it: tenants that share a namespace cannot be kept apart"
-    )
-  }
+  const pattern = yield* patternOfAll
   const file = yield* Config.String("SCOPES_FILE").pipe(
     Config.withDefault(new URL("../../../config/scopes.json", import.meta.url).pathname)
   )
@@ -79,6 +82,12 @@ const namespaceOf = (tenant: string) =>
       ? refuse(`no tenant "${tenant}" in scopes.json, which has ${[...all.keys()].join(", ")}`)
       : Effect.succeed(namespace)
   })
+
+const removed = (keys: string, namespace: string) =>
+  Effect.map(
+    removeNamespace(keys, namespace),
+    (there) => there ? `deleted ${namespace}, with every run in it` : `there is no ${namespace}`
+  )
 
 const run = Effect.gen(function*() {
   const { values, positionals: [command, what, ...rest] } = yield* settings
@@ -109,6 +118,15 @@ const run = Effect.gen(function*() {
     return yield* say(
       isNew ? `made ${namespace}, which keeps a run ${days} days after its end` : `${namespace} is there already`
     )
+  }
+  if (command === "forget" && id) {
+    if ((yield* namespaces).has(id)) return yield* refuse(`scopes.json has ${id}: take it out there first`)
+    const pattern = yield* patternOfAll
+    const namespace = yield* Effect.try({
+      try: () => tenantNamespace(pattern, id),
+      catch: (cause) => new AccessError({ reason: cause instanceof Error ? cause.message : String(cause) })
+    })
+    return yield* say(yield* removed(keys, namespace))
   }
   if (command === "token" && (values.api ? id === undefined : id !== undefined)) {
     const opens = id === undefined ? [...(yield* namespaces).values()] : [yield* namespaceOf(id)]
