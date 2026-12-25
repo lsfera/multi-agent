@@ -337,14 +337,14 @@ beforeAll(async () => {
   // The agents as they ship, on the scripted model.
   agents = await mkdtemp(join(tmpdir(), "revenue-specs-"))
   for (const id of AGENTS) {
-    const spec = await json(`agents/specs/${id}.spec.json`)
+    const spec = await json(`tenants/acme/agents/${id}.spec.json`)
     await writeFile(
       join(agents, `${id}.spec.json`),
       JSON.stringify({ ...spec, model: { provider: "ollama", id: "stand-in" } })
     )
   }
 
-  const skills = await Effect.runPromise(loadSkillCatalog(new URL("skills", root).pathname))
+  const skills = await Effect.runPromise(loadSkillCatalog(new URL("tenants/acme/skills", root).pathname))
   app = createApp({
     store,
     auth,
@@ -352,7 +352,7 @@ beforeAll(async () => {
     controller: await createTemporalController(temporal.address, TASK_QUEUE),
     ingestToken: "ingest",
     scopes,
-    skills: { list: () => skills.list() }
+    skills
   })
   const apiUrl = await new Promise<string>((resolve) => {
     api = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" }, (info) => {
@@ -377,6 +377,7 @@ beforeAll(async () => {
     CONTROL_API_URL: apiUrl,
     INGEST_TOKEN: "ingest",
     AGENTS_DIR: agents,
+    SKILLS_DIR: new URL("tenants/acme/skills", root).pathname,
     REST_INTERNAL_HOSTS: "127.0.0.1",
     OLLAMA_URL: await listen(model)
   }

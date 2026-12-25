@@ -443,14 +443,14 @@ describe("the travel chat demo", () => {
       baseUrl: travelUrl = await listen(travel.server),
       document: await json(`agents/examples/travel/${documentFile}`)
     })
-    await ok("carol", "POST", "/api/definitions/agents", await json("agents/specs/travel-assistant.spec.json"))
+    await ok("carol", "POST", "/api/definitions/agents", await json("tenants/acme/agents/travel-assistant.spec.json"))
     const agent = async () =>
       (await ok("carol", "GET", "/api/definitions")).agents.find((a: any) => a.id === "travel-assistant")
     for (let n = 0; !(await agent()).ready; n++) {
       if (n === 600) throw new Error("the worker did not pick up the agent")
       await new Promise((r) => setTimeout(r, 100))
     }
-    const { tenant: __, ...job } = await json("jobs/travel-chat.job.json")
+    const { tenant: __, ...job } = await json("tenants/acme/jobs/travel-chat.job.json")
     await ok("carol", "POST", "/api/definitions/jobs", job)
     const found = (await ok("mia", "GET", "/api/jobs")).find((j: any) => j.id === "travel-chat")
     await ok("mia", "POST", "/api/jobs/travel-chat/admit", {
@@ -573,13 +573,15 @@ describe("the travel chat demo", () => {
   it("books a paid flight when Stripe says so, once a person approves, and once for a repeated event", async () => {
     const root = new URL("../../../", import.meta.url)
     const json = async (path: string) => JSON.parse(await readFile(new URL(path, root), "utf8"))
-    await ok("carol", "POST", "/api/definitions/agents", await json("agents/specs/travel-paid.spec.json"))
+    await ok("carol", "POST", "/api/definitions/agents", await json("tenants/acme/agents/travel-paid.spec.json"))
     await expect.poll(
       async () => (await ok("carol", "GET", "/api/definitions")).agents.find((a: any) => a.id === "travel-paid")?.ready,
       { timeout: 60_000 }
     ).toBe(true)
     // The job as shipped in git, made in the console: started by a Stripe webhook, never by hand.
-    const { tenant: _, push: { maxStringLength: __, ...push }, ...job } = await json("jobs/travel-paid.job.json")
+    const { tenant: _, push: { maxStringLength: __, ...push }, ...job } = await json(
+      "tenants/acme/jobs/travel-paid.job.json"
+    )
     await ok("carol", "POST", "/api/definitions/jobs", { ...job, push })
     const found = (await ok("mia", "GET", "/api/jobs")).find((j: any) => j.id === "travel-paid")
     expect(found.push).toMatchObject({ format: "stripe", eventType: "checkout.session.completed" })

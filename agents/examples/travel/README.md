@@ -5,9 +5,9 @@ goes. Beside the chat, the console shows the run: a timeline, every model and to
 
 All of the data is made up: the events, the airlines, the prices and the invoice come from a small API in this folder.
 
-- **Agent** (in [`agents/specs/travel-assistant.spec.json`](../../specs/travel-assistant.spec.json)): its instructions in
+- **Agent** (in [`tenants/acme/agents/travel-assistant.spec.json`](../../../tenants/acme/agents/travel-assistant.spec.json)): its instructions in
   plain English, three tools, `"conversation": true`, and its model.
-- **Job** (in [`jobs/travel-chat.job.json`](../../../jobs/travel-chat.job.json)): what a person starts.
+- **Job** (in [`tenants/acme/jobs/travel-chat.job.json`](../../../tenants/acme/jobs/travel-chat.job.json)): what a person starts.
 - **API** ([`src/api.ts`](src/api.ts), described by [`openapi.json`](openapi.json)): two reads, and one `POST` that makes
   an invoice. No TypeScript is needed to use it from the platform.
 - **Model:** [Ollama](https://ollama.com) on your machine.
@@ -39,7 +39,7 @@ Without the launcher:
 
 ```sh
 pnpm --filter @agent-platform/travel-example api                                   # the made-up API, port 8899
-JOBS_DIR="$PWD/jobs" pnpm --filter @agent-platform/control-api dev
+pnpm --filter @agent-platform/control-api dev
 pnpm --filter @agent-platform/console dev
 REST_INTERNAL_HOSTS=localhost pnpm --filter @agent-platform/worker start           # localhost is refused otherwise
 pnpm --filter @agent-platform/worker demo-test ../../agents/examples/travel/demo.json
@@ -54,7 +54,7 @@ the platform takes as it is: no code, only choices in an integration ([`demo-str
   a cut of Stripe's published description (theirs is over the 1 MiB upload limit). The body is form encoded. The agent
   gives three values: `flight`, `amount` in dollars (sent in cents) and `email`. Mode, currency, quantity and the
   return address are fixed. The agent sees only the session's id, link, total, currency and status.
-- **Agent** [`travel-stripe`](../../specs/travel-stripe.spec.json) and **job** [`travel-stripe-chat`](../../../jobs/travel-stripe-chat.job.json).
+- **Agent** [`travel-stripe`](../../../tenants/acme/agents/travel-stripe.spec.json) and **job** [`travel-stripe-chat`](../../../tenants/acme/jobs/travel-stripe-chat.job.json).
 - **Key**: in Stripe's dashboard, in a sandbox (test mode), make a restricted key that may only write Checkout
   Sessions. Put it in `.env` at the repository root as `SECRET_STRIPE_ACME=rk_test_...`, never in a chat or a file in
   git. `config/scopes.json` lets the secret `stripe-acme` be sent to `api.stripe.com` only.
@@ -71,11 +71,11 @@ itself, and checking a payment books nothing.
 Once the page is paid, Stripe sends `checkout.session.completed` to a webhook, and that starts a second agent that
 books the flight. Nobody starts it by hand.
 
-- **Job** [`travel-paid`](../../../jobs/travel-paid.job.json): `push` with `format: "stripe"`, so the platform checks
+- **Job** [`travel-paid`](../../../tenants/acme/jobs/travel-paid.job.json): `push` with `format: "stripe"`, so the platform checks
   the event as Stripe signs it (`Stripe-Signature`, with the endpoint's `whsec_` secret, at most 5 minutes old). It
   copies three fields of the session into the run: its `id`, `client_reference_id` (the flight, which the chat put
   there) and `amount_total`.
-- **Agent** [`travel-paid`](../../specs/travel-paid.spec.json): one tool, `travel.confirmBooking`, a write. A run
+- **Agent** [`travel-paid`](../../../tenants/acme/agents/travel-paid.spec.json): one tool, `travel.confirmBooking`, a write. A run
   started by a webhook gets no approval waiver, so a person approves the booking (as Alice).
 - **Once only:** the event id names the run, so an event Stripe sends again starts nothing; the API also books a payment
   once, whatever key a request carries.

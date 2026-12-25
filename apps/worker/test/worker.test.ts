@@ -1,6 +1,6 @@
 // The generic worker against the real control API, REST server, workflow and policy. The API behind the integration and
 // the model are local stand-ins, so nothing outside this process is called.
-import { fileConfig, staticConfig, staticSecrets } from "@agent-platform/arc-config"
+import { fileConfig, staticConfig, staticSecrets, tenantsRoot } from "@agent-platform/arc-config"
 import { dbCatalogRoot, loadSource } from "@agent-platform/arc-db"
 import { decodeSpec, ModelGateway, openAICompatGateway, routingGateway } from "@agent-platform/arc-llm"
 import { loadEntry } from "@agent-platform/arc-mcp"
@@ -21,7 +21,7 @@ import { serve } from "@hono/node-server"
 import { Client, Connection } from "@temporalio/client"
 import { bundleWorkflowCode } from "@temporalio/worker"
 import { ConfigProvider, Effect, Fiber } from "effect"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -108,6 +108,8 @@ const versions = async () =>
   (await pool.query("SELECT kind, hash, name FROM definition_versions")).rows as Array<
     { kind: string; hash: string; name: string }
   >
+/** Only acme's, in its own folder of the content. */
+const houseStyle = { id: "house-style", description: "How we write", text: "Short sentences." }
 const allowedHosts: Record<string, string[]> = { "api-acme-stock": ["127.0.0.1"] }
 const app = createApp({
   store,
@@ -115,6 +117,7 @@ const app = createApp({
   devAuth: auth,
   controller: await createTemporalController(server.address),
   ingestToken: "ingest",
+  skills: { list: () => [], ownOf: (tenant) => tenant === "acme" ? [houseStyle] : [] },
   scopes: {
     levels: ["organization", "tenant"],
     organization: {},
@@ -172,21 +175,27 @@ const control = () => ({ apiUrl, ingestToken: "ingest", tenant: "acme" })
 
 describe("agent specs", () => {
   it("loads the specs shipped with the repository", async () => {
-    const folder = new URL("../../../agents/specs", import.meta.url).pathname
-    const specs = await Effect.runPromise(loadSpecs(fileConfig({ documents: {}, folders: { agents: folder } })))
+    const folders = { agents: new URL("../../../agents/specs", import.meta.url).pathname, tenants: tenantsRoot }
+    const specs = await Effect.runPromise(loadSpecs(fileConfig({ documents: {}, folders }), "acme"))
     expect(specs.map((s) => s.id)).toContain("holidays-assistant")
+    expect(await Effect.runPromise(loadSpecs(fileConfig({ documents: {}, folders }), "globex"))).toEqual([])
   })
 
   it("stops on a bad file or two agents with one id; an empty folder is fine", async () => {
     const failure = async (documents: Record<string, string>) =>
-      (await Effect.runPromise(Effect.flip(loadSpecs(staticConfig(documents))))).message
-    expect(await failure({ "agents/a.spec.json": "{" })).toBe("a.spec.json: not JSON")
-    expect(await failure({ "agents/a.spec.json": "{}" })).toMatch(/^a\.spec\.json: /)
+      (await Effect.runPromise(Effect.flip(loadSpecs(staticConfig(documents), "acme")))).message
+    expect(await failure({ "agents/a.spec.json": "{" })).toBe("agents/a.spec.json: not JSON")
+    expect(await failure({ "agents/a.spec.json": "{}" })).toMatch(/^agents\/a\.spec\.json: /)
+    expect(await failure({ "tenants/acme/agents/a.spec.json": "{" })).toBe("tenants/acme/agents/a.spec.json: not JSON")
     const one = JSON.stringify(spec)
     expect(await failure({ "agents/a.spec.json": one, "agents/b.spec.json": one })).toBe(
       "two agents are called stock-assistant"
     )
-    expect(await Effect.runPromise(loadSpecs(staticConfig({})))).toEqual([])
+    // A tenant's own does not replace a common one either.
+    expect(await failure({ "agents/a.spec.json": one, "tenants/acme/agents/b.spec.json": one })).toBe(
+      "two agents are called stock-assistant"
+    )
+    expect(await Effect.runPromise(loadSpecs(staticConfig({}), "acme"))).toEqual([])
   })
 })
 
@@ -573,6 +582,50 @@ describe("the worker", () => {
       await rm(own, { recursive: true, force: true })
     }
   }, 120_000)
+
+  it("serves the common agents and its tenant's own, with the tenant's own skill, and no other tenant's", async () => {
+    const content = await mkdtemp(join(tmpdir(), "content-"))
+    const put = async (path: string, text: string) => {
+      await mkdir(join(content, path, ".."), { recursive: true })
+      await writeFile(join(content, path), text)
+    }
+    const agent = (id: string, more: object = {}) => JSON.stringify({ ...spec, id, name: id, ...more })
+    const { id, description, text } = houseStyle
+    await put("agents/for-all.spec.json", agent("for-all"))
+    await put("tenants/acme/agents/for-acme.spec.json", agent("for-acme", { skills: [id] }))
+    await put(`tenants/acme/skills/${id}/SKILL.md`, `---\nname: ${id}\ndescription: ${description}\n---\n${text}\n`)
+    await put("tenants/globex/agents/for-globex.spec.json", agent("for-globex"))
+    const env = {
+      TEMPORAL_ADDRESS: temporal.address,
+      TASK_QUEUE: "tenant-content-test",
+      CONTROL_API_URL: apiUrl,
+      INGEST_TOKEN: "ingest",
+      TENANT: "acme",
+      AGENTS_DIR: join(content, "agents"),
+      TENANTS_DIR: join(content, "tenants"),
+      REST_INTERNAL_HOSTS: "127.0.0.1",
+      OLLAMA_URL: modelUrl
+    }
+    const ids = async () => (await agents()).map((a) => a.id).filter((a) => a.startsWith("for-")).sort()
+    const worker = Effect.runFork(
+      program.pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env })))
+    )
+    try {
+      await expect.poll(ids, { timeout: 20_000 }).toEqual(["for-acme", "for-all"])
+      const result = await temporal.client.workflow.execute("agentRun", {
+        taskQueue: tenantQueue(env.TASK_QUEUE, "acme"),
+        workflowId: "own-agent-run",
+        args: [{ agentId: "for-acme", tenant: "acme", requester: "dave", input: { question: "What is out?" } }]
+      })
+      expect(result).toMatchObject({ status: "succeeded" })
+      // One more of its own, added while it runs, as with a common one.
+      await put("tenants/acme/agents/later.spec.json", agent("for-acme-later"))
+      await expect.poll(ids, { timeout: 30_000 }).toEqual(["for-acme", "for-acme-later", "for-all"])
+    } finally {
+      await Effect.runPromise(Fiber.interrupt(worker))
+      await rm(content, { recursive: true, force: true })
+    }
+  }, 90_000)
 
   it("finishes a run that is under way when it starts again for a new agent", async () => {
     const env = {

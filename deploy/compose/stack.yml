@@ -2,7 +2,7 @@
 #   docker compose -f deploy/compose/stack.yml up --build --wait
 # then http://localhost:8080 (the console; dev sign-in), /api and /auth to the API, /hooks and /a2a to the hook port.
 # Dev only: dev sign-in, development tokens, Postgres and Temporal with no safeguards. The worker is live but not ready
-# until the console has an API integration an agent needs (agents/specs): see its probe on :8090.
+# until the console has an API integration an agent of acme needs (tenants/acme/agents): see its probe on :8090.
 name: agent-platform-stack
 
 x-build: &build

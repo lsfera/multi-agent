@@ -17,7 +17,7 @@ It needs a real model: put `ANTHROPIC_API_KEY` in `.env` at the repository root.
 the dev container:
 
 ```sh
-JOBS_DIR="$PWD/jobs" pnpm --filter @agent-platform/control-api dev
+pnpm --filter @agent-platform/control-api dev
 pnpm --filter @agent-platform/console dev
 set -a; . ./.env; set +a; pnpm --filter @agent-platform/triage-example worker
 ```
@@ -26,8 +26,8 @@ In the console, as **Mia** (manager), admit a job under **Jobs**, then run it, a
 
 | Job | Starts |
 |---|---|
-| [`triage-daily`](../../../jobs/triage-daily.job.json) | by hand, or weekdays at 09:00 Europe/Rome, for ticket `T-100` |
-| [`triage-on-ticket`](../../../jobs/triage-on-ticket.job.json) | by a signed `com.acme.ticket.created` event carrying `ticketId` |
+| [`triage-daily`](../../../tenants/acme/jobs/triage-daily.job.json) | by hand, or weekdays at 09:00 Europe/Rome, for ticket `T-100` |
+| [`triage-on-ticket`](../../../tenants/acme/jobs/triage-on-ticket.job.json) | by a signed `com.acme.ticket.created` event carrying `ticketId` |
 
 For the webhook, set `SECRET_TRIAGE_HOOK` for the control API and post the event to
 `localhost:8788/hooks/triage-on-ticket`, signed as [docs/jobs.md](../../../docs/jobs.md) describes.

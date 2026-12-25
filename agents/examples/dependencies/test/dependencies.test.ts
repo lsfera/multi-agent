@@ -1,16 +1,13 @@
 // The dependency advisor as the generic worker serves it, without Temporal: its spec file against the shipped
 // MCP catalog entry (a server someone else hosts, never contacted here) and its skill, on a scripted model. The server
 // itself is checked by the public test in packages/arc-mcp (MCP_PUBLIC=on), which never blocks a merge.
-import { staticSecrets } from "@agent-platform/arc-config"
+import { staticSecrets, tenantsRoot } from "@agent-platform/arc-config"
 import { buildRequest, compileSpec, decodeSpec } from "@agent-platform/arc-llm"
-import { loadSkills, skillsRoot } from "@agent-platform/arc-llm/skills"
+import { loadTenantSkills } from "@agent-platform/arc-llm/skills"
 import { catalogRoot, connectionFor, loadEntry, mcpCatalog } from "@agent-platform/arc-mcp"
 import { Effect } from "effect"
-import { readFile } from "node:fs/promises"
 import { describe, expect, it } from "vitest"
-import raw from "../../../specs/dependency-advisor.spec.json" with { type: "json" }
-
-const scopes = new URL("../../../../config/scopes.json", import.meta.url)
+import raw from "../../../../tenants/acme/agents/dependency-advisor.spec.json" with { type: "json" }
 
 const load = Effect.scoped(Effect.gen(function*() {
   const entry = yield* loadEntry(catalogRoot, "deepwiki")
@@ -22,7 +19,7 @@ const load = Effect.scoped(Effect.gen(function*() {
     lazy: true // as the generic worker serves it: nothing connects before a call, so this test never reaches the network
   })
   const spec = yield* decodeSpec(raw)
-  const all = yield* loadSkills(skillsRoot)
+  const all = yield* loadTenantSkills(tenantsRoot, "acme", [])
   const skills = (spec.skills ?? []).map((id) => all.find((s) => s.id === id)!)
   return { entry, spec, skills, ...(yield* compileSpec(spec, catalog)) }
 }))
@@ -47,9 +44,7 @@ describe("the dependency advisor", () => {
 
   it("has a skill its tenant has", async () => {
     const { spec, skills } = await Effect.runPromise(load)
-    expect(skills.every(Boolean)).toBe(true)
-    const { tenants } = JSON.parse(await readFile(scopes, "utf8"))
-    expect(tenants.acme.skills).toEqual(expect.arrayContaining([...spec.skills!]))
+    expect(skills.map((s) => s.id)).toEqual(spec.skills)
   })
 
   it("is given the company's rule only once it has read the skill", async () => {

@@ -5,7 +5,7 @@ import { dbCatalog, dbCatalogRoot, loadSource } from "@agent-platform/arc-db"
 import { compileSpec, decodeSpec } from "@agent-platform/arc-llm"
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import raw from "../../../specs/staff-assistant.spec.json" with { type: "json" }
+import raw from "../../../../tenants/acme/agents/staff-assistant.spec.json" with { type: "json" }
 
 const compiled = Effect.gen(function*() {
   const source = yield* loadSource(dbCatalogRoot, "shop")

@@ -1,5 +1,5 @@
 import { peersRoot } from "@agent-platform/arc-a2a/peers"
-import { configProvider, secretsProvider, temporalCredential } from "@agent-platform/arc-config"
+import { configProvider, secretsProvider, temporalCredential, tenantsRoot } from "@agent-platform/arc-config"
 import { dbCatalogRoot } from "@agent-platform/arc-db"
 import { skillsRoot } from "@agent-platform/arc-llm/skills"
 import { connectionTo, isNamespacePerTenant, temporalAccess, tenantNamespace } from "@agent-platform/arc-runtime"
@@ -150,17 +150,33 @@ const main = Effect.scoped(Effect.gen(function*() {
   })
   // Jobs live in git. `app.ready()` makes Temporal's schedules match the admitted ones before we accept traffic. It stops
   // startup when none could be checked; a tenant whose own could not is tried again below.
-  // CONFIG_PROVIDER says where the documents are; SCOPES_FILE and JOBS_DIR locate them for the file provider.
+  // CONFIG_PROVIDER says where the documents are; SCOPES_FILE, TENANTS_DIR and JOBS_DIR locate them for the file provider.
+  // TENANTS_DIR (the repository's tenants/, unless JOBS_DIR says where the jobs are): a folder for each tenant, with the
+  // agents, jobs and skills that are only its own.
   const jobsDir = yield* Config.option(Config.String("JOBS_DIR"))
+  const tenantsDir = Option.orElse(
+    yield* Config.option(Config.String("TENANTS_DIR")),
+    () => Option.isSome(jobsDir) ? Option.none() : Option.some(tenantsRoot)
+  )
   const scopesFile = yield* Config.String("SCOPES_FILE").pipe(
     Config.withDefault(new URL("../../../../config/scopes.json", import.meta.url).pathname)
   )
   const documents = yield* configProvider({
     documents: { "scopes.json": scopesFile },
-    folders: Option.match(jobsDir, { onNone: () => ({}), onSome: (jobs) => ({ jobs }) })
+    folders: {
+      ...(Option.isSome(jobsDir) ? { jobs: jobsDir.value } : {}),
+      ...(Option.isSome(tenantsDir) ? { tenants: tenantsDir.value } : {})
+    }
   })
-  const jobs: readonly Job[] = yield* loadJobs(documents)
   const scopes = yield* loadScopes(documents)
+  // Right for content that serves several installations, and what a misspelt name looks like. (A tenant has no dot in its
+  // name here: README.md is not one.)
+  const strangers = (yield* documents.list("tenants").pipe(Effect.mapError((cause) => new Unavailable({ cause }))))
+    .filter((t) => !t.includes(".") && !Object.hasOwn(scopes.tenants, t))
+  if (strangers.length > 0) {
+    yield* Effect.logWarning(`not used, as scopes.json has no such tenant: the content of ${strangers.join(", ")}`)
+  }
+  const jobs: readonly Job[] = yield* loadJobs(documents, Object.keys(scopes.tenants))
   const unknownTeam = jobs.find((j) => j.team && !scopes.tenants[j.tenant]?.teams.includes(j.team))
   if (unknownTeam) {
     return yield* Effect.fail(new Unavailable({ cause: `job ${unknownTeam.id}: unknown team ${unknownTeam.team}` }))
@@ -189,7 +205,10 @@ const main = Effect.scoped(Effect.gen(function*() {
     return yield* Effect.fail(new Unavailable({ cause: `${shared.id} is both a data source and a catalog server` }))
   }
 
-  const skills = yield* loadSkillCatalog(yield* Config.String("SKILLS_DIR").pipe(Config.withDefault(skillsRoot)))
+  const skills = yield* loadSkillCatalog(
+    yield* Config.String("SKILLS_DIR").pipe(Config.withDefault(skillsRoot)),
+    Option.isSome(tenantsDir) ? { folder: tenantsDir.value, tenants: Object.keys(scopes.tenants) } : undefined
+  )
 
   const peers = yield* loadPeerCatalog(yield* Config.String("PEER_CATALOG_DIR").pipe(Config.withDefault(peersRoot)))
 

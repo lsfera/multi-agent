@@ -1,5 +1,5 @@
 import { loadPeers, peersRoot } from "@agent-platform/arc-a2a/peers"
-import { configProvider, secretsProvider, temporalCredential } from "@agent-platform/arc-config"
+import { configProvider, secretsProvider, temporalCredential, tenantsRoot } from "@agent-platform/arc-config"
 import { dbCatalogRoot, loadSource, sourceIds } from "@agent-platform/arc-db"
 import {
   type AgentSpec,
@@ -13,7 +13,7 @@ import {
   type ToolCatalog
 } from "@agent-platform/arc-llm"
 import { anthropicGateway } from "@agent-platform/arc-llm/anthropic"
-import { loadSkills, skillsRoot } from "@agent-platform/arc-llm/skills"
+import { loadSkills, loadTenantSkills, skillsRoot } from "@agent-platform/arc-llm/skills"
 import { catalogRoot, entryIds, loadEntry, mergeCatalogs } from "@agent-platform/arc-mcp"
 import {
   AgentRegistry,
@@ -57,9 +57,10 @@ import { loadSpecs } from "./specs"
 // good set. db-catalog and mcp-catalog are read at startup. Configuration:
 // TEMPORAL_ADDRESS, TEMPORAL_TLS, TEMPORAL_TLS_CA, TASK_QUEUE, TEMPORAL_NAMESPACE (as the control API has them), the
 // secret `temporal` (this tenant's credential for Temporal, none in development), CONTROL_API_URL, INGEST_TOKEN, TENANT,
-// AGENTS_DIR (default agents/specs), DB_CATALOG_DIR (default db-catalog), CATALOG_DIR (default mcp-catalog), SKILLS_DIR (default skills), PEER_CATALOG_DIR
-// (default peer-catalog), DB_ALLOW_PLAINTEXT (off: verified TLS to
-// databases only), REST_INTERNAL_HOSTS (none). A spec picks its model with model.provider: `ollama` (OLLAMA_URL), `anthropic`
+// AGENTS_DIR (default agents/specs: the agents of every tenant), TENANTS_DIR (default tenants, unless AGENTS_DIR is set: a
+// folder for each tenant, of which this worker reads its own agents and skills), SKILLS_DIR (default skills),
+// DB_CATALOG_DIR (default db-catalog), CATALOG_DIR (default mcp-catalog), PEER_CATALOG_DIR (default peer-catalog),
+// DB_ALLOW_PLAINTEXT (off: verified TLS to databases only), REST_INTERNAL_HOSTS (none). A spec picks its model with model.provider: `ollama` (OLLAMA_URL), `anthropic`
 // (ANTHROPIC_API_KEY) or `openai` (OPENAI_BASE_URL, OPENAI_API_KEY); without one, MODEL_PROVIDER (default anthropic).
 // BOX_URL (none): every model step is run by the box there (docs/box.md), and the model settings above are not used.
 
@@ -94,14 +95,16 @@ const notServed = (l: Look) => {
 }
 
 /** The repository's data sources and catalog entries: a bad one stops the worker at startup, as a bad spec file does. */
-const localCatalogs = Effect.gen(function*() {
+const localCatalogs = (tenant: string, tenantsDir: Option.Option<string>) => Effect.gen(function*() {
   const dbRoot = yield* Config.String("DB_CATALOG_DIR").pipe(Config.withDefault(dbCatalogRoot))
   const mcpRoot = yield* Config.String("CATALOG_DIR").pipe(Config.withDefault(catalogRoot))
   const skillDir = yield* Config.String("SKILLS_DIR").pipe(Config.withDefault(skillsRoot))
   const peerDir = yield* Config.String("PEER_CATALOG_DIR").pipe(Config.withDefault(peersRoot))
+  const common = yield* loadSkills(skillDir)
+  const own = Option.isSome(tenantsDir) ? yield* loadTenantSkills(tenantsDir.value, tenant, common) : []
   const local: LocalCatalogs = {
     peers: yield* loadPeers(peerDir),
-    skills: yield* loadSkills(skillDir),
+    skills: [...common, ...own],
     databases: yield* Effect.forEach(yield* sourceIds(dbRoot), (id) => loadSource(dbRoot, id)),
     catalog: yield* Effect.forEach(yield* entryIds(mcpRoot), (id) => loadEntry(mcpRoot, id))
   }
@@ -138,8 +141,10 @@ export const program = Effect.scoped(Effect.gen(function*() {
   }
   const secrets = yield* secretsProvider()
   const work = yield* workOf(api.tenant, temporalCredential(secrets))
-  const agentsDir = yield* Config.String("AGENTS_DIR").pipe(
-    Config.withDefault(new URL("../../../agents/specs", import.meta.url).pathname)
+  const agentsDir = yield* Config.option(Config.String("AGENTS_DIR"))
+  const tenantsDir = Option.orElse(
+    yield* Config.option(Config.String("TENANTS_DIR")),
+    () => Option.isSome(agentsDir) ? Option.none() : Option.some(tenantsRoot)
   )
   const internal = yield* Config.String("REST_INTERNAL_HOSTS").pipe(Config.withDefault(""))
   const internalHosts = new Set(internal.split(",").map((h) => h.trim()).filter(Boolean))
@@ -151,11 +156,17 @@ export const program = Effect.scoped(Effect.gen(function*() {
   if (!Number.isInteger(steps) || steps < 1) {
     return yield* Effect.fail(new BadSetting({ message: "WORKER_STEPS must be a whole number, 1 or more" }))
   }
-  const local = yield* localCatalogs
+  const local = yield* localCatalogs(api.tenant, tenantsDir)
 
-  const folder = yield* configProvider({ documents: {}, folders: { agents: agentsDir } })
+  const folder = yield* configProvider({
+    documents: {},
+    folders: {
+      agents: Option.getOrElse(agentsDir, () => new URL("../../../agents/specs", import.meta.url).pathname),
+      ...(Option.isSome(tenantsDir) ? { tenants: tenantsDir.value } : {})
+    }
+  })
   // A bad file at startup stops the worker; later, while someone edits one, the last good set is served.
-  const goodFiles = yield* Ref.make(yield* loadSpecs(folder))
+  const goodFiles = yield* Ref.make(yield* loadSpecs(folder, api.tenant))
 
   const defaultProvider = yield* Config.String("MODEL_PROVIDER").pipe(Config.withDefault("anthropic"))
   const ollamaUrl = yield* Config.String("OLLAMA_URL").pipe(Config.withDefault("http://host.docker.internal:11434"))
@@ -186,7 +197,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
     said = message
     return message === "" ? Effect.void : Effect.logWarning(message)
   }
-  const files = loadSpecs(folder).pipe(
+  const files = loadSpecs(folder, api.tenant).pipe(
     Effect.tap((specs) => Ref.set(goodFiles, specs)),
     Effect.tap(() => Ref.set(badFile, "")),
     Effect.catch((e) =>

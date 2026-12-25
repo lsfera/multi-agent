@@ -1,6 +1,9 @@
 import { Effect } from "effect"
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { createApp, demoUsers, DevAuthenticator } from "../src"
+import { createApp, demoUsers, DevAuthenticator, loadSkillCatalog } from "../src"
 import type { DefinitionsView, JobView } from "../src/domain/types"
 import { usableSkills } from "../src/service/sources"
 import { freshStore } from "./support/store"
@@ -12,6 +15,8 @@ const temporal = await freshTemporal()
 // Skills written in the console: who may write one, what an agent may name, and what a change does to an admission.
 
 const inGit = { id: "refunds", description: "Money returned", text: "Refund within 30 days." }
+/** In the folder of acme alone (tenants/acme/skills), so listed nowhere. */
+const house = { id: "house-style", description: "How we write", text: "Short sentences." }
 const mine = { id: "greetings", description: "How to greet", text: "Say hello." }
 const agent = {
   id: "helper",
@@ -31,7 +36,7 @@ const scopes = {
   tenants: { acme: { teams: [], secrets: [], skills: ["refunds"] } }
 } as const
 
-const setup = async () => {
+const setup = async (own: ReadonlyArray<typeof house> = []) => {
   const { store } = await freshStore({ sample: true })
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const app = createApp({
@@ -41,7 +46,7 @@ const setup = async () => {
     controller: temporal.controller,
     ingestToken: "ingest",
     scopes: scopes as never,
-    skills: { list: () => [inGit] }
+    skills: { list: () => [inGit], ownOf: (tenant) => tenant === "acme" ? own : [] }
   })
   const call = (method: string, path: string, user: string, body?: unknown) =>
     app.request(path, {
@@ -170,6 +175,47 @@ describe("skills written in the console", () => {
   })
 })
 
+describe("a skill in a tenant's own folder", () => {
+  it("is the tenant's without being listed: an agent may read it, and the console cannot take its id", async () => {
+    const t = await setup([house])
+    expect((await t.view()).skills.map((s) => [s.id, s.origin])).toEqual([["house-style", "git"], ["refunds", "git"]])
+    expect((await t.worker()).map((s) => s.id).sort()).toEqual(["house-style", "refunds"])
+    const reads = { ...agent, skills: ["house-style"] }
+    expect((await t.call("POST", "/api/definitions/agents", "carol", reads)).status).toBe(200)
+    expect((await t.create({ ...mine, id: "house-style" })).status).toBe(409)
+    expect((await t.call("DELETE", "/api/definitions/skills/house-style", "carol")).status).toBe(409)
+  })
+
+  it("is not another tenant's, even if that one is listed for its id", () => {
+    const catalog = { list: () => [inGit], ownOf: (tenant: string) => tenant === "acme" ? [house] : [] }
+    const listed = {
+      ...scopes,
+      tenants: { ...scopes.tenants, globex: { teams: [], secrets: [], skills: ["house-style"] } }
+    }
+    expect(usableSkills("globex" as never, listed as never, catalog, [])).toEqual([])
+  })
+
+  it("is read from the folders of the tenants there are, and cannot have a common one's id", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "skills-"))
+    const write = async (folder: string, id: string) => {
+      await mkdir(join(dir, folder, id), { recursive: true })
+      await writeFile(join(dir, folder, id, "SKILL.md"), `---\nname: ${id}\ndescription: About ${id}\n---\nDo it.\n`)
+    }
+    await write("skills", "refunds")
+    await write("tenants/acme/skills", "house-style")
+    const load = (tenants: string[], folder = "tenants") =>
+      loadSkillCatalog(join(dir, "skills"), { folder: join(dir, folder), tenants })
+    const catalog = await Effect.runPromise(load(["acme", "globex"])) // globex has no folder: right
+    expect(catalog.list().map((s) => s.id)).toEqual(["refunds"])
+    expect(catalog.ownOf("acme").map((s) => s.id)).toEqual(["house-style"])
+    expect(catalog.ownOf("globex")).toEqual([])
+    const refusal = async (what: ReturnType<typeof load>) => String((await Effect.runPromise(Effect.flip(what))).cause)
+    expect(await refusal(load(["acme"], "tenant"))).toContain("TENANTS_DIR")
+    await write("tenants/globex/skills", "refunds")
+    expect(await refusal(load(["acme", "globex"]))).toBe("globex/refunds: a common skill has this id")
+  })
+})
+
 describe("a trial of an agent whose skill was just changed", () => {
   it("waits until the worker serves the new text", async () => {
     const t = await setup()
@@ -217,7 +263,7 @@ describe("a skill in git added under an id the console had", () => {
     const theirs = usableSkills(
       "globex" as never,
       scopes as never,
-      { list: () => [inGit] },
+      { list: () => [inGit], ownOf: () => [] },
       await Effect.runPromise(t.store.listSkillDefinitions("globex" as never))
     )
     expect(theirs.map((s) => [s.origin, s.skill.text])).toEqual([["console", "Our own rule."]])

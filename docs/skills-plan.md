@@ -14,7 +14,8 @@ tenant**, and come from **git or the console**, where tenant admins create and e
   dependency today; release-age gate).
 - **From git:** `skills/` at the repository root (`SKILLS_DIR`), read at startup by the API and each worker, like
   `db-catalog/`. `config/scopes.json` lists which of them each tenant may use (`skills: [id]`, as `databases`). A worker
-  whose copy differs from the API's does not serve it.
+  whose copy differs from the API's does not serve it. *Since 2026-12-24* a tenant's own are in `tenants/<tenant>/skills`,
+  and need no listing; `skills/` is for those that several tenants share.
 - **From the console:** a tenant admin creates, edits and deletes skills of their own tenant, stored by the platform
   like console agents (Cedar `definitions/write`, same size cap and checks). No restart: workers fetch them as they
   fetch console agents. A git skill wins an id; one an agent lists cannot be deleted. A manager's admission is the

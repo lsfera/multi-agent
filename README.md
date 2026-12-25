@@ -32,7 +32,7 @@ the demo's database first, `--memory` keeps nothing.
 | 05 | A lead agent and its team arranging two people's trip (needs Docker) | `trip-desk` with `scout`, `fares`, `billing`: `trip-chat` | [travel, the team](agents/examples/travel/README.md#a-team-two-travellers-one-lead) |
 | 07 | Two platforms reorder stock: agents ask each other over A2A, and the purchase order is approved where it is made | A: `order-desk`, `stock-keeper`; B: `buyer` | [supply](agents/examples/supply/README.md) |
 
-Specs are in [`agents/specs`](agents/specs), jobs in [`jobs`](jobs).
+Their agents, jobs and skills belong to the made-up tenant `acme`, in [`tenants/acme`](tenants/README.md).
 
 ## Layout
 

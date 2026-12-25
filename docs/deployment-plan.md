@@ -10,13 +10,13 @@ Written 2026-12-24, from Luca's requests of that day:
 - "we need to accommodate our images on the cheapest services available considering the workloads are mainly i/o
   intensive".
 
-A design, of which D1 is built, but for content by tenant. The decisions at the end are open. Items marked [Unverified] are not confirmed. How
-each part becomes a cluster, and the limits for tenants and jobs, are in [scaling-plan.md](scaling-plan.md); this plan
-says where those clusters run and for whom.
+A design, of which D1 is built. The decisions at the end are open. Items marked [Unverified] are not confirmed. How each part
+becomes a cluster, and the limits for tenants and jobs, are in [scaling-plan.md](scaling-plan.md); this plan says where those
+clusters run and for whom.
 
 | Iteration | Status |
 |---|---|
-| D1 A release that can be installed, on one machine | built 2026-12-24: [the release](hosts.md#get-a-release) and [one machine](hosts.md#one-machine) with its own Postgres, Temporal and backup. Left: content by tenant |
+| D1 A release that can be installed, on one machine | built 2026-12-24: [the release](hosts.md#get-a-release) and [one machine](hosts.md#one-machine) with its own Postgres, Temporal and backup, and [content by tenant](hosts.md#get-a-release) |
 | D2 Own machines, three hosts (S3 to S5 of the scaling plan) | |
 | D3 Moving a tenant, in both directions | |
 | D4 Kubernetes: the chart, and tool servers on it | |
@@ -189,9 +189,9 @@ language covers all three; each cloud's own would mean three.
 An own installation is **the same software with one tenant in `scopes.json`**. There is no second mode in the code, so
 nothing is tested only in one. What it still has in common with others is the release it runs, by digest.
 
-**Content must be split first.** What is in git belongs to no tenant today: each worker serves every spec in
-`agents/specs`. As it is, an own installation would carry the agents of others. The content gets a common part and a
-folder for each tenant, and an image is built for an installation from the folders of its tenants.
+**Content is split** (built 2026-12-24). A tenant's own agents, jobs and skills are in `tenants/<tenant>`, and only its worker
+serves them. An image is built for an installation from what its tenants have: `TENANTS="northwind" deploy/release/push.sh`
+([hosts.md](hosts.md#get-a-release)). An own installation then carries nothing of others.
 
 ## Moving a tenant
 
@@ -233,7 +233,7 @@ Until step 7 the way back is to end the pause at the source. After it, the way b
 | | To an own installation | Back to a shared one |
 |---|---|---|
 | Before | a new installation is made | the tenant is added, which today needs the API to restart: copies one at a time |
-| Can be refused for | a content not split yet | a job id or the tenant's name taken by another |
+| Can be refused for | a content made without the tenant | a job id or the tenant's name taken by another |
 | Afterwards | the tenant's rows in the shared database | the whole installation is taken down, once a backup is kept |
 
 Not moved: traces (they stay where they were), and what a tool server keeps in a database of its own, which is the
@@ -298,10 +298,12 @@ copy is made again. Nothing raises an alarm yet when the nightly copy fails (S6)
 **Measured** in the test, images already pulled: from nothing in about 20 s, a release without a change in 8 s, a restore in
 26 s.
 
-**Left: content by tenant.** `agents/specs`, `jobs` and `skills` get a common part and a folder for each tenant; a release is
-built for the tenants it is for. Until then a release holds the examples of this repository, and every tenant's worker
-serves those whose APIs it has. An installation of one's own builds from a copy of the repository, as
-[hosts.md](hosts.md#get-a-release) says.
+**Content by tenant.** One folder holds all that is a tenant's, rather than a folder for it in each of `agents`, `jobs` and
+`skills`, so that it is reviewed, handed over or moved as one thing. What can be shared stays where it was. Databases, peers
+and shared skills were given to tenants by name in `scopes.json` already, so the same lists say what a release for some
+tenants holds. The examples became the made-up tenant `acme`'s, so another tenant's worker no longer looks at them. *Con:*
+packs, the catalog of MCP servers and the common agents go to everyone, so nothing of one customer's may be put there, and
+nothing but the review checks that.
 
 ## Decisions for Luca
 

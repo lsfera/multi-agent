@@ -81,10 +81,15 @@ export interface SourceInputs {
   readonly madeSkills: readonly SkillDefinition[]
 }
 
+/** The skills a tenant has from git: its own, and the common ones it is listed for (scopes.json `skills`). */
+export const gitSkills = (tenant: TenantId, scopes: Scopes, catalog: SkillCatalog) => {
+  const given = new Set(scopes.tenants[tenant]?.skills ?? [])
+  return [...catalog.ownOf(tenant), ...catalog.list().filter((s) => given.has(s.id))]
+}
+
 /**
- * The skills a tenant may give an agent: those in git it is listed for (scopes.json `skills`) and those its
- * administrator wrote. A skill in git wins its id for the tenants that have it, also over one written before it came;
- * another tenant's own skill of that id stays.
+ * The skills a tenant may give an agent: those it has from git and those its administrator wrote. A skill in git wins its
+ * id for the tenants that have it, also over one written before it came; another tenant's own skill of that id stays.
  */
 export const usableSkills = (
   tenant: TenantId,
@@ -92,8 +97,7 @@ export const usableSkills = (
   catalog: SkillCatalog,
   made: readonly SkillDefinition[]
 ) => {
-  const given = new Set(scopes.tenants[tenant]?.skills ?? [])
-  const git = catalog.list().filter((s) => given.has(s.id))
+  const git = gitSkills(tenant, scopes, catalog)
   const taken = new Set(git.map((s) => s.id))
   return [
     ...git.map((skill) => ({ skill, origin: "git" as const })),

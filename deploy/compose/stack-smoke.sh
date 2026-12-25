@@ -60,6 +60,20 @@ console.log('me', me.status, 'events', stream.status, type, took + 'ms')
 process.exit(ok ? 0 : 1)
 " --input-type=module 2>&1); then echo "ok   signed in: $out"; else echo "FAIL signed in: $out"; failed=1; fi
 
+# What is in git for one tenant (tenants/acme) is there, and for that tenant only.
+if out=$("${stack[@]}" exec -T worker node -e "
+const base = 'http://gateway:8080'
+const jobsOf = async (userId) => {
+  const login = await fetch(base + '/auth/dev-login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ userId }) })
+  const { token } = await login.json()
+  const jobs = await (await fetch(base + '/api/jobs', { headers: { authorization: 'Bearer ' + token } })).json()
+  return jobs.map((j) => j.id)
+}
+const acme = await jobsOf('mia'), globex = await jobsOf('zed')
+console.log('acme has', acme.length, 'jobs, globex', globex.length)
+process.exit(acme.includes('holidays-italy') && globex.length === 0 ? 0 : 1)
+" --input-type=module 2>&1); then echo "ok   content by tenant: $out"; else echo "FAIL content by tenant: $out"; failed=1; fi
+
 # The worker read the content volume: it has agents (the API could not have started without its scopes file).
-if out=$(probe worker 8090 /readyz) && echo "$out" | grep -qE '"registered":[1-9]'; then echo "ok   worker serves agents from /content"; else echo "FAIL worker serves no agents: $out"; failed=1; fi
+if out=$(probe worker 8090 /readyz) && grep -qE '"registered":[1-9]' <<<"$out"; then echo "ok   worker serves agents from /content"; else echo "FAIL worker serves no agents: $out"; failed=1; fi
 exit $failed

@@ -1,5 +1,5 @@
 import { Data, Effect, Schema } from "effect"
-import { readdir, readFile } from "node:fs/promises"
+import { readdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { parse } from "yaml"
 import { type Skill, SkillSchema } from "./spec"
@@ -8,7 +8,7 @@ import { type Skill, SkillSchema } from "./spec"
 // once it reads it. Only that file is used: agents run no code. Its text is followed as instructions, so reviewing it
 // is the sign-off. Kept apart from the package's index, so what only builds prompts (the box) reads no files.
 
-/** The repository's own skills. */
+/** The repository's skills for any tenant that is listed for them. */
 export const skillsRoot = new URL("../../../skills", import.meta.url).pathname
 
 const MAX_SKILL_BYTES = 16 * 1024
@@ -66,4 +66,32 @@ export const loadSkills = (root: string) =>
       catch: () => new InvalidSkill({ skill: root, reason: "cannot read the folder of skills (SKILLS_DIR)" })
     })
     return yield* Effect.forEach(ids, (id): Effect.Effect<Skill, InvalidSkill> => loadSkill(root, id))
+  })
+
+/**
+ * A tenant's own skills, in `<tenants>/<tenant>/skills`: none when it has no such folder. One may not have the id of a
+ * common skill: which of the two an agent follows would depend on what the tenant is listed for.
+ */
+export const loadTenantSkills = (tenants: string, tenant: string, common: readonly Skill[]) =>
+  Effect.gen(function*() {
+    const root = join(tenants, tenant, "skills")
+    const there = yield* Effect.tryPromise({
+      try: async () => {
+        await readdir(tenants) // one that was pointed at and is not there is a mistake
+        return await stat(root).then(() => true, (e: NodeJS.ErrnoException) => {
+          if (e.code === "ENOENT") return false
+          throw e
+        })
+      },
+      catch: () => new InvalidSkill({ skill: root, reason: "cannot read the folders of tenants (TENANTS_DIR)" })
+    })
+    if (!there) return []
+    const own = yield* loadSkills(root)
+    const taken = own.find((s) => common.some((c) => c.id === s.id))
+    if (taken) {
+      return yield* Effect.fail(
+        new InvalidSkill({ skill: `${tenant}/${taken.id}`, reason: "a common skill has this id" })
+      )
+    }
+    return own
   })

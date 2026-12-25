@@ -8,13 +8,13 @@ conditions, do not adopt, or needs a human. It shows three things at once, with 
   its three (the third would return a whole wiki), a digest of each tool's input schema, and an assessment that says
   what it does not cover. A tenant administrator grants it in the console under **Catalog**, and the worker checks the
   server against that review each time it connects.
-- **A skill.** [`dependency-review`](../../../skills/dependency-review/SKILL.md) holds the rules (licences, upkeep,
+- **A skill.** [`dependency-review`](../../../tenants/acme/skills/dependency-review/SKILL.md) holds the rules (licences, upkeep,
   weight, never a verdict on what was not found). The agent reads it before it decides, and the rules are in its prompt
   only then.
-- **A job.** [`dependency-review`](../../../jobs/dependency-review.job.json) is started by hand with a repository in its
+- **A job.** [`dependency-review`](../../../tenants/acme/jobs/dependency-review.job.json) is started by hand with a repository in its
   input. A manager admits its release first, as for any job.
 
-The agent is [`dependency-advisor`](../../specs/dependency-advisor.spec.json). It only reads, and is `low_trust`: what
+The agent is [`dependency-advisor`](../../../tenants/acme/agents/dependency-advisor.spec.json). It only reads, and is `low_trust`: what
 the server answers is generated text, and the agent is told to report it as what the documentation says.
 
 ## What goes to the server

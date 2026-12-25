@@ -31,6 +31,7 @@ import {
 import {
   allowed,
   ControllerTag,
+  gitSkills,
   JobsTag,
   keepStarted,
   keepVersion,
@@ -468,8 +469,7 @@ const SkillBody = Schema.Struct({ id: Schema.String, description: Schema.String,
 /** Is this id one of the git skills the tenant has? */
 const givenFromGit = (tenant: TenantId, id: string) =>
   Effect.gen(function*() {
-    const has = (yield* ScopesTag).tenants[tenant]?.skills ?? []
-    return has.includes(id) && (yield* SkillsTag).list().some((s) => s.id === id)
+    return gitSkills(tenant, yield* ScopesTag, yield* SkillsTag).some((s) => s.id === id)
   })
 
 /** A skill as the form sent it: within limits, under an id no git skill of the tenant has. */

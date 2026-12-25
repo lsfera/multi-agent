@@ -19,7 +19,7 @@ jobs. Nothing records that they belong together, so today:
 - **Setting up is by hand and in order.** The integration, then the skills, the members of a team, its lead, the jobs.
   Skills from git, webhook secrets and key hosts are listed in `config/scopes.json`, which takes a deployment.
 - **Agents in git are not chosen per tenant.** Every worker loads all of `AGENTS_DIR`, whatever its tenant, and leaves
-  out the agents whose tools the tenant lacks.
+  out the agents whose tools the tenant lacks. (Since 2026-12-24 a tenant's own are in `tenants/<tenant>`, for it alone.)
 - **There is no upgrade and no removal.** Each part is found and changed by hand.
 - **`demo.json` with `demo-test` automates part of it**, for development only: it adds integrations, grants servers, and
   tests and admits jobs. It does not install agents, skills or jobs, which must be in the repository's folders already.

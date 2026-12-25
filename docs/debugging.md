@@ -26,7 +26,7 @@ The console opens in Chrome at http://localhost:5173. Sign in by picking a user;
 
 It starts the API (in memory, on the devcontainer's Temporal), the console and the generic worker, adds the integration,
 admits the job, runs it and prints **PASS** or **FAIL** in the *Test: holidays demo* terminal. It needs Ollama on the
-host with the model of [the agent](../agents/specs/holidays-assistant.spec.json) and internet access. Everything stays
+host with the model of [the agent](../tenants/acme/agents/holidays-assistant.spec.json) and internet access. Everything stays
 up afterwards, so the result can be looked at in the console and in Temporal's web page. More in
 [the demo's page](../agents/examples/holidays/README.md).
 
@@ -46,7 +46,7 @@ on the host. Then sign in as Dave and open **Chat** ([the demo's page](../agents
 | Control API (demo) | API on port 8787, webhooks on 8788 | Nothing |
 | Control API (stand-ins) | The same, on Postgres and Temporal | Stand-ins |
 | Control API (demo, runs execute) | The demo API on the devcontainer's Temporal | Temporal |
-| Worker: generic | Every agent in `agents/specs` or made in the console, with tools from the console's API integrations | Temporal, a control API, the spec's model |
+| Worker: generic | Every agent of `acme`, in `tenants/acme/agents` or made in the console, with tools from the console's API integrations | Temporal, a control API, the spec's model |
 | Test: holidays demo | Sets up, runs and checks the holidays demo | The two above |
 | Travel API (made up) | The API of the chat demo, on port 8899 | Nothing |
 | Worker: generic (travel) | The generic worker, allowed to call an API on this machine | As Worker: generic |

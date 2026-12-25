@@ -17,6 +17,6 @@ pnpm --filter @agent-platform/refund-example worker   # needs Temporal and a run
 
 The scenarios in [`test/scenarios.test.ts`](test/scenarios.test.ts) are the demonstration: approval, rejection, timeout,
 policy denial, a lost payment answer, a killed worker and the hard cap. The worker registers the agent with the console,
-but no job in `jobs/` starts it; the tests start its runs. Run one example worker at a time: they share a task queue.
+but no job in git starts it; the tests start its runs. Run one example worker at a time: they share a task queue.
 
 The plan it was built from is [docs/use-case-01.md](../../../docs/use-case-01.md).
