@@ -73,7 +73,7 @@ const answers = (e: Effect.Effect<unknown, unknown>) =>
 
 describe("the control API's credential", () => {
   it("opens each tenant's namespace, and is taken up when its file is replaced", async () => {
-    const m = await mounted(server.token(both, 2))
+    const m = await mounted(server.token(both))
     const controller = await controllerOf(m.access)
     const begin = (id: string, tenant: TenantId) =>
       controller.start(runId(id), { agentId: "a", tenant, requester: "bob", input: {} })
@@ -81,6 +81,7 @@ describe("the control API's credential", () => {
     expect(await Effect.runPromise(begin("run-1", globex))).toEqual({ started: true })
     expect(await answers(controller.ping())).toBe(true)
 
+    await m.replace(server.token(both, -60)) // one that has run out
     await vi.waitFor(async () => expect(await answers(controller.ping())).toBe(false), { timeout: 10_000 })
     expect(await answers(begin("run-2", acme))).toBe(false)
     await m.replace(server.token(both))
