@@ -38,6 +38,10 @@ mkdir release && docker run --rm $from | tar -x -C release
 cat release/release.env                                      # its name, the version of its database, its images
 ```
 
+Each release has [a page](https://github.com/lsfera/multi-agent/releases) that says what changed and
+[what each package holds](../deploy/release/packages.md). Take the command from there. The page that GitHub makes for a package shows whatever
+was pushed last as "Latest", which is the signature and not the image.
+
 The images are for AMD and ARM processors and are signed by this repository's CI. To check that with
 [cosign](https://docs.sigstore.dev/cosign/) before you use a release:
 
