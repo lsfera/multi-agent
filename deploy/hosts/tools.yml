@@ -1,6 +1,7 @@
 # The tool servers of a worker host (docs/hosts.md): the installer, which has the machine's Docker run those that the
 # host's tenants were granted, and the issuer of the tokens that servers want from whoever calls them. The servers are not
-# in this file: the installer starts each of them, and they go on while what is here is replaced.
+# in this file: the installer starts each of them, and they go on while what is here is replaced. It also stops the
+# worker of a tenant (worker.yml) while there is nothing for it to do.
 # `release.sh` starts it; the names in ${...} come from the files it reads.
 name: platform-tools
 
@@ -59,6 +60,7 @@ services:
       <<: *tokens
       HOST_NAME: ${HOST_NAME:?}
       WELL_FILE: /tmp/well
+      WORKER_QUIET_MINUTES: ${WORKER_QUIET_MINUTES:-10}   # with nothing to do; 0: a worker never stops
       DOCKER_CONFIG: /settings/docker    # logins to registries, if the folder has any
       BUILDX_CONFIG: /tmp/buildx
       NODE_EXTRA_CA_CERTS: ${EXTRA_CA:-}
@@ -66,7 +68,7 @@ services:
       - content:/content:ro
       - settings:/settings:ro
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
-    networks: [default, tools]   # to the API, and to the servers
+    networks: [default, tools]   # to the API, and to the servers and the workers
     # The API has heard within a minute, for each tenant, what this machine has. What it has is not waited for.
     healthcheck:
       test: ["CMD", "node", "-e", "process.exit(Date.now()-require('fs').statSync('/tmp/well').mtimeMs<60000?0:1)"]

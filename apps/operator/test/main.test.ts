@@ -13,7 +13,7 @@ const command = (...args: string[]) =>
     execFile(
       process.execPath,
       ["--import", "tsx", main, ...args],
-      (e, _, said) => resolve({ code: e === null ? 0 : Number(e.code), said })
+      (e, out, said) => resolve({ code: e === null ? 0 : Number(e.code), said: said || out })
     )
   )
 
@@ -27,6 +27,14 @@ afterEach(() => rm(folder, { recursive: true, force: true }))
 it("does not delete the runs of a tenant that is still there", async () => {
   const refused = await command("forget", folder, "acme")
   expect(refused).toMatchObject({ code: 1, said: expect.stringContaining("platform/scopes.json names acme") })
+})
+
+it("says which pool of worker machines each tenant is in", async () => {
+  const scopes = (tenants: unknown) => writeFile(join(folder, "platform/scopes.json"), JSON.stringify({ tenants }))
+  await scopes({ acme: {}, globex: { teams: [], pool: "apart" }, initech: { pool: "shared" } })
+  expect(await command("pools", folder)).toEqual({ code: 0, said: "shared acme\napart globex\nshared initech\n" })
+  await scopes({ acme: { pool: "a b" } })
+  expect(await command("pools", folder)).toMatchObject({ code: 1, said: expect.stringContaining("the pool of acme") })
 })
 
 it("says how it is used when it is used otherwise", async () => {

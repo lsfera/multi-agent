@@ -1,4 +1,3 @@
-import type { SecretStore } from "@agent-platform/arc-config"
 import {
   catalogRoot,
   connectionFor,
@@ -11,8 +10,10 @@ import {
   unconfined,
   uninstall
 } from "@agent-platform/arc-mcp"
-import { Clock, Data, Effect, Schema, Semaphore } from "effect"
+import { Clock, Effect, Schema, Semaphore } from "effect"
 import { writeFile } from "node:fs/promises"
+import { type Account, api, ApiFailed, ask } from "./api"
+import { workerFor } from "./workers"
 
 // Makes this machine have the servers its tenants were granted, and none else. Every round it reads what is wanted, looks
 // at what Docker has, and puts right what differs, so it does not matter what happened in between: a server that was
@@ -21,12 +22,6 @@ import { writeFile } from "node:fs/promises"
 // It takes no instructions about WHAT to run from the API: an image, its arguments and its configuration come from this
 // process's own catalog checkout, and only when that entry's hash is the granted one. Grants of hosted entries never reach
 // it: nothing is installed for them.
-
-export class ApiFailed extends Data.TaggedError("ApiFailed")<{ readonly reason: string }> {
-  override get message() {
-    return this.reason
-  }
-}
 
 const Grants = Schema.Array(Schema.Struct({
   tenant: Schema.String,
@@ -37,14 +32,6 @@ const Grants = Schema.Array(Schema.Struct({
 }))
 type Grant = typeof Grants.Type[number]
 const Binding = Schema.Struct({ secret: Schema.optional(Schema.String) })
-
-/** Whom the installer works for: one tenant with a credential of its own, or, in development, all of them with one. */
-export interface Account {
-  readonly tenant?: string | undefined
-  readonly apiUrl: string
-  readonly token: string
-  readonly secrets: SecretStore
-}
 
 export interface DaemonOptions {
   /** This machine's name, as the workers on it say it too (HOST_NAME). */
@@ -58,27 +45,6 @@ export interface DaemonOptions {
   /** Where this process finds a server that is not at its usual address: a test, which is on no network of Docker's. */
   readonly urlOf?: ((g: { readonly tenant: string; readonly serverId: string }) => string | undefined) | undefined
 }
-
-const api = (a: Account, path: string, body?: unknown) =>
-  Effect.tryPromise({
-    try: async (signal) => {
-      const res = await fetch(`${a.apiUrl}/installer${path}`, {
-        signal,
-        method: body === undefined ? "GET" : "POST",
-        headers: { "content-type": "application/json", "x-installer-token": a.token },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) })
-      })
-      if (!res.ok) throw new Error(`control api returned ${res.status}`)
-      return await res.json() as unknown
-    },
-    catch: (e) => new ApiFailed({ reason: e instanceof Error ? e.message : "control api unreachable" })
-  }).pipe(
-    // An API that takes calls and answers none is as good as one that is down: the next round asks again.
-    Effect.timeout("10 seconds"),
-    Effect.catchTag("TimeoutError", () => Effect.fail(new ApiFailed({ reason: "the control api did not answer" })))
-  )
-
-const unexpected = () => new ApiFailed({ reason: "unexpected answer from the control api" })
 
 /** What is said of a server here. */
 interface State {
@@ -164,8 +130,7 @@ export const installerFor = (o: DaemonOptions, a: Account) => {
       }
       const secretNames: Record<string, string> = {}
       for (const { slot } of Object.values(loaded.entry.secrets)) {
-        const raw = yield* api(a, "/bindings/resolve", { tenant, slot })
-        const bound = yield* Schema.decodeUnknownEffect(Binding)(raw).pipe(Effect.mapError(unexpected))
+        const bound = yield* ask(a, "/bindings/resolve", Binding, { tenant, slot })
         if (!bound.secret) return yield* Effect.fail(new ApiFailed({ reason: `no secret is bound for ${slot}` }))
         secretNames[slot] = bound.secret
       }
@@ -215,7 +180,7 @@ export const installerFor = (o: DaemonOptions, a: Account) => {
 
   /** One pass: what is here is looked at and said, then what is not wanted goes, and what is missing is installed. */
   const round = Effect.gen(function*() {
-    const grants = yield* Schema.decodeUnknownEffect(Grants)(yield* api(a, "/grants")).pipe(Effect.mapError(unexpected))
+    const grants = yield* ask(a, "/grants", Grants)
     const here = (yield* installedHere).filter((s) =>
       s.owner === o.owner && (a.tenant === undefined || s.tenant === a.tenant)
     )
@@ -282,23 +247,38 @@ const WELL_MS = 60_000
 /**
  * Works for every account until stopped. `tenants`: all that the machine works for, where that is known: what was
  * installed for others goes. `wellFile` is written while every account is heard (the health of the installer's container).
+ * `quietMs`: after how long with nothing to do a tenant's worker on this machine is stopped (workers.ts). Unset: never.
  */
 export const serve = (
   o: DaemonOptions,
   accounts: readonly Account[],
-  { tenants, wellFile }: { readonly tenants?: readonly string[]; readonly wellFile?: string | undefined } = {}
+  { quietMs, tenants, wellFile }: {
+    readonly tenants?: readonly string[]
+    readonly wellFile?: string | undefined
+    readonly quietMs?: number | undefined
+  } = {}
 ) =>
   Effect.gen(function*() {
-    const again = <E extends { readonly message: string }>(
+    /** For ever: `every` so many milliseconds, or as many as the work says. A failure is said once, not at each try. */
+    const again = <A, E extends { readonly message: string }>(
       what: string,
-      every: number,
-      work: Effect.Effect<unknown, E>
-    ) =>
-      work.pipe(
-        Effect.catch((e) => Effect.logWarning(`${what}${e.message}`)),
-        Effect.andThen(Effect.sleep(every)),
+      every: number | ((done: A | undefined) => number),
+      work: Effect.Effect<A, E>
+    ) => {
+      let said = ""
+      return work.pipe(
+        Effect.tap(() => Effect.sync(() => (said = ""))),
+        Effect.catch((e) =>
+          Effect.suspend(() => {
+            if (e.message === said) return Effect.undefined
+            said = e.message
+            return Effect.as(Effect.logWarning(`${what}${e.message}`), undefined)
+          })
+        ),
+        Effect.flatMap((done) => Effect.sleep(typeof every === "number" ? every : every(done))),
         Effect.forever
       )
+    }
     yield* tellUnconfined
     if (tenants) yield* leaveOthers(o, tenants).pipe(Effect.catch((e) => Effect.logWarning(e.message)))
     const installers = accounts.map((a) => ({ ...installerFor(o, a), of: a.tenant ? `${a.tenant}: ` : "" }))
@@ -313,6 +293,11 @@ export const serve = (
     yield* Effect.all([
       // One account's image that takes minutes to arrive holds up neither the others nor what is said meanwhile.
       ...installers.flatMap((i) => [again(i.of, 3_000, i.round), again(i.of, 5_000, i.say)]),
+      ...(quietMs === undefined ? [] : accounts).flatMap(({ tenant, ...a }) =>
+        tenant === undefined || quietMs === undefined
+          ? []
+          : [again(`${tenant}, its worker: `, (next) => next ?? 5_000, workerFor({ quietMs }, { ...a, tenant }).round)]
+      ),
       again("", 5_000, tellWell)
     ], { concurrency: "unbounded", discard: true })
   })

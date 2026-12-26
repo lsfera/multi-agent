@@ -2,7 +2,7 @@ import { AccessError, makeNamespace, removeNamespace } from "@agent-platform/tem
 import { Cause, Effect, Exit } from "effect"
 import { isIP } from "node:net"
 import { join, resolve } from "node:path"
-import { namespaceOf, prepare, tenantsOf } from "./prepare"
+import { namespaceOf, poolsOf, prepare, tenantsOf } from "./prepare"
 
 // What release.sh runs in the operator image, on a copy of the installation's folder (docs/hosts.md).
 
@@ -10,6 +10,7 @@ const USAGE = `operator, for an installation with its own Postgres and Temporal
   prepare <folder>       make what is missing in it: passwords, certificates, keys, credentials, settings. With CONTROL_HOSTS
                          and SHARED_ADDRESS for several control hosts, else for one machine
   namespaces <folder>    make each tenant's namespace, on the server TEMPORAL_ADDRESS names
+  pools <folder>         say each tenant's pool of worker machines, a line for each: its pool and its name
   forget <folder> <tenant>   delete the namespace of a tenant that is not in the folder any more, with all its runs`
 
 const RETENTION_DAYS = 30
@@ -33,7 +34,7 @@ const run = Effect.gen(function*() {
   const [tenant] = rest
   const known = command === "forget"
     ? tenant !== undefined && rest.length === 1
-    : (command === "prepare" || command === "namespaces") && rest.length === 0
+    : ["prepare", "namespaces", "pools"].includes(command ?? "") && rest.length === 0
   if (where === undefined || !known) return yield* Effect.fail(new AccessError({ reason: USAGE }))
   const folder = resolve(where)
   if (tenant !== undefined) {
@@ -45,6 +46,10 @@ const run = Effect.gen(function*() {
     const namespace = yield* namespaceOf(tenant)
     const there = yield* removeNamespace(join(folder, "keys"), namespace)
     return yield* say(there ? `deleted ${namespace} in Temporal, with every run in it` : `Temporal has no ${namespace}`)
+  }
+  if (command === "pools") {
+    for (const [name, pool] of yield* poolsOf(folder)) yield* say(`${pool} ${name}`)
+    return
   }
   if (command === "prepare") return yield* say(yield* prepare(folder, yield* clusters))
   for (const namespace of (yield* tenantsOf(folder)).values()) {

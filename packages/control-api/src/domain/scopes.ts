@@ -21,6 +21,7 @@ export const SlotSchema = Schema.String.check(
 /** The connection string of one data source (db-catalog/<id>). */
 export const dbSlot = (source: string) => `db.${source}.url`
 export const isDbSlot = (slot: string) => slot.startsWith("db.")
+const PoolName = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]{0,39}$/))
 export const ScopesSchema = Schema.Struct({
   /** Which levels this customer uses, widest first. `organization` is always one. */
   levels: Schema.Array(Schema.Literals(ORDER)).check(
@@ -46,6 +47,11 @@ export const ScopesSchema = Schema.Struct({
       secrets: Schema.Array(TenantSecret),
       /** Runs of this tenant that may be at work at once, however they start; the others wait. Absent: no limit. */
       concurrentRuns: Schema.optional(ConcurrentRunsSchema),
+      /**
+       * The worker machines this tenant's runs are done on, by the name that these say as theirs (POOL, docs/hosts.md).
+       * Absent: those of every tenant that names none.
+       */
+      pool: Schema.optional(PoolName),
       /** Data sources (db-catalog ids) this tenant has: each gets a `db.<id>.url` slot. */
       databases: Schema.optional(Schema.Array(Schema.NonEmptyString)),
       /**
@@ -82,6 +88,17 @@ export const ScopesSchema = Schema.Struct({
   )
 })
 export type Scopes = typeof ScopesSchema.Type
+
+/** The pool of a tenant that names none. The operator's program says the same (apps/operator, `prepare.ts`). */
+export const COMMON_POOL = "shared"
+/** The pools of worker machines, each with its tenants. */
+export const poolsOf = (scopes: Scopes): ReadonlyMap<string, readonly string[]> => {
+  const pools = new Map<string, string[]>()
+  for (const [tenant, { pool = COMMON_POOL }] of Object.entries(scopes.tenants)) {
+    pools.set(pool, [...pools.get(pool) ?? [], tenant])
+  }
+  return pools
+}
 
 export const noScopes: Scopes = { levels: ["organization", "tenant"], organization: {}, tenants: {} }
 

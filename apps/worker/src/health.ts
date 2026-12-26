@@ -11,6 +11,7 @@ const FAILURES_UNTIL_NOT_READY = 3
 export class WorkerHealth {
   private polling = false
   private unanswered = 0
+  private unserved = 0
   private readonly registered = new Map<string, boolean>()
   /** Failed tries in a row, per agent: one blip of the control API does not make a worker leave its Service. */
   private readonly failures = new Map<string, number>()
@@ -21,6 +22,8 @@ export class WorkerHealth {
     this.failures.clear()
     for (const a of agents) this.registered.set(a, false)
   }
+  /** How many sources of tools cannot be served now and are tried again, with the agents that need them left out. */
+  leavesOut = (sources: number) => void (this.unserved = sources)
   isPolling = (on: boolean) => void (this.polling = on)
   /** Whether Temporal answered when asked: a worker whose credential has run out goes on polling, and gets nothing. */
   isAnswered = (ok: boolean) => void (this.unanswered = ok ? 0 : this.unanswered + 1)
@@ -37,8 +40,16 @@ export class WorkerHealth {
   reset() {
     this.polling = false
     this.unanswered = 0
+    this.unserved = 0
     this.registered.clear()
     this.failures.clear()
+  }
+  /**
+   * Whether all is done that only this worker does: it serves what there is to serve, and each agent is registered. The
+   * installer of a machine stops it only then (apps/installer, workers.ts). With no agent to serve it is, too.
+   */
+  settled() {
+    return this.polling && this.answered() && this.unserved === 0 && [...this.registered.values()].every(Boolean)
   }
   ready() {
     const agents = [...this.registered.values()]
@@ -49,6 +60,7 @@ export class WorkerHealth {
       ready: this.ready(),
       polling: this.polling,
       temporal: this.answered(),
+      settled: this.settled(),
       registered: [...this.registered.values()].filter(Boolean).length,
       agents: this.registered.size
     }

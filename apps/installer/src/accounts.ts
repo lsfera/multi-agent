@@ -3,7 +3,7 @@ import { Data, Effect, Option, Redacted } from "effect"
 import { readdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { parseEnv } from "node:util"
-import type { Account } from "./daemon"
+import type { Account } from "./api"
 
 // Whom the installer of a worker machine works for: the tenants whose workers run there. Each has a folder with the very
 // settings and secrets its worker is given (deploy/hosts/release.sh), and what the installer needs is among them: where the

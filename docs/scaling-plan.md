@@ -10,7 +10,7 @@ Written 2026-12-24, from Luca's requests of that day:
 - Kubernetes is deferred for now, and what runs without it is to be "without swarm or k8s". Where else it runs, on
   which cloud and for whom, is [deployment-plan.md](deployment-plan.md).
 
-A design: only S1 to S4 and the first half of S5 are built. The decisions at the end are open unless they say otherwise. Items marked
+A design, of which S1 to S5 are built. The decisions at the end are open unless they say otherwise. Items marked
 [Unverified] are not confirmed. Each iteration is its own branch from `main`, merged when CI is green.
 
 | Iteration | Plane | Status |
@@ -20,7 +20,7 @@ A design: only S1 to S4 and the first half of S5 are built. The decisions at the
 | S3 Our own services on hosts that are all alike, behind a balancer | both | built 2026-12-24 ([hosts.md](hosts.md)) |
 | S4 Postgres and Temporal as clusters | control | built 2026-12-25 ([hosts.md](hosts.md#postgres-and-temporal-on-the-control-hosts)) |
 | S5 Worker hosts: tool servers on each | worker | built 2026-12-25 ([hosts.md](hosts.md#tool-servers)) |
-| S5, second half: pools, more hosts for more work, workers only where there is work | worker | waits for decisions 1, 2 and 7 |
+| S5, second half: pools, a number for more hosts, workers only while there is work | worker | built 2026-12-26 ([hosts.md](hosts.md#workers-only-while-there-is-work)) |
 | S6 Telemetry as a cluster | control | |
 | The Kubernetes chart and its test in CI | both | deferred; D4 of [deployment-plan.md](deployment-plan.md) |
 
@@ -221,9 +221,10 @@ agent just made in the console could fail with "unknown agent".
   the worker stops taking steps), as its other calls and its model's need no tool server.*
 - **More work, more hosts.** The operator gives a pool a smallest and a largest number of hosts. In a cloud its group
   of machines grows and shrinks between them by a number that the API gives: the runs at work of the busiest tenant, a
-  team's members included, divided by `WORKER_STEPS`, as a run makes one call at a time. A host that goes finishes the
-  calls it has begun first (two minutes at most, as now). On own machines a person adds a host, and until then runs
-  wait their turn.
+  team's members included, divided by `WORKER_STEPS`, as a run makes one call at a time. *Built: the number, over
+  OpenTelemetry, as each cloud's groups can follow what its monitoring has. That a group follows it is D5's.*
+  A host that goes finishes the calls it has begun first (two minutes at most, as now). On own machines a person adds a
+  host, and until then runs wait their turn.
 - **The limit is on runs, not on workers.** A job's runs spread over all hosts of the pool, up to its `concurrentRuns`
   and its tenant's, however many hosts there are.
 - **Pools.** A tenant names its pool in `scopes.json`. Several tenants share one, or a tenant has one alone and so
@@ -235,6 +236,14 @@ agent just made in the console could fail with "unknown agent".
   - The memory needed then follows the tenants at work, not all tenants.
   - It also has to start when an agent was changed, as the worker is what registers an agent's new version.
   - *Con:* the first run after a quiet time waits for the start, and the installer must hear of work from the API.
+  - *Built so:* the installer asks every 2 s while a worker sleeps, and every 10 s while it runs. The API answers from the
+    runs on record, and else from Temporal, which says how much waits in the tenant's queue: that is how a schedule's
+    run and an answered approval are known. Temporal's count is up to 5 s old.
+  - The container stays on its machine, stopped. So `release.sh` needed no change for it, and starts each worker once.
+  - A worker is stopped only when it says itself that it has nothing left to try, such as an agent whose source has no
+    key yet.
+  - *Not taken:* to have the API start the workers. It would need a way into every machine's Docker, and the installer
+    has one already.
 - **Shared by a tenant's jobs.** All jobs of a tenant use the same workers. A job with workers of its own is possible
   (a queue for the job), but they stand idle whenever it does.
 - **A tool server's database** is prepared by a command run inside the Postgres container. A worker host has none, so an
@@ -344,9 +353,11 @@ way to make both databases carry more. S4 looks at it once the clusters are meas
    - Bookkeeping steps stay as they are: three hosts carry 23 runs a second (above), some 80,000 an hour, and what limits
      them by then is Postgres. Writing them together is for whoever comes near that.
 5. **S5, worker hosts.** Built: the installer on every host, with a status for each. Tried on three machines: a tool
-   server and its installer stopped on one, then a machine lost, and every run succeeded. Left: pools; the number that a group of
-   machines follows; workers started when there is work. Two hosts become four and two again under a burst, with no run
-   lost.
+   server and its installer stopped on one, then a machine lost, and every run succeeded.
+   *Second half, built 2026-12-26:* pools, the number that a group of machines follows, and workers that stop while
+   there is nothing to do. A machine left its pool and joined it again under load, and no run was lost. With its worker
+   asleep, a run on one machine asked for its approval 5 s after it was started. Left for D5: that a cloud's group
+   follows the number by itself.
 6. **S6, telemetry**: two collectors, and Jaeger on a store that is a cluster (its makers recommend OpenSearch), or
    the operator's own.
 
@@ -359,10 +370,11 @@ machines.
 
 ## Decisions for Luca
 
-1. **Do tenants share worker hosts?** Recommended: yes, in a pool, with a pool of its own for a tenant that asks.
-   *Con:* a worker host holds the credentials of every tenant of its pool, so who breaks into one has them all.
-2. **Do a tenant's jobs share its workers?** Recommended: yes, as today, with `concurrentRuns` for each job. *Con:* a
-   job that uses up a worker's memory slows its neighbours, and one worker holds the keys of all jobs of its tenant.
+1. **Do tenants share worker hosts?** Decided (Luca, 2026-12-26): yes, in a pool, with a pool of its own for a tenant
+   that asks. *Con:* a worker host holds the credentials of every tenant of its pool, those for tool servers too, so who
+   breaks into one has them all.
+2. **Do a tenant's jobs share its workers?** Decided (Luca, 2026-12-26): yes, as today, with `concurrentRuns` for each
+   job. *Con:* a job that uses up a worker's memory slows its neighbours, and one worker holds the keys of all jobs of its tenant.
    Another tenant has workers of its own, with a memory limit each.
 3. **Over the limit: wait or refuse?** Decided (Luca, 2026-12-24): wait. A refused schedule or click is work somebody
    has to do again. *Con:* a new status, and a run may start later than its time.
@@ -374,8 +386,8 @@ machines.
 6. **Rate limits** (events a minute) are counted by each instance, so N instances let through up to N times as many.
    Recommended: leave it, and limit at the gateway; the limits on runs are exact. *Con:* the number in a job is not
    the real one. A shared count costs one more write for each event.
-7. **Do workers start only when there is work?** Recommended: yes, in S5. Until then each tenant has one on every
-   host, as today. *Con:* one more thing that must work before a run starts.
+7. **Do workers start only when there is work?** Decided (Luca, 2026-12-26): yes, as an idle one takes memory for every
+   tenant on every host. *Con:* one more thing that must work before a run starts.
 8. **What runs the containers?** Decided (Luca, 2026-12-24): neither Swarm nor Kubernetes. For customers who have
    Kubernetes, D4 of [deployment-plan.md](deployment-plan.md) adds it later.
 9. **Go instead of TypeScript?** Decided (Luca, 2026-12-24): stay with TypeScript. The same bare Temporal worker took

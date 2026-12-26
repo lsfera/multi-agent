@@ -17,7 +17,7 @@ clusters run and for whom.
 | Iteration | Status |
 |---|---|
 | D1 A release that can be installed, on one machine | built 2026-12-24: [the release](hosts.md#get-a-release) and [one machine](hosts.md#one-machine) with its own Postgres, Temporal and backup, and [content by tenant](hosts.md#get-a-release) |
-| D2 Own machines, three hosts (S3 to S5 of the scaling plan) | S3, S4 and the tool servers of S5 built ([hosts.md](hosts.md)); pools and workers on demand are left |
+| D2 Own machines, three hosts (S3 to S5 of the scaling plan) | built 2026-12-26 ([hosts.md](hosts.md)) |
 | D3 Moving a tenant, in both directions | built 2026-12-25: [the operator's guide](hosts.md#moving-a-tenant), and [what differs from the design](#built) |
 | D4 Kubernetes: the chart, and tool servers on it | |
 | D5 The first cloud, with and without Kubernetes | |

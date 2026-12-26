@@ -47,6 +47,13 @@ it protects the other tenants; without it there is no limit. The runs over it wa
 "tenants": { "acme": { "concurrentRuns": 20 } }
 ```
 
+Which worker machines do a tenant's work is said by its `pool`, a name that the machines have too
+([hosts.md](hosts.md#pools-of-worker-machines)). A tenant without one is in the pool `shared`:
+
+```json
+"tenants": { "northwind": { "pool": "northwind" } }
+```
+
 One name is the platform's own and is refused in all of these lists: `temporal`, the credential the control API and the
 workers reach Temporal with ([jobs.md](jobs.md)). So are the other ways to write it (`Temporal`, `temporal.next`), which
 read the same value.

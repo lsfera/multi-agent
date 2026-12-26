@@ -3,7 +3,8 @@
 // folder that names the tenants and a sign-in provider (Dex), and nothing else. A run waits for its approval while a new
 // release replaces everything. Then a copy of the database is fetched, the machine is thrown away with all that is on it,
 // and another is started from the copy: the record is whole, and what waited can still be approved. Whoever ALERT_URL names
-// is told when there was no copy for a day.
+// is told when there was no copy for a day. At the end nothing happens for a while: the worker stops, and each thing that needs
+// it starts it again.
 //
 //   node deploy/hosts/one-machine-test.mjs
 //
@@ -50,8 +51,10 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
   const folder = join(around, "installation")
   for (const part of ["platform", "tenants/acme", "gateway"]) await mkdir(join(folder, part), { recursive: true })
   const put = (path, text) => writeFile(join(folder, path), text)
+  const machineIs = (more = {}) =>
+    put("machine.env", env({ DOCKER_HOST: machine.docker, ALERT_URL: `http://${upstream}:9000/alerts`, ...more }))
   const moveTo = async () => {
-    await put("machine.env", env({ DOCKER_HOST: machine.docker, ALERT_URL: `http://${upstream}:9000/alerts` }))
+    await machineIs()
     await certificate(machine.address, join(folder, "gateway"))
   }
   await moveTo()
@@ -266,4 +269,35 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
   await until("the tool server is on this machine too", 120, () => on(machine, "inspect", "mcp-due-date-acme"))
   await served()
   await usesIt("the tool server is there without anyone granting it again")
+
+  // ---- Nothing to do ----
+
+  say("a worker with nothing to do stops, and starts when there is something")
+  await machineIs({ WORKER_QUIET_MINUTES: "0.2" })
+  const byQuiet = await replaced(() => release(next))
+  check(`${byQuiet}` === "platform-tools-installer-1", `the time is the installer's to know (${byQuiet})`)
+  const status = () => on(machine, "inspect", "--format", "{{.State.Status}}", "worker-acme-worker-1")
+  const sleeps = () => until("the worker has stopped", 90, async () => (await status()) === "exited")
+  /** From something that needs the worker until what it is needed for is there. */
+  const wakes = async (what, f) => {
+    await sleeps()
+    const since = Date.now()
+    await f()
+    check((await status()) === "running", `${what}: it is there after ${((Date.now() - since) / 1000).toFixed(1)} s`)
+  }
+  await admitted("carol", "mia", { id: "order-five", input: { what: "order-for-five" } })
+  let five
+  await wakes("a run", async () => (five = await start("five")))
+  // Only Temporal knows of the answer: the run was no work for anyone while it waited.
+  await wakes("an approval", () => approve(five, "five"))
+  await wakes("an agent that was changed", async () => {
+    const clerk = async () => (await ok("carol", "GET", "/api/definitions")).agents.find((a) => a.id === "due-clerk")
+    const { spec } = await clerk()
+    await ok("carol", "PUT", "/api/definitions/agents/due-clerk", { ...spec, name: "Clerk of due dates" })
+    await until("the agent is registered as it is now", 60, async () => (await clerk()).ready)
+  })
+  await sleeps()
+  await machineIs({ TOOLS: "off" })
+  await release(next)
+  check((await status()) === "running", "where there is no installer to start it again, a worker always runs")
 })

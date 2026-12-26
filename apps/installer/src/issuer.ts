@@ -1,6 +1,6 @@
 import { clientOf, connectionFor, entryIds, loadEntry } from "@agent-platform/arc-mcp"
 import { Effect } from "effect"
-import type { Account } from "./daemon"
+import type { Account } from "./api"
 
 // The settings of the token issuer that a worker machine has (Dex): a server that asks for a token takes one from there
 // only (docs/mcp.md, "Authentication"). It has a client for each of the machine's tenants and each such server of the

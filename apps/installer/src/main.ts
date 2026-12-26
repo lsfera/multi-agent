@@ -28,7 +28,8 @@ const USAGE = `mcp-catalog <command>
   uninstall <id> [--tenant acme]      stop and remove the server (data is kept)
   serve                               keep installed what the console has granted, until stopped
                                       (CONTROL_API_URL, INSTALLER_TOKEN; HOST_NAME: this machine's name)
-  serve --tenants <folder>            the same on a worker machine, for the tenants with a folder there
+  serve --tenants <folder>            the same on a worker machine, for the tenants with a folder there. Their workers are
+                                      stopped after WORKER_QUIET_MINUTES with nothing to do (0: never), and started again
   issuer --tenants <folder> --to <file>  the settings of the token issuer (Dex) on that machine
                                       (MCP_OIDC_ISSUER: its address; MCP_OIDC_CLIENT_KEY: the tenants' secret)
 What an installed server may reach is in its entry: --closed-network, --open-network and --network name the Docker
@@ -75,7 +76,15 @@ const run = Effect.gen(function*() {
       yield* say(`${host}: tool servers of ${accounts.map((a) => a.tenant).join(", ") || "no tenant"}`)
       // The machine is its workers' alone: no network of the platform's, and no database to set up.
       const { platform: _, ...own } = networks
-      return yield* serve({ host, owner: "this-machine", networks: own, root }, accounts, { tenants, wellFile })
+      const quiet = yield* Config.Number("WORKER_QUIET_MINUTES").pipe(Config.withDefault(0))
+      if (!(quiet >= 0)) {
+        return yield* Effect.fail(new Error("WORKER_QUIET_MINUTES is a number of minutes, or 0 for never"))
+      }
+      return yield* serve({ host, owner: "this-machine", networks: own, root }, accounts, {
+        tenants,
+        wellFile,
+        quietMs: quiet === 0 ? undefined : quiet * 60_000
+      })
     }
     const apiUrl = process.env.CONTROL_API_URL ?? "http://localhost:8787"
     return yield* serve(

@@ -512,6 +512,17 @@ export class MemoryStore implements Store {
         [...this.runs.values()].filter((r) => r.status === "queued" && this.asked.has(r.id)).map((r) => r.tenant)
       )
     ])
+  countRunsAtWork = (tenant?: TenantId) =>
+    Effect.sync(() => {
+      const counts = new Map<TenantId, number>()
+      for (const r of this.runs.values()) {
+        const atWork = r.status === "running" || (r.status === "queued" && !this.asked.has(r.id))
+        if (atWork && (tenant === undefined || r.tenant === tenant)) {
+          counts.set(r.tenant, (counts.get(r.tenant) ?? 0) + 1)
+        }
+      }
+      return counts
+    })
   countQueuedRuns = (tenant: TenantId) =>
     Effect.sync(() => [...this.runs.values()].filter((r) => r.tenant === tenant && r.status === "queued").length)
   countUnendedRuns = (tenant: TenantId, requester: string) =>

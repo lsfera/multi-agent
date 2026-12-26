@@ -55,14 +55,19 @@ const textOf = (path: string) =>
     catch: fault(`cannot read ${path}`)
   })
 
-const Scopes = Schema.fromJsonString(Schema.Struct({ tenants: Schema.Record(Schema.String, Schema.Unknown) }))
+const Scopes = Schema.fromJsonString(
+  Schema.Struct({ tenants: Schema.Record(Schema.String, Schema.Struct({ pool: Schema.optional(Schema.Unknown) })) })
+)
+/** The pool of a tenant that names none, and what a pool may be called: as the API has it (control-api, `scopes.ts`). */
+const COMMON_POOL = "shared"
+const isPool = Schema.is(Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]{0,39}$/)))
 
 /** A tenant's Temporal namespace, whether or not it is in `scopes.json`. */
 export const namespaceOf = (tenant: string) =>
   Effect.try({ try: () => tenantNamespace(NAMESPACE, tenant), catch: fault("Temporal") })
 
-/** The tenants of `platform/scopes.json`, each with its Temporal namespace. */
-export const tenantsOf = (folder: string) =>
+/** The tenants of `platform/scopes.json`, as it has them. */
+const scopesOf = (folder: string) =>
   Effect.gen(function*() {
     const text = yield* textOf(join(folder, "platform/scopes.json"))
     if (Option.isNone(text)) {
@@ -71,12 +76,29 @@ export const tenantsOf = (folder: string) =>
     const { tenants } = yield* Schema.decodeUnknownEffect(Scopes)(text.value).pipe(
       Effect.mapError(() => new AccessError({ reason: "platform/scopes.json has no \"tenants\"" }))
     )
-    const names = Object.keys(tenants)
-    if (names.length === 0) return yield* refuse("platform/scopes.json names no tenant")
-    return yield* Effect.try({
-      try: () => new Map(names.map((t) => [t, tenantNamespace(NAMESPACE, t)] as const)),
+    if (Object.keys(tenants).length === 0) return yield* refuse("platform/scopes.json names no tenant")
+    return tenants
+  })
+
+/** The tenants of `platform/scopes.json`, each with its Temporal namespace. */
+export const tenantsOf = (folder: string) =>
+  Effect.flatMap(scopesOf(folder), (tenants) =>
+    Effect.try({
+      try: () => new Map(Object.keys(tenants).map((t) => [t, tenantNamespace(NAMESPACE, t)] as const)),
       catch: fault("platform/scopes.json")
-    })
+    }))
+
+/** The same tenants, each with the pool of worker machines that it names. */
+export const poolsOf = (folder: string) =>
+  Effect.gen(function*() {
+    const pools = new Map<string, string>()
+    for (const [tenant, { pool = COMMON_POOL }] of Object.entries(yield* scopesOf(folder))) {
+      if (!isPool(pool)) {
+        return yield* refuse(`platform/scopes.json: the pool of ${tenant} is no name (small letters, digits, dashes)`)
+      }
+      pools.set(tenant, pool)
+    }
+    return pools
   })
 
 const openssl = (args: readonly string[]) =>
