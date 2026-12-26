@@ -103,6 +103,7 @@ else
   if [ "$pooled" = yes ]; then
     [ -f "$folder/platform/scopes.json" ] || fail "a worker host says POOL, and there is no platform/scopes.json to say who is in it"
     use "${control[0]}"      # it only lends its Docker
+    have OPERATOR_IMAGE
     pack -C "$folder" platform/scopes.json
     run --network none --entrypoint sh "$(needed OPERATOR_IMAGE "$images")" \
       -c 'mkdir /tmp/in && tar -x -C /tmp/in && exec node operator.mjs pools /tmp/in' <"$work/in" >"$work/pools" ||
@@ -220,6 +221,7 @@ release=$(needed RELEASE "$images")
 prepare() { # on the machine in use, which only lends its Docker
   operator=$(needed OPERATOR_IMAGE "$images")
   say "$release: keys, passwords and credentials"
+  have OPERATOR_IMAGE
   # It works on a copy, and gives back what it wrote.
   pack_folder
   local several=()
@@ -263,6 +265,8 @@ if [ "$one" = yes ]; then
   use "$machine"
   prepare
   put_base
+  say "$release: the images of Postgres and Temporal"
+  download base pull --quiet --policy missing || no_images
   if [ -n "$copy" ]; then
     if has_database; then fail "there is a database on this machine, which --restore would replace: remove it first (docs/hosts.md)"; fi
     restore
@@ -303,17 +307,19 @@ if [ "$clusters" = yes ]; then
     is=$(docker exec platform-base-etcd-1 cat /settings/nodes.pem 2>/dev/null || true)
     [ -z "$is" ] || [ "$is" = "$(cat "$folder/base/nodes.pem")" ] || known=no
   done
-  pulls=()
+  say "$release: the images of Postgres and Temporal"
+  pulls=() without=""
   for h in "${control[@]}"; do
     use "$h"
     put_base
     # All of them at once: nothing changes on a machine by this.
-    base pull --quiet --policy missing >"$work/pull-${#pulls[@]}" 2>&1 &
+    download base pull --quiet --policy missing &
     pulls+=($!)
   done
   for i in "${!pulls[@]}"; do
-    wait "${pulls[$i]}" || { cat "$work/pull-$i" >&2; fail "$(basename "${control[$i]}" .env) does not get its images"; }
+    wait "${pulls[$i]}" || without=${control[$i]}
   done
+  [ -z "$without" ] || { host=$without; no_images; }
   if [ "$others" = yes ]; then
     for h in "${control[@]}"; do use "$h"; put_name "$h"; if healthy postgres; then copy_first; break; fi; done
   fi
@@ -372,6 +378,9 @@ tables=old
 for h in "${control[@]}"; do
   name=$(basename "$h" .env)
   use "$h"
+  say "$release: the images of control host $name"
+  # Before anything stops here. They are named by digest: what is there is right.
+  download on pull --quiet --policy missing || no_images
   if [ "$clusters" = yes ]; then
     put_name "$h"
     if ! base_is_right; then
@@ -386,13 +395,12 @@ for h in "${control[@]}"; do
   put_control
   if [ "$tables" = old ]; then
     say "$release: the platform's tables"
-    container=$(on run --detach --quiet-pull migrate 2>"$work/said") || { cat "$work/said" >&2; fail "the tables were not changed"; }
+    container=$(on run --detach migrate 2>"$work/said") || { cat "$work/said" >&2; fail "the tables were not changed"; }
     ended || fail "the tables were not changed"
     finish
     tables=new
   fi
   say "$release: control host $name"
-  on pull --quiet --policy missing   # they are named by digest: what is there is right
   # The address goes to another machine first, in good order, and not when this one has stopped answering.
   if [ -f "$own" ]; then on stop address; fi
   on "${up[@]}" || {
@@ -407,7 +415,15 @@ for h in ${workers[@]+"${workers[@]}"}; do
   use "$h"
   export HOST_NAME=$name
   its_files=("${worker_files[@]}")
-  if [ "$(value TOOLS "$h")" != off ] && [ -n "${tenants// /}" ]; then
+  tools=no
+  if [ -n "${tenants// /}" ]; then
+    say "$release: the images of worker host $name"
+    [ "$(value TOOLS "$h")" = off ] || tools=yes
+    [ $tools = no ] || download for_tools pull --quiet --policy missing || no_images
+    read -r tenant _ <<<"$tenants"      # all of them have the same
+    download for_tenant "$tenant" pull --quiet --policy missing || no_images
+  fi
+  if [ $tools = yes ]; then
     say "$release: worker host $name, its tool servers"
     put_tools "$tenants"
     its_files+=(-f "$here/worker-tools.yml")

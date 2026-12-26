@@ -95,7 +95,8 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
   /** Runs a release's release.sh, and gives how long it took. */
   const release = async (from, ...more) => {
     const started = Date.now()
-    await ran(join(from, "release.sh"), [folder, ...more], { DRAIN_SECONDS: "3" })
+    const hears = typeof more.at(-1) === "function" ? more.pop() : undefined
+    await ran(join(from, "release.sh"), [folder, ...more], { DRAIN_SECONDS: "3" }, hears)
     return Math.round((Date.now() - started) / 1000)
   }
 
@@ -419,7 +420,12 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
     )
   const before = CLUSTERS && (await bases())
   await during("another release, one machine at a time", async () => {
-    check(true, `release.sh replaced everything in ${await release(next)} s`)
+    let took
+    const tries = await kit.silent(async (hears) => (took = await release(next, hears)))
+    check(
+      tries > 0,
+      `release.sh replaced everything in ${took} s, though the registry was silent at first (tried again: ${tries})`
+    )
     if (CLUSTERS) {
       const now = (await bases()).join("\n").split("\n")
       check(

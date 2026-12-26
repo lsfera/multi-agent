@@ -207,6 +207,9 @@ reaches the hosts through Docker (`DOCKER_HOST`), so they need nothing but Docke
 
 On each worker host the installer of tool servers comes first. The servers themselves are left as they are.
 
+It gets the images of a host before it stops anything there. A download that fails is tried three times more, after 5, 15 and
+45 seconds. If the images still do not come, it says why and ends: run it again later, and what has arrived is not downloaded twice.
+
 If a host does not get ready, it stops there, shows what that host's API or worker said, and leaves the others as they
 were. Correct the folder and run it again. Where Postgres and Temporal are on your machines it makes the keys and sees to both
 before step 2: with several machines, only to the copies that are not well, and to the others with their machine in step 3.
