@@ -38,6 +38,26 @@ container=""
 finish() { [ -z "$container" ] || docker rm --force "$container" >/dev/null 2>&1 || true; container=""; }
 trap 'finish; rm -rf "$work"' EXIT
 
+# Gets images, for the machine in use. What fails is tried again: a line that breaks, or a registry that is away for a moment,
+# is no reason to stop a release halfway. What has arrived is kept, so each try has less left to get.
+download() { # <a command that pulls>
+  local said pause; said=$(mktemp "$work/download-XXXXXX")
+  for pause in 5 15 45 ""; do
+    if "$@" >"$said" 2>&1; then return 0; fi
+    [ -n "$pause" ] || break
+    # Docker says why at the end of a long line.
+    echo "${0##*/}: a download for $(basename "$host" .env) failed, and is tried again in $pause s: ...$(tail -n 1 "$said" | tail -c 160)" >&2
+    sleep "$pause"
+  done
+  cat "$said" >&2
+  return 1
+}
+no_images() { fail "$(basename "$host" .env) does not get its images, so nothing was stopped there"; }
+have() { # <its name in release.env>: an image that is not one of Compose's
+  local image; image=$(needed "$1" "$images")
+  docker image inspect "$image" >/dev/null 2>&1 || download docker pull --quiet "$image" || no_images
+}
+
 # Containers that do one thing and end. Docker is asked how each ended: the command that started one may be cut off when its
 # input ends (a dev container's relay does that), and then says that all went well.
 # None of these in a pipe or in $(...): that would be another shell, which keeps $container to itself.
@@ -56,6 +76,7 @@ pack() { COPYFILE_DISABLE=1 tar -cf "$work/in" "$@"; } # what a container gets a
 
 # Puts files on the volume that a machine's containers read as /settings. Their hash is in $hash (deploy/images/settings.sh).
 put() { # <volume> <folder>
+  have CONTENT_IMAGE
   docker volume create "$1" >/dev/null
   pack -C "$2" .
   run --network none --read-only --tmpfs /tmp --volume "$1:/shared" --entrypoint /settings.sh \
@@ -71,6 +92,7 @@ pack_folder() {
   pack -C "$folder" "${parts[@]}"
 }
 operate() { # <command> /work <arguments>
+  have OPERATOR_IMAGE
   pack_folder
   run --network platform-base --env TEMPORAL_ADDRESS=temporal:7233 --env TEMPORAL_TLS_CA=/work/platform/temporal-ca.pem \
     --entrypoint sh "$(needed OPERATOR_IMAGE "$images")" -c 'tar -x -C /work && exec node operator.mjs "$@"' sh "$@" <"$work/in"
