@@ -6,6 +6,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      rebuild:
+        description: Release main again, for the newest system packages (when "watch" says that something is for us to mend)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -70,36 +75,23 @@ jobs:
       - name: Logs on failure
         if: failure()
         run: docker compose -f deploy/compose/stack.yml logs --no-color --tail=200
-      - name: Scan the api image (reported, not blocking yet)
+      # Before it says that nothing is wrong, it has to find what is: a package that a bundle holds is there by its name only.
+      - name: What is known of the images (a warning, no reason to stop)
         if: always()
-        continue-on-error: true
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25   # v0.36.0
-        with:
-          scan-type: image
-          image-ref: agent-api:dev
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: "0"
-      - name: Scan the worker image (reported, not blocking yet)
-        if: always()
-        continue-on-error: true
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25   # v0.36.0
-        with:
-          scan-type: image
-          image-ref: agent-worker:dev
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: "0"
-      - name: Scan the console image (reported, not blocking yet)
-        if: always()
-        continue-on-error: true
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25   # v0.36.0
-        with:
-          scan-type: image
-          image-ref: agent-console:dev
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: "0"
+        shell: bash
+        run: |
+          docker build --quiet --tag planted - <<'IMAGE'
+          FROM agent-content:dev
+          USER 0
+          RUN mkdir -p /app/bundled/tar@7.5.22 && echo '{"name":"tar","version":"7.5.22"}' > /app/bundled/tar@7.5.22/package.json
+          IMAGE
+          code=0; deploy/release/scan.sh planted >planted.md || code=$?
+          if [ $code != 2 ] && ! grep -E 'planted. \| tar \| 7\.5\.22 \|' planted.md; then
+            echo "::error::scan.sh does not find a package that is known to be vulnerable"; exit 1
+          fi
+          code=0; deploy/release/scan.sh agent-{api,worker,console,gateway,content}:dev >known.md || code=$?
+          cat known.md; cat known.md >>"$GITHUB_STEP_SUMMARY"
+          [ $code = 0 ] || echo "::warning::The images hold something that is for us to mend, or were not scanned: see the summary of this run"
       - name: Stop
         if: always()
         run: docker compose -f deploy/compose/stack.yml down -v
@@ -149,7 +141,7 @@ jobs:
   release:
     name: Push a release
     needs: [static, containers, images, one-machine, clusters, move, e2e]
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.rebuild)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # The only job here that may write anything, and only packages. The identity (id-token) is what signs.
@@ -173,6 +165,7 @@ jobs:
         run: deploy/release/push.sh "ghcr.io/${{ github.repository }}/platform"
         env:
           SIGN: "on"
+          AGAIN: ${{ inputs.rebuild && 'on' || 'off' }}
           SOURCE: ${{ github.server_url }}/${{ github.repository }}
       - name: The last release is signed by this workflow
         run: |
@@ -205,9 +198,9 @@ jobs:
           mkdir release && docker run --rm "$image" | tar -x -C release
           name=$(sed -n 's/^RELEASE=//p' release/release.env)
           if gh release view "$name" >/dev/null 2>&1; then echo "$name has its page"; exit 0; fi
-          deploy/release/page.sh release "$PLATFORM" >page.md
           commit=$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
           last=$(gh release list --limit 1 --json tagName --jq '.[].tagName')
+          deploy/release/page.sh release "$PLATFORM" "$last" >page.md
           gh release create "$name" --title "$name" --target "$commit" --latest --notes-file page.md \
             ${last:+--generate-notes --notes-start-tag "$last"}
         env:
@@ -251,7 +244,7 @@ jobs:
 
   k3d:
     name: Cluster tier (egress lock-down, gateway) - manual for now
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.rebuild
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

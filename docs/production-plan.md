@@ -17,7 +17,7 @@ when `DATABASE_URL` goes through a pooler).
 | P1c | one runner of each sweep at a time (`Store.withLockIfFree`: decisions, lost runs, events, pruning); the events nudge across instances (`ChangeBus.nudge`, same NOTIFY channel); refuse to start without Postgres and Temporal when OIDC is on | done |
 | P2 | `/livez`, `/readyz` (API and hook port), worker `HEALTH_PORT`, shutdown that drains first (`DRAIN_SECONDS`) | done |
 | P0 | spike: bundling the API and worker | done: bundle (b) works; `deploy/bundle/build.mjs`, `WORKFLOW_BUNDLE` |
-| P3 | images, CI build, `stack.yml` | done (not pushed to a registry) |
+| P3 | images, CI build, `stack.yml` | done; pushed and signed since D1 of [deployment-plan.md](deployment-plan.md) |
 | P4 | the chart and NetworkPolicy | after Docker hosts: D4 of [deployment-plan.md](deployment-plan.md) |
 | P5 | the k3d CI tier | with it |
 
@@ -146,8 +146,9 @@ Four images and a content layer:
     code); everything else is `/content`, through the `*_DIR` and `SCOPES_FILE` settings the image sets.
   - Not done: no registry push (since built: a signed release from `main`, [hosts.md](hosts.md#get-a-release)), no SBOM, no shell removal
     (the base has one; the box's `FROM scratch` recipe does not fit a native module), no read-only root file system
-    (that is the chart's `securityContext`, and then P4 shows what needs a `tmp` volume). The base has fixed
-    packages that lag Debian's, as the box's does; the scan below says by how much.
+    (that is the chart's `securityContext`, and then P4 shows what needs a `tmp` volume). The bases lag the fixes of their
+    own packages, so each build takes the newest ones, and leaves out npm, which nothing runs. Beside each bundle is the name
+    and version of every package in it (`/app/bundled`), as a scanner finds none in one file.
   - `console` answers every address with a file or a 404, but for `/callback`, where the identity provider sends the
     person back: that is the page itself. It sends a Content-Security-Policy (scripts from its own files only, no frames),
     `nosniff` and a referrer policy. `connect-src` is open, because the provider's address is known only when the page
@@ -157,8 +158,10 @@ Four images and a content layer:
     the console, `/auth/config`, a 401 on `/api/me` and `/api/events`, the hook port (`/hooks`, `/a2a`), and each
     process's own probes (the API on both ports, the worker). The worker came up ready with the repository's specs.
     It does not run an agent: that needs a model, which the stack does not have.
-  - CI: the job `images` builds the stack, runs the smoke and scans `api`, `worker` and `console` with Trivy
-    (HIGH and CRITICAL with a fix; reported, not blocking until we have seen what it says).
+  - CI: the job `images` builds the stack, runs the smoke and scans its five images with Trivy (`deploy/release/scan.sh`: HIGH
+    and CRITICAL with a fix). What it finds is a warning on the change, and the workflow `watch` fails on it, each day for
+    the last release. It was only reported at first: the console had 39 findings, five of them critical and four of those in
+    nginx, and nobody had read the log. *Open:* whether a finding should also stop a change.
   - Docker-outside-of-docker note: a bind mount of a file from a devcontainer is refused by the host's Docker, so the
     gateway's config is baked into its image, and the smoke runs inside the network (a published port is on the host).
 - `installer` is not in the first set: it drives a Docker daemon, which a cluster does not give a pod. A Kubernetes
@@ -263,7 +266,7 @@ covers the statement text, so it must keep the existing hashes.
 | Task runner | `just` (draft), `mise.toml`, pnpm scripts | mise tasks | Fold `just` into mise |
 | Monorepo caching | `pnpm -r` | Turborepo or Nx | Not yet: CI tests take about 3m40s, mostly container start |
 | Lint and format | oxlint and dprint | Biome | No: dprint with Effect style is decided |
-| Supply chain | Trivy scan | Syft (SBOM), cosign (signing) | With the registry decision |
+| Supply chain | Trivy each day, signed with cosign | Syft (SBOM) | When a customer asks for one: the images say what is in them |
 | Cloud infrastructure | documented only | OpenTofu or Pulumi (TypeScript) | Later, its own phase |
 
 Order: Renovate; Squawk and the migrate-once rule; `just` into mise; Helm lint tools with Part 4.

@@ -52,6 +52,23 @@ cosign verify $from --certificate-oidc-issuer https://token.actions.githubuserco
 
 The release names its images by digest, so this one check covers them all.
 
+**What has become known of it since.** Vulnerabilities are found in packages long after a release was made. Each day the workflow
+[watch](../.github/workflows/watch.yml) looks for them in the last release, and fails when one that is high or critical has been
+mended in an image of ours. To look at the release that you run, from the repository:
+
+```bash
+deploy/release/scan.sh release ghcr.io/lsfera/multi-agent/platform      # the folder you unpacked above
+```
+
+It needs only Docker, and counts for each image what has been mended somewhere. **"For us to mend"** is a package of the system
+or of npm in an image of ours. A later release is without it, so install that. The rest is inside programs that others build:
+Dex, Postgres, Docker's own command. That waits for their next version, which Renovate proposes. A finding says that a package
+has a known fault, not that the platform can be attacked through it.
+
+A release is made when files of ours change, and takes the newest packages of the systems under its images on that day. If only
+those packages are newer, have it built again: *Run workflow* of [ci](../.github/workflows/ci.yml) on `main`, with *rebuild*. The
+new release has that day in its name and passes the same tests. *Con:* somebody has to do it. The watch makes no release by itself.
+
 **Content of your own.** The content image holds what the platform reads from git. In this repository's releases that
 is the examples of a made-up tenant, `acme`, which are not used if you have no tenant of that name, and a pack and two tool
 servers that any tenant may take. For yours, work in a copy of the repository:
@@ -66,6 +83,8 @@ servers that any tenant may take. For yours, work in a copy of the repository:
    deploy/release/push.sh registry.example.com/platform
    TENANTS="northwind" deploy/release/push.sh registry.example.com/northwind      # for an installation of its own
    ```
+
+The same files are not released twice. `AGAIN=on` makes another release of them, for the newest system packages.
 
 With `TENANTS` the content holds those tenants' folders, their part of `scopes.json`, and of the shared skills, databases and
 peers only the ones they are listed for. **`agents/specs`, `mcp-catalog` and `packs` always go along whole**, as they are offered

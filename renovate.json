@@ -10,8 +10,9 @@
   "semanticCommitScope": "deps",
   "minimumReleaseAge": "1 day",
   "internalChecksFilter": "strict",
-  "dependencyDashboard": true,
+  "dependencyDashboard": { "enabled": true },
   "lockFileMaintenance": { "enabled": true, "schedule": ["before 6am on the first day of the month"] },
+  "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": { "labels": ["dependencies", "security"], "schedule": ["at any time"] },
   "customManagers": [
     {
@@ -42,6 +43,13 @@
       "customType": "regex",
       "managerFilePatterns": ["/^deploy/release/push\\.sh$/"],
       "matchStrings": ["_IMAGE=(?<depName>[^\"\\s:@]+):(?<currentValue>[^\"\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "description": "The scanner that says what is known of a release's images",
+      "customType": "regex",
+      "managerFilePatterns": ["/^deploy/release/scan\\.sh$/"],
+      "matchStrings": ["SCANNER:-(?<depName>[^:}]+):(?<currentValue>[^@}]+)@(?<currentDigest>sha256:[a-f0-9]{64})\\}"],
       "datasourceTemplate": "docker"
     },
     {

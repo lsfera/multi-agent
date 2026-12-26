@@ -8,13 +8,21 @@
 # each image is signed by cosign as whoever runs this: in CI, the workflow itself. The release gets its name and `latest`
 # only then, so what has a name is whole and signed.
 #
+# AGAIN=on makes one of files that were released before, for what changed under them: a build takes the newest packages of
+# the systems our images stand on (deploy/images/Dockerfile), and scan.sh says when that mends something. Its name has the
+# day it is made on, not the commit's.
+#
 # TENANTS="acme globex" makes one for these tenants only: its content has nothing of the others' (deploy/images/content.mjs).
 # Push each such release to a path of its own, as `latest` is whichever came last.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 to=${1:?usage: push.sh <registry>/<path> [name]}
-name=${2:-$(TZ=UTC git show -s --format=%cd --date=format-local:%Y-%m-%d HEAD)-$(git rev-parse --short=7 HEAD)}
+again=${AGAIN:-off}
+today=$(date -u +%F)
+day=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y-%m-%d HEAD)
+[ "$again" != on ] || day=$today
+name=${2:-$day-$(git rev-parse --short=7 HEAD)}
 tenants=${TENANTS:-}
 # What the images and the release are made of. The same files are not released twice for the same tenants.
 files=$({
@@ -23,7 +31,12 @@ files=$({
   echo "$tenants"
 } | git hash-object --stdin)
 
-if last=$(docker buildx imagetools inspect "$to/release:latest" --format '{{json .Image}}' 2>/dev/null) && grep -q "$files" <<<"$last"; then
+if [ "$again" = on ]; then
+  if docker buildx imagetools inspect "$to/release:$name" >/dev/null 2>&1; then
+    echo "Nothing to release: $name is there already."
+    exit 0
+  fi
+elif last=$(docker buildx imagetools inspect "$to/release:latest" --format '{{json .Image}}' 2>/dev/null) && grep -q "$files" <<<"$last"; then
   echo "Nothing to release: the last release was made from the same files."
   exit 0
 fi
@@ -38,7 +51,7 @@ build() { # <target> <where to> <more arguments>
   local target=$1 output=$2 about; shift 2
   about=$(about "$target")
   docker buildx build --quiet --file deploy/images/Dockerfile --target "$target" --output "$output" \
-    --platform "${PLATFORMS:-linux/amd64,linux/arm64}" \
+    --platform "${PLATFORMS:-linux/amd64,linux/arm64}" --build-arg "AS_OF=$today" \
     --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
     ${SOURCE:+--label "org.opencontainers.image.source=$SOURCE"} \
     --annotation "index:org.opencontainers.image.description=$about" \

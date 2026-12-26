@@ -87,11 +87,19 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
     kit.registries()
   ])
   const hosts = await Promise.all(HOSTS.map(kit.machine))
-  const { earlier, next } = await kit.releases(
+  const { earlier, next, push } = await kit.releases(
     hosts[0],
     async (r) => !CLUSTERS || existsSync(join(r, "clusters.yml"))
   )
   if (CLUSTERS) await kit.stocked(hosts[0], earlier, next)
+  else {
+    // For newer packages of the systems under the images, the same files make another release, but only when asked to.
+    check(/Nothing to release: .*the same files/.test(await push()), "the same files are not released twice")
+    const [, again] = /\*\*Release (\S+)\*\*/.exec(await push({ AGAIN: "on" })) ?? []
+    const today = new Date().toISOString().slice(0, 10)
+    check(again?.startsWith(`${today}-`), `unless they are to be built again: ${again}`)
+    check(/is there already/.test(await push({ AGAIN: "on" })), "once a day")
+  }
   /** Runs a release's release.sh, and gives how long it took. */
   const release = async (from, ...more) => {
     const started = Date.now()

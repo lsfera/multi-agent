@@ -3,11 +3,12 @@
 // Our packages and the third-party code go into one file. Left out: what cannot be inlined, Temporal's native
 // worker and the Cedar WebAssembly module (loaded from node_modules at run time). The worker also gets the workflow's
 // code built ahead (workflow-bundle.js; run it with WORKFLOW_BUNDLE=<that file>). tsx is only for this build:
-// the workflow's source imports TypeScript without extensions.
+// the workflow's source imports TypeScript without extensions. bundled/<entry>/ says which packages went into the file.
 import { mkdir, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { keepNames } from "./bundled.mjs"
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 const { build } = createRequire(join(root, "apps/box/package.json"))("esbuild") // the repo's one esbuild
@@ -50,7 +51,9 @@ const result = await build({
   // Some inlined packages still use require.
   banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" }
 })
-console.log(`${target}.mjs`, Object.values(result.metafile.outputs)[0].bytes, "bytes")
+const [{ bytes, inputs }] = Object.values(result.metafile.outputs)
+const used = Object.keys(inputs).filter((file) => inputs[file].bytesInOutput > 0).map((file) => resolve(file))
+console.log(`${target}.mjs`, bytes, "bytes,", await keepNames(used, join(out, "bundled", target)), "packages")
 if (target === "worker") {
   const { bundleWorkflowCode } = createRequire(join(root, "apps/worker/package.json"))("@temporalio/worker")
   const { workflowsPath } = await import(join(root, "packages/arc-runtime/src/workflows-path.ts"))
