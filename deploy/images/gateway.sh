@@ -40,6 +40,11 @@ tls() {
   upstream api $(if [ -n "$hosts" ]; then on_port 8787; else echo "$own_api"; fi)
   # shellcheck disable=SC2046
   upstream hooks $(if [ -n "$hosts" ]; then on_port 8788; else echo "$own_hooks"; fi)
+  # The same once more, for /-/serves only: one that says "not now" to people is left out above, and here it still answers.
+  # shellcheck disable=SC2046
+  upstream any_api $(if [ -n "$hosts" ]; then on_port 8787; else echo "$own_api"; fi)
+  # shellcheck disable=SC2046
+  upstream any_hooks $(if [ -n "$hosts" ]; then on_port 8788; else echo "$own_hooks"; fi)
   cat <<CONF
 server_tokens off;
 client_max_body_size 2m;   # more than the API takes from a person or a sender of events
@@ -70,6 +75,21 @@ server {
     proxy_pass_request_body off;
     proxy_set_header Content-Length "";
     proxy_read_timeout 3s;
+  }
+  # Whether this gateway has an API and a hook port to send people and events to, on any machine: what the shared address
+  # stays for (address.sh). Not whether those are ready: without a database none is, and no other gateway does better.
+  location = /-/serves {
+    access_log off;
+    auth_request /-/hooks-serve;
+    proxy_pass http://any_api/livez;
+    proxy_read_timeout 1s;
+  }
+  location = /-/hooks-serve {
+    internal;
+    proxy_pass http://any_hooks/livez;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_read_timeout 1s;
   }
   location = /livez {
     default_type application/json;

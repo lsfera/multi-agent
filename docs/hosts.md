@@ -268,7 +268,9 @@ the host:
 
 The control hosts share one address, `SHARED_ADDRESS` (for example `10.0.0.10/24`): people, senders of events and workers
 use that one. One host has it at a time, and its gateway spreads the requests over all control hosts. When that host is
-lost or not ready, another takes the address within seconds.
+lost, or its gateway is, another takes the address within seconds. An API that is not ready does not move it: the gateway
+sends people to the others, and each move cuts the connections that are open. A release moves it only when it replaces what
+answers at the address.
 
 - All control hosts must be on one network, `SHARED_ADDRESS` must be free on it, and each host's `HOST_ADDRESS` is its own
   address there. Most clouds' networks do not let an address move this way: use their balancer.
@@ -322,15 +324,17 @@ a password, 7243, which asks for a credential, and 8008, where anyone may read h
 anything. **6933 to 6939 take anyone's word for which machines there are, in plain text.** They carry no data and no
 credentials, but who reaches them could disturb Temporal: so the firewall matters here.
 
-Workers know Temporal by a name, which `release.sh` gives them the shared address for.
+Workers know Temporal by a name, which `release.sh` gives them the shared address for. So the address also leaves a host
+whose HAProxy is gone.
 
 **When a machine is lost** while its copy of Postgres is the one that writes, another one takes over after 18 to 25 s (measured), and
 the API is ready some seconds later. Until then nothing can be saved: people see an error or wait, runs stand still and go on
 by themselves, and a sender of events must send again. Nothing that was confirmed is lost. When the machine comes back, its copy follows the new one by itself.
 
 **A machine that is lost for good** is replaced: delete its two files, write those of the new one, and release. The new machine
-takes the old one's place, and copies the database from the others. `release.sh` changes nothing while a control host does not
-answer, so do this before the next release.
+takes the old one's place, and copies the database from the others. The others are told of it before anything moves, and it can
+have the shared address only once they all know it. `release.sh` changes nothing while a control host does not answer, so do
+this before the next release.
 
 **When two of three are lost at once**, nothing writes any more, to be safe. `backup.sh` still fetches a copy from the last
 one, and three machines can start from that. What was written in the last moment may be missing: it had to reach two machines,

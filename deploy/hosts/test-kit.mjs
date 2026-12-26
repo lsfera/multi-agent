@@ -352,7 +352,10 @@ export const test = async (main) => {
     return to
   }
 
-  /** Makes a release from this folder and pushes it: `next`. `earlier` is the one it follows, if `usable` says so of it. */
+  /**
+   * Makes a release from this folder and pushes it: `next`. `earlier` is the one it follows, if `usable` says so of it; else
+   * they are the `same`, and a machine that has the one has nothing to download for the other.
+   */
   kit.releases = async (machine, usable = async () => true) => {
     say("a release made from this folder")
     const toml = join(folder, "buildkitd.toml")
@@ -401,7 +404,7 @@ export const test = async (main) => {
         (await readFile(join(next, "release.env"), "utf8")).replace("=next", "=earlier")
       )
     }
-    return { earlier, next, push }
+    return { earlier, next, push, same: earlier.endsWith("/same") }
   }
 
   /**

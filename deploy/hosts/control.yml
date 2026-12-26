@@ -51,6 +51,7 @@ services:
 
   console:
     <<: *container
+    labels: {}                   # it reads no settings, so others do not replace it
     image: ${CONSOLE_IMAGE:?}
 
   gateway:

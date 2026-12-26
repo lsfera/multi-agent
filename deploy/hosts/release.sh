@@ -359,19 +359,39 @@ if [ "$clusters" = yes ]; then
       fail "the copy of Postgres on $MACHINE is not ready"
     }
   done
+  # When the machine whose copy writes has its turn below, a new machine's may take over. A balancer that does not know that
+  # one would leave the API beside it without a database until its own turn: so all of them know it before.
+  for h in "${control[@]}"; do
+    use "$h"; put_name "$h"
+    knows=$(docker container inspect platform-base-balancer-1 --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | sed -n 's/^CONTROL_HOSTS=//p') || knows=""
+    [ -z "$knows" ] || [ "${knows% }" = "${CONTROL_HOSTS% }" ] ||
+      base up --detach --wait --wait-timeout 60 --no-deps balancer || fail "what leads to Postgres on $MACHINE does not start again"
+  done
 fi
-# Whether the machine in use has all that base would start now, so that nobody has to stop for it.
-base_is_right() {
-  local s
-  base config --hash '*' >"$work/wanted"
-  docker ps --filter label=com.docker.compose.project=platform-base \
+# Whether the machine in use already runs these as they would be started now, so that nobody has to stop for them.
+runs_already() { # <base|on> <its project> <services>
+  local with=$1 project=$2 s; shift 2
+  "$with" config --hash '*' >"$work/wanted"
+  docker ps --filter "label=com.docker.compose.project=$project" \
     --format '{{.Label "com.docker.compose.service"}} {{.Label "com.docker.compose.config-hash"}}' >"$work/is"
-  for s in etcd postgres balancer temporal backup alarm; do
+  for s in "$@"; do
     grep -qxF "$(grep "^$s " "$work/wanted")" "$work/is" || return 1
   done
 }
 
 # ---- The database's tables, the control hosts, then the worker hosts ----
+
+# The machine that has the shared address says so to those it knows of. A new one would hear nothing and take it as well, so
+# it only gets what holds the address after the others were told of it.
+late=()
+if [ -f "$own" ]; then
+  for h in "${control[@]}"; do
+    use "$h"
+    docker container inspect platform-control-address-1 >/dev/null 2>&1 || late+=("$h")
+  done
+  [ "${#late[@]}" -lt "${#control[@]}" ] || late=()    # the first installation
+fi
+is_late() { local l; for l in ${late[@]+"${late[@]}"}; do [ "$l" != "$1" ] || return 0; done; return 1; }
 
 tables=old
 # The API before the workers: a worker may ask what only the new API answers.
@@ -383,7 +403,7 @@ for h in "${control[@]}"; do
   download on pull --quiet --policy missing || no_images
   if [ "$clusters" = yes ]; then
     put_name "$h"
-    if ! base_is_right; then
+    if ! runs_already base platform-base etcd postgres balancer temporal backup alarm; then
       say "$release: Postgres and Temporal on $name"
       # Its people go to the others first, as its API is without a database for a moment.
       on stop address
@@ -401,12 +421,20 @@ for h in "${control[@]}"; do
     tables=new
   fi
   say "$release: control host $name"
-  # The address goes to another machine first, in good order, and not when this one has stopped answering.
-  if [ -f "$own" ]; then on stop address; fi
-  on "${up[@]}" || {
+  # The address goes to another machine first, in good order, and not when this one has stopped answering. But each move cuts
+  # connections, and two within seconds cut off who tries again: so only when what answers there is replaced. That is not
+  # the API, as the gateway sends people to the others' meanwhile.
+  if [ -f "$own" ] && ! runs_already on platform-control gateway console address; then on stop address; fi
+  its=()
+  ! is_late "$h" || its=(gateway api hooks)
+  on "${up[@]}" ${its[@]+"${its[@]}"} || {
     on logs --tail 12 api >&2 || true
     fail "control host $name is not ready; the hosts after it were not touched"
   }
+done
+for h in ${late[@]+"${late[@]}"}; do
+  use "$h"
+  on "${up[@]}" || fail "control host $(basename "$h" .env) cannot take the shared address"
 done
 
 for h in ${workers[@]+"${workers[@]}"}; do
