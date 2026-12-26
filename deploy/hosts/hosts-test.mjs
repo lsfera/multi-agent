@@ -252,13 +252,14 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
   say("a release that cannot start")
   await platform({ AUTH_MODE: "" }) // no way to sign in: the API refuses to start
   const refused = await release(earlier).then(() => "", (e) => e.message)
+  const stopped = /control host (\w+) is not ready/.exec(refused)?.[1]
   check(
-    refused.includes("control host one is not ready") && refused.includes("AUTH_MODE"),
-    "release.sh stops at the first machine, and shows what its API says"
+    stopped !== undefined && refused.includes("AUTH_MODE"),
+    `release.sh stops at the first machine that has its turn (${stopped}), and shows what its API says`
   )
   const still = await Promise.all(hosts.map((h) => readyOf(h).catch(() => false)))
   const answers = await until("the shared address answers", 10, () => fetch(`${url}/auth/config`).then((r) => r.ok))
-  check(`${still}` === "false,true,true" && answers, `the others go on (ready: ${still})`)
+  check(`${still}` === `${hosts.map((h) => h.name !== stopped)}` && answers, `the others go on (ready: ${still})`)
   await platform({})
 
   // ---- An agent and a job of its own, all through the shared address ----
@@ -447,7 +448,11 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
       hosts.map((h) => on(h, "ps", "--quiet", "--filter", "name=platform-base-(etcd|postgres|temporal|balancer)-1"))
     )
   const before = CLUSTERS && (await bases())
+  /** It counts how often another copy of Postgres began to write. */
+  const timeline = async () =>
+    CLUSTERS && parseInt(await sql("SELECT left(pg_walfile_name(pg_current_wal_lsn()), 8)"), 16)
   await during("another release, one machine at a time", async () => {
+    const [began, address] = [await timeline(), followed()]
     let took
     const tries = await kit.silent(async (hears) => (took = await release(next, hears)))
     check(
@@ -460,7 +465,11 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
         now.length === 12 && !now.some((c) => before.join("\n").includes(c)) && (await followers()) === 2,
         "each machine has another Postgres and Temporal, and both other copies follow the one that writes"
       )
+      const times = (await timeline()) - began
+      check(times === 1, `another copy began to write once (${times}), as the one that wrote had its turn last`)
     }
+    const been = await address()
+    check(been.length <= (CLUSTERS ? 3 : 2), `the address moved no more than it has to (${been})`)
     const left = await Promise.all(
       hosts.map((h) => on(h, "ps", "--format", "{{.Label \"com.docker.compose.project\"}} {{.Mounts}}", "--no-trunc"))
     )
