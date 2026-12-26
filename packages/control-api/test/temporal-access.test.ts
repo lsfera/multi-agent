@@ -89,6 +89,19 @@ describe("the control API's credential", () => {
     expect(await Effect.runPromise(begin("run-2", acme))).toEqual({ started: true })
   })
 
+  it("lets the API ask what waits for a tenant's worker", async () => {
+    const m = await mounted(server.token(both))
+    const controller = await controllerOf(m.access)
+    const waits = (tenant: TenantId) => Effect.runPromise(controller.hasWaitingWork(tenant))
+    await Effect.runPromise(
+      controller.start(runId("run-waits"), { agentId: "a", tenant: globex, requester: "bob", input: {} })
+    )
+    await vi.waitFor(async () => expect(await waits(globex)).toBe(true), { timeout: 15_000, interval: 250 })
+    // Not known is not the same as nothing: who asks leaves the worker as it is.
+    const other = await controllerOf((await mounted(server.token(["desk-acme:write"]))).access)
+    expect(await answers(other.hasWaitingWork(globex))).toBe(false)
+  })
+
   it("is ready while one tenant's namespace answers, though another's does not", async () => {
     const m = await mounted(server.token(["desk-acme:write"]))
     expect(await answers((await controllerOf(m.access)).ping())).toBe(true)

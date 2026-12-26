@@ -6,6 +6,7 @@ import { onLoopback } from "./loopback"
 import { soon } from "./soon"
 
 export { type GuardedTemporal, startGuardedTemporal } from "./guarded-temporal"
+export { POSTGRES_IMAGE } from "./images"
 export { startClosedNetwork, startPlatformNetwork, startProbeImage, startRegistry } from "./installed-servers"
 export { relay } from "./loopback"
 

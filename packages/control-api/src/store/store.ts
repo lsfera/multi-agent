@@ -213,6 +213,12 @@ export interface RunStore {
   grantTurns(tenant: TenantId, max: number | undefined): Effect.Effect<number, Unavailable>
   /** The tenants with runs that have asked for their turn and wait. */
   listWaitingTenants(): Effect.Effect<ReadonlyArray<TenantId>, Unavailable>
+  /**
+   * How many runs a worker has something to do for, by tenant (or of one): those running, a team's members included,
+   * and those no worker has taken up yet. One that waits for a person or for its turn is none. A tenant without is left
+   * out.
+   */
+  countRunsAtWork(tenant?: TenantId): Effect.Effect<ReadonlyMap<TenantId, number>, Unavailable>
   /** How many of a tenant's runs wait for their turn, those no worker has taken up yet among them. */
   countQueuedRuns(tenant: TenantId): Effect.Effect<number, Unavailable>
   /** The run record, in the order it was written. */

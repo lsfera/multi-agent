@@ -2,7 +2,7 @@
 // An installation on three machines of one's own, for real: each is a Docker daemon of its own in a container, brought up
 // by release.sh from a folder as an operator would write it. While runs are under way it gets a new release, and then the
 // machine that has the shared address is lost. No request may fail after its first retry, no run may be lost, and no more
-// runs may be at work than the job allows.
+// runs may be at work than the job allows. Then a worker machine leaves its pool and joins it again, under the same load.
 //
 //   node deploy/hosts/hosts-test.mjs                Postgres and Temporal are the operator's: single stand-ins next to the machines
 //   node deploy/hosts/hosts-test.mjs --clusters     each machine keeps a copy of both. The one that is lost is the one whose
@@ -30,11 +30,22 @@ const RETRY_AFTER_MS = 5_000 // what a person or a sender of events does when a 
 const READS = 8
 const stub = `
 const http = require("node:http")
+const measured = {}
 http.createServer((request, response) => {
   let body = ""
   request.on("data", (d) => (body += d))
   request.on("end", () => {
     response.setHeader("content-type", "application/json")
+    // What the API measures, as a collector of OpenTelemetry gets it: the most that was said of each pool.
+    if (request.url === "/v1/metrics") {
+      const all = JSON.parse(body).resourceMetrics.flatMap((r) => r.scopeMetrics.flatMap((s) => s.metrics))
+      for (const p of all.find((m) => m.name === "agent_platform.pool.runs_at_work")?.gauge.dataPoints ?? []) {
+        const pool = p.attributes[0].value.stringValue
+        measured[pool] = Math.max(measured[pool] ?? 0, Number(p.asDouble ?? p.asInt))
+      }
+      return response.end("{}")
+    }
+    if (request.url === "/measured") return response.end(JSON.stringify(measured))
     if (request.method === "GET") return response.end(JSON.stringify([{ id: "I-1", count: 0 }]))
     const { messages, tools } = JSON.parse(body)
     const reads = messages[1].content.split(/kind="tool_result/).length - 1
@@ -424,6 +435,42 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
     check(!left[2].includes("worker-globex"), "a tenant that a machine no longer works for has no worker there")
   })
 
+  /** The machines are in pools, which their tenants name. One changes to the other's pool under load, and back. */
+  const pools = async () => {
+    const [none, scopes] = [{ teams: [], secrets: [] }, join(folder, "platform/scopes.json")]
+    const levels = { levels: ["organization", "tenant"], organization: {} }
+    await writeFile(scopes, JSON.stringify({ ...levels, tenants: { acme: none, globex: { ...none, pool: "apart" } } }))
+    const inPool = (h, pool) => writeFile(join(folder, `workers/${h.name}.env`), env({ ...at(h), POOL: pool }))
+    const [one, two, three] = hosts
+    for (const h of [one, two]) await inPool(h, "shared")
+    await inPool(three, "nobodys")
+    const refusal = await release(next).then(() => "", (e) => e.message)
+    check(
+      refusal.includes("three.env: no tenant of platform/scopes.json is in the pool nobodys"),
+      "a pool of nobody's is refused"
+    )
+    await platform({ OTEL_EXPORTER_OTLP_ENDPOINT: `http://${upstream}:9000`, OTEL_METRICS_EXPORTER: "otlp" })
+    const workersOn = async (h) =>
+      (await on(h, "ps", "--format", "{{.Names}}", "--filter", "name=^worker-")).split("\n").sort().join()
+    await during("a worker machine leaves the pool, and joins it again", async () => {
+      await inPool(three, "apart")
+      check(true, `release.sh took it out in ${await release(next)} s`)
+      const now = await Promise.all(hosts.map(workersOn))
+      check(
+        `${now}` === "worker-acme-worker-1,worker-acme-worker-1,worker-globex-worker-1",
+        `each machine has the workers of its pool (${now})`
+      )
+      await inPool(three, "shared")
+      check(true, `release.sh put it back in ${await release(next)} s`)
+      check((await workersOn(three)) === "worker-acme-worker-1", "it works for that pool alone again")
+    })
+    const measured = await (await fetch(`http://${upstream}:9000/measured`)).json()
+    check(
+      measured.shared > 0 && measured.shared <= GOING && measured.apart === 0,
+      `the API measured what a group of machines follows: ${JSON.stringify(measured)}`
+    )
+  }
+
   say("a tool server is granted, and one machine loses its own")
   const granted = Date.now()
   const standing = await dueDates(ok, "carol")
@@ -499,7 +546,7 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
   check((await holders()).length === 1, "one machine has the shared address")
   await runsOn(3)
   check(true, "and it has its tool server")
-  if (!CLUSTERS) return
+  if (!CLUSTERS) return pools()
 
   const counted = () => sql("SELECT (SELECT count(*) FROM runs) || ' ' || (SELECT count(*) FROM run_events)")
   const [gone] = hosts.splice(hosts.findIndex((h) => h.name === "two"), 1)

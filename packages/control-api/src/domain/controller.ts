@@ -61,6 +61,11 @@ export interface RunController {
   /** The tenant's runs whose workflow is going. Temporal's list may lag a second or so behind. */
   openRuns(tenant: TenantId): Effect.Effect<ReadonlyArray<RunId>, Unavailable>
   /**
+   * Whether something waits in Temporal for a worker of this tenant: a run that began, by a schedule too, an answer to
+   * one, a wait that is over. What came within the last five seconds or so may be missing.
+   */
+  hasWaitingWork(tenant: TenantId): Effect.Effect<boolean, Unavailable>
+  /**
    * Makes the schedules match the jobs (create or update; schedules of removed jobs are deleted). Never changes a
    * paused/running state. `jobs` are always those of every tenant; `tenant` is the one whose change it was, when only
    * its schedules need looking at. What could not be set does not stop the rest: `SchedulesNotSet` says whose it was,

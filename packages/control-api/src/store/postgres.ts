@@ -339,6 +339,7 @@ const decodeRows = <S extends Schema.Decoder<unknown>>(schema: S) => {
 const runRows = decodeRows(RunRow)
 const tenantRows = decodeRows(Schema.Struct({ tenant: TenantIdSchema }))
 const countRows = decodeRows(Schema.Struct({ n: Schema.Number }))
+const tenantCountRows = decodeRows(Schema.Struct({ tenant: TenantIdSchema, n: Schema.Number }))
 const releaseTestRows = decodeRows(ReleaseTestRow)
 const agentTestRows = decodeRows(AgentTestRow)
 const testRunRows = decodeRows(TestRunRow)
@@ -755,6 +756,16 @@ export class PostgresStore implements Store {
     this.q("SELECT DISTINCT tenant FROM runs WHERE status = 'queued' AND asked_at IS NOT NULL").pipe(
       Effect.flatMap(tenantRows),
       Effect.map((rows) => rows.map((r) => r.tenant))
+    )
+  countRunsAtWork = (tenant?: TenantId) =>
+    this.q(
+      `SELECT tenant, count(*)::int AS n FROM runs
+         WHERE status IN ('running', 'queued') AND (status = 'running' OR asked_at IS NULL)
+         ${tenant === undefined ? "" : "AND tenant = $1"} GROUP BY tenant`,
+      tenant === undefined ? [] : [tenant]
+    ).pipe(
+      Effect.flatMap(tenantCountRows),
+      Effect.map((rows) => new Map(rows.map((r) => [r.tenant, r.n])))
     )
   countQueuedRuns = (tenant: TenantId) =>
     this.q("SELECT count(*)::int AS n FROM runs WHERE tenant = $1 AND status = 'queued'", [tenant]).pipe(

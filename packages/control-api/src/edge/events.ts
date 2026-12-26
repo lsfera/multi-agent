@@ -144,6 +144,7 @@ export function withChangeEvents(inner: Store, hub: ChangeBus): Store {
         if (granted > 0) hub.publish(t, "runs")
       }),
     listWaitingTenants: () => inner.listWaitingTenants(),
+    countRunsAtWork: (t) => inner.countRunsAtWork(t),
     countQueuedRuns: (t) => inner.countQueuedRuns(t),
     listUnendedRuns: (t, job) => inner.listUnendedRuns(t, job),
     countUnendedRuns: (t, requester) => inner.countUnendedRuns(t, requester),

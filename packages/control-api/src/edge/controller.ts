@@ -240,6 +240,9 @@ const pingOf = (connection: Connection, spaces: readonly Space[]) => {
   })
 }
 
+/** Temporal's two kinds of queue under one name: what a workflow is to do next, and the calls it makes. */
+const QUEUE_KINDS = [1, 2] as const
+
 /** `queueBase`: each tenant's runs go on `<queueBase>.<tenant>`, which only that tenant's workers poll. */
 const overSpaces = (
   connection: Connection,
@@ -269,6 +272,21 @@ const overSpaces = (
           const query = `ExecutionStatus = 'Running' AND TaskQueue = '${tenantQueue(queueBase, tenant)}'`
           for await (const w of client.workflow.list({ query })) ids.push(RunIdSchema.make(w.workflowId))
           return ids
+        })),
+    hasWaitingWork: (tenant) =>
+      Effect.flatMap(spaces.of(tenant), ({ namespace }) =>
+        call(async () => {
+          const taskQueue = { name: tenantQueue(queueBase, tenant) }
+          const counts = await Promise.all(
+            QUEUE_KINDS.map((taskQueueType) =>
+              connection.workflowService.describeTaskQueue({ namespace, taskQueue, taskQueueType, reportStats: true })
+            )
+          )
+          return counts.some(({ stats }) => {
+            // An older server does not count. Taken for nothing, it would let every worker sleep for ever.
+            if (!stats) throw new Error("this Temporal does not say what waits in a queue")
+            return Number(stats.approximateBacklogCount ?? 0) > 0
+          })
         })),
     // REJECT_DUPLICATE: a second start with the same id is not run again, even after the first finished (retention permitting).
     start: (runId, input) =>
@@ -444,6 +462,9 @@ export class RecordingController implements RunController {
     Effect.sync(() => this.started.some((s) => s.runId === runId && s.tenant === tenant))
   openRuns: RunController["openRuns"] = (tenant) =>
     Effect.sync(() => this.started.filter((s) => s.tenant === tenant && !this.closed.has(s.runId)).map((s) => s.runId))
+  /** Tenants with something waiting for their worker. */
+  waiting = new Set<TenantId>()
+  hasWaitingWork: RunController["hasWaitingWork"] = (tenant) => Effect.sync(() => this.waiting.has(tenant))
   messages: Array<{ runId: RunId; step: number; text: string; by: string }> = []
   started: Array<
     {

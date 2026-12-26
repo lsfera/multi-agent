@@ -12,8 +12,10 @@
 #                        ALERT_URL for who is told when the nightly copies stop. Its keys and passwords are made here, in
 #                        base/, keys/ and the generated.env files
 #   control/<host>.env   or several: for each control host DOCKER_HOST (ssh://...), and HOST_ADDRESS on machines of one's own
-#   workers/<host>.env   and for each worker host DOCKER_HOST, and TENANTS, those it works for. TOOLS=off (here, or in
-#                        machine.env) for one that is to run no tool servers
+#   workers/<host>.env   and for each worker host DOCKER_HOST, and whom it works for: TENANTS, by their names, or POOL, all
+#                        that name this pool in platform/scopes.json. TOOLS=off (here, or in machine.env) for one that is to
+#                        run no tool servers. WORKER_QUIET_MINUTES (10) with nothing to do, and a tenant's worker is stopped
+#                        until there is; 0 for never
 #   own-machines.env     several machines of one's own: SHARED_ADDRESS. With CLUSTERS=on the control hosts keep the database and
 #                        Temporal too, each a copy: then also ALERT_URL, and the same is made as for one machine
 #   platform/            the control API's: settings.env (OIDC_ISSUER, ...), secrets/<name>, scopes.json, ca.pem (an
@@ -83,15 +85,45 @@ done
 [ ! -f "$folder/gateway/tls.crt" ] || [ -f "$folder/gateway/tls.key" ] || fail "gateway/tls.crt is there without tls.key"
 
 tenants_of() { # <host file>
+  local pool; pool=$(value POOL "$1")
   if [ "$one" = yes ]; then (cd "$folder/tenants" && for t in */; do echo "${t%/}"; done) | tr '\n' ' '
+  elif [ -n "$pool" ]; then sed -n "s/^$pool //p" "$work/pools" | tr '\n' ' '
   else value TENANTS "$1"; fi
 }
-if [ "$one" = no ]; then
+if [ "$one" = yes ]; then
+  [ -z "$(value POOL "$machine")" ] || fail "POOL is for worker hosts: one machine works for every tenant"
+else
+  pooled=no
   for h in ${workers[@]+"${workers[@]}"}; do
-    for tenant in $(tenants_of "$h"); do
+    [ -n "$(value POOL "$h")" ] || continue
+    pooled=yes
+    [ -z "$(value TENANTS "$h")" ] || fail "$(basename "$h") says POOL and TENANTS: it is one or the other"
+    [[ $(value POOL "$h") =~ ^[a-z][a-z0-9-]*$ ]] || fail "POOL in $(basename "$h") is no name of a pool"
+  done
+  if [ "$pooled" = yes ]; then
+    [ -f "$folder/platform/scopes.json" ] || fail "a worker host says POOL, and there is no platform/scopes.json to say who is in it"
+    use "${control[0]}"      # it only lends its Docker
+    pack -C "$folder" platform/scopes.json
+    run --network none --entrypoint sh "$(needed OPERATOR_IMAGE "$images")" \
+      -c 'mkdir /tmp/in && tar -x -C /tmp/in && exec node operator.mjs pools /tmp/in' <"$work/in" >"$work/pools" ||
+      fail "who is in which pool is not known, so nothing was changed"
+    finish
+  fi
+  served=" "
+  for h in ${workers[@]+"${workers[@]}"}; do
+    tenants=$(tenants_of "$h")
+    served+="$tenants "
+    # All workers of the machine would go, for a name that was misspelt.
+    [ -n "$tenants" ] || [ -z "$(value POOL "$h")" ] || fail "$(basename "$h"): no tenant of platform/scopes.json is in the pool $(value POOL "$h")"
+    for tenant in $tenants; do
       [ -d "$folder/tenants/$tenant" ] || fail "$(basename "$h") works for $tenant, and there is no tenants/$tenant/"
     done
   done
+  if [ "$pooled" = yes ]; then
+    while read -r pool tenant; do
+      case $served in *" $tenant "*) ;; *) say "no worker host works for $tenant, of the pool $pool: its runs wait until one does" ;; esac
+    done <"$work/pools"
+  fi
 fi
 for h in ${workers[@]+"${workers[@]}"}; do
   name=$(basename "$h" .env)

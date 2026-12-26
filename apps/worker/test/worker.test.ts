@@ -370,7 +370,7 @@ describe("the worker", () => {
       // Polling its queue and registered: ready.
       await expect.poll(async () => (await probe("/readyz")).status, { timeout: 20_000 }).toBe(200)
       expect(await (await probe("/readyz")).json())
-        .toEqual({ ready: true, polling: true, temporal: true, registered: 1, agents: 1 })
+        .toEqual({ ready: true, polling: true, temporal: true, settled: true, registered: 1, agents: 1 })
       const { specHash, integrations } = (await agents())[0]!
 
       const result = await temporal.client.workflow.execute("agentRun", {
@@ -511,6 +511,41 @@ describe("the worker", () => {
       await Effect.runPromise(Fiber.interrupt(missing))
     }
   }, 90_000)
+
+  it("does not say that it is settled while a source of its tools cannot be served", async () => {
+    const now = new Date().toISOString()
+    const { hash } = await Effect.runPromise(loadEntry(testCatalogRoot, "fake-kb"))
+    const granted = { tenant: acme, serverId: "fake-kb", revision: 1 }
+    await Effect.runPromise(store.putGrant({
+      ...{ ...granted, entryHash: hash, tools: ["kb.search"], reason: "r", grantedBy: "carol", grantedAt: now },
+      ...{ desired: "installed", phase: "pending", steps: [], updatedAt: now }
+    }))
+    const kb = { revision: 1, phase: "ready" as const, steps: [], url: "http://127.0.0.1:1/mcp", healthy: true }
+    await Effect.runPromise(store.putToolHost({ tenant: acme, host: "host-a", servers: { "fake-kb": kb } }))
+    const own = await mkdtemp(join(tmpdir(), "specs-"))
+    for (const [id, tools] of [["no-tools", []], ["kb-reader", ["kb.search"]]] as const) {
+      await writeFile(join(own, `${id}.spec.json`), JSON.stringify({ ...spec, id, tools }))
+    }
+    const healthPort = await freePort()
+    // Without MCP_OIDC_ISSUER nobody gives it the token that this server asks for.
+    const env = {
+      ...{ TEMPORAL_ADDRESS: temporal.address, TASK_QUEUE: "unsettled-test", HEALTH_PORT: String(healthPort) },
+      ...{ CONTROL_API_URL: apiUrl, INGEST_TOKEN: "ingest", AGENTS_DIR: own, CATALOG_DIR: testCatalogRoot }
+    }
+    const worker = Effect.runFork(
+      program.pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env })))
+    )
+    try {
+      const status = () => fetch(`http://127.0.0.1:${healthPort}/readyz`).then((r) => r.json(), () => undefined)
+      await expect.poll(status, { timeout: 20_000 }).toMatchObject({ ready: true, agents: 1, settled: false })
+      // Nobody grants it any more: its agent is left out for good, and not tried again.
+      await Effect.runPromise(store.deleteGrant(granted))
+      await expect.poll(status, { timeout: 20_000 }).toMatchObject({ ready: true, agents: 1, settled: true })
+    } finally {
+      await Effect.runPromise(Fiber.interrupt(worker))
+      await rm(own, { recursive: true, force: true })
+    }
+  }, 60_000)
 
   it("picks up an agent made in the console while it runs, and drops it once deleted", async () => {
     const env = {

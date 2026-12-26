@@ -269,6 +269,9 @@ export function createApp(rawDeps: Deps) {
     const body = await json(c)
     return respond(c, svc.installerReport(c.get("scope"), body))
   })
+  // Whether the tenant's worker on that machine is to run (apps/installer, workers.ts).
+  installer.get("/worker/work", (c) => readsTenant(c, svc.workerHasWork))
+  installer.get("/worker/sources", (c) => readsTenant(c, svc.workerSources))
   app.route("/installer", installer)
 
   // Everything below needs a user; every program asks Cedar. Deny by default.
@@ -511,6 +514,8 @@ export function createApp(rawDeps: Deps) {
       ).then(() => undefined),
     /** Gives the places that came free with nobody to say so to the runs that wait for their turn. */
     giveTurns: () => runtime.runPromise(svc.sweepTurns),
+    /** Measures what the groups of worker machines follow. */
+    measurePools: () => runtime.runPromise(svc.measurePools),
     /** Removes the events delivered a week ago. */
     pruneEvents: () => runtime.runPromise(svc.pruneDeliveredEvents).then(() => undefined),
     /** Closes the runs whose workflow ended without saying how. */

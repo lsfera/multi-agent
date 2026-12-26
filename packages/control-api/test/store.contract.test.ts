@@ -389,6 +389,24 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
         expect(await run(store.askTurn({ ...kept, status: "running" }, { tenant: 1 }))).toBe("waits")
       })
 
+      it("counts what a worker has something to do for, by tenant", async () => {
+        const { store } = await make()
+        const [t, other, idle] = [tenantOf(), tenantOf(), tenantOf()] as const
+        const of = async (tenant?: TenantId) => new Map(await run(store.countRunsAtWork(tenant)))
+        const [a, b] = [ofJob(t, "one"), ofJob(t, "one")] as const
+        await run(store.askTurn(a, { tenant: 1 }))
+        await run(store.askTurn(b, { tenant: 1 })) // waits for its turn: nothing to do for it
+        await run(store.upsertRun(mkRun(t, { parent: a.id }))) // a member is at work itself
+        await run(store.insertRunIfAbsent(ofJob(t, "one", { status: "queued" }))) // no worker has taken it up
+        await run(store.upsertRun(mkRun(other)))
+        await run(store.upsertRun(mkRun(idle, { status: "waiting_input" })))
+        await run(store.upsertRun(mkRun(idle, { status: "failed", outcome: "escalated" })))
+        const all = await of()
+        expect([all.get(t), all.get(other), all.get(idle)]).toEqual([3, 1, undefined])
+        expect(await of(t)).toEqual(new Map([[t, 3]]))
+        expect(await of(idle)).toEqual(new Map())
+      })
+
       it("gives no place to a run that was stopped while it waited, nor to another tenant's id", async () => {
         const { store } = await make()
         const t = tenantOf()

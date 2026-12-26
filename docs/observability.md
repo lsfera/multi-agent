@@ -37,6 +37,12 @@ The root span `agent.run` covers only the start of the run, so its duration is n
 | log `authorization` (control API) | who was allowed or refused which console action (allowed reads are debug only) |
 | log `run status` | each change of a run's status |
 
+## What is measured
+
+With `OTEL_METRICS_EXPORTER=otlp` the control API also says, every 15 s, how much each pool of worker machines has to do:
+`agent_platform.pool.runs_at_work`, a gauge with the attribute `pool`
+([hosts.md](hosts.md#pools-of-worker-machines)). A count and a pool's name, and nothing of any tenant.
+
 ## Content is captured by default
 
 Spans also carry what was said and done, so a run can be read back. Set `TELEMETRY_CONTENT=off` on the worker and the

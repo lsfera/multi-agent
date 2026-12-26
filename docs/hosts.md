@@ -89,7 +89,8 @@ And the machines, in one of two forms:
 machine.env            one machine that runs everything: DOCKER_HOST=ssh://ops@10.0.0.11, or empty for this one
 
 control/<host>.env     several: DOCKER_HOST=ssh://ops@10.0.0.11, and HOST_ADDRESS=10.0.0.11 without a balancer
-workers/<host>.env     DOCKER_HOST=ssh://ops@10.0.0.21 and TENANTS=acme globex; TOOLS=off for no tool servers there
+workers/<host>.env     DOCKER_HOST=ssh://ops@10.0.0.21 and TENANTS=acme globex, or POOL=<name> (below); TOOLS=off for no tool
+                       servers there; WORKER_QUIET_MINUTES=10 with nothing to do, and a tenant's worker stops
 own-machines.env       only without a balancer: SHARED_ADDRESS, and CLUSTERS=on to keep Postgres and Temporal there too
 ```
 
@@ -346,7 +347,7 @@ such a request again by itself.
 **Tool servers in the same test.** With the server and its installer gone from one of three machines, 9 runs of 8 calls each went on
 where the server still ran, and all succeeded. The same when a whole machine was lost.
 
-**Taking a host out.** For a worker host, leave its `TENANTS` empty, release, and then delete its file. For a control host,
+**Taking a host out.** For a worker host, leave its `TENANTS` or `POOL` empty, release, and then delete its file. For a control host,
 run `docker compose --project-name platform-control down` on it first, then delete its file and release: a host that only
 lost its file would go on answering, and could keep the shared address. One that is lost for good needs its file
 deleted, or the next release stops at it.
@@ -385,6 +386,65 @@ A tenant without the file has no tool servers, and `release.sh` says so.
 - **When a server does not come up**, the console says why, for each machine. The rest is in `docker logs platform-tools-installer-1`.
 - A changed secret of a server is taken up when the server is granted again.
 - Docker's socket is taken to be at `/var/run/docker.sock`; `DOCKER_SOCKET` in the host's file names another.
+
+## Workers only while there is work
+
+A tenant's worker takes some 240 MB with nothing to do. So the installer of its machine stops it after ten minutes without work, and
+starts it again
+
+- for a run, however it began: by a person, a webhook, a schedule or another agent. An approval or an answer that a run waited
+  for does the same;
+- when an agent was changed, or something it uses, as it is the worker that registers an agent as it is then;
+- once when the installer itself starts, as it cannot know what it missed.
+
+Measured on one machine, with the worker asleep and the run's own steps included: a run asked for its first approval 5 s after it
+was started, one that was approved had ended 7 s later, and a changed agent was registered after 11 s. To ask for them costs little: with
+50 tenants asleep on three machines, Temporal used 0.12 of a processor's core for it, and the API 0.07.
+
+- **The time** is `WORKER_QUIET_MINUTES` in the machine's file, or in `machine.env`: 10 if you say nothing, and 0 for workers that
+  never stop.
+- **A worker that Docker shows as `Exited (0)` is no fault.** `docker logs platform-tools-installer-1` says when it stopped one, and why it
+  started it. One that you stop by hand is started again when there is work.
+- **It needs the installer.** With `TOOLS=off`, or for a tenant without `secrets/installer`, a worker always runs.
+- *Con:* while the installer of a machine is down, a worker that sleeps there goes on sleeping. With several machines each has an
+  installer, and one that works is enough. With one machine the runs wait until it is back; Docker starts it again by itself.
+- A worker that cannot serve one of its agents, for a key that is not bound, does not stop: it tries again every half minute.
+
+## Pools of worker machines
+
+With more than a few machines, name whom they work for in one place. A tenant names its pool in `platform/scopes.json`, and a machine
+says `POOL` instead of `TENANTS`:
+
+```
+platform/scopes.json     "tenants": {"acme": {…}, "globex": {…}, "northwind": {…, "pool": "northwind"}}
+workers/one.env          DOCKER_HOST=…  and POOL=shared
+workers/two.env          DOCKER_HOST=…  and POOL=shared
+workers/three.env        DOCKER_HOST=…  and POOL=northwind
+```
+
+- **A tenant that names none is in the pool `shared`.** Tenants of one pool share its machines, each with a worker of its own on every one. *Con:*
+  a machine has the credentials of all its tenants, those of their tool servers too, so whoever breaks into it has them all. A tenant
+  that must not share gets a pool of its own.
+- **All jobs of a tenant use the same workers**, each job up to its own limit ([jobs.md](jobs.md#how-many-runs-at-once)).
+- To move a tenant to another pool, change its `pool` and release. A worker that goes finishes the calls it has begun, and the runs go on
+  in the other pool.
+- `release.sh` stops at a pool that no tenant names, as every worker of that machine would go for a name that was misspelt. It says so when a
+  tenant's pool has no machine: that tenant's runs wait.
+
+**More machines for more work.** The API measures how much a pool has to do, and says it over OpenTelemetry
+([observability.md](observability.md)):
+
+| | |
+|---|---|
+| The number | `agent_platform.pool.runs_at_work`, one for each `pool`, every 15 s |
+| What it is | the runs at work of the pool's busiest tenant, a team's members included. Runs that wait for a person or for their turn do not count |
+| Machines needed | the number divided by `WORKER_STEPS` (100), rounded up: each machine has one worker of each tenant, and a run makes one call at a time |
+| With several APIs | each says the same number. Take the largest, not the sum |
+| Switched on by | `OTEL_METRICS_EXPORTER=otlp` and `OTEL_EXPORTER_OTLP_ENDPOINT=…` in `platform/settings.env` |
+
+On machines of your own a person adds one: a file in `workers/` and a release. Until then nothing is lost, and calls wait for a worker that is
+free. A cloud's group of machines can follow the number; how is not written yet (D5 of [deployment-plan.md](deployment-plan.md)). Keep two machines
+at least, so that one can be lost, and look at their memory and processor too: the number knows neither.
 
 ## Moving a tenant
 

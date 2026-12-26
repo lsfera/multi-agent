@@ -41,7 +41,10 @@ describe("what a probe asks of the worker", () => {
     for (const ok of [false, false, true, false, false]) h.isAnswered(ok)
     expect(h.ready()).toBe(true) // the streak was broken
     h.isAnswered(false)
-    expect(h.status()).toEqual({ ready: false, polling: true, temporal: false, registered: 1, agents: 1 })
+    expect(h.status()).toEqual({
+      ...{ ready: false, polling: true, temporal: false, settled: false },
+      ...{ registered: 1, agents: 1 }
+    })
     h.isAnswered(true)
     expect(h.ready()).toBe(true)
   })
@@ -56,6 +59,24 @@ describe("what a probe asks of the worker", () => {
     h.expect(["a"])
     h.isPolling(true)
     expect(h.ready()).toBe(false) // registered again first
+  })
+
+  it("is settled once it leaves nothing for another try, also when it has no agent", () => {
+    const h = new WorkerHealth()
+    expect(h.settled()).toBe(false) // not polling yet
+    h.expect([])
+    h.isPolling(true)
+    expect([h.settled(), h.ready()]).toEqual([true, false])
+    h.expect(["a"])
+    expect(h.settled()).toBe(false)
+    h.isRegistered("a", true)
+    h.leavesOut(1) // a source without a key: its agents are not among those expected
+    expect([h.settled(), h.ready()]).toEqual([false, true])
+    h.reset()
+    h.expect(["a"])
+    h.isPolling(true)
+    h.isRegistered("a", true)
+    expect(h.settled()).toBe(true)
   })
 
   it("answers over HTTP, and nothing else", async () => {
@@ -73,6 +94,7 @@ describe("what a probe asks of the worker", () => {
         ready: true,
         polling: true,
         temporal: true,
+        settled: true,
         registered: 1,
         agents: 1
       })

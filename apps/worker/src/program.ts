@@ -298,6 +298,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
         }
       })
       const retry = unreachable.length > 0 ? reachable : Effect.never
+      health.leavesOut(unreachable.length)
       const registry = new AgentRegistry()
       const registrations = []
       for (const spec of ready) {
