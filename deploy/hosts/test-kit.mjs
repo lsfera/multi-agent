@@ -39,12 +39,17 @@ export const certificate = (address, folder) =>
     ...["-subj", "/CN=platform", "-addext", `subjectAltName=IP:${address}`]
   ])
 
-/** Runs a command, and gives what it said; a failure carries that too. */
-export const ran = (command, args, settings = {}) =>
+/** Runs a command, and gives what it said; a failure carries that too. `hears` is told all it said so far, each time it says more. */
+export const ran = (command, args, settings = {}, hears = () => {}) =>
   new Promise((resolve, reject) => {
     const child = spawn(command, args, { env: { ...process.env, ...settings }, stdio: ["ignore", "pipe", "pipe"] })
     let said = ""
-    for (const stream of [child.stdout, child.stderr]) stream.on("data", (d) => (said += d))
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.on("data", (d) => {
+        said += d
+        hears(said)
+      })
+    }
     child.on("error", reject)
     child.on(
       "close",
@@ -280,6 +285,25 @@ export const test = async (main) => {
     ])
     kit.registry = `${own}:5000`
     kit.hub = `${hub}:5000`
+  }
+  /**
+   * Has the registry say nothing, as at the end of a line that breaks, while `f` runs a release. It answers again once `f` hears
+   * that a download is tried again. Gives how many were.
+   */
+  kit.silent = async (f) => {
+    let back
+    let tries = 0
+    await docker(["pause", named("registry")])
+    const answers = () => (back ??= docker(["unpause", named("registry")]))
+    try {
+      await f((said) => {
+        tries = said.split("is tried again in").length - 1
+        if (tries > 0) answers()
+      })
+    } finally {
+      await answers()
+    }
+    return tries
   }
   kit.machine = async (name) => {
     const machine = { name, address: "", docker: "" }
