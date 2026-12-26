@@ -21,7 +21,7 @@ beforeAll(async () => {
 })
 afterAll(() => rm(folder, { recursive: true, force: true }))
 
-const pageOf = async (parts: readonly string[]) => {
+const pageOf = async (parts: readonly string[], last = "") => {
   const stock = /^stock="([^"]+)"$/m.exec(push)![1]!
   const named = parts.map((p) => `${p.toUpperCase()}_IMAGE=${FROM}/${p}@sha256:0`)
   await writeFile(
@@ -29,7 +29,7 @@ const pageOf = async (parts: readonly string[]) => {
     ["RELEASE=2026-01-02-abcdef0", "DATABASE_VERSION=28", ...named, stock, ""].join("\n")
   )
   const env = { ...process.env, SOURCE: "https://example.com/repository" }
-  return (await promisify(execFile)(join(release, "page.sh"), [folder, FROM], { env })).stdout
+  return (await promisify(execFile)(join(release, "page.sh"), [folder, FROM, last], { env })).stdout
 }
 
 it("explains every package and image of a release, and how to install it", async () => {
@@ -38,6 +38,13 @@ it("explains every package and image of a release, and how to install it", async
   expect(page).toContain(`docker run --rm ${FROM}/release:2026-01-02-abcdef0 | tar -x`)
   expect(page).toContain("https://example.com/repository/blob/2026-01-02-abcdef0/docs/hosts.md")
   expect(page).toContain("version 28")
+})
+
+it("says when only the systems under the images are newer", async () => {
+  const again = "The same platform as 2026-01-01-abcdef0, built again"
+  expect(await pageOf(own, "2026-01-01-abcdef0")).toContain(again)
+  expect(await pageOf(own, "2026-01-01-0fedcba")).not.toContain("built again")
+  expect(await pageOf(own)).not.toContain("built again")
 })
 
 it("is not written while a package is not explained", async () => {

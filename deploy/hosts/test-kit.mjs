@@ -362,10 +362,13 @@ export const test = async (main) => {
       ...["--driver-opt", `network=${named("net")}`, "--buildkitd-config", toml]
     ])
     const began = Date.now()
-    await ran(new URL("../release/push.sh", import.meta.url).pathname, [`${kit.registry}/platform`, "next"], {
-      BUILDX_BUILDER: named("builder"),
-      SIGN: "off"
-    })
+    const push = (settings = {}, ...name) =>
+      ran(new URL("../release/push.sh", import.meta.url).pathname, [`${kit.registry}/platform`, ...name], {
+        BUILDX_BUILDER: named("builder"),
+        SIGN: "off",
+        ...settings
+      })
+    await push({}, "next")
     const next = await got(machine, `${kit.registry}/platform/release:next`, "next")
     check(
       (await nameOf(next)) === "next",
@@ -398,7 +401,7 @@ export const test = async (main) => {
         (await readFile(join(next, "release.env"), "utf8")).replace("=next", "=earlier")
       )
     }
-    return { earlier, next }
+    return { earlier, next, push }
   }
 
   /**

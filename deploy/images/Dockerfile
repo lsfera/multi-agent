@@ -25,9 +25,35 @@
 ARG NODE_IMAGE=node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 ARG NGINX_IMAGE=nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
 ARG DOCKER_CLI_IMAGE=docker:29-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439
-ARG ALPINE_IMAGE=alpine:3.23@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+ARG ALPINE_IMAGE=alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 ARG POSTGRES_IMAGE=pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
 ARG ETCD_IMAGE=quay.io/coreos/etcd:v3.6.18@sha256:e7cdad1d740f7bc56a7a7e74fcb25a69da77cf73794d9c196023c9d848fc084f
+
+# ---- node, nginx, alpine: what the images stand on, brought up to date ----
+# A base image lags the fixes of what is in it: for weeks nginx's had a version with known holes, which nginx.org had long
+# mended. So a build takes the newest packages of the same system, and leaves out what nothing here runs. Two builds may
+# differ by that; a release names the digest of what it built. AS_OF is the day: on another one Docker takes them anew.
+ARG AS_OF=
+FROM ${NODE_IMAGE} AS node
+ARG AS_OF
+RUN apt-get update && apt-get upgrade --yes && rm -r /var/lib/apt/lists/* \
+  && rm -r /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx
+
+FROM ${ALPINE_IMAGE} AS alpine
+ARG AS_OF
+RUN apk upgrade --no-cache
+
+# nginx itself is from nginx.org, not Alpine's, which keeps its files elsewhere: hence the name on that repository.
+FROM ${NGINX_IMAGE} AS nginx
+ARG AS_OF
+USER root
+RUN echo "@nginx https://nginx.org/packages/alpine/v$(cut -d. -f1,2 /etc/alpine-release)/main" >> /etc/apk/repositories \
+  && apk del --no-cache $(sed -n 's/^\(nginx-module-[a-z-]*\).*/\1/p' /etc/apk/world) \
+  && apk add --no-cache --upgrade nginx@nginx && apk upgrade --no-cache \
+  && find /etc/nginx -name '*.apk-new' -delete
+USER 101
+# As the user it runs as: what this leaves in /tmp would else be root's, and in the way of the server.
+RUN nginx -t && rm -r /tmp/*
 
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS deps
 WORKDIR /src
@@ -74,10 +100,11 @@ RUN case "$TARGETARCH" in amd64) keep=x86_64-unknown-linux-gnu ;; arm64) keep=aa
 
 # ---- api: the control API (8787) and the hook port (8788); and move.mjs, the operator's command that moves a tenant to
 # another installation, whose files are in /moves (deploy/hosts/move.sh) ----
-FROM ${NODE_IMAGE} AS api
+FROM node AS api
 WORKDIR /app
 COPY --from=bundle /modules/api/node_modules ./node_modules
 COPY --from=bundle /out/api.mjs /out/move.mjs ./
+COPY --from=bundle /out/bundled/api /out/bundled/move ./bundled/
 COPY policy ./policy
 COPY deploy/images/api.env ./api.env
 ENV NODE_ENV=production POLICY_DIR=/app/policy
@@ -87,10 +114,11 @@ EXPOSE 8787 8788
 ENTRYPOINT ["node", "--env-file=/app/api.env", "--env-file-if-exists=/settings/env", "/app/api.mjs"]
 
 # ---- worker: the generic worker (HEALTH_PORT for its probes) ----
-FROM ${NODE_IMAGE} AS worker
+FROM node AS worker
 WORKDIR /app
 COPY --from=worker-modules /modules/worker/node_modules ./node_modules
 COPY --from=bundle /out/worker.mjs /out/workflow-bundle.js ./
+COPY --from=bundle /out/bundled/worker ./bundled/
 COPY policy ./policy
 COPY deploy/images/worker.env ./worker.env
 ENV NODE_ENV=production WORKFLOW_BUNDLE=/app/workflow-bundle.js POLICY_DIR=/app/policy
@@ -102,11 +130,12 @@ ENTRYPOINT ["node", "--max-semi-space-size=2", "--env-file=/app/worker.env", "--
 # ---- installer: has the Docker of a worker machine run the tool servers that its tenants were granted (deploy/hosts/tools.yml),
 # with Docker's own command: buildx is for an entry that adds a file to its image. ----
 FROM ${DOCKER_CLI_IMAGE} AS docker-cli
-FROM ${NODE_IMAGE} AS installer
+FROM node AS installer
 WORKDIR /app
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
 COPY --from=bundle-installer /out/installer.mjs ./
+COPY --from=bundle-installer /out/bundled/installer ./bundled/
 ENV NODE_ENV=production CATALOG_DIR=/content/mcp-catalog
 RUN mkdir /issuer && chown node:node /issuer
 USER node
@@ -114,7 +143,7 @@ ENTRYPOINT ["node", "/app/installer.mjs"]
 
 # ---- operator: what an operator runs, where neither this repository nor Node is. operator.mjs is release.sh's; the other two
 # are by hand: docker run --rm -it -v <folder>:/work <image> temporal-access.mjs key list --keys /work/keys ----
-FROM ${NODE_IMAGE} AS operator
+FROM node AS operator
 RUN apt-get update && apt-get install --yes --no-install-recommends openssl && rm -r /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=bundle-operator /out ./
@@ -125,33 +154,38 @@ CMD ["operator.mjs"]
 
 # ---- console: the built site, behind a web server that runs as nobody; /api, /auth and /hooks are the gateway's ----
 FROM deps AS console-build
-RUN pnpm --filter @agent-platform/console build
+COPY deploy/bundle ./deploy/bundle
+RUN node deploy/bundle/console.mjs /out
 
-FROM ${NGINX_IMAGE} AS console
-COPY --from=console-build /src/apps/console/dist /usr/share/nginx/html
+FROM nginx AS console
+COPY --from=console-build /out/site /usr/share/nginx/html
+COPY --from=console-build /out/bundled/console /usr/share/nginx/bundled
 COPY deploy/images/console.nginx.conf /etc/nginx/conf.d/default.conf
 EXPOSE 8080
 
 # ---- gateway: one address for the API, the hook port and the console, on every control host (deploy/hosts) and in the dev
 # stack; a cluster uses the chart's Ingress for the same routes. Its settings are at the top of gateway.sh. ----
-FROM ${NGINX_IMAGE} AS gateway
+FROM nginx AS gateway
 COPY deploy/images/gateway.sh /docker-entrypoint.d/40-gateway.sh
 RUN echo 'include /tmp/gateway.conf;' > /etc/nginx/conf.d/default.conf
 EXPOSE 8080 8081 8443 8444
 
 # ---- address: the address that machines of one's own share (deploy/hosts/own-machines.yml). keepalived starts as root, to
 # put the address on the machine; Compose takes every other right away from it. ----
-FROM ${ALPINE_IMAGE} AS address
+FROM alpine AS address
 RUN apk add --no-cache keepalived
 COPY deploy/images/address.sh /address.sh
 ENTRYPOINT ["/address.sh"]
 
 # ---- database: the Postgres of machines of one's own that keep several copies (deploy/hosts/clusters.yml), with Patroni,
 # which runs it and chooses the copy that writes, and etcd, where the machines agree on that. The same Postgres as one
-# machine's (deploy/release/push.sh). Its user is that of the settings (1000). ----
+# machine's (deploy/release/push.sh), so that one is held. Its user is that of the settings (1000), from the start: gosu,
+# with which the image's own start becomes another, is not used. ----
 FROM ${ETCD_IMAGE} AS etcd
 FROM ${POSTGRES_IMAGE} AS database
-RUN apt-get update && apt-get install --yes --no-install-recommends patroni python3-psycopg2 && rm -r /var/lib/apt/lists/* \
+ARG AS_OF
+RUN apt-mark hold "postgresql-$PG_MAJOR" "postgresql-client-$PG_MAJOR" && apt-get update && apt-get upgrade --yes \
+  && apt-get install --yes --no-install-recommends patroni python3-psycopg2 && rm -r /var/lib/apt/lists/* /usr/local/bin/gosu \
   && groupmod --gid 1000 postgres && usermod --uid 1000 postgres && install -d -o postgres -g postgres /var/lib/etcd \
   && chown postgres:postgres /var/lib/postgresql /var/lib/postgresql/data /var/run/postgresql
 COPY --from=etcd /usr/local/bin/etcd /usr/local/bin/etcdctl /usr/local/bin/
@@ -173,7 +207,7 @@ COPY deploy/images/content.mjs /content.mjs
 ARG TENANTS=
 RUN node /content.mjs /src /content $TENANTS
 
-FROM ${ALPINE_IMAGE} AS content
+FROM alpine AS content
 COPY --from=content-files /content /content
 COPY deploy/images/settings.sh /settings.sh
 # As the user of the images that read it (node, 1000).
@@ -192,7 +226,7 @@ COPY deploy/hosts/base /release/base
 RUN version=$(node -e 'import("/src/packages/control-api/src/store/migration-list.ts").then((m) => console.log(m.migrations.length))') \
   && printf 'RELEASE=%s\nDATABASE_VERSION=%s\n%s\n' "${RELEASE:?}" "${version:?}" "${IMAGES:?}" > /release/release.env
 
-FROM ${ALPINE_IMAGE} AS release
+FROM alpine AS release
 COPY --from=release-files /release /release
 USER 1000:1000
 ENTRYPOINT ["tar", "-c", "-C", "/release", "."]

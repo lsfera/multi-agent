@@ -1,0 +1,30 @@
+# What becomes known of a release after it was made. Each day the images that the last one names are scanned
+# (deploy/release/scan.sh). It fails when something in an image of ours has been mended meanwhile, and GitHub writes to
+# whoever changed the schedule last. Then: "Run workflow" of ci on main with "rebuild", for a package of the system; an
+# update here first, for one of npm (Renovate opens it).
+name: watch
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Nothing in the last release is for us to mend
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Scan its images
+        shell: bash
+        run: |
+          mkdir release && docker run --rm "$PLATFORM/release:latest" | tar -x -C release
+          code=0; deploy/release/scan.sh release "$PLATFORM" >known.md || code=$?
+          cat known.md; cat known.md >>"$GITHUB_STEP_SUMMARY"
+          exit $code
+        env:
+          PLATFORM: ghcr.io/${{ github.repository }}/platform
