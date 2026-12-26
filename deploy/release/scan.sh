@@ -7,6 +7,8 @@
 #   deploy/release/scan.sh <folder> <registry>/<path>      the images that a release names; the folder: a release, unpacked
 #   deploy/release/scan.sh <image> ...                     images of this machine, all taken for our own
 #
+# PROCESSOR=arm64 reads those for ARM; without it, those for AMD.
+#
 # Needs Docker and nothing else. The scanner reads a registry's images there. Only for this machine's own does it get
 # Docker's socket, with which a program can do anything here: that is for CI, whose machines are thrown away.
 set -euo pipefail
@@ -49,7 +51,7 @@ trivy() { # <file for what it says> <arguments>
 # shellcheck disable=SC2016 # it is the scanner's
 line='{{range .}}{{$kind := .Type}}{{$class := .Class}}{{range .Vulnerabilities}}{{.Vulnerability.Severity}}|{{$class}}|{{$kind}}|{{.PkgName}}|{{.InstalledVersion}}|{{.FixedVersion}}|{{.VulnerabilityID}}{{"\n"}}{{end}}{{end}}{{"end\n"}}'
 one() { # <number> <image>
-  trivy "$work/$1" "${reads[@]}" --platform "${PLATFORM:-linux/amd64}" --cache-backend memory --skip-db-update --scanners vuln \
+  trivy "$work/$1" "${reads[@]}" --platform "linux/${PROCESSOR:-amd64}" --cache-backend memory --skip-db-update --scanners vuln \
     --severity HIGH,CRITICAL --ignore-unfixed --timeout 10m --format template --template "$line" "$2" || true
   [ "$(tail -n 1 "$work/$1")" = end ] || { echo "scan.sh: $2 could not be scanned" >&2; tail -n 3 "$work/$1.err" >&2; }
 }

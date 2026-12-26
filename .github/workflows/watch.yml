@@ -8,6 +8,9 @@ on:
   schedule:
     - cron: "17 5 * * *"
   workflow_dispatch:
+  # A change to the look itself is tried before it is on main.
+  pull_request:
+    paths: [.github/workflows/watch.yml, deploy/release/scan.sh]
 
 permissions:
   contents: read
