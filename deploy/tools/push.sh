@@ -9,7 +9,9 @@ cd "$(dirname "$0")/../.."
 
 folder=${1%/}
 id=$(basename "$folder")
-version=$(node -p 'JSON.parse(fs.readFileSync(process.argv[1], "utf8")).version' "$folder/entry.json")
+of_entry() { node -p 'JSON.parse(fs.readFileSync(process.argv[1], "utf8"))[process.argv[2]]' "$folder/entry.json" "$1"; }
+version=$(of_entry version)
+about=$(of_entry description)      # for the package's page on GitHub
 image="$2/$id"
 # What git calls the folder's content: the same files have the same name, whatever the commit.
 files=$(git rev-parse "HEAD:$folder")
@@ -26,6 +28,7 @@ else
     --label "agent-platform.tool.files=$files" \
     --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
     ${SOURCE:+--label "org.opencontainers.image.source=$SOURCE"} \
+    --annotation "index:org.opencontainers.image.description=$about" \
     "$folder"
 fi
 

@@ -28,12 +28,20 @@ if last=$(docker buildx imagetools inspect "$to/release:latest" --format '{{json
   exit 0
 fi
 
+# What a package holds, for its page on GitHub: the text of packages.md without its marks.
+about() { # <package>
+  local text; text=$(sed -n "s/^| \`$1\` | \(.*\) | [^|]* |\$/\1/p" deploy/release/packages.md | tr -d '`')
+  [ -n "$text" ] || { echo "push.sh: packages.md does not say what $1 is" >&2; return 1; }
+  echo "$text"
+}
 build() { # <target> <where to> <more arguments>
-  local target=$1 output=$2; shift 2
+  local target=$1 output=$2 about; shift 2
+  about=$(about "$target")
   docker buildx build --quiet --file deploy/images/Dockerfile --target "$target" --output "$output" \
     --platform "${PLATFORMS:-linux/amd64,linux/arm64}" \
     --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
     ${SOURCE:+--label "org.opencontainers.image.source=$SOURCE"} \
+    --annotation "index:org.opencontainers.image.description=$about" \
     "$@" . >/dev/null
 }
 sign() { [ "${SIGN:-off}" != on ] || cosign sign --yes "$@"; }

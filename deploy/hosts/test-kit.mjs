@@ -347,6 +347,12 @@ export const test = async (main) => {
       (await nameOf(next)) === "next",
       `push.sh built and pushed it in ${Math.round((Date.now() - began) / 1000)} s`
     )
+    const its = `${kit.registry}/platform/release:next`
+    const pushed = await docker(["buildx", "imagetools", "inspect", "--builder", named("builder"), "--raw", its])
+    check(
+      /^What you install from/.test(JSON.parse(pushed).annotations?.["org.opencontainers.image.description"]),
+      "and it says what it is"
+    )
     const without = (why) => {
       const warning = process.env.GITHUB_ACTIONS ? "::warning::" : "     "
       console.log(`${warning}${process.env.FROM} ${why}, so no upgrade is tried: both releases are this one`)

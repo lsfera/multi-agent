@@ -188,6 +188,33 @@ jobs:
               echo "::warning::$image cannot be pulled without signing in. Make its package public."
           done
 
+  # Its page on GitHub: what each package holds, how to install it, and what changed since the last one. A job of its own, as the
+  # right to write a release's page is one that the job which signs and pushes does without.
+  release-page:
+    name: Write the release's page
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Write it, if this release has none
+        run: |
+          image="$PLATFORM/release:latest"
+          mkdir release && docker run --rm "$image" | tar -x -C release
+          name=$(sed -n 's/^RELEASE=//p' release/release.env)
+          if gh release view "$name" >/dev/null 2>&1; then echo "$name has its page"; exit 0; fi
+          deploy/release/page.sh release "$PLATFORM" >page.md
+          commit=$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+          last=$(gh release list --limit 1 --json tagName --jq '.[].tagName')
+          gh release create "$name" --title "$name" --target "$commit" --latest --notes-file page.md \
+            ${last:+--generate-notes --notes-start-tag "$last"}
+        env:
+          PLATFORM: ghcr.io/${{ github.repository }}/platform
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+
   public-mcp:
     name: Public MCP server still matches its review (not blocking)
     runs-on: ubuntu-latest
