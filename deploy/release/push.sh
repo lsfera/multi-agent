@@ -47,15 +47,21 @@ about() { # <package>
   [ -n "$text" ] || { echo "push.sh: packages.md does not say what $1 is" >&2; return 1; }
   echo "$text"
 }
+# A build gets packages from many places, and one that does not answer for a moment is no reason to give up. What is done is
+# kept, so the second try does the rest. It says all it does: a fault that stays shows its reason.
 build() { # <target> <where to> <more arguments>
-  local target=$1 output=$2 about; shift 2
+  local target=$1 output=$2 about says; shift 2
   about=$(about "$target")
-  docker buildx build --quiet --file deploy/images/Dockerfile --target "$target" --output "$output" \
-    --platform "${PLATFORMS:-linux/amd64,linux/arm64}" --build-arg "AS_OF=$today" \
-    --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
-    ${SOURCE:+--label "org.opencontainers.image.source=$SOURCE"} \
-    --annotation "index:org.opencontainers.image.description=$about" \
-    "$@" . >/dev/null
+  for says in --quiet --progress=plain; do
+    if docker buildx build "$says" --file deploy/images/Dockerfile --target "$target" --output "$output" \
+      --platform "${PLATFORMS:-linux/amd64,linux/arm64}" --build-arg "AS_OF=$today" \
+      --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+      ${SOURCE:+--label "org.opencontainers.image.source=$SOURCE"} \
+      --annotation "index:org.opencontainers.image.description=$about" \
+      "$@" . >/dev/null; then return; fi
+    [ "$says" != --quiet ] || { echo "push.sh: $target could not be built, and is tried again" >&2; sleep 5; }
+  done
+  return 1
 }
 sign() { [ "${SIGN:-off}" != on ] || cosign sign --yes "$@"; }
 

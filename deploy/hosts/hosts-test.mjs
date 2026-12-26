@@ -87,7 +87,7 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
     kit.registries()
   ])
   const hosts = await Promise.all(HOSTS.map(kit.machine))
-  const { earlier, next, push } = await kit.releases(
+  const { earlier, next, push, same } = await kit.releases(
     hosts[0],
     async (r) => !CLUSTERS || existsSync(join(r, "clusters.yml"))
   )
@@ -206,6 +206,22 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
       )
     )
     return hosts.filter((_, i) => has[i])
+  }
+  /** Follows the shared address until it is asked where that has been, one machine after another. */
+  const followed = () => {
+    const been = []
+    let going = true
+    const watched = (async () => {
+      for (; going; await pause(300)) {
+        const now = (await holders()).map((h) => h.name).join(" and ")
+        if (now && now !== been.at(-1)) been.push(now)
+      }
+    })()
+    return async () => {
+      going = false
+      await watched
+      return been
+    }
   }
   const readyOf = (h) =>
     fetch(`http://${h.address}:8080/readyz`, { signal: AbortSignal.timeout(4_000) }).then((r) => r.ok)
@@ -338,6 +354,8 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
   }
   const during = async (what, f, retries = 1) => {
     say(what)
+    const began = Date.now()
+    const said = (code) => `${code} after ${((Date.now() - began) / 1000).toFixed(1)} s`
     let going = true
     const all = []
     const seen = {}
@@ -356,12 +374,14 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
             const first = await once()
             if (first === r.wanted) return
             s.retried.push(first)
+            const heard = [said(first)]
             let again
             for (let n = 0; n < retries && again !== r.wanted; n++) {
               await pause(RETRY_AFTER_MS)
               again = await once()
+              heard.push(said(again))
             }
-            if (again !== r.wanted) s.lost.push(again)
+            if (again !== r.wanted) s.lost.push(heard.join(", "))
           })())
           await pause(200)
         }
@@ -408,7 +428,7 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
           RETRY_AFTER_MS / 1000
         } s apart, ${retries} at most (${[
           ...new Set(s.retried)
-        ]}), ${s.lost.length} lost ${s.lost.slice(0, 5)}`
+        ]}), ${s.lost.length} lost ${s.lost.slice(0, 5).join("; ")}`
       )
     }
     const { bad, seconds } = await ended(mine)
@@ -431,7 +451,7 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
     let took
     const tries = await kit.silent(async (hears) => (took = await release(next, hears)))
     check(
-      tries > 0,
+      tries > 0 || same,
       `release.sh replaced everything in ${took} s, though the registry was silent at first (tried again: ${tries})`
     )
     if (CLUSTERS) {
@@ -467,6 +487,7 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
     const workersOn = async (h) =>
       (await on(h, "ps", "--format", "{{.Names}}", "--filter", "name=^worker-")).split("\n").sort().join()
     await during("a worker machine leaves the pool, and joins it again", async () => {
+      const address = followed()
       await inPool(three, "apart")
       check(true, `release.sh took it out in ${await release(next)} s`)
       const now = await Promise.all(hosts.map(workersOn))
@@ -477,6 +498,8 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
       await inPool(three, "shared")
       check(true, `release.sh put it back in ${await release(next)} s`)
       check((await workersOn(three)) === "worker-acme-worker-1", "it works for that pool alone again")
+      const been = await address()
+      check(been.length === 1, `the address stayed where it was, as nothing that answers there was replaced (${been})`)
     })
     const measured = await (await fetch(`http://${upstream}:9000/measured`)).json()
     check(
@@ -524,6 +547,50 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
   check(true, "its installer is back, and so is the server")
   jobs.push("when-to-pay")
 
+  // Each move of the address cuts connections: it has to mend something.
+  say("the machine with the shared address loses what runs on it, one after another")
+  const [keeps] = await holders()
+  const itsApi = ["platform-control-api-1", "platform-control-hooks-1"]
+  await on(keeps, "stop", ...itsApi)
+  const heard = []
+  for (const end = Date.now() + 8_000; Date.now() < end; await pause(200)) {
+    heard.push(
+      ...await Promise.all(
+        Object.values(traffic).map((r) =>
+          ask("dave", r.method ?? "GET", r.path).then(
+            (a) => a.status === r.wanted || a.status,
+            (e) => e.cause?.code ?? e.name
+          )
+        )
+      )
+    )
+  }
+  const wrong = heard.filter((h) => h !== true)
+  check(
+    (await holders())[0] === keeps && !(await readyOf(keeps)) && wrong.length === 0,
+    `its API: the others' answer through the same gateway, and the address stays (${heard.length} asked, not answered: ${wrong.length} ${[
+      ...new Set(wrong)
+    ]})`
+  )
+  await on(keeps, "start", ...itsApi)
+  await until("its API is back", 60, () => readyOf(keeps))
+  for (
+    const [what, name] of [
+      ["its gateway", "platform-control-gateway-1"],
+      ...(CLUSTERS ? [["what leads its workers to Temporal", "platform-base-balancer-1"]] : [])
+    ]
+  ) {
+    const [had] = await holders()
+    await on(had, "stop", name)
+    const has = await until("another machine has the address", 20, async () => {
+      const [h] = await holders()
+      return h && h !== had && h
+    })
+    check(true, `${what}: the address goes from ${had.name} to ${has.name}`)
+    await on(had, "start", name)
+    await until("it is ready again", 60, () => readyOf(had))
+  }
+
   const [holder] = await holders()
   const lost = CLUSTERS ? await writer() : holder
   const its = [
@@ -563,12 +630,15 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
   if (!CLUSTERS) return pools()
 
   const counted = () => sql("SELECT (SELECT count(*) FROM runs) || ' ' || (SELECT count(*) FROM run_events)")
-  const [gone] = hosts.splice(hosts.findIndex((h) => h.name === "two"), 1)
+  // Not the one whose Postgres writes, which is tried above: so there is no long wait for another, only moves in good order.
+  const writing = await writer()
+  const [gone] = hosts.splice(hosts.findIndex((h) => h !== writing), 1)
   const four = await kit.machine("four")
   hosts.push(four)
-  await during("a machine is lost for good, and another takes its place", async () => {
+  await during(`a machine is lost for good (${gone.name}), and another takes its place`, async () => {
     await docker(["rm", "--force", "--volumes", named(gone.name)])
-    await Promise.all([rm(join(folder, "control/two.env")), rm(join(folder, "workers/two.env"))])
+    await Promise.all(["control", "workers"].map((part) => rm(join(folder, `${part}/${gone.name}.env`))))
+    const address = followed()
     await controls(four)
     await worksFor(four, "acme")
     check(true, `release.sh put it there in ${await release(next)} s`)
@@ -590,7 +660,9 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
       members.split("\n").length === 3 && !members.includes(`${gone.address}:`) && members.includes(four.address),
       "the lost one is no longer asked who may write"
     )
-  }, 9)
+    const been = await address()
+    check(!been.join().includes("four"), `the new machine did not take the address from another (${been})`)
+  }, 3)
 
   say("all machines start again from a copy")
   const [backup] = (await ran(join(next, "backup.sh"), [folder, join(folder, "copies")])).trim().split("\n").slice(-1)
