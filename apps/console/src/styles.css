@@ -140,7 +140,7 @@ main.wide { max-width: 1600px; }
 button.link { border: 0; background: none; padding: 0; color: var(--link); text-align: left; overflow-wrap: anywhere; }
 table.clickable tbody tr { cursor: pointer; } table.clickable tbody tr:hover { background: var(--hover); }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .6rem; margin-top: .6rem; }
-.stat { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: .6rem .8rem; display: grid; }
+.stat { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: .6rem .8rem; display: grid; align-content: start; }
 .stat strong { font-size: 1.25rem; font-weight: 600; }
 .boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); gap: .8rem; }
 .boxes h3 { margin-bottom: .3rem; }
@@ -285,3 +285,66 @@ td .badge { white-space: nowrap; }
   .ask-head { flex-wrap: wrap; }
   input[type=search] { min-width: 0; width: 100%; box-sizing: border-box; }
 }
+
+/* Dashboard. A chart's colours say how something ended (good, bad), or which of two or three it is, in this order: they
+   were checked next to each other, for people who see colours differently too, on the light card and on the dark one.
+   Where one is faint on its card, the words of the legend and the table below the chart say the same. */
+:root {
+  --chart-good: #0aac23;
+  --chart-first: light-dark(#257de0, #338ced);
+  --chart-second: light-dark(#f47230, #e76624);
+  --chart-bad: #dc3c3d;
+  --chart-rest: light-dark(#b6bdc7, #5d6878);
+}
+.dashboard { transition: opacity .15s; }
+/* Another time, or another job, is being read: said only when it takes long enough to be noticed. */
+.dashboard.waiting { opacity: .5; transition-delay: .4s; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(26rem, 100%), 1fr)); gap: .8rem; margin: .8rem 0; }
+.chart { margin: 0; align-content: start; grid-template-rows: auto auto 1fr auto; }
+.chart > * { min-width: 0; }
+.chart h3 { margin: 0; }
+.chart figcaption p { margin: .2rem 0 0; }
+.chart .legend { flex-wrap: wrap; margin: 0; gap: .3rem 1rem; }
+.chart-good { --series: var(--chart-good); } .chart-bad { --series: var(--chart-bad); } .chart-rest { --series: var(--chart-rest); }
+.chart-first { --series: var(--chart-first); } .chart-second { --series: var(--chart-second); }
+.chart-key { flex: none; width: .7rem; height: .7rem; border-radius: 2px; background: var(--series); }
+.chart-key.line { width: .9rem; height: 2px; border-radius: 1px; }
+/* The numbers of the axis on the left, the names of the slots below, the plot in the corner between them. */
+.chart-body { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: .5rem; padding-top: .5rem; align-self: end; }
+.chart-y { position: relative; min-width: 2.2rem; }
+.chart-y b { visibility: hidden; font-weight: 400; white-space: nowrap; }
+.chart-y, .chart-plot { height: 11rem; }
+/* Lines: a panel each, one above the other over the same days. */
+.chart-panels .chart-y, .chart-panels .chart-plot { height: 4rem; }
+.chart-name { grid-column: 1 / -1; margin: 0 0 .6rem; font-size: .82rem; color: var(--muted); }
+.chart-plot + .chart-name { margin-top: .9rem; }
+.chart-y span { position: absolute; right: 0; transform: translateY(50%); white-space: nowrap; }
+.chart-y, .chart-x { font-size: .72rem; line-height: 1rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.chart-x { position: relative; grid-column: 2; height: 1.3rem; }
+.chart-x span { position: absolute; top: .3rem; transform: translateX(-50%); white-space: nowrap; }
+/* With many narrow slots the last name would stick out of the card. */
+.chart-x.many span:last-child { left: auto !important; right: -.6rem; transform: none; }
+.chart-plot { position: relative; }
+.chart-body:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+.chart-grid { position: absolute; left: 0; right: 0; height: 1px; background: var(--grid); }
+.chart-grid:first-child { background: var(--border-control); }
+.chart-slots { position: absolute; inset: 0; display: flex; }
+/* The whole height of a slot answers the pointer, not only what is drawn in it. */
+.chart-slot { flex: 1 1 0; min-width: 0; display: flex; justify-content: center; }
+.chart-slot.on { background: linear-gradient(var(--border-control), var(--border-control)) center / 1px 100% no-repeat; }
+.chart-slot.on:has(.chart-column) { background: var(--hover); }
+.chart-column { position: relative; width: min(24px, 100% - 2px); }
+/* Parts of a column are kept apart by a line of the card's own colour, which each part leaves free above it. */
+.chart-part { position: absolute; left: 0; right: 0; min-height: 2px; box-sizing: border-box; background: var(--series); background-clip: content-box; padding-top: 2px; }
+.chart-part.top { padding-top: 0; border-radius: min(4px, 30%) min(4px, 30%) 0 0; }
+.chart-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.chart-line { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart-dot { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--series); box-shadow: 0 0 0 2px var(--surface); }
+.chart-tip { position: absolute; top: 0; z-index: 2; margin: 0 .8rem; display: grid; gap: .15rem; padding: .4rem .6rem; background: var(--surface); border: 1px solid var(--border-control); border-radius: 6px; box-shadow: 0 4px 14px rgba(11, 11, 11, .12); font-size: .8rem; color: var(--muted); white-space: nowrap; pointer-events: none; }
+.chart-tip-row { display: grid; grid-template-columns: .9rem auto 1fr; gap: .45rem; align-items: center; }
+.chart-tip-row strong { color: var(--text-strong); font-size: .9rem; }
+.chart .accordion-body { padding-left: 0; }
+.chart-table { max-height: 18rem; overflow: auto; }
+.chart-table th[scope=row] { font-weight: 400; white-space: nowrap; }
+.chart-table td, table.numbers td { font-variant-numeric: tabular-nums; }
+@media (forced-colors: active) { .chart-part, .chart-key, .chart-dot { forced-color-adjust: none; } }

@@ -4,6 +4,9 @@ import {
   ApprovalSchema,
   AuthConfigSchema,
   ConfigViewSchema,
+  DashboardNowSchema,
+  DashboardPeriodSchema,
+  DashboardSchema,
   DefinitionsViewSchema,
   DevUsersSchema,
   IntegrationsViewSchema,
@@ -122,6 +125,42 @@ export class GetApprovals extends Query.Service<GetApprovals>()("console/GetAppr
       (api) => ({ status }: { readonly status?: "pending" | undefined }) =>
         api.read(`/api/approvals${status ? `?status=${seg(status)}` : ""}`, ApprovalsSchema)
     )
+  )
+}
+
+export class GetDashboardNow extends Query.Service<GetDashboardNow>()("console/GetDashboardNow", {
+  success: DashboardNowSchema,
+  error: ApiFailure,
+  staleTime: 0,
+  refetchInterval: SAFETY_NET,
+  reactivityKeys: () => ["runs", "approvals"]
+}) {
+  static readonly layer = this.toLayer(Effect.map(get("/api/dashboard/now", DashboardNowSchema), (f) => () => f))
+}
+
+/**
+ * What the runs of a time came to. It is read again by the clock and not at each change: the API keeps an answer for
+ * some seconds, and a run's tokens come half a minute after its end, which nothing announces.
+ */
+export class GetDashboard extends Query.Service<GetDashboard>()("console/GetDashboard", {
+  args: {
+    period: DashboardPeriodSchema,
+    job: Schema.optional(Schema.String),
+    agent: Schema.optional(Schema.String),
+    trials: Schema.optional(Schema.Literal("yes"))
+  },
+  success: DashboardSchema,
+  error: ApiFailure,
+  staleTime: 0,
+  refetchInterval: (_, { period }) => period === "24h" || period === "7d" ? "10 seconds" : "1 minute"
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(Effect.service(Api), (api) => (asked) => {
+      // Days and months are those of whoever looks.
+      const search = new URLSearchParams({ zone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+      for (const [name, value] of Object.entries(asked)) if (value !== undefined) search.set(name, value)
+      return api.read(`/api/dashboard?${search}`, DashboardSchema)
+    })
   )
 }
 
@@ -251,6 +290,8 @@ export const queriesLayer = Layer.mergeAll(
   GetRuns.layer,
   GetRun.layer,
   GetApprovals.layer,
+  GetDashboardNow.layer,
+  GetDashboard.layer,
   GetJobs.layer,
   GetDefinitions.layer,
   GetAgentTests.layer,

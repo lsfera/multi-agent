@@ -50,11 +50,12 @@ export const nested = (runs: ReadonlyArray<Run>): ReadonlyArray<{ readonly run: 
 /** Every run this person may read, newest first. */
 export const RunsPage = Html.component({
   name: "RunsPage",
+  props: Schema.Struct({ find: Schema.String }),
   model: Schema.Struct({ filter: FilterSchema, search: Schema.String, limit: Schema.Number }),
   message: RunsPageMessage,
   queries: { runs: { query: GetRuns, args: ({ model }) => ({ limit: model.limit }) } }
 }).make({
-  init: () => ({ filter: "all" as const, search: "", limit: FIRST_RUNS }),
+  init: ($) => ({ filter: "all" as const, search: $.props.find, limit: FIRST_RUNS }),
   update: {
     ChoseFilter: ($, { filter }) => $.evolve({ filter }),
     UpdatedSearch: ($, { search }) => $.evolve({ search }),
