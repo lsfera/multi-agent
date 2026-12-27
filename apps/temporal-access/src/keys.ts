@@ -66,14 +66,20 @@ export const keyIds = (folder: string) => Effect.map(readSet(folder), (set) => s
 const writeSet = (folder: string, set: KeySet) =>
   writeWhole(setPath(folder), `${JSON.stringify(set, undefined, 2)}\n`, 0o644)
 
+/**
+ * A key's id: its own fingerprint (RFC 7638), so that an id is never used for two keys. It is typed in a command and
+ * names a file, so it does not begin with "-", which would make an option of it.
+ */
+export const keyIdOf = (n: string, e: string) =>
+  createHash("sha256").update(JSON.stringify({ e, kty: "RSA", n })).digest("base64url").replace(/^-+/, "").slice(0, 16)
+
 /** A new key at the end of the set: the server takes what the older ones signed too, until they are retired. */
 export const newKey = (folder: string) =>
   Effect.gen(function*() {
     const set = yield* readSet(folder)
     const { publicKey, privateKey } = yield* Effect.sync(() => generateKeyPairSync("rsa", { modulusLength: 3072 }))
     const { n = "", e = "" } = publicKey.export({ format: "jwk" })
-    // The key's own fingerprint (RFC 7638), so that an id is never used for two keys.
-    const kid = createHash("sha256").update(JSON.stringify({ e, kty: "RSA", n })).digest("base64url").slice(0, 16)
+    const kid = keyIdOf(n, e)
     yield* writeWhole(keyPath(folder, kid), privateKey.export({ type: "pkcs8", format: "pem" }) as string, 0o600)
     yield* writeSet(folder, { keys: [...set.keys, { kid, kty: "RSA", n, e, use: "sig", alg: "RS256" }] })
     return kid

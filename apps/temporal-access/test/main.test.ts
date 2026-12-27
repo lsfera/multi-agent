@@ -7,6 +7,7 @@ import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { keyIdOf } from "../src/keys"
 
 const PERMISSION_DENIED = 7
 const main = new URL("../src/main.ts", import.meta.url).pathname
@@ -186,6 +187,22 @@ describe("a server of one's own, set up with the command", () => {
     expect(await asks(renewed, "agents-acme")).toBe("ok")
     expect((await command("key", "retire", old!.kid)).code).toBe(1)
   }, 180_000)
+})
+
+describe("a key's id", () => {
+  it("is never taken for an option", () => {
+    const ids = Array.from({ length: 2000 }, (_, i) => keyIdOf(String(i), "AQAB"))
+    expect(ids.filter((id) => !/^[A-Za-z0-9_][A-Za-z0-9_-]{15}$/.test(id))).toEqual([])
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it("that begins with a dash, as some did, still names a key to retire", async () => {
+    const folder = await mkdtemp(join(dir, "dashed-"))
+    const key = (kid: string) => ({ kid, kty: "RSA", n: "n", e: "AQAB", use: "sig", alg: "RS256" })
+    await writeFile(join(folder, "jwks.json"), JSON.stringify({ keys: [key("-e3kZp0aQ7Lw9xYb"), key("signs-now")] }))
+    expect(await command("key", "retire", "--keys", folder, "--", "-e3kZp0aQ7Lw9xYb")).toMatchObject({ code: 0 })
+    expect(await command("key", "list", "--keys", folder)).toMatchObject({ said: "signs-now  signs" })
+  }, 30_000)
 })
 
 describe("what it refuses", () => {
