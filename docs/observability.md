@@ -43,6 +43,10 @@ With `OTEL_METRICS_EXPORTER=otlp` the control API also says, every 15 s, how muc
 `agent_platform.pool.runs_at_work`, a gauge with the attribute `pool`
 ([hosts.md](hosts.md#pools-of-worker-machines)). A count and a pool's name, and nothing of any tenant.
 
+And `agent_platform.events.parked`: how many events a handler failed on too often, so that nobody tries again
+([domain-events.md](domain-events.md#looking-at-parked-events)). **It should be 0: set an alarm on anything else.** With
+several APIs each says the same number.
+
 ## Content is captured by default
 
 Spans also carry what was said and done, so a run can be read back. Set `TELEMETRY_CONTENT=off` on the worker and the

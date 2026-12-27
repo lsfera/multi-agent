@@ -26,9 +26,9 @@ Kept in an **outbox** with the write that made them, delivered at least once.
 - **The console's live updates are not this.** `withChangeEvents` still tells the console a topic changed, as before
   (in memory, lost on restart, and a poll every 30 s covers it). Moving it onto events is possible later; it would
   make the console wait for a sweep, so it was left.
-- **[Unverified] Several API instances.** Two sweeps may deliver one event twice (handlers are idempotent by id, so it
-  is only repeated work), and `pendingEvents` does not lock rows. `docs/production-plan.md` (one sweeper at a time)
-  covers it.
+- **Several API instances.** One delivers at a time: a round holds the lock `sweep:delivering events`
+  (`Store.withLockIfFree`), and the others leave it to the one that has it. When that one stops, another has the lock at
+  its next try, and an event may then reach a handler again.
 - **Cons.** There are two handlers: the log, and the one that tells a run its turn has come. A turn that could not be
   told is not lost: the run asks by itself. An approval first reported already decided makes both events. The first
   real consumer is expected to be a notifier for a chat channel. Events of other writes (jobs admitted, agents
@@ -84,8 +84,8 @@ later.
 | A round is slow (a handler near its 10 s timeout) | decisions are not held up (their own timer); events behind it wait | a slow handler delays other events, not decisions |
 | A stored event no longer reads as an event (its schema changed) | that row is parked and logged; the others go on | a person fixes or removes the row |
 | Postgres is unavailable | the write fails, so no event is made; a round fails and is logged | the next round |
-| Two API instances | both run rounds; an event may reach one handler twice | handlers idempotent by id; one-sweeper-at-a-time is in `docs/production-plan.md` |
-| The table grows | delivered rows are removed after a week; parked rows stay | a person; a count of parked rows would be a good alarm [not built] |
+| One of several API instances stops in the middle of a round | its lock goes with its connection; an event may reach one handler twice | another instance runs the next round; handlers are idempotent by id |
+| The table grows | delivered rows are removed after a week; parked rows stay | a person; `agent_platform.events.parked` counts them ([observability.md](observability.md#what-is-measured)) |
 
 ### Looking at parked events
 ```sql
@@ -106,12 +106,12 @@ There is no console page or command for this yet.
 | Option | What it is | For | Against |
 | --- | --- | --- | --- |
 | Polling sweeps (before) | a timer asks the store every 10 s | simplest, no state | up to 10 s late; polls when nothing happens |
-| **In-process nudge + timer (now)** | a write that took effect nudges the dispatcher (rounds 250 ms apart at most); the timer is the safety net | milliseconds, no new infrastructure, testable without Docker | a nudge reaches only the process that wrote; others wait for the timer |
-| `LISTEN/NOTIFY` | the transaction sends `NOTIFY`, each instance `LISTEN`s and nudges its dispatcher | works across instances; the same mechanism the production plan wants for the console's live updates | needs a direct connection (not a transaction-mode pooler), reconnect handling; a notification lost while disconnected is caught only by the timer |
+| **In-process nudge + timer (in place)** | a write that took effect nudges the dispatcher (rounds 250 ms apart at most); the timer is the safety net | milliseconds, no new infrastructure, testable without Docker | a nudge reaches only the process that wrote; others wait for the timer |
+| **`LISTEN/NOTIFY` (in place, with `DATABASE_URL`)** | whoever wrote sends one `NOTIFY` for a burst of writes, each instance `LISTEN`s and nudges its dispatcher | works across instances; the same mechanism as the console's live updates | needs a direct connection (not a transaction-mode pooler), reconnect handling; a notification lost while disconnected is caught only by the timer |
 | WAL (logical decoding, Debezium) | a replication slot streams committed inserts of `outbox` | no polling, durable position, ordered, sees every instance | `wal_level=logical`, a replication role and slot per consumer; a stuck consumer makes Postgres keep WAL without limit (set `max_slot_wal_keep_size`); one active reader per slot; retries and per-handler state still need the table; a new client dependency. Worth it only to feed outside systems (Kafka, analytics) |
 | A cloud queue or bus (SQS, Service Bus, Pub/Sub, EventBridge) | a relay moves outbox rows to a managed queue; handlers consume there | cloud-native, scales and retries per consumer, fan-out outside the API | a relay to run (the same dispatcher), a second place for the truth, cost; it still needs the outbox (the write and the publish cannot be one transaction) |
 | Effect `Stream` of events | handlers subscribe to an in-memory stream with backpressure | the cleanest model for several consumers | in-memory only: needs the outbox under it for durability; a rewrite of delivery for little until there are several real handlers |
 
-The choice moves in this order as needs grow: nudge and timer (now) → `LISTEN/NOTIFY` with the production plan (several
-instances) → a relay to a cloud queue or WAL tailing (a consumer outside the API). Each step changes only what wakes or
+The choice moves in this order as needs grow: nudge, timer and `LISTEN/NOTIFY` (now) → a relay to a cloud queue or WAL
+tailing (a consumer outside the API). Each step changes only what wakes or
 moves the dispatcher; the table, the events and the handler contract stay.

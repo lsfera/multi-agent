@@ -271,8 +271,8 @@ const main = Effect.scoped(Effect.gen(function*() {
   // limit raised, an API that stopped in between.
   yield* again("giving out turns", () => app.giveTurns(), "10 seconds")
   // Every instance measures, as each exports its own numbers: they are the same.
-  yield* Effect.tryPromise({ try: () => app.measurePools(), catch: (cause) => new Unavailable({ cause }) }).pipe(
-    Effect.catch((e) => Effect.logWarning("the runs at work were not counted", e)),
+  yield* Effect.tryPromise({ try: () => app.measure(), catch: (cause) => new Unavailable({ cause }) }).pipe(
+    Effect.catch((e) => Effect.logWarning("the runs at work and the parked events were not counted", e)),
     Effect.repeat(Schedule.spaced("15 seconds")),
     Effect.forkScoped
   )

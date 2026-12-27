@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Effect, Metric } from "effect"
 import { nowIso } from "../domain/clock"
 import { type DomainEvent, MAX_DELIVERY_ATTEMPTS } from "../domain/events"
 import type { OutboxStore } from "../store/store"
@@ -7,7 +7,7 @@ import { store } from "./core"
 /**
  * Whoever wants to know what happened. Delivery is at least once: a handler that took an event is not sent it again
  * (the store remembers who took it), but one that took it just before the API stopped may be, so it keeps the ids it
- * has met (`event.id`). [Unverified for several API instances: two sweeps may hand the same event to the same handler.]
+ * has met (`event.id`).
  */
 export interface EventHandler {
   readonly name: string
@@ -68,6 +68,15 @@ export const deliverEvents = (handlers: ReadonlyArray<EventHandler>, limit = 100
     }
     return delivered
   })
+
+const parked = Metric.gauge("agent_platform.events.parked", {
+  description: "Events that a handler failed on too often, and that wait for a person"
+})
+
+/** Measures how many events are parked: nobody is told of one otherwise, but by a line in the log. */
+export const measureEvents = store((s: OutboxStore) => s.countParkedEvents()).pipe(
+  Effect.flatMap((n) => Metric.update(parked, n))
+)
 
 /** Removes what was delivered a week ago. From a timer, not each round: a round is often. Returns how many. */
 export const pruneDeliveredEvents = Effect.gen(function*() {
