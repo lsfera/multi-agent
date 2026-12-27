@@ -35,6 +35,11 @@ Three rules hold everywhere:
 Choose **Sign in** and use your organization's account. Your organization gives you one or more roles, and the menu shows
 only what they let you do. To get another role, ask whoever manages accounts; it is not set in the console.
 
+The menu has up to five sections: **Work** is what comes in, **Overview** how it goes, **Connect** the systems that agents
+reach, **Build** the agents and their jobs, **Govern** keys and limits. Choose a section's name to fold it, and again to open
+it. A folded section still shows the page you are on, and how many approvals wait. Your name, at the bottom, folds the
+theme and **Sign out** in the same way, and the line above it is dragged up and down to give them more or less room.
+
 | Role | What it is for | Starts at |
 | --- | --- | --- |
 | Approver | says yes or no to what agents want to change | **Approvals** |
@@ -83,6 +88,11 @@ Under **Chat**, choose an agent, write your first message and choose **Start cha
 you can answer them. It still stops for an approval before it changes something. If you may give it yourself, it asks in
 the chat; if not, it waits for an approver. A chat that waits for you says for how long: after that it ends by itself.
 **End chat** stops it at once.
+
+A chat stands beside what its run does. Drag the line between them to give either more room (or, with the line chosen by the
+Tab key, use the arrow keys). The menu's edge is dragged the same way, on every page. **Menu**, **Chat** and **Run** hide and
+show each part. **Maximise chat** and **Maximise run** leave that one alone on the page until you choose the same button
+again. **Restore layout** puts everything back as it first was, the menu too. Your browser remembers the layout.
 
 ## Reading a run
 

@@ -2,7 +2,7 @@ import type { Role } from "@agent-platform/contracts"
 import { TenantIdSchema } from "@agent-platform/contracts"
 import { Option } from "effect"
 import { describe, expect, it } from "vitest"
-import { pageFor, titleOf, visiblePages } from "./nav"
+import { NavGroup, pageFor, pages, titleOf, visiblePages } from "./nav"
 import { AppRoute, runHref } from "./routes"
 
 const user = (roles: Array<Role>, more = {}) => ({
@@ -20,7 +20,7 @@ describe("visiblePages", () => {
     const of = (roles: Array<Role>, installation?: boolean) =>
       visiblePages(user(roles, { installation })).map((p) => p.id)
     expect(of([], true)).toEqual(["Installation"])
-    expect(of(["approver"], true)).toEqual([...ids(["approver"]), "Installation"])
+    expect(of(["approver"], true)).toEqual(["Approvals", "Runs", "Chat", "Dashboard", "Installation", "Jobs"])
     for (const flag of [undefined, false]) {
       expect(of(["approver", "operator", "manager", "tenant_admin"], flag)).not.toContain("Installation")
     }
@@ -34,9 +34,9 @@ describe("visiblePages", () => {
       "Runs",
       "Chat",
       "Dashboard",
-      "Packs",
       "Apis",
       "Catalog",
+      "Packs",
       "Agents",
       "Skills",
       "Jobs"
@@ -46,9 +46,9 @@ describe("visiblePages", () => {
       "Runs",
       "Chat",
       "Dashboard",
-      "Packs",
       "Apis",
       "Catalog",
+      "Packs",
       "Agents",
       "Skills",
       "Jobs",
@@ -59,14 +59,19 @@ describe("visiblePages", () => {
       "Home",
       "Chat",
       "Dashboard",
-      "Packs",
       "Apis",
       "Catalog",
+      "Packs",
       "Agents",
       "Skills",
       "Jobs",
       "Keys"
     ])
+  })
+  it("lists the pages in the order of the menu's sections, so the first in the list is the first in the menu", () => {
+    const order = pages.map((p) => NavGroup.literals.indexOf(p.group))
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    expect(new Set(order).size).toBe(NavGroup.literals.length) // no section without a page
   })
   it("combines the pages of several roles", () => {
     expect(ids(["approver", "operator"])).toEqual([
@@ -74,9 +79,9 @@ describe("visiblePages", () => {
       "Runs",
       "Chat",
       "Dashboard",
-      "Packs",
       "Apis",
       "Catalog",
+      "Packs",
       "Agents",
       "Skills",
       "Jobs"

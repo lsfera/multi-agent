@@ -29,18 +29,24 @@
 :root[data-theme="dark"] { color-scheme: dark; }
 :root { font-family: system-ui, sans-serif; color: var(--text); background: var(--bg); }
 body { margin: 0; }
-/* The layout: a menu down the left, grouped as the work that comes in, building, governing; the page beside it. Narrow screens stack them. */
-.shell { display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100vh; }
+/* The layout: a menu down the left, in sections that fold (nav.ts); the page beside it. Narrow screens stack them. */
+.shell { --menu-shown: min(var(--menu, 15rem), 40vw); display: grid; grid-template-columns: var(--menu-shown) minmax(0, 1fr); min-height: 100vh; }
+/* The menu's edge, which is dragged (layout.ts): over the page, so that it takes no room. */
+.shell > .divider { position: fixed; inset: 0 auto 0 calc(var(--menu-shown) - .35rem); width: .7rem; z-index: 2; border-radius: 0; }
 .sidebar { position: sticky; top: 0; align-self: start; height: 100vh; box-sizing: border-box; display: flex; flex-direction: column; gap: 1rem; padding: 1rem .8rem; background: var(--surface); border-right: 1px solid var(--border); overflow-y: auto; }
 .brand { font-size: 1.05rem; padding: 0 .6rem; color: var(--text-strong); }
-.sidebar nav { display: grid; gap: 1rem; flex: 1; align-content: start; }
+.sidebar nav { display: grid; gap: 1rem; flex: 1; align-content: start; min-height: 8rem; overflow-y: auto; }
 .nav-group { display: grid; gap: .1rem; }
-.nav-title { padding: 0 .6rem .25rem; font-size: .72rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.nav-title { display: flex; align-items: center; gap: .4rem; border: 0; border-radius: 6px; background: none; text-align: left; padding: .2rem .6rem; font-size: .72rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.nav-title::after { content: ""; order: 1; margin-left: auto; width: .35rem; height: .35rem; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-.1rem) rotate(45deg); }
+.nav-title[aria-expanded="false"]::after { transform: rotate(-45deg); }
+.nav-title:hover { background: var(--hover); }
 .sidebar a.tab { display: flex; justify-content: space-between; align-items: center; border: 0; border-radius: 6px; background: none; padding: .4rem .6rem; }
 .sidebar a.tab:hover { background: var(--hover); }
 .sidebar a.tab.active { background: var(--tint); color: var(--text-strong); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
-.account { display: grid; gap: .5rem; padding: .8rem .6rem 0; border-top: 1px solid var(--border-soft); }
-.account .row { flex-wrap: wrap; }
+.account { display: grid; align-content: start; gap: .5rem; padding-top: .8rem; border-top: 1px solid var(--border-soft); flex: none; box-sizing: border-box; height: var(--account, auto); max-height: 60vh; overflow-y: auto; }
+.account .nav-title { font-size: .92rem; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.account .row { flex-wrap: wrap; padding: 0 .6rem; }
 .brand-row { display: flex; justify-content: space-between; align-items: center; }
 .menu-button { display: none; }
 /* Out of sight until the keyboard reaches it. */
@@ -52,6 +58,8 @@ main:focus { outline: none; }
   .shell { grid-template-columns: minmax(0, 1fr); align-content: start; }
   .sidebar { position: static; height: auto; padding: .7rem .8rem; border-right: 0; border-bottom: 1px solid var(--border); }
   .menu-button { display: inline-block; }
+  .sidebar nav { overflow-y: visible; }
+  .account { height: auto; max-height: none; }
   .sidebar:not(.open) nav, .sidebar:not(.open) .account { display: none; }
   main { padding: 1.1rem 1rem; }
 }
@@ -87,7 +95,7 @@ button.danger { background: var(--danger); color: #fff; border-color: var(--dang
 /* Something that cannot be undone, before its first click: red words, no red block, so it does not shout. */
 button.danger-quiet { color: var(--danger-text); border-color: var(--danger-border); }
 .tab.active { background: var(--tint); border-color: var(--accent); }
-a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, .divider:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 a { color: var(--link); }
 /* What just happened, or what a page is waiting for. */
 .notice { background: var(--tint); border: 1px solid var(--tint-border); border-radius: 6px; padding: .5rem .8rem; margin: .6rem 0; }
@@ -137,7 +145,8 @@ button:disabled { opacity: .45; cursor: default; }
 /* Run page */
 main.wide { max-width: 1600px; }
 .wrapping { flex-wrap: wrap; align-items: center; }
-.run-title { margin: .6rem 0; overflow-wrap: anywhere; font-size: 1.25rem; }
+/* What can be done with the run goes below its name before the name breaks into bits. */
+.run-title { flex: 1 1 18rem; margin: .6rem 0; overflow-wrap: anywhere; font-size: 1.25rem; }
 button.link { border: 0; background: none; padding: 0; color: var(--link); text-align: left; overflow-wrap: anywhere; }
 table.clickable tbody tr { cursor: pointer; } table.clickable tbody tr:hover { background: var(--hover); }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .6rem; margin-top: .6rem; }
@@ -177,29 +186,54 @@ button.tl-row:hover, button.tl-row:focus-visible { background: var(--hover); }
 .history { list-style: none; padding: 0; margin: .5rem 0; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
 .history li + li { border-top: 1px solid var(--border-soft); }
 .history-line { display: flex; gap: .6rem; align-items: baseline; width: 100%; border: 0; border-radius: 0; background: none; text-align: left; font: inherit; font-size: .88rem; padding: .45rem .6rem; color: inherit; }
+.history-line .grow { min-width: 0; overflow-wrap: anywhere; }
 .history-line:hover { background: var(--hover); }
 .history-body { padding: 0 .8rem .8rem; display: grid; gap: .5rem; min-width: 0; }
 .history-body p { margin: .2rem 0; }
 .call { display: grid; gap: .4rem; border: 1px solid var(--border); border-radius: 6px; padding: .6rem; min-width: 0; }
 .chip { font-size: .72rem; border: 1px solid var(--border); border-radius: 999px; padding: 0 .45rem; color: var(--muted); white-space: nowrap; }
 
-/* Chat beside its run */
-.chat-split { display: grid; grid-template-columns: minmax(20rem, 2fr) 3fr; gap: 1.2rem; align-items: start; }
+/* Chat beside its run, with a divider between them that is dragged (layout.ts). */
+.chat-page { container-type: inline-size; }
+.chat-bar { justify-content: space-between; margin-bottom: .8rem; white-space: nowrap; }
+.chat-bar, .chat-bar > .row { flex-wrap: wrap; }
+.chat-split { display: grid; grid-template-columns: clamp(18rem, var(--chat), 100% - 20rem) 1.2rem minmax(0, 1fr); align-items: start; }
 .chat-split > div { min-width: 0; }
-.chat { display: flex; flex-direction: column; gap: .6rem; position: sticky; top: 1rem; max-height: calc(100vh - 6rem); }
-.chat > .button { align-self: flex-start; }
+.chat { display: flex; flex-direction: column; gap: .6rem; position: sticky; top: 1rem; max-height: calc(100vh - 7rem); }
+.divider { align-self: stretch; cursor: col-resize; touch-action: none; border-radius: 6px; }
+.divider::before { content: ""; display: block; position: sticky; top: calc(50vh - 1.5rem); width: 4px; height: 3rem; margin: 0 auto; border-radius: 2px; background: var(--border-control); }
+.divider:hover::before, .divider.held::before, .divider:focus-visible::before { background: var(--accent); }
+.shell:has(.divider.held) { cursor: col-resize; user-select: none; }
+/* Between panels that stand one above the other: on the lower one's upper line, taking no room of its own. */
+.divider.across { flex: none; align-self: auto; cursor: row-resize; height: .7rem; margin: -.35rem 0 -1.35rem; z-index: 1; }
+.divider.across::before { position: relative; top: calc(.35rem - 2px); width: 3rem; height: 4px; }
+.shell:has(.across.held) { cursor: row-resize; }
+/* Hidden, not taken away: a panel comes back as it was left. */
+.no-chat > .chat, .no-chat > .divider, .no-run > .chat-run, .no-run > .divider { display: none; }
+.no-chat, .no-run { grid-template-columns: minmax(0, 1fr); }
+.no-run > .chat { height: calc(100vh - 7rem); }
+@media (min-width: 801px) {
+  .shell:has(.no-menu) { grid-template-columns: minmax(0, 1fr); }
+  .shell:has(.no-menu) > .sidebar, .shell:has(.no-menu) > .divider { display: none; }
+}
+@media (max-width: 800px) { .wide-only, .shell > .divider, .sidebar > .divider { display: none; } }
 /* Takes what is left of the column, so a long transcript scrolls inside it and the input stays in sight. */
 .conversation { display: flex; flex-direction: column; gap: .6rem; flex: 1; min-height: 0; }
 .transcript { list-style: none; padding: .8rem; margin: 0; overflow: auto; display: flex; flex-direction: column; gap: .5rem; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; flex: 1; min-height: 12rem; }
 .said { display: flex; flex-direction: column; align-items: flex-start; }
 .said-user { align-items: flex-end; }
 .said-ended { align-items: center; }
-.bubble { margin: 0; padding: .5rem .8rem; border-radius: 12px; background: var(--chip); max-width: 85%; overflow-wrap: anywhere; }
+.bubble { margin: 0; padding: .5rem .8rem; border-radius: 12px; background: var(--chip); max-width: min(85%, 52rem); overflow-wrap: anywhere; }
 .bubble p { margin: .1rem 0; }
 .said-user .bubble { background: var(--accent); color: #fff; }
 .said-user .bubble a { color: #fff; }
 .confirm { margin: 0; align-self: stretch; }
-@media (max-width: 900px) { .chat-split { grid-template-columns: 1fr; } .chat { position: static; max-height: none; } }
+/* Too narrow for both side by side, whether the window is or the menu is wide. */
+@container (max-width: 39.2rem) {
+  .chat-split { grid-template-columns: minmax(0, 1fr); gap: 1.2rem; }
+  .divider { display: none; }
+  .chat { position: static; max-height: none; }
+}
 /* A link that covers its table row, so the whole row opens it. */
 table.clickable tbody tr { position: relative; }
 a.row-link::after { content: ""; position: absolute; inset: 0; }
