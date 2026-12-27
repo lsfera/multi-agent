@@ -5,6 +5,7 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { describe, expect, it, vi } from "vitest"
 import { createApp, demoUsers, DevAuthenticator } from "../src"
+import { MAX_DELIVERY_ATTEMPTS } from "../src/domain/events"
 import { jobId, runId, tenantId } from "../src/domain/ids"
 import { manualRunId } from "../src/domain/run-ids"
 import { poolsOf, type Scopes, ScopesSchema } from "../src/domain/scopes"
@@ -165,8 +166,9 @@ describe("pools", () => {
     expect(["", "a b", "Apart", "../x"].map(named)).toEqual([false, false, false, false])
   })
 
-  it("are measured by their busiest tenant, for OpenTelemetry", async () => {
+  it("are measured by their busiest tenant, for OpenTelemetry, and so are the events that wait for a person", async () => {
     const points: Array<{ pool: string; runs: number }> = []
+    const parked: number[] = []
     const server = createServer((req, res) => {
       let body = ""
       req.on("data", (d) => (body += d))
@@ -177,6 +179,9 @@ describe("pools", () => {
           )
           for (const p of all.find((m: any) => m.name === "agent_platform.pool.runs_at_work")?.gauge.dataPoints ?? []) {
             points.push({ pool: p.attributes[0].value.stringValue, runs: Number(p.asDouble ?? p.asInt) })
+          }
+          for (const p of all.find((m: any) => m.name === "agent_platform.events.parked")?.gauge.dataPoints ?? []) {
+            parked.push(Number(p.asDouble ?? p.asInt))
           }
         }
         res.setHeader("content-type", "application/json").end("{}")
@@ -193,11 +198,15 @@ describe("pools", () => {
     )
     const lead = runOf(acme, "running")
     for (const r of [lead, runOf(acme, "running", { parent: lead.id }), runOf(globex, "running")]) await t.put(r)
-    await t.app.measurePools()
+    for (let n = 0; n < MAX_DELIVERY_ATTEMPTS; n++) {
+      await Effect.runPromise(t.store.eventFailed(`run-started:${lead.id}`))
+    }
+    await t.app.measure()
     await t.app.dispose() // what is measured leaves at the latest now
     server.closeAllConnections()
     server.close()
     expect(points.slice(-2).sort((a, b) => a.pool.localeCompare(b.pool)))
       .toEqual([{ pool: "apart", runs: 0 }, { pool: "shared", runs: 2 }])
+    expect(parked.at(-1)).toBe(1)
   })
 })

@@ -514,8 +514,8 @@ export function createApp(rawDeps: Deps) {
       ).then(() => undefined),
     /** Gives the places that came free with nobody to say so to the runs that wait for their turn. */
     giveTurns: () => runtime.runPromise(svc.sweepTurns),
-    /** Measures what the groups of worker machines follow. */
-    measurePools: () => runtime.runPromise(svc.measurePools),
+    /** Measures what the groups of worker machines follow, and what waits for a person to look at it. */
+    measure: () => runtime.runPromise(Effect.andThen(svc.measurePools, svc.measureEvents)),
     /** Removes the events delivered a week ago. */
     pruneEvents: () => runtime.runPromise(svc.pruneDeliveredEvents).then(() => undefined),
     /** Closes the runs whose workflow ended without saying how. */

@@ -403,6 +403,8 @@ export interface OutboxStore {
   eventDelivered(id: string): Effect.Effect<void, Unavailable>
   /** A handler failed on it: counted, and tried again until the limit. Returns how many failures it has now. */
   eventFailed(id: string): Effect.Effect<number, Unavailable>
+  /** How many failed too often and are offered no more, until a person looks. */
+  countParkedEvents(): Effect.Effect<number, Unavailable>
   /** Takes away what was delivered before `before` (an ISO time), and says how many. Parked events stay. */
   pruneEvents(before: string): Effect.Effect<number, Unavailable>
 }

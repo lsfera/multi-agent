@@ -147,6 +147,10 @@ export class MemoryStore implements Store {
       return out.slice(0, limit)
     })
   eventTaken = (id: string, handler: string) => Effect.sync(() => void this.outbox.get(id)?.takenBy.add(handler))
+  countParkedEvents = () =>
+    Effect.sync(() =>
+      [...this.outbox.values()].filter((e) => !e.delivered && e.attempts >= MAX_DELIVERY_ATTEMPTS).length
+    )
   pruneEvents = (before: string) =>
     Effect.sync(() => {
       let n = 0

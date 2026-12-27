@@ -716,7 +716,12 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       expect(await kinds(store)).toEqual([])
       await rewind()
       expect(await kinds(store)).toEqual(["RunStarted", "RunEnded"])
-      for (let i = 0; i < MAX_DELIVERY_ATTEMPTS; i++) await run(store.eventFailed(`run-started:${r.id}`)) // parked
+      const parked = await run(store.countParkedEvents())
+      for (let failures = 1; failures < MAX_DELIVERY_ATTEMPTS;) {
+        expect(await run(store.countParkedEvents())).toBe(parked)
+        failures = await run(store.eventFailed(`run-started:${r.id}`))
+      }
+      expect(await run(store.countParkedEvents())).toBe(parked + 1)
       await rewind()
       expect(await kinds(store)).toEqual([]) // RunEnded stays behind it, for a person to decide
     })

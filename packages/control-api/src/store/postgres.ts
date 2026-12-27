@@ -927,6 +927,13 @@ export class PostgresStore implements Store {
       .pipe(
         Effect.map((rows) => Number((rows[0] as { attempts?: unknown } | undefined)?.attempts ?? 0))
       )
+  countParkedEvents = () =>
+    this.q("SELECT count(*)::int AS n FROM outbox WHERE delivered_at IS NULL AND attempts >= $1", [
+      MAX_DELIVERY_ATTEMPTS
+    ]).pipe(
+      Effect.flatMap(countRows),
+      Effect.map(([row]) => row?.n ?? 0)
+    )
   pruneEvents = (before: string) =>
     this.q("DELETE FROM outbox WHERE delivered_at IS NOT NULL AND created_at < $1 RETURNING seq", [before]).pipe(
       Effect.map((rows) => rows.length)
