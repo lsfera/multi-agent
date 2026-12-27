@@ -4,7 +4,7 @@ import { TelemetryLive } from "@agent-platform/telemetry"
 import { serve } from "@hono/node-server"
 import { Cause, Clock, Config, Effect, Exit, Fiber, Option, Redacted, Schedule } from "effect"
 import { readFile } from "node:fs/promises"
-import { authMode, demoUsers, DevAuthenticator, listenHost, NoSignIn } from "../domain/auth"
+import { authMode, demoUsers, DevAuthenticator, installationGroup, listenHost, NoSignIn } from "../domain/auth"
 import { Unavailable } from "../domain/errors"
 import { tenantId } from "../domain/ids"
 import { poolQueryable } from "../store/migrations"
@@ -138,6 +138,10 @@ const main = Effect.scoped(Effect.gen(function*() {
       const clientId = yield* Config.String("OIDC_CLIENT_ID")
       const userClaim = yield* Config.String("OIDC_USER_CLAIM").pipe(Config.withDefault("email"))
       const directoryFile = yield* Config.option(Config.String("OIDC_DIRECTORY_FILE"))
+      const operators = installationGroup(
+        Option.getOrUndefined(yield* Config.option(Config.String("INSTALLATION_GROUP")))
+      )
+      if (operators instanceof NoSignIn) return yield* Effect.fail(operators)
       const found = yield* discover(iss)
       const jwksUri = yield* Config.String("OIDC_JWKS_URI").pipe(Config.withDefault(found.jwks_uri)) // override when the server reaches the IdP by another name
       if (Option.isSome(directoryFile)) {
@@ -146,13 +150,13 @@ const main = Effect.scoped(Effect.gen(function*() {
         )
       }
       const mapping = yield* Option.match(directoryFile, {
-        onNone: () => Effect.succeed(groupsMapping(userClaim)),
+        onNone: () => Effect.succeed(groupsMapping(userClaim, operators)),
         onSome: (file) =>
           Effect.tryPromise({
             try: async () => JSON.parse(await readFile(file, "utf8")) as unknown,
             catch: (cause) => new Unavailable({ cause })
           })
-            .pipe(Effect.flatMap((raw) => directoryMapping(raw, userClaim)))
+            .pipe(Effect.flatMap((raw) => directoryMapping(raw, userClaim, operators)))
       })
       return {
         auth: new OidcAuthenticator({ issuer: iss, clientId, jwksUri, mapping }),

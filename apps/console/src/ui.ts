@@ -204,8 +204,8 @@ export const When = Html.component({
     )
 })
 
-/** `When` keyed by the moment, for a list. */
-export const when = <M>(h: Html.H<M>, iso: string) => When(h, { key: iso, props: { iso } })
+/** `When` keyed by the moment, for a list. `of`: whose moment it is, on a page where two things may have the same. */
+export const when = <M>(h: Html.H<M>, iso: string, of = "") => When(h, { key: `${of}${iso}`, props: { iso } })
 
 // ---- A button for what cannot be undone ----
 

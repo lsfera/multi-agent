@@ -43,7 +43,7 @@ only what they let you do. To get another role, ask whoever manages accounts; it
 | Manager | decides which jobs may run, for whom, and with which keys | **Start** |
 
 On a development platform there are no accounts: **Sign in** offers demo people instead. Alice approves, Bob operates,
-Carol is the tenant admin and Mia the manager.
+Carol is the tenant admin and Mia the manager. Olga runs the platform and has no role in any organization.
 
 ## Approving
 
@@ -134,6 +134,10 @@ Point at a chart, or go through it with the arrow keys, to read the numbers of o
 - A team counts as one run. Its members count under **By agent**, each time they were given a task.
 - **Trials and tests too** adds what was only tried. It costs tokens as well.
 - What you chose is in the page's address, so a link you send shows the same.
+
+**Installation** is the same for every organization on the platform together, and only those who run the platform have it.
+It shows the organizations' names (there they are called tenants) and numbers, and nothing of what their agents do. It also says what each has going now, and
+how the machines are doing.
 
 ## Your first agent, from a ready-made pack
 

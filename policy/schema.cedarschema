@@ -31,6 +31,7 @@ action "tools/call" appliesTo {
 entity User in [Tenant] {
   tenant: Tenant,
   roles: Set<String>,          // "approver" | "operator" | "tenant_admin"
+  installation: Bool,          // one of those who run the platform (the operator's group, INSTALLATION_GROUP)
 };
 entity Approval in [Tenant] {
   tenant: Tenant,
@@ -93,6 +94,9 @@ action "runs/read" appliesTo { principal: [User], resource: [Run], context: {} }
 action "runs/kill" appliesTo { principal: [User], resource: [Run], context: {} };
 action "runs/reply" appliesTo { principal: [User], resource: [Run], context: {} };   // answer a conversation, or end it
 action "dashboard/read" appliesTo { principal: [User], resource: [Settings], context: {} };   // the tenant's numbers; no run
+// All tenants together, in no tenant: the only thing there is of this kind.
+entity Installation;
+action "installation/read" appliesTo { principal: [User], resource: [Installation], context: {} };   // numbers by tenant; no run
 action "agents/read" appliesTo { principal: [User], resource: [Settings], context: {} };
 action "agents/try" appliesTo { principal: [User], resource: [Definition], context: {} };   // run an agent as a trial
 action "tests/read" appliesTo { principal: [User], resource: [Definition], context: {} };   // an agent's tests, content included

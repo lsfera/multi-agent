@@ -177,6 +177,8 @@ describe("the two stores", () => {
       runs.push(run(
         lead ? `${lead.id}.${i}.0` : random(5) === 0 ? `free-${i}` : manualRunId(jobId(pick(["j1", "j2"])), uuid),
         {
+          // A team's members are its lead's tenant's.
+          tenant: lead?.tenant ?? tenantId(i % 4 === 3 ? "globex" : "acme"),
           agentId: pick(["a", "b", "c"]),
           startedAt: new Date(start + random(5 * 86_400) * 1000).toISOString(),
           status,
@@ -246,6 +248,16 @@ describe("the two stores", () => {
       runsSeen += Object.values(p!.total.ends).reduce((a, b) => a + b, 0)
     }
     expect(runsSeen).toBeGreaterThan(500)
+    for (const trials of [true, false]) {
+      const [p, m] = await Promise.all(both.map((s) => go(s.readAllStats({ bounds, trials }))))
+      expect(close(p)).toEqual(close(m))
+      // Each tenant's line says what its own dashboard does.
+      expect(p!.tenants.map((t) => t.id).sort()).toEqual(["acme", "globex"])
+      for (const { id, ...line } of p!.tenants) {
+        const { approvals: _, ...own } = (await go(postgres.readStats({ tenant: tenantId(id), bounds, trials }))).total
+        expect(close(line)).toEqual(close(own))
+      }
+    }
   })
 })
 

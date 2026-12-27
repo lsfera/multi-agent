@@ -14,7 +14,7 @@ import { BadRequest, Conflict, Forbidden, type Unavailable } from "../domain/err
 import type { Job } from "../domain/jobs"
 import { awayWords, isAtWork } from "../domain/moves"
 import { noScopes, type Scopes } from "../domain/scopes"
-import type { Stats, StatsQuery } from "../domain/stats"
+import type { AllStats, AllStatsQuery, Stats, StatsQuery } from "../domain/stats"
 import { isLimited, type TurnLimits } from "../domain/turns"
 import type { Approval, Run, User } from "../domain/types"
 import type { Version } from "../domain/versions"
@@ -45,15 +45,17 @@ export class SchedulesTag extends Context.Service<SchedulesTag, {
 /** A dashboard's numbers, each answer kept for some seconds: however many people look, they are counted once. */
 export class StatsTag extends Context.Service<StatsTag, {
   readonly read: (q: StatsQuery) => Effect.Effect<Stats, Unavailable>
+  readonly readAll: (q: AllStatsQuery) => Effect.Effect<AllStats, Unavailable>
 }>()("api/Stats") {}
-const statsKept = (store: Store) =>
+const kept = <Q, A>(read: (q: Q) => Effect.Effect<A, Unavailable>) =>
   Effect.map(
-    Cache.makeWith((key: string) => store.readStats(JSON.parse(key) as StatsQuery), {
+    Cache.makeWith((key: string) => read(JSON.parse(key) as Q), {
       capacity: 200,
       timeToLive: (exit) => exit._tag === "Success" ? "5 seconds" : 0
     }),
-    (kept) => ({ read: (q: StatsQuery) => Cache.get(kept, JSON.stringify(q)) })
+    (answers) => (q: Q) => Cache.get(answers, JSON.stringify(q))
   )
+const statsKept = (store: Store) => Effect.all({ read: kept(store.readStats), readAll: kept(store.readAllStats) })
 export type ApiServices =
   | StoreTag
   | StatsTag
@@ -108,19 +110,26 @@ export const authenticate = (header: string | undefined) =>
     Effect.tap((u) => Effect.annotateCurrentSpan({ userId: u.id, tenant: u.tenant }))
   )
 
+type Asked = Parameters<typeof isAllowed>[2]
 /** Cedar check. A Cedar error is a denial (fail closed), never a pass. */
-export const allowed = (user: User, action: ConsoleAction, resource: ResourceRef, ctx?: Record<string, boolean>) =>
+export const allowed = (user: User, action: ConsoleAction, resource: Asked, ctx?: Record<string, boolean>) =>
   isAllowed(user, action, resource, ctx).pipe(
     // Fail closed, but never silently: a broken policy must be visible, not look like "everyone is forbidden".
     Effect.tapError((e) =>
       Effect.logWarning("cedar evaluation failed, denying").pipe(
-        Effect.annotateLogs({ action, userId: user.id, tenant: resource.tenant, cause: String(e) })
+        Effect.annotateLogs({
+          action,
+          userId: user.id,
+          tenant: user.tenant,
+          resource: `${resource.type}::${resource.id}`,
+          cause: String(e)
+        })
       )
     ),
     Effect.orElseSucceed(() => false)
   )
 /** An enforcement decision, so it is logged: every refusal, and every allowed action that is not a read. */
-export const require_ = (user: User, action: ConsoleAction, resource: ResourceRef, ctx?: Record<string, boolean>) =>
+export const require_ = (user: User, action: ConsoleAction, resource: Asked, ctx?: Record<string, boolean>) =>
   allowed(user, action, resource, ctx).pipe(
     Effect.tap((ok) => {
       const log = ok && action.endsWith("/read") ? Effect.logDebug("authorization") : Effect.logInfo("authorization")

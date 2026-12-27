@@ -18,7 +18,7 @@ import type { MoveState, TenantMove } from "../domain/moves"
 import { announced, type Served } from "../domain/registrations"
 import { isEnded } from "../domain/run"
 import { jobOfRun } from "../domain/run-ids"
-import { type StatsQuery, StatsSheet } from "../domain/stats"
+import { type AllStatsQuery, byTenant, type StatsQuery, StatsSheet } from "../domain/stats"
 import type { RunSums } from "../domain/sums"
 import { nextTurns, type TurnLimits } from "../domain/turns"
 import type {
@@ -345,13 +345,21 @@ const BY_AGENT = 6
 const BY_NONE = 7
 const grouped = { by: Schema.Number, slot: Schema.NullOr(Schema.Number), job: Schema.NullOr(Schema.String) }
 const Percentiles = Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Number)))
-/** The runs of a query (domain/stats.ts): `$1` the tenant, `$2` the bounds, `$3` a job, `$4` an agent, `$5` trials too. */
+/**
+ * Whose runs are counted: a tenant's (`$1`), or every tenant's, each with its tenant's name for its job's (`$1` is then
+ * null, and a question that names no tenant by mistake finds nothing).
+ */
+const OF_TENANT = { is: "tenant = $1", job: "coalesce(job_id, '')", agent: "agent_id" }
+const OF_ALL = { is: "$1::text IS NULL", job: "tenant", agent: "''::text" }
+/** The runs of a query (domain/stats.ts): `$2` the bounds, `$3` a job, `$4` an agent, `$5` trials too. */
 // `greatest` leaves a NULL out, so a run without an end would have taken no time at all.
-const COUNTED_RUNS = `SELECT id, width_bucket(started_at, $2::timestamptz[]) - 1 AS slot, coalesce(job_id, '') AS job,
-    agent_id AS agent, parent IS NULL OR $4::text IS NOT NULL AS alone,
+const countedRuns = (
+  of: typeof OF_TENANT
+) => `SELECT id, width_bucket(started_at, $2::timestamptz[]) - 1 AS slot, ${of.job} AS job,
+    ${of.agent} AS agent, parent IS NULL OR $4::text IS NOT NULL AS alone,
     CASE WHEN status IN ('succeeded', 'failed', 'cancelled') THEN coalesce(outcome, status) ELSE 'open' END AS "end",
     CASE WHEN ended_at IS NOT NULL THEN greatest(0, extract(epoch FROM ended_at - started_at)) END::float8 AS seconds
-  FROM runs WHERE tenant = $1 AND started_at >= ($2::timestamptz[])[1]
+  FROM runs WHERE ${of.is} AND started_at >= ($2::timestamptz[])[1]
     AND started_at < ($2::timestamptz[])[cardinality($2::timestamptz[])]
     AND ($3::text IS NULL OR coalesce(job_id, '') = $3) AND ($4::text IS NULL OR agent_id = $4) AND ($5 OR NOT trial)`
 
@@ -909,9 +917,22 @@ export class PostgresStore implements Store {
         ])
       }
     })
-  readStats = (q: StatsQuery) => {
-    const asked = [q.tenant, q.bounds, q.job ?? null, q.agent ?? null, q.trials]
-    const sheet = new StatsSheet(q.bounds.length - 1)
+  readStats = (q: StatsQuery) => this.count(OF_TENANT, [q.tenant, q.bounds, q.job ?? null, q.agent ?? null, q.trials])
+  readAllStats = (q: AllStatsQuery) =>
+    this.count(OF_ALL, [null, q.bounds, null, null, q.trials]).pipe(Effect.map(byTenant))
+  private count = (
+    of: typeof OF_TENANT,
+    asked: [
+      tenant: TenantId | null,
+      bounds: ReadonlyArray<string>,
+      job: string | null,
+      agent: string | null,
+      trials: boolean
+    ]
+  ) => {
+    const [tenant, bounds] = asked
+    const counted = countedRuns(of)
+    const sheet = new StatsSheet(bounds.length - 1)
     /** What a row that is grouped by one of the three is about. */
     const about = (r: { by: number; slot: number | null; job: string | null; agent: string | null }) =>
       r.by === BY_SLOT
@@ -920,7 +941,7 @@ export class PostgresStore implements Store {
         ? sheet.job(r.job ?? "")
         : sheet.agent(r.agent ?? "")
     const ends = this.q(
-      `WITH r AS (${COUNTED_RUNS})
+      `WITH r AS (${counted})
         SELECT grouping(slot, job, agent) AS by, slot, job, agent, "end",
           (CASE WHEN grouping(agent) = 0 THEN count(*) ELSE count(*) FILTER (WHERE alone) END)::float8 AS n
         FROM r GROUP BY GROUPING SETS ((slot, "end"), (job, "end"), (agent, "end"))`,
@@ -935,7 +956,7 @@ export class PostgresStore implements Store {
       })
     )
     const times = this.q(
-      `WITH r AS (${COUNTED_RUNS}), alone AS (SELECT * FROM r WHERE alone)
+      `WITH r AS (${counted}), alone AS (SELECT * FROM r WHERE alone)
         SELECT grouping(slot, job) * 2 + 1 AS by, slot, job, NULL AS agent,
             percentile_cont(ARRAY[0.5, 0.95]) WITHIN GROUP (ORDER BY seconds) AS p
           FROM alone GROUP BY GROUPING SETS ((slot), (job), ())
@@ -954,7 +975,7 @@ export class PostgresStore implements Store {
       })
     )
     const tokens = this.q(
-      `WITH r AS (${COUNTED_RUNS})
+      `WITH r AS (${counted})
         SELECT grouping(slot, job, agent) AS by, slot, job, agent, provider, model, sum(calls)::float8 AS calls,
           sum(input_tokens)::float8 AS input, sum(output_tokens)::float8 AS output
         FROM r JOIN run_usage u ON u.run_id = r.id
@@ -980,8 +1001,8 @@ export class PostgresStore implements Store {
             r.status IN ('succeeded', 'failed', 'cancelled') AS over,
             CASE WHEN a.status <> 'pending' AND a.decided_at IS NOT NULL
               THEN greatest(0, extract(epoch FROM a.decided_at - a.asked_at)) END::float8 AS seconds
-          FROM approvals a JOIN runs r ON r.id = a.run_id
-          WHERE a.tenant = $1 AND r.tenant = $1 AND a.asked_at >= ($2::timestamptz[])[1]
+          FROM (SELECT * FROM approvals WHERE ${of.is}) a JOIN runs r ON r.id = a.run_id AND r.tenant = a.tenant
+          WHERE a.asked_at >= ($2::timestamptz[])[1]
             AND a.asked_at < ($2::timestamptz[])[cardinality($2::timestamptz[])]
             AND ($3::text IS NULL OR coalesce(r.job_id, '') = $3) AND ($4::text IS NULL OR r.agent_id = $4)
             AND ($5 OR NOT r.trial))
@@ -1004,10 +1025,10 @@ export class PostgresStore implements Store {
     // Where the runs of before this version are still being counted, the newest of them. One that has just ended is not
     // waited for: it is counted within the minute.
     const since = this.q(
-      `SELECT max(started_at) AS at FROM runs WHERE tenant = $1 AND NOT counted
+      `SELECT max(started_at) AS at FROM runs WHERE ${of.is} AND NOT counted
           AND status IN ('succeeded', 'failed', 'cancelled')
           AND (ended_at IS NULL OR ended_at < now() - interval '5 minutes') AND started_at >= $2::timestamptz`,
-      [q.tenant, q.bounds[0]]
+      [tenant, bounds[0]]
     ).pipe(
       Effect.flatMap(sinceRows),
       Effect.map(([row]) => void (sheet.completeFrom = row?.at == null ? undefined : iso(row.at)))

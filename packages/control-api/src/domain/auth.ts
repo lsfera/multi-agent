@@ -1,3 +1,4 @@
+import { RoleSchema } from "@agent-platform/contracts"
 import { Clock, Data, Effect, Option, Schema } from "effect"
 import { createHmac, timingSafeEqual } from "node:crypto"
 import { Unauthenticated, type Unavailable } from "./errors"
@@ -26,6 +27,23 @@ export const authMode = (
     : new NoSignIn({
       reason: "set OIDC_ISSUER to sign people in, or AUTH_MODE=dev for the demo accounts (development only)"
     })
+}
+
+export const isRole = Schema.is(RoleSchema)
+
+/**
+ * The identity provider's group of those who run the platform (INSTALLATION_GROUP). Unset or empty: there is none. It has to
+ * be a group of its own: one that gives a role in a tenant would show every tenant to all who have that role there.
+ */
+export const installationGroup = (name: string | undefined): string | undefined | NoSignIn => {
+  const group = name?.trim()
+  if (!group) return undefined
+  const role = /:([^:]*)$/.exec(group)?.[1]
+  return role !== undefined && isRole(role)
+    ? new NoSignIn({
+      reason: `INSTALLATION_GROUP is "${group}", which gives people a role in a tenant: name a group of its own`
+    })
+    : group
 }
 
 /**
@@ -108,5 +126,7 @@ export const demoUsers: User[] = [
     tenant: tenantId("globex"),
     roles: ["approver", "operator", "tenant_admin"],
     displayName: "Zed (other tenant)"
-  }
+  },
+  // Runs the platform and works for none of its tenants: has one of their own, with nothing in it.
+  { id: "olga", tenant: tenantId("platform"), roles: [], installation: true, displayName: "Olga (runs the platform)" }
 ]

@@ -70,6 +70,23 @@ describe("OIDC authenticator", () => {
     expect((await check(authn(), await token()))._tag).toBe("Failure")
   })
 
+  it("knows those who run the platform by the group the operator names, which gives them no tenant and no role", async () => {
+    const who = async (groups: ReadonlyArray<string>, group?: string) => {
+      const r = await check(authn(groupsMapping("email", group)), await sign({ ...alice, groups }))
+      return r._tag === "Success" ? r.success : undefined
+    }
+    const both = ["acme:approver", "platform:team"]
+    expect(await who(both, "platform:team")).toMatchObject({ tenant: "acme", roles: ["approver"], installation: true })
+    expect(await who(["acme:approver"], "platform:team")).not.toHaveProperty("installation")
+    expect(await who(["acme:approver", "staff"])).not.toHaveProperty("installation")
+    expect(await who(["platform:team"], "platform:team")).toBeUndefined()
+    // Whoever works for no tenant: one of their own, by a group whose role means nothing (docs/hosts.md).
+    expect(await who(["platform:staff", "platform-team"], "platform-team"))
+      .toMatchObject({ tenant: "platform", roles: [], installation: true })
+    // Without the setting it is a second tenant's group like any other.
+    expect(await who(both)).toBeUndefined()
+  })
+
   it("rejects missing and malformed headers", async () => {
     const a = authn()
     expect((await Effect.runPromise(Effect.result(a.authenticate(undefined))))._tag).toBe("Failure")
@@ -83,6 +100,14 @@ describe("OIDC authenticator", () => {
     const a = authn(mapping)
     expect((await check(a, await sign(alice)))._tag).toBe("Success")
     expect((await check(a, await sign({ ...alice, email: "mallory@acme.test" })))._tag).toBe("Failure")
+    const groups = { "alice@acme.test": { tenant: "acme", roles: [], groups: ["platform-team"] } }
+    for (
+      const [group, installation] of [["platform-team", true], ["staff", undefined], [undefined, undefined]] as const
+    ) {
+      const b = authn(await Effect.runPromise(directoryMapping(groups, "email", group)))
+      const r = await check(b, await sign(alice))
+      expect(r._tag === "Success" && r.success.installation, String(group)).toBe(installation)
+    }
     expect((await Effect.runPromise(Effect.result(directoryMapping({ x: { tenant: "acme", roles: ["root"] } }))))._tag)
       .toBe("Failure")
   })

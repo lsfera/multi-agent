@@ -15,7 +15,7 @@ import type { ToolHost } from "../domain/installs"
 import type { Job } from "../domain/jobs"
 import type { MoveState, TenantMove } from "../domain/moves"
 import type { Served, Standing } from "../domain/registrations"
-import type { Stats, StatsQuery } from "../domain/stats"
+import type { AllStats, AllStatsQuery, Stats, StatsQuery } from "../domain/stats"
 import type { RunSums } from "../domain/sums"
 import type { TurnLimits } from "../domain/turns"
 import type {
@@ -241,6 +241,8 @@ export interface StatsStore {
   countRun(id: RunId, sums: RunSums): Effect.Effect<void, Unavailable>
   /** Counts a tenant's runs and approvals (`statsOf`, domain/stats.ts, says how). */
   readStats(q: StatsQuery): Effect.Effect<Stats, Unavailable>
+  /** Counts those of every tenant. */
+  readAllStats(q: AllStatsQuery): Effect.Effect<AllStats, Unavailable>
 }
 
 /** An audit entry about something else of a tenant's than a run. */

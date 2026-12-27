@@ -478,6 +478,25 @@ On machines of your own a person adds one: a file in `workers/` and a release. U
 free. A cloud's group of machines can follow the number; how is not written yet (D5 of [deployment-plan.md](deployment-plan.md)). Keep two machines
 at least, so that one can be lost, and look at their memory and processor too: the number knows neither.
 
+## Seeing the whole installation
+
+The console has a page for whoever runs the platform, **Installation**: what every tenant has going now, how many runs
+each had and how they ended over a day up to a year, the pools with their busiest tenant, the machines with tool servers and when each
+was last heard, tenants being moved, and events that could not be delivered. Nobody has it until you name a group of your sign-in
+provider:
+
+```
+platform/settings.env    INSTALLATION_GROUP=platform-team
+```
+
+- **Whoever is in that group sees every tenant's name and numbers**, and nothing else of theirs: no run, no person, no
+  name of a job, an agent or a model. *Con:* how busy each customer is can be a secret too. If a contract says so, leave
+  the group out.
+- **It is a group of its own.** One that gives a role in a tenant, as `acme:operator` does, would show every tenant to all
+  who have that role, so the API does not start with it.
+- **They need a tenant as well**, like everyone who signs in. For people who work for none of yours make up one with
+  nothing in it: a second group `platform:staff` is enough. It gives them no role, and needs no line in `scopes.json`.
+
 ## Moving a tenant
 
 From an installation that it shares with others to one of its own, or the other way: `move.sh` does both, as both are the same

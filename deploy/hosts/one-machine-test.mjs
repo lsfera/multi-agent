@@ -10,7 +10,7 @@
 //
 // What FROM, PLATFORMS and KEEP do is in test-kit.mjs.
 import { existsSync } from "node:fs"
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { certificate, docker, dueDates, env, nameOf, people, ran, say, stub, test, until, upOn } from "./test-kit.mjs"
 
@@ -68,14 +68,17 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
       })
     )
   await tenantsAre("acme", "globex")
-  await cp(new URL("../compose/dev-directory.json", import.meta.url), join(folder, "platform/directory.json"))
+  const directory = JSON.parse(await readFile(new URL("../compose/dev-directory.json", import.meta.url), "utf8"))
+  directory.carol.groups = ["platform-team"]
+  await put("platform/directory.json", JSON.stringify(directory))
   await put(
     "platform/settings.env",
     env({
       OIDC_ISSUER: issuer,
       OIDC_CLIENT_ID: "console",
       OIDC_USER_CLAIM: "name",
-      OIDC_DIRECTORY_FILE: "/settings/directory.json"
+      OIDC_DIRECTORY_FILE: "/settings/directory.json",
+      INSTALLATION_GROUP: "platform-team"
     })
   )
   const model = env({ OLLAMA_URL: `http://${upstream}:9000`, REST_INTERNAL_HOSTS: upstream })
@@ -137,6 +140,12 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
     `release.sh made a copy, then replaced everything, in ${upgrade.seconds} s`
   )
   await approve(one, "one")
+  const everyone = await ok("carol", "GET", "/api/installation/now")
+  const refused = await Promise.all(["mia", "zed"].map((who) => ask(who, "GET", "/api/installation/now")))
+  check(
+    `${everyone.tenants.map((t) => t.id)}` === "acme,globex" && refused.every((o) => o.status === 403),
+    "whoever is in the operator's group sees every tenant's numbers, and nobody else does"
+  )
 
   say("tool servers, for two tenants")
   const granted = Date.now()

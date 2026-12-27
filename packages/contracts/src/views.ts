@@ -19,7 +19,9 @@ export const UserSchema = Schema.Struct({
   id: Schema.String,
   tenant: TenantIdSchema,
   roles: list(RoleSchema),
-  displayName: Schema.String
+  displayName: Schema.String,
+  /** One of those who run the platform: may see the installation's dashboard. It gives nothing else, in no tenant. */
+  installation: Schema.optional(Schema.Boolean)
 })
 /**
  * The most one tool call may move, in whole units of the tool's currency. No approval lifts it. A tenant admin sets it,
@@ -79,13 +81,20 @@ const ApprovalTallySchema = Schema.Struct({
   seconds: Schema.optional(Schema.Number)
 })
 const NamedTallySchema = Schema.Struct({ ...tally, id: Schema.String })
-/** What a tenant's runs came to over a period. Numbers and the names of jobs, agents and models: nothing of any run. */
-export const DashboardSchema = Schema.Struct({
+/** What runs came to over a period. */
+const past = {
   period: DashboardPeriodSchema,
   step: Schema.Literals(["hour", "day", "month"]),
   /** One for each step, the one under way being the last. `at` is when it began. */
   slots: list(Schema.Struct({ ...tally, at: Schema.String, approvals: ApprovalTallySchema })),
   total: Schema.Struct({ ...tally, approvals: ApprovalTallySchema }),
+  /** Runs that started before this may still lack their times and tokens, as they are still being counted. */
+  completeFrom: Schema.optional(Schema.String)
+}
+export const PastSchema = Schema.Struct(past)
+/** A tenant's. Numbers and the names of jobs, agents and models: nothing of any run. */
+export const DashboardSchema = Schema.Struct({
+  ...past,
   /** The busiest first. An empty id: the runs of no job, as a trial of an agent. */
   jobs: list(NamedTallySchema),
   /** A team's members count here, each as a run of its agent. */
@@ -96,26 +105,71 @@ export const DashboardSchema = Schema.Struct({
     calls: Whole,
     inputTokens: Whole,
     outputTokens: Whole
-  })),
-  /** Runs that started before this may still lack their times and tokens, as they are still being counted. */
-  completeFrom: Schema.optional(Schema.String)
+  }))
 })
-/** What a tenant has going now. A team counts once. */
-export const DashboardNowSchema = Schema.Struct({
+/** What is going now. A team counts once. */
+const going = {
   atWork: Whole,
-  /** How many may be at work at once, when there is a limit. */
-  limit: Schema.optional(Whole),
   queued: Whole,
   waitingApproval: Whole,
   waitingInput: Whole,
-  /** Since when the longest wait for a turn, and for an approval, lasts. */
-  queuedSince: Schema.optional(Schema.String),
+  /** Since when the longest wait for a turn lasts. */
+  queuedSince: Schema.optional(Schema.String)
+}
+/** How many may be at work at once, when there is a limit. */
+const limit = Schema.optional(Whole)
+export const DashboardNowSchema = Schema.Struct({
+  ...going,
+  limit,
+  /** Since when the longest wait for an approval lasts. */
   approvalSince: Schema.optional(Schema.String)
+})
+/**
+ * What the runs of every tenant came to, for whoever runs the platform. The names of tenants and numbers: no run, no
+ * person, and no name of a job, an agent or a model.
+ */
+export const InstallationSchema = Schema.Struct({
+  ...past,
+  /** Every tenant, the busiest first. */
+  tenants: list(NamedTallySchema)
+})
+/** What the installation has going now. The same holds of it. */
+export const InstallationNowSchema = Schema.Struct({
+  total: Schema.Struct(going),
+  /** Every tenant, by its name. `pool`: whose machines work for it; none for a tenant that the settings do not name. */
+  tenants: list(Schema.Struct({ ...going, limit, id: Schema.String, pool: Schema.optional(Schema.String) })),
+  /**
+   * The groups of worker machines. `busiest`: the tenant whose workers have the most runs to do something for, a team's
+   * members and those that no worker has taken up yet included. It is the number that a group of machines follows.
+   */
+  pools: list(Schema.Struct({
+    id: Schema.String,
+    tenants: Whole,
+    busiest: Schema.optional(Schema.Struct({ id: Schema.String, atWork: Whole }))
+  })),
+  /** The machines that have installed tool servers, and when each was last heard. `away`: for longer than it should be. */
+  machines: list(Schema.Struct({
+    id: Schema.String,
+    tenants: Whole,
+    heardAt: Schema.String,
+    away: Schema.Boolean
+  })),
+  /** Tenants that are being moved, or have moved and left their data here. */
+  moves: list(Schema.Struct({
+    id: Schema.String,
+    state: Schema.Literals(["paused", "arriving", "opening", "moved"]),
+    since: Schema.String
+  })),
+  /** Events that could not be delivered, tried again now and then. */
+  undelivered: Whole
 })
 export type DashboardPeriod = typeof DashboardPeriodSchema.Type
 export type Tally = typeof TallySchema.Type
+export type Past = typeof PastSchema.Type
 export type Dashboard = typeof DashboardSchema.Type
 export type DashboardNow = typeof DashboardNowSchema.Type
+export type Installation = typeof InstallationSchema.Type
+export type InstallationNow = typeof InstallationNowSchema.Type
 
 /** How the console signs in: told by the API before anyone is signed in. */
 export const OidcConfigSchema = Schema.Struct({

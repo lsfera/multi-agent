@@ -16,6 +16,7 @@ export type PageId =
   | "Jobs"
   | "Keys"
   | "Settings"
+  | "Installation"
 
 /** Pages are grouped in the menu: the work that comes in, building agents and jobs, and governing the tenant. */
 export type NavGroup = "work" | "build" | "govern"
@@ -25,6 +26,8 @@ export interface Page {
   readonly label: string
   readonly group: NavGroup
   readonly roles: ReadonlyArray<Role>
+  /** Also, or only, for those who run the platform, which is no role in a tenant. */
+  readonly installation?: boolean
 }
 
 export const pages: ReadonlyArray<Page> = [
@@ -46,12 +49,15 @@ export const pages: ReadonlyArray<Page> = [
   { id: "Skills", label: "Skills", group: "build", roles: ["tenant_admin", "operator", "manager"] },
   { id: "Jobs", label: "Jobs", group: "build", roles: ["operator", "tenant_admin", "manager", "approver"] },
   { id: "Keys", label: "Keys", group: "govern", roles: ["tenant_admin", "manager"] },
-  { id: "Settings", label: "Tenant settings", group: "govern", roles: ["tenant_admin"] }
+  { id: "Settings", label: "Tenant settings", group: "govern", roles: ["tenant_admin"] },
+  { id: "Installation", label: "Installation", group: "govern", roles: [], installation: true }
 ]
 
 /** Which pages a user sees. The API still authorizes every call with Cedar; this only shapes the menu. */
 export const visiblePages = (user: User): ReadonlyArray<Page> =>
-  pages.filter((p) => p.roles.some((r) => user.roles.includes(r)))
+  pages.filter((p) =>
+    p.roles.some((r) => user.roles.includes(r)) || (p.installation === true && user.installation === true)
+  )
 
 /** Whether this person has the page, so a link to it is shown only to someone it leads to. */
 export const canOpen = (user: User, id: PageId): boolean => visiblePages(user).some((p) => p.id === id)

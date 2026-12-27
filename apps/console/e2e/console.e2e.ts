@@ -64,6 +64,30 @@ test("the dashboard leads an operator to the runs it counted", async ({ page }) 
   await expect(page.getByRole("link", { name: "run-2" })).toBeVisible()
 })
 
+test("whoever runs the platform sees every tenant's numbers and nothing else, and nobody else sees them", async ({ page }) => {
+  await signIn(page, "Olga (runs the platform)")
+  await expect(page.getByRole("heading", { level: 1, name: "Installation" })).toBeVisible()
+  await expect(page.getByRole("navigation").getByRole("link")).toHaveText(["Installation"])
+  await expect(page.getByRole("heading", { level: 2, name: "Pools of worker machines" })).toBeVisible()
+  // The same tenant's line in both tables: what it has going, and what its runs came to.
+  await expect(page.getByRole("row", { name: /^acme/ })).toHaveCount(2)
+  await expect(page.getByRole("main")).not.toContainText("refund-agent")
+  await page.getByRole("link", { name: "7 days" }).click()
+  await expect(page).toHaveURL(/#\/installation\?period=7d$/)
+  await expect(page.getByRole("link", { name: "7 days" })).toHaveAttribute("aria-current", "true")
+  await page.setViewportSize({ width: 390, height: 800 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  // Another page's address leads back here, and this one's leads a tenant admin to theirs.
+  await page.goto("/#/runs")
+  await expect(page.getByRole("heading", { level: 1, name: "Installation" })).toBeVisible()
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.getByRole("button", { name: "Sign out" }).click()
+  await signIn(page, "Carol (tenant admin)")
+  await page.goto("/#/installation")
+  await expect(page.getByRole("navigation").getByRole("link", { name: "Installation" })).toHaveCount(0)
+  await expect(page.getByRole("heading", { level: 1, name: "Installation" })).toHaveCount(0)
+})
+
 test("separation of duties: a requester cannot approve their own request", async ({ page }) => {
   await signIn(page, "Dave (approver and operator, also a requester)")
   // It is said before anything is pressed, and there is nothing to press. (The API refuses it too: its own tests.)

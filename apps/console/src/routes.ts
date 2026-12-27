@@ -23,6 +23,10 @@ export const AppRoute = Route.union({
       trials: Schema.optional(Schema.Literal("yes"))
     }
   }),
+  /** The same of every tenant together, for those who run the platform. */
+  Installation: Route.make("/installation", {
+    search: { period: Schema.optional(DashboardPeriodSchema), trials: Schema.optional(Schema.Literal("yes")) }
+  }),
   /** A run's page, which anyone who may read the run can open, even without the Runs page. */
   Run: Route.make("/runs/:id", { params: { id: Schema.String } }),
   /** `job`: the job a chat is about to be started with. */

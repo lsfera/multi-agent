@@ -74,6 +74,11 @@ when { principal.tenant == resource.tenant &&
        (principal.roles.contains("approver") || principal.roles.contains("operator") ||
         principal.roles.contains("manager") || principal.roles.contains("tenant_admin")) };
 
+// The installation's dashboard: numbers for each tenant, for those who run the platform. The only rule that reaches over
+// tenants. It allows this one read, and being one of them counts nowhere else.
+permit (principal is User, action == Action::"installation/read", resource is Installation)
+when { principal.installation };
+
 permit (principal is User, action == Action::"agents/read", resource is Settings)
 when { principal.tenant == resource.tenant &&
        (principal.roles.contains("operator") || principal.roles.contains("tenant_admin")) };

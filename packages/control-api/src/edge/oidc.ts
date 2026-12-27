@@ -1,14 +1,15 @@
 import { TenantIdSchema } from "@agent-platform/contracts"
 import { Effect, Option, Schema } from "effect"
 import { createRemoteJWKSet, errors as joseErrors, type JWTPayload, jwtVerify } from "jose"
-import type { Authenticator } from "../domain/auth"
+import { type Authenticator, isRole } from "../domain/auth"
 import { Unauthenticated, Unavailable } from "../domain/errors"
-import { type Role, roleNames, type User } from "../domain/types"
+import { roleNames, type User } from "../domain/types"
 
 // OpenID Connect authenticator: verifies an ID token (signature via the issuer's JWKS, issuer, audience = client id,
 // expiry) and maps its claims to a platform user. Fail closed: any problem is Unauthenticated, never a default user.
 
-const isRole = (r: string): r is Role => (roleNames as readonly string[]).includes(r)
+const runsPlatform = (groups: ReadonlyArray<string>, installation: string | undefined) =>
+  installation !== undefined && groups.includes(installation) ? { installation: true } : {}
 
 /** Claims to user. Undefined means "not a user of this platform" (no tenant), which is a rejection. */
 export type ClaimsToUser = (claims: JWTPayload) => User | undefined
@@ -18,26 +19,35 @@ const decodeTenant = Schema.decodeUnknownOption(TenantIdSchema)
 
 /**
  * Cloud mapping: the identity provider puts the tenant and roles in a `groups` claim as `<tenant>:<role>`
- * (for example `acme:approver`). Exactly one tenant per user; two tenants is ambiguous, so it is rejected.
+ * (for example `acme:approver`). Exactly one tenant per user; two tenants is ambiguous, so it is rejected. Whoever is in
+ * the `installation` group too runs the platform; that group names no tenant, whatever it is called.
  */
-export const groupsMapping = (userClaim = "email"): ClaimsToUser => (claims) => {
+export const groupsMapping = (userClaim = "email", installation?: string): ClaimsToUser => (claims) => {
   const id = str(claims[userClaim])
   const groups = Array.isArray(claims.groups) ? claims.groups.filter((g): g is string => typeof g === "string") : []
-  const parsed = groups.flatMap((g) => {
+  const parsed = groups.filter((g) => g !== installation).flatMap((g) => {
     const i = g.lastIndexOf(":")
     return i > 0 ? [{ tenant: g.slice(0, i), role: g.slice(i + 1) }] : []
   })
   const tenants = new Set(parsed.map((p) => p.tenant))
   const tenant = tenants.size === 1 ? Option.getOrUndefined(decodeTenant([...tenants][0])) : undefined
   if (!id || !tenant) return undefined
-  return { id, tenant, roles: parsed.map((p) => p.role).filter(isRole), displayName: str(claims.name) ?? id }
+  return {
+    id,
+    tenant,
+    roles: parsed.map((p) => p.role).filter(isRole),
+    displayName: str(claims.name) ?? id,
+    ...runsPlatform(groups, installation)
+  }
 }
 
 const Directory = Schema.Record(
   Schema.String,
   Schema.Struct({
     tenant: TenantIdSchema,
-    roles: Schema.Array(Schema.Literals(roleNames))
+    roles: Schema.Array(Schema.Literals(roleNames)),
+    /** Their other groups, as the `installation` one. */
+    groups: Schema.optional(Schema.Array(Schema.String))
   })
 )
 
@@ -45,14 +55,24 @@ const Directory = Schema.Record(
  * Local-dev mapping: Dex's static password database carries no groups, so tenant and roles come from a file keyed by
  * the user claim. It is a stand-in for the identity provider's groups, not for production.
  */
-export const directoryMapping = (raw: unknown, userClaim = "email"): Effect.Effect<ClaimsToUser, Unavailable> =>
+export const directoryMapping = (
+  raw: unknown,
+  userClaim = "email",
+  installation?: string
+): Effect.Effect<ClaimsToUser, Unavailable> =>
   Schema.decodeUnknownEffect(Directory)(raw).pipe(
     Effect.mapError((cause) => new Unavailable({ cause })),
     Effect.map((dir): ClaimsToUser => (claims) => {
       const id = str(claims[userClaim])
       const entry = id ? dir[id] : undefined
       return id && entry
-        ? { id, tenant: entry.tenant, roles: [...entry.roles], displayName: str(claims.name) ?? id }
+        ? {
+          id,
+          tenant: entry.tenant,
+          roles: [...entry.roles],
+          displayName: str(claims.name) ?? id,
+          ...runsPlatform(entry.groups ?? [], installation)
+        }
         : undefined
     })
   )
