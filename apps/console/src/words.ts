@@ -1,4 +1,14 @@
-import type { HostInstall, InstallationNow, JobView, Me, PluginView, Role, Run } from "@agent-platform/contracts"
+import type {
+  HostInstall,
+  InstallationNow,
+  JobView,
+  ListedRun,
+  Me,
+  PluginView,
+  Role,
+  Run
+} from "@agent-platform/contracts"
+import { readRunId } from "@agent-platform/contracts"
 
 // What the platform holds, in the words of the person reading it. Names a program uses stay beside them where someone
 // has to match them with a file or a log.
@@ -44,13 +54,29 @@ export const statusText = (status: string): string => STATUS[status] ?? status.r
 export const whyEnded = (run: Run): string | undefined =>
   run.outcome === undefined || run.outcome === run.status ? undefined : statusText(run.outcome)
 
-/** What a run is about, from the ids and amounts it was started with: what tells two runs of one agent apart. */
-export const aboutRun = (run: Run): string =>
-  Object.entries(run.summary)
-    .filter(([key]) => key !== "outcome" && key !== "test")
-    .slice(0, 3)
-    .map(([key, value]) => valueText(key, value))
-    .join(" · ")
+/** What a run was started with: what tells two runs of one job apart. One value speaks for itself, several are named. */
+export const aboutRun = (run: ListedRun): string => {
+  const values = Object.entries(run.about ?? {}).map(([key, value]) =>
+    [fieldText(key), typeof value === "boolean" ? (value ? "yes" : "no") : valueText(key, value)] as const
+  )
+  return values.length === 1 ? values[0]![1] : values.map(([name, value]) => `${name}: ${value}`).join(" · ")
+}
+
+/**
+ * What a run is called: its job's name, or its agent's for a member of a team and a trial. `mark`: the few signs that
+ * tell it from the others. An id nothing is known of stands as it is.
+ */
+export const runName = (
+  run: Pick<Run, "id" | "agentId" | "parent">,
+  jobs: ReadonlyArray<{ readonly id: string; readonly name: string }>
+): { readonly name: string; readonly mark?: string } => {
+  const { job, mark } = readRunId(run.id)
+  if (mark === undefined) return { name: run.id }
+  const name = job === undefined || run.parent !== undefined
+    ? run.agentId
+    : jobs.find((j) => j.id === job)?.name ?? job
+  return { name, mark }
+}
 
 const PROVIDERS: Readonly<Record<string, string>> = { anthropic: "Anthropic", openai: "OpenAI" }
 

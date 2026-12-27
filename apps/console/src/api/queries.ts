@@ -18,7 +18,7 @@ import {
   PacksViewSchema,
   PluginsSchema,
   RunDetailSchema,
-  RunSchema,
+  RunsSchema,
   SettingsViewSchema
 } from "@agent-platform/contracts"
 import { Effect, Layer, Schema } from "effect"
@@ -56,7 +56,6 @@ const get = <S extends Schema.Decoder<unknown>>(path: string, schema: S) =>
 const getOnce = <S extends Schema.Decoder<unknown>>(path: string, schema: S) =>
   Effect.map(Effect.service(Api), (api) => api.call("GET", path, schema))
 
-export const RunsSchema = Schema.Array(RunSchema)
 export const ApprovalsSchema = Schema.Array(ApprovalSchema)
 
 export class GetAuthConfig extends Query.Service<GetAuthConfig>()("console/GetAuthConfig", {

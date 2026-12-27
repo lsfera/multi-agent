@@ -1,11 +1,11 @@
 import type { ModelCall, RunDetail, RunEvent } from "@agent-platform/contracts"
-import { RunDetailSchema } from "@agent-platform/contracts"
+import { readRunId, RunDetailSchema } from "@agent-platform/contracts"
 import { Clock, Effect, Schema, Stream } from "effect"
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { Html, HtmlCommand, HtmlFiles } from "effect/ui/html"
 import { KillRun } from "../api/commands"
 import { ApprovalCard, timeToAnswer } from "../pages/ApprovalCard"
-import { short } from "../short"
+import { isVersion, short } from "../short"
 import { aria, Badge, ConfirmButton, Json, RunLink } from "../ui"
 import { amountText, fieldText, statusText, valueText } from "../words"
 import { KeepTestForm } from "./KeepTestForm"
@@ -398,6 +398,10 @@ export const RunRecord = RunRecordDef.make({
     const { run } = shown
     const start = Date.parse(run.startedAt)
     const end = endOf(shown, Math.max(model.now, start))
+    const { job } = readRunId(run.id)
+    // Which versions it is held to: signs to compare with those on the job's page, not names.
+    const versions = Object.entries(run.summary).filter(([, v]) => isVersion(v))
+      .map(([k, v]) => `${k === "spec" ? "agent" : k.replace(/^integration\./, "API ")} ${short(String(v))}`)
     const sum = totals(shown)
     const output = outputOf(shown)
     const waiting = shown.approvals.filter((a) => a.status === "pending" && a.canDecide !== true)
@@ -449,6 +453,7 @@ export const RunRecord = RunRecordDef.make({
       ),
       h.div.class("card").children(
         h.dl(
+          job !== undefined && h.div(h.dt("Job"), h.dd(job)),
           h.div(h.dt("Agent"), h.dd(run.agentId)),
           skillsRead(shown).length > 0 && h.div(h.dt("Skills read"), h.dd(skillsRead(shown).join(", "))),
           run.parent !== undefined && h.div(h.dt("Part of"), h.dd(RunLink(h, run.parent))),
@@ -465,9 +470,10 @@ export const RunRecord = RunRecordDef.make({
                 : h.code(shown.trace.id)
             )
           ),
-          Object.entries(run.summary).filter(([k]) => k !== "outcome").map(([k, v]) =>
-            h.div.key(k).children(h.dt(fieldText(k)), h.dd(short(valueText(k, v))))
-          )
+          Object.entries(run.summary).filter(([k, v]) => k !== "outcome" && !isVersion(v)).map(([k, v]) =>
+            h.div.key(k).children(h.dt(fieldText(k)), h.dd(valueText(k, v)))
+          ),
+          versions.length > 0 && h.div(h.dt("Versions"), h.dd.class("muted").children(versions.join(" · ")))
         )
       ),
       h.div.class("boxes").children(

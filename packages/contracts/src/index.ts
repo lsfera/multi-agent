@@ -370,5 +370,19 @@ export const RunDetailSchema = Schema.Struct({
   trace: Schema.Struct({ id: Schema.String, url: Schema.optional(Schema.String) })
 })
 export type RunDetail = typeof RunDetailSchema.Type
+
+/**
+ * A run in a list. `about`: the first few plain values it was started with, shortened, from its record; so only whoever
+ * may read the run is given them.
+ */
+export const ListedRunSchema = Schema.Struct({
+  ...RunSchema.fields,
+  about: Schema.optional(
+    Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number, Schema.Boolean]))
+  )
+})
+export const RunsSchema = Schema.Array(ListedRunSchema)
+export type ListedRun = typeof ListedRunSchema.Type
+export * from "./run-ids"
 export * from "./view-types"
 export * from "./views"

@@ -68,6 +68,7 @@ import type {
   TestRun,
   VersionMeta
 } from "./store"
+import { inputsOf, MAX_LISTED_INPUT } from "./store"
 import { MAX_APPROVALS, newestFirst, soonestFirst } from "./store-rules"
 
 const bindingKey = (b: Pick<Binding, "tenant" | "level" | "scopeId" | "slot">) =>
@@ -649,6 +650,14 @@ export class MemoryStore implements Store {
       return !there
     })
   listRunEvents = (runId: RunId) => Effect.sync(() => [...this.events.values()].filter((e) => e.runId === runId))
+  listRunInputs = (runIds: ReadonlyArray<RunId>) =>
+    Effect.sync(() => {
+      const events = [...this.events.values()]
+      return inputsOf(
+        runIds.flatMap((id) => events.find((e) => e.runId === id) ?? [])
+          .filter((e) => JSON.stringify(e).length <= MAX_LISTED_INPUT)
+      )
+    })
   private readonly writes = new Map<string, { result?: Record<string, unknown> }>()
   claimWrite = (w: LedgerWrite) =>
     Effect.sync((): LedgerClaim => {

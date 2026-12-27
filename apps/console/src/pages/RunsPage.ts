@@ -1,13 +1,12 @@
-import type { Run } from "@agent-platform/contracts"
+import type { ListedRun, Run } from "@agent-platform/contracts"
 import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { GetRuns } from "../api/queries"
-import { runHref } from "../routes"
+import { GetJobs, GetRuns } from "../api/queries"
 import { isActive } from "../run/model"
-import { aria, Badge, Cell, EmptyState, failureText, Loading, PageHeader, Problem, RunLink, when } from "../ui"
-import { aboutRun, whyEnded } from "../words"
+import { aria, Badge, Cell, EmptyState, failureText, Loading, PageHeader, Problem, RunCell, RunLink, when } from "../ui"
+import { aboutRun, runName, whyEnded } from "../words"
 
 /** The lists a person usually looks for: what is going on, what waits for someone, what went wrong. */
 const FilterSchema = Schema.Literals(["all", "active", "waiting", "failed", "trials"])
@@ -37,7 +36,9 @@ export const MOST_RUNS = 1000
 export const looksLikeRunId = (text: string): boolean => /^(run|trial|test)-\S{3,}$/.test(text)
 
 /** Newest first, each lead followed by its members in the order they started. A member whose lead is not shown stands alone. */
-export const nested = (runs: ReadonlyArray<Run>): ReadonlyArray<{ readonly run: Run; readonly member: boolean }> => {
+export const nested = (
+  runs: ReadonlyArray<ListedRun>
+): ReadonlyArray<{ readonly run: ListedRun; readonly member: boolean }> => {
   const shown = new Set(runs.map((r) => r.id as string))
   const under = (r: Run) => r.parent !== undefined && shown.has(r.parent)
   const at = (r: Run) => Date.parse(r.startedAt)
@@ -53,7 +54,11 @@ export const RunsPage = Html.component({
   props: Schema.Struct({ find: Schema.String }),
   model: Schema.Struct({ filter: FilterSchema, search: Schema.String, limit: Schema.Number }),
   message: RunsPageMessage,
-  queries: { runs: { query: GetRuns, args: ({ model }) => ({ limit: model.limit }) } }
+  queries: {
+    runs: { query: GetRuns, args: ({ model }) => ({ limit: model.limit }) },
+    // For their names only: until they are here, and if they cannot be read, a run goes by its job's id.
+    jobs: { query: GetJobs, args: () => ({}) }
+  }
 }).make({
   init: ($) => ({ filter: "all" as const, search: $.props.find, limit: FIRST_RUNS }),
   update: {
@@ -75,6 +80,7 @@ export const RunsPage = Html.component({
               "A run appears here when someone starts a job, a schedule or a webhook starts one, or an agent is tried."
             )
           }
+          const jobs = AsyncResult.isSuccess(h.queries.jobs) ? h.queries.jobs.value : []
           const asked = model.search.trim()
           const words = asked.toLowerCase()
           const newest = nested(
@@ -82,7 +88,9 @@ export const RunsPage = Html.component({
               .filter(FILTERS[model.filter].keep)
               .filter((r) =>
                 words === "" ||
-                [r.id, r.agentId, r.requester, aboutRun(r)].some((x) => x.toLowerCase().includes(words))
+                [r.id, runName(r, jobs).name, r.agentId, r.requester, aboutRun(r)].some((x) =>
+                  x.toLowerCase().includes(words)
+                )
               )
           )
           return [
@@ -119,28 +127,22 @@ export const RunsPage = Html.component({
               ? h.p.class("muted").children(
                 `No run matches. Choose "All" or clear the search.`,
                 // A run older than the list still has its page: the way there, for whoever has its id.
-                ...(looksLikeRunId(asked) ? [" An older one opens by its id: ", RunLink(h, asked), "."] : [])
+                ...(looksLikeRunId(asked) ? [" An older one opens by its id: ", RunLink(h, asked, asked), "."] : [])
               )
               : h.table.class("clickable", "stack").children(
                 h.thead(h.tr(
-                  ["Run", "About", "Agent", "Requested by", "Status", "Started"].map((c) =>
+                  ["Run", "Agent", "Requested by", "Status", "Started"].map((c) =>
                     h.th.key(c).attr("scope", "col").children(c)
                   )
                 )),
                 h.tbody(newest.map(({ member, run: r }) =>
                   h.tr.key(r.id).class(member && "member").children(
-                    // The run's link covers its row, so the whole row opens it.
-                    Cell(h, "Run").children(
-                      member && h.span.class("muted").attr("aria-label", "member of the run above").children("↳ "),
-                      h.a.class("row-link").attr("href", runHref(r.id)).children(r.id),
-                      r.trial === true && [" ", Badge(h, r.summary.test === undefined ? "trial" : "test")]
-                    ),
-                    Cell(h, "About").children(aboutRun(r)),
+                    RunCell(h, r, jobs, member),
                     Cell(h, "Agent").children(r.agentId),
                     Cell(h, "Requested by").children(r.requester),
                     Cell(h, "Status").children(
                       Badge(h, r.status),
-                      whyEnded(r) !== undefined && h.span.class("muted", "why").children(whyEnded(r))
+                      whyEnded(r) !== undefined && h.div.class("muted", "why").children(whyEnded(r))
                     ),
                     Cell(h, "Started").children(when(h, r.startedAt))
                   )

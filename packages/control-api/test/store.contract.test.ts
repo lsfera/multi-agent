@@ -31,7 +31,14 @@ import {
   type Version
 } from "../src/domain/versions"
 import { withAuditLog } from "../src/store/audit-log"
-import type { AgentTestRef, DefinitionVersion, PackWrite, ReleaseTest, TestRun } from "../src/store/store"
+import {
+  type AgentTestRef,
+  type DefinitionVersion,
+  MAX_LISTED_INPUT,
+  type PackWrite,
+  type ReleaseTest,
+  type TestRun
+} from "../src/store/store"
 import { reportCases } from "./run-report-cases"
 
 // The same contract runs against every adapter: memory, and Postgres on a real server started for these tests.
@@ -224,6 +231,35 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       expect(seen[4]).toBe(made[0]!.id)
       const together = seen.slice(1, 4)
       expect(together).toEqual([...together].sort().reverse())
+    })
+
+    it("says what runs were started with, but not of one that says nothing yet or too much", async () => {
+      const { store } = await make()
+      const t = tenantOf()
+      const [one, silent, long, talks] = [mkRun(t), mkRun(t), mkRun(t), mkRun(t)]
+      for (const r of [one, silent, long, talks]) await run(store.upsertRun(r))
+      const entry = (r: Run, at: number) => ({ id: `${r.id}:${at}`, runId: r.id, ts: r.startedAt, attempt: 1 })
+      const input = (r: Run, given: Record<string, unknown>) => ({
+        ...entry(r, 0),
+        kind: "input" as const,
+        agentId: r.agentId,
+        requester: r.requester,
+        input: given
+      })
+      const said = (r: Run) => ({
+        ...entry(r, 1),
+        kind: "message" as const,
+        step: 1,
+        from: "agent" as const,
+        text: "?"
+      })
+      await run(store.appendRunEvent(input(one, { b: "a\u0000b", a: { n: 1 } })))
+      await run(store.appendRunEvent(said(one)))
+      await run(store.appendRunEvent(input(long, { text: "x".repeat(MAX_LISTED_INPUT) })))
+      await run(store.appendRunEvent(said(talks)))
+      const inputs = await run(store.listRunInputs([one, silent, long, talks].map((r) => r.id)))
+      expect([...inputs]).toEqual([[one.id, { b: "a\u0000b", a: { n: 1 } }]])
+      expect((await run(store.listRunInputs([]))).size).toBe(0)
     })
 
     it("round-trips runs, keeps tenants apart and orders newest first", async () => {

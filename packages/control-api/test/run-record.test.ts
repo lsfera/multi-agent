@@ -1,6 +1,6 @@
 // Who may read a run and speak in it, and what reading it gives back: the API's routes over a real Postgres. The engine
 // is only recorded here; the conversation end to end, on a real Temporal server, is in apps/worker.
-import type { RunId, TenantId } from "@agent-platform/contracts"
+import type { ListedRun, RunId, TenantId } from "@agent-platform/contracts"
 import { type Postgres, startPostgres } from "@agent-platform/testing"
 import { Effect } from "effect"
 import pg from "pg"
@@ -78,6 +78,41 @@ afterAll(async () => {
   await app?.dispose()
   await pool?.end()
   await postgres?.stop()
+})
+
+describe("the list of runs", () => {
+  const started = (runId: string, input: Record<string, unknown>) =>
+    ingest("/events", {
+      id: `${runId}:input`,
+      runId,
+      ts: "2027-01-01T00:00:00.000Z",
+      attempt: 1,
+      kind: "input",
+      agentId: "clerk",
+      requester: "dave",
+      input
+    })
+  const listed = async (who: string) => (await call(who, "GET", "/api/runs")).body as Array<ListedRun>
+  const about = async (id: string) => (await listed("bob")).find((r) => r.id === id)?.about
+
+  it("says what each was started with, in a few short values, to whoever may read the run", async () => {
+    for (const id of ["r-chat", "r-order", "r-event", "r-long", "r-none", "r-empty"]) await run(id, "dave")
+    await started("r-chat", { message: "  Two nights in\n Rome\u0000?  " })
+    await ingest("/events", said("r-chat", "agent", 0, "When?")) // what came after is not what it is about
+    await started("r-order", { orderId: "o-1", amount: 12.5, urgent: false, note: "a fourth", lines: [1] })
+    await started("r-event", { data: { invoice: "I-7", lines: { n: 1 } }, tags: ["a"] })
+    await started("r-long", { text: "x".repeat(4000) })
+    await started("r-empty", {})
+    expect(await about("r-chat")).toEqual({ message: "Two nights in Rome ?" })
+    expect(await about("r-order")).toEqual({ orderId: "o-1", amount: 12.5, urgent: false })
+    expect(await about("r-event")).toEqual({ invoice: "I-7" })
+    expect(await about("r-long")).toEqual({ text: `${"x".repeat(200)}…` })
+    expect(await about("r-none")).toBeUndefined()
+    expect(await about("r-empty")).toBeUndefined()
+    // Mia's role reads no runs, so she is told of none of them; another tenant neither.
+    expect((await listed("mia")).filter((r) => r.about !== undefined)).toEqual([])
+    expect(await listed("zed")).toEqual([])
+  })
 })
 
 describe("a run's record", () => {

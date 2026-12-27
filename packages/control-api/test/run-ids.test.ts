@@ -1,3 +1,4 @@
+import { readRunId } from "@agent-platform/contracts"
 import { randomUUID } from "node:crypto"
 import { describe, expect, it } from "vitest"
 import { jobId, runId } from "../src/domain/ids"
@@ -31,6 +32,27 @@ describe("the job a run's id names", () => {
       expect(jobOfRun(runId(`${id}.3.1`)), id).toBe(name)
       expect(jobOfRun(runId(`${id}.3.1.0.2`)), id).toBe(name)
     }
+  })
+
+  it("leaves a few signs that tell the run from the others", () => {
+    const [job, unique] = [jobId("trip-chat"), "83b306b1-6aa7-489b-8a3f-e4eecb1c3f30"]
+    expect(readRunId(manualRunId(job, unique))).toEqual({
+      job,
+      mark: "83b306b1",
+      short: "run-trip-chat-83b306b1"
+    })
+    expect(readRunId(`${testRunId(job, unique)}.3.1`)).toMatchObject({
+      mark: "83b306b1.3.1",
+      short: "test-trip-chat-83b306b1.3.1"
+    })
+    expect(readRunId(hookRunId(job, "evt_1")).short).toMatch(/^hook-trip-chat-[0-9a-f]{8}$/)
+    expect(readRunId(`trial-stock-assistant-${unique}`)).toEqual({
+      mark: "83b306b1",
+      short: "trial-stock-assistant-83b306b1"
+    })
+    // A time is short as it is, and an id nothing here makes says only itself.
+    expect(readRunId(`job-digest-${TIME}`)).toEqual({ job: "digest", mark: TIME, short: `job-digest-${TIME}` })
+    expect(readRunId("run-1")).toEqual({ short: "run-1" })
   })
 
   it("is none for a run of no job, or an id nothing here makes", () => {
