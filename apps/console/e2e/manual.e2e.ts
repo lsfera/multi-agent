@@ -46,7 +46,8 @@ test("each page of the console leads to its chapter of the manual, where one can
   await expect(results).toBeHidden()
   await manual.getByRole("searchbox").focus()
   await expect(results).toBeVisible()
-  await manual.getByRole("heading", { level: 1 }).click()
+  // At its left end: what was found may cover the middle, which depends on the fonts there are.
+  await manual.getByRole("heading", { level: 1 }).click({ position: { x: 5, y: 5 } })
   await expect(results).toBeHidden()
 
   // The console's choice of light or dark holds here too.
