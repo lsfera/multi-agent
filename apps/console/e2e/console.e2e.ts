@@ -74,6 +74,46 @@ test("while the organization is moved, every page says so, and then where it is"
   )
 })
 
+test("while the platform does not answer, a page keeps what it shows, says so, and goes on by itself", async ({ page }) => {
+  let away = false
+  /** What was asked for and got no answer. */
+  const unanswered: string[] = []
+  await page.route((url) => /^\/(api|auth)\//.test(url.pathname), async (route) => {
+    if (!away) return route.fallback()
+    unanswered.push(route.request().method())
+    await route.fulfill({ status: 503, json: { error: "temporarily unavailable" } })
+  })
+  await signIn(page, "Alice (approver)")
+  const notice = page.getByRole("status").filter({ hasText: "The platform is not answering." })
+  const request = page.getByText("payments.refund").first()
+  await expect(request).toBeVisible()
+  await expect(notice).toHaveCount(0)
+  away = true
+  // A change is asked for once, and whoever asked is told that it may have been made.
+  await page.getByRole("button", { name: "Approve" }).first().click()
+  await expect(page.getByText("Look whether this was done before you do it again.")).toBeVisible()
+  await expect(notice).toBeVisible()
+  await expect(request).toBeVisible()
+  expect(unanswered.filter((method) => method !== "GET")).toEqual(["POST"])
+  away = false
+  await expect(notice).toHaveCount(0)
+  await expect(request).toBeVisible()
+  // Who opens the console meanwhile stays signed in.
+  away = true
+  await page.reload()
+  await expect(notice).toBeVisible()
+  away = false
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible()
+  await expect(notice).toHaveCount(0)
+  // And who is not signed in is let in once it answers.
+  await page.getByRole("button", { name: "Sign out" }).click()
+  away = true
+  await page.reload()
+  await expect(page.getByText("The platform cannot be reached.")).toBeVisible()
+  away = false
+  await expect(page.getByRole("button", { name: "Alice (approver)" })).toBeVisible()
+})
+
 test("approver approves a pending request and it moves to history", async ({ page }) => {
   await signIn(page, "Alice (approver)")
   await expect(page.getByText("order-123")).toBeVisible()

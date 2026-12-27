@@ -26,7 +26,7 @@ import type { Topic } from "./queries"
  * Every change the console asks of the control API, one Command each. They are shared by the pages that offer them,
  * so each returns the API's answer and fails with an `ApiFailure`; the page that issues one maps both with
  * `Command.match`. A change that took effect makes the queries of its topics stale at once; the server's live
- * updates say the same a moment later, for every other tab.
+ * updates say the same a moment later, for every other tab. So does one that got no answer, as it may have been made.
  */
 
 const seg = encodeURIComponent
@@ -39,7 +39,10 @@ const writes = <Args, A>(
   Effect.gen(function*() {
     const api = yield* Api
     const reactivity = yield* Reactivity.Reactivity
-    return (args: Args) => reactivity.mutation(topics, body(api, args))
+    return (args: Args) =>
+      reactivity.mutation(topics, body(api, args)).pipe(
+        Effect.tapError((e) => e.away === true ? reactivity.invalidate(topics) : Effect.void)
+      )
   })
 
 const Scalar = Schema.Union([Schema.String, Schema.Number, Schema.Boolean])

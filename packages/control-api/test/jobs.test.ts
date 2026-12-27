@@ -333,7 +333,7 @@ describe("catalog admission", () => {
     await t.admit("refund-nightly", grants)
     const working = t.controller.syncSchedules
     t.controller.syncSchedules = () => Effect.fail(new Unavailable({ cause: "temporal is down" }))
-    expect((await t.register({ specHash: "sha256:two" })).status).toBe(500)
+    expect((await t.register({ specHash: "sha256:two" })).status).toBe(503)
     expect(await scheduled(t)).toEqual(["refund-nightly"])
     t.controller.syncSchedules = working
     expect((await t.register()).status).toBe(200) // nothing new to write, but the check is still owed

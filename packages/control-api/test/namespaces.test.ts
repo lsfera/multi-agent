@@ -269,7 +269,7 @@ describe("the API over a namespace per tenant", () => {
   it("starts and admits while one tenant's namespace is missing, and sets that tenant's schedules once it is there", async () => {
     const t = await setupApi()
     for (const tenant of ["acme", "globex", "initech"] as const) {
-      expect((await t.register(tenant)).status, tenant).toBe(tenant === "initech" ? 500 : 200)
+      expect((await t.register(tenant)).status, tenant).toBe(tenant === "initech" ? 503 : 200)
     }
     expect(await t.admit("acme", await t.releaseOf("acme"))).toBe(200)
     expect(await t.states("acme")).toEqual(["acme-digest"])
@@ -282,7 +282,7 @@ describe("the API over a namespace per tenant", () => {
     expect([await t.states("acme"), await t.states("globex")]).toEqual([["acme-digest"], ["globex-digest"]])
 
     // The tenant itself is told: its own schedules could not be made to match.
-    expect((await t.register("initech")).status).toBe(500)
+    expect((await t.register("initech")).status).toBe(503)
     await makeNamespace(connection, `${t.base}-initech`)
     expect(await t.admit("initech", await t.releaseOf("initech"))).toBe(200)
     expect(Object.keys(await run(t.controller.scheduleStates(["initech-digest" as JobId], initech))))
@@ -297,7 +297,7 @@ describe("the API over a namespace per tenant", () => {
     }
     const t = await setupApi({ shared: [await job("acme-digest", acme), refused] })
     for (const tenant of ["acme", "globex"] as const) expect((await t.register(tenant)).status, tenant).toBe(200)
-    expect(await t.admit("globex", await t.releaseOf("globex"))).toBe(500)
+    expect(await t.admit("globex", await t.releaseOf("globex"))).toBe(503)
     expect(await t.admit("acme", await t.releaseOf("acme"))).toBe(200)
     expect([await t.states("acme"), await t.states("globex")]).toEqual([["acme-digest"], []])
   })

@@ -57,7 +57,10 @@ export class Oidc extends Context.Service<Oidc, {
   )
 }
 
-/** Who the token belongs to. A token the API refuses is dropped, so the person is asked to sign in again. */
+/**
+ * Who the token belongs to. A token the API refuses is dropped, so the person is asked to sign in again; while the
+ * platform does not answer, it is kept.
+ */
 export class ResumeSession extends Command.Service<ResumeSession>()("console/ResumeSession", {
   success: MeSchema,
   error: ApiFailure
@@ -66,7 +69,7 @@ export class ResumeSession extends Command.Service<ResumeSession>()("console/Res
     const api = yield* Api
     const token = yield* Token
     return () =>
-      api.call("GET", "/api/me", MeSchema).pipe(
+      api.read("/api/me", MeSchema).pipe(
         Effect.tapError(() => token.set(Option.none()))
       )
   }))

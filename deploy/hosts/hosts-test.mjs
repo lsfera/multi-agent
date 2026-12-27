@@ -432,6 +432,9 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
         ]}), ${s.lost.length} lost ${s.lost.slice(0, 5).join("; ")}`
       )
     }
+    // What passes is said as such: people are to ask again, and the console does so by itself.
+    const faults = Object.values(seen).flatMap((s) => s.retried).filter((code) => code === 500)
+    check(faults.length === 0, `nobody is told of a fault (${faults.length} times 500)`)
     const { bad, seconds } = await ended(mine)
     check(
       mine.length > 0 && bad.length === 0,

@@ -329,8 +329,9 @@ Workers know Temporal by a name, which `release.sh` gives them the shared addres
 whose HAProxy is gone.
 
 **When a machine is lost** while its copy of Postgres is the one that writes, another one takes over after 18 to 25 s (measured), and
-the API is ready some seconds later. Until then nothing can be saved: people see an error or wait, runs stand still and go on
-by themselves, and a sender of events must send again. Nothing that was confirmed is lost. When the machine comes back, its copy follows the new one by itself.
+the API is ready some seconds later. Until then nothing can be saved: the console keeps what it shows, says that the platform is
+not answering and goes on by itself, runs stand still and go on by themselves, and a sender of events must send again. Nothing
+that was confirmed is lost. When the machine comes back, its copy follows the new one by itself.
 
 **A machine that is lost for good** is replaced: delete its two files, write those of the new one, and release. The new machine
 takes the old one's place, and copies the database from the others. The others are told of it before anything moves, and it can

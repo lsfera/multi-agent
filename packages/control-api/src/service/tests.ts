@@ -110,11 +110,15 @@ export const keepTest = Effect.fn("api.keepTest")(function*(user: User, id: RunI
 const contentOf = (ref: AgentTestRef) =>
   Effect.gen(function*() {
     const stored = yield* store((s: VersionStore) => s.getVersion(ref.tenant, "test", ref.version))
-    if (!stored) return yield* Effect.fail(new Unavailable({ cause: `test ${ref.agentId}/${ref.id} has no version` }))
+    if (!stored) {
+      return yield* Effect.fail(
+        new Unavailable({ cause: `test ${ref.agentId}/${ref.id} has no version`, lasting: true })
+      )
+    }
     const version = yield* typedVersion(stored)
     return version.kind === "test"
       ? version.content
-      : yield* Effect.fail(new Unavailable({ cause: `${ref.version} is not a test` }))
+      : yield* Effect.fail(new Unavailable({ cause: `${ref.version} is not a test`, lasting: true }))
   })
 
 /** How many runs of a test against one agent version count: the latest few. */

@@ -40,7 +40,10 @@ tls() {
   upstream api $(if [ -n "$hosts" ]; then on_port 8787; else echo "$own_api"; fi)
   # shellcheck disable=SC2046
   upstream hooks $(if [ -n "$hosts" ]; then on_port 8788; else echo "$own_hooks"; fi)
-  # The same once more, for /-/serves only: one that says "not now" to people is left out above, and here it still answers.
+  # The same once more, for the live updates only: an API that stops says "not now" to those, and another one takes them.
+  # shellcheck disable=SC2046
+  upstream events $(if [ -n "$hosts" ]; then on_port 8787; else echo "$own_api"; fi)
+  # And for /-/serves only: one that failed people is left out above, and here it still answers.
   # shellcheck disable=SC2046
   upstream any_api $(if [ -n "$hosts" ]; then on_port 8787; else echo "$own_api"; fi)
   # shellcheck disable=SC2046
@@ -52,10 +55,11 @@ client_max_body_size 2m;   # more than the API takes from a person or a sender o
 proxy_set_header Host \$http_host;
 proxy_set_header X-Forwarded-For \$remote_addr;
 proxy_set_header X-Forwarded-Proto \$scheme;
-# Another machine is asked when one does not answer, or says that it cannot now. A change (POST, PUT, DELETE) that was sent
-# is not sent again: it may have been made.
+# Another machine is asked when one does not answer. A POST that was sent is not sent again: what it asks may have been done.
+# An API that answers "not now" (503) has no database or no Temporal, which the machines have in common, so its answer
+# goes back to whoever asked. Trying them all would leave each one out for 5 s, also after the database is there again.
 proxy_connect_timeout 1s;
-proxy_next_upstream error timeout http_502 http_503 http_504;
+proxy_next_upstream error timeout http_502 http_504;
 proxy_next_upstream_tries 3;
 
 server {
@@ -97,7 +101,8 @@ server {
   }
 
   location ^~ /api/events {   # ^~: the prefix wins over the regex below, or this stream would be buffered and cut
-    proxy_pass http://api;
+    proxy_pass http://events;
+    proxy_next_upstream error timeout http_502 http_503 http_504;
     proxy_http_version 1.1;
     proxy_set_header Connection "";
     proxy_buffering off;          # server-sent events

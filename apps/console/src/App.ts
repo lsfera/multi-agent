@@ -4,7 +4,7 @@ import { Effect, Option, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Head, Query, Router, UiSchema } from "effect/ui"
 import { Html, HtmlCommand, HtmlHead } from "effect/ui/html"
-import { GetApprovals, GetAuthConfig, GetDevUsers, GetMe } from "./api/queries"
+import { GetApprovals, GetAuthConfig, GetAway, GetDevUsers, GetMe } from "./api/queries"
 import { ResumeSession, SignInAsDevUser, SignOut, StartOidcSignIn } from "./api/session"
 import { type NavGroup, pageFor, pageHref, pageOf, titleOf, visiblePages } from "./nav"
 import { AgentsPage } from "./pages/AgentsPage"
@@ -31,6 +31,24 @@ const ReloadPage = Command.make(
   {},
   () => Effect.sync(() => window.location.reload()).pipe(Effect.as(Component.noop))
 )
+
+/** Says that what is on the page may be old, for as long as it is. */
+const Away = Html.component({
+  name: "Away",
+  model: Schema.Struct({}),
+  message: UiSchema.TaggedEnum({ Noop: {} }),
+  queries: { away: { query: GetAway, args: () => ({}) } }
+}).make({
+  init: () => ({}),
+  update: { Noop: ($) => $.model },
+  // The place is always there, so that a screen reader reads out what comes into it.
+  view: (h) =>
+    h.div.attr("role", "status").children(
+      Option.getOrElse(AsyncResult.value(h.queries.away), () => false) && h.p.class("notice").children(
+        "The platform is not answering. What you see may be old: it is read again every few seconds, until there is an answer."
+      )
+    )
+})
 
 // ---- Signing in ----
 
@@ -222,6 +240,7 @@ const Shell = Html.component({
         )
       ),
       h.main.ref(Main).attr("tabindex", "-1").class(wide && "wide").children(
+        Away(h, { key: "away" }),
         move !== undefined && h.p.class("notice").attr("role", "status").children(
           moveText(move.state),
           move.to !== undefined && [" ", h.a.attr("href", move.to).children("Go to its new address"), "."]
@@ -309,7 +328,10 @@ export const App = Html.component({
   head: () => [HtmlHead.lang("en"), Head.title("Agent platform")],
   view: (h, model) =>
     model.checking
-      ? h.p.class("muted", "pad").attr("role", "status").children("Loading…")
+      ? h.div.class("pad").children(
+        h.p.class("muted").attr("role", "status").children("Loading…"),
+        Away(h, { key: "away" })
+      )
       : model.me === null
       ? Login(h, {
         key: "login",

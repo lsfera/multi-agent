@@ -176,5 +176,7 @@ export const intact = (v: { kind: DefinitionKind; hash: string; content: unknown
  */
 export const typedVersion = (v: StoredVersion): Effect.Effect<DefinitionVersion, Unavailable> =>
   intact(v)
-    ? Schema.decodeUnknownEffect(StoredVersionSchema)(v).pipe(Effect.mapError((cause) => new Unavailable({ cause })))
-    : Effect.fail(new Unavailable({ cause: `stored ${v.kind} ${v.hash} does not match its hash` }))
+    ? Schema.decodeUnknownEffect(StoredVersionSchema)(v).pipe(
+      Effect.mapError((cause) => new Unavailable({ cause, lasting: true }))
+    )
+    : Effect.fail(new Unavailable({ cause: `stored ${v.kind} ${v.hash} does not match its hash`, lasting: true }))
