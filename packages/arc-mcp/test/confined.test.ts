@@ -241,6 +241,24 @@ describe("what an installed server may do", () => {
   }, 40_000)
 })
 
+describe("a server that has just been started", () => {
+  it("is waited for while it does not answer, longer than one takes on a machine at rest", async () => {
+    const env = { START_AFTER_SECONDS: "12" }
+    const slow = await start(entryOf("closed", { id: `probe-slow-${suffix}`, env }))
+    expect(await slow.call("rights")).toMatchObject({ user: 65532 })
+  }, 60_000)
+
+  it("is not waited for when what it offers is not what was reviewed, and is taken away", async () => {
+    const loaded = loadedOf(entryOf("closed", { id: `probe-other-${suffix}` }))
+    const manifest = { ...loaded.manifest, server: { ...loaded.manifest.server, version: "2.0.0" } }
+    const name = containerName(loaded.entry.id, "acme")
+    const url = `${await closed.near(name, 8000)}/mcp`
+    const refused = install({ loaded: { ...loaded, manifest }, tenant: "acme", secrets, networks, database, url })
+    expect(await failureOf(refused)).toMatch(/server version differs from the manifest/)
+    expect(await docker("ps", "-aq", "--filter", `name=^/${name}$`)).toBe("")
+  }, 30_000)
+})
+
 describe("a network that is not what it is called", () => {
   const refusal = (over: Partial<typeof networks>, more: { publish?: number } = {}) => {
     const loaded = loadedOf(entryOf("closed", { id: `probe-refused-${suffix}` }))

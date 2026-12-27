@@ -377,6 +377,9 @@ export const unconfined = dockerCli({
   args: ["ps", "-a", "--filter", `label=${LABEL}`, "--format", `{{.Names}}|{{.Label "${CONFINED}"}}`]
 }).pipe(Effect.map((out) => out.split("\n").filter((l) => l.endsWith("|")).map((l) => l.slice(0, -1))))
 
+/** How long a server may take to answer. On a machine that is new, or has just begun, it starts beside all the others. */
+const STARTS_WITHIN = "1 minute"
+
 /** The image with the entry's file in it, or the image itself, fetched when this machine does not have it. */
 const imageFor = ({ config, entry, hash }: InstalledLoadedEntry) => {
   if (!entry.config || config === undefined) {
@@ -511,9 +514,13 @@ export const install = (o: InstallOptions) =>
     )
     yield* step("server started")
 
-    // Installed means verified: connect exactly as a worker would. A server that fails is removed.
+    // Installed means verified: connect exactly as a worker would. A server that fails is removed: at once when what it
+    // offers is not what was reviewed, and after a while when it does not answer.
     yield* Effect.scoped(mcpCatalog({ manifest, connections: { [tenant]: connection }, secrets: o.secrets })).pipe(
-      Effect.retry({ times: 10, schedule: Schedule.spaced("500 millis") }),
+      Effect.retry({
+        while: (e) => e.unanswered === true,
+        schedule: Schedule.spaced("500 millis").pipe(Schedule.upTo({ duration: STARTS_WITHIN }))
+      }),
       Effect.onError(() => dockerCli({ step: "remove", args: ["rm", "-f", name] }).pipe(Effect.ignore))
     )
     yield* step("server matches the manifest")

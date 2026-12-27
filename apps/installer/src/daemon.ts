@@ -62,15 +62,19 @@ const keyOf = (k: Key) => `${k.tenant}/${k.serverId}`
 
 /** It is said again after this long, though nothing changed: a machine that says nothing for a minute counts as away. */
 const SAY_AGAIN_MS = 15_000
-/** An install that failed is tried again: what was in its way may be this machine's trouble only, and pass. */
-export const TRY_AGAIN_MS = 5 * 60_000
+/**
+ * An install that failed is tried again, as what was in its way may be this machine's trouble only, and pass: soon at
+ * first, and each time after twice as long, up to 5 minutes.
+ */
+export const tryAgainMs = (failures: number) => Math.min(15_000 * 2 ** (failures - 1), 5 * 60_000)
 /** A server that takes a connection and answers nothing is not well. */
 const ANSWERS_WITHIN = "10 seconds"
 
 /** The installer's work for one account: a round of it, and saying what is here. */
 export const installerFor = (o: DaemonOptions, a: Account) => {
   const has = new Map<string, State>()
-  const failedAt = new Map<string, number>()
+  /** The installs that failed: of which decision, how often in a row, and when last. */
+  const failures = new Map<string, { readonly revision: number; readonly times: number; readonly at: number }>()
   /** Removals that were carried out, by decision. */
   const removed = new Set<string>()
   const oneAtATime = Semaphore.makeUnsafe(1)
@@ -151,12 +155,14 @@ export const installerFor = (o: DaemonOptions, a: Account) => {
             return put(state("installing"))
           })
       })
-      failedAt.delete(keyOf(g))
+      failures.delete(keyOf(g))
       yield* put(state("ready", { url: done.connection.url, healthy: true }))
     }).pipe(
       Effect.catch((e) =>
         Effect.gen(function*() {
-          failedAt.set(keyOf(g), yield* Clock.currentTimeMillis)
+          const before = failures.get(keyOf(g))
+          const times = before?.revision === revision ? before.times + 1 : 1
+          failures.set(keyOf(g), { revision, times, at: yield* Clock.currentTimeMillis })
           yield* Effect.logWarning(`${tenant}/${serverId}: ${e.message}`)
           yield* put(state("failed", { detail: e.message }))
         })
@@ -196,6 +202,8 @@ export const installerFor = (o: DaemonOptions, a: Account) => {
     for (const key of [...has.keys()]) {
       if (!wanted.has(key) && !here.some((h) => keyOf(h) === key)) has.delete(key)
     }
+    // Granted again later, it is a new decision, which may have the old one's number.
+    for (const key of [...failures.keys()]) if (!wanted.has(key)) failures.delete(key)
     looked = true
     yield* say
 
@@ -211,9 +219,8 @@ export const installerFor = (o: DaemonOptions, a: Account) => {
 
     const now = yield* Clock.currentTimeMillis
     for (const g of missing) {
-      const known = has.get(keyOf(g))
-      const failed = known?.phase === "failed" && known.revision === g.revision
-      if (failed && now - (failedAt.get(keyOf(g)) ?? 0) < TRY_AGAIN_MS) continue
+      const failed = failures.get(keyOf(g))
+      if (failed?.revision === g.revision && now - failed.at < tryAgainMs(failed.times)) continue
       yield* installFor(g)
     }
   })

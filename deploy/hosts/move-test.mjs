@@ -193,8 +193,12 @@ await test(async ({ folder: around, check, on, beside, ...kit }) => {
 
   say("the plan")
   const first = (await step("plan", shared, own.folder)).said
-  const named = ["the secret stock-hook has no value", "its worker's setting WORKER_STEPS", "2 runs were under way"]
-  const unnamed = named.filter((what) => !first.includes(what))
+  const named = [
+    /the secret stock-hook has no value/,
+    /its worker's setting WORKER_STEPS/,
+    /\b([2-9]|\d\d+) runs were under way/ // the two that wait for a person, and those that the schedule has just started
+  ]
+  const unnamed = named.filter((what) => !what.test(first))
   check(unnamed.length === 0, `names what is not there yet${unnamed.length ? `, but not: ${unnamed}\n${first}` : ""}`)
   await own.put("platform/secrets/stock-hook", HOOK_SECRET)
   await own.release()

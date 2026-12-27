@@ -39,7 +39,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { accountsOf } from "../src/accounts"
-import { type DaemonOptions, installerFor, serve as serveDaemon, TRY_AGAIN_MS } from "../src/daemon"
+import { type DaemonOptions, installerFor, serve as serveDaemon, tryAgainMs } from "../src/daemon"
 import { issuerConfig } from "../src/issuer"
 
 // The real control API on a real Postgres, over HTTP, and the real Docker of this machine: the installer is run as it
@@ -213,23 +213,40 @@ describe("the installer", () => {
     expect(await round(aTenant(), { desired: "removed" })).toBeUndefined()
   })
 
-  it("tries one that failed again, after a while and not at every round", async () => {
+  it("tries one that failed again: soon at first, then ever later, and at once when it is granted anew", async () => {
+    expect([1, 2, 3, 4, 5, 6, 60].map((n) => tryAgainMs(n) / 1000)).toEqual([15, 30, 60, 120, 240, 300, 300])
     const clock = ManagedRuntime.make(TestClock.layer())
     const tenant = aTenant()
-    const { round } = installer(tenant)
-    await grant(tenant, { serverId: SERVER, entryHash: "sha256:not-yet", revision: 1 })
+    const { round, say } = installer(tenant)
+    const notYet = { serverId: SERVER, entryHash: "sha256:not-yet", revision: 1 }
+    await grant(tenant, notYet)
     const attempts = async () => {
       const rows = await pool.query("SELECT heard_at FROM tool_hosts WHERE tenant = $1", [tenant])
       return String(rows.rows[0]?.heard_at?.toISOString())
     }
-    await clock.runPromise(round)
+    /** Whether a round tries, so long after the last: when nothing is done, there is no news to say. */
+    const triesAfter = async (ms: number) => {
+      await clock.runPromise(TestClock.adjust(ms))
+      await clock.runPromise(say) // what is said again only because time went by
+      const before = await attempts()
+      await clock.runPromise(round)
+      return (await attempts()) !== before
+    }
+    expect(await triesAfter(0)).toBe(true)
     expect((await seen(tenant))?.phase).toBe("failed")
-    const first = await attempts()
+    expect(await triesAfter(0)).toBe(false)
+    expect(await triesAfter(tryAgainMs(1) - 1)).toBe(false)
+    expect(await triesAfter(1)).toBe(true)
+    expect(await triesAfter(tryAgainMs(2) - 1)).toBe(false)
+    expect(await triesAfter(1)).toBe(true)
+
+    // Another decision, and one with the old number after the first was taken back.
+    await grant(tenant, { ...notYet, revision: 2 })
+    expect(await triesAfter(0)).toBe(true)
+    await Effect.runPromise(store.deleteGrant({ tenant: tenantId(tenant), serverId: SERVER, revision: 2 }))
     await clock.runPromise(round)
-    expect(await attempts()).toBe(first) // nothing was done, and so nothing said
-    await clock.runPromise(TestClock.adjust(TRY_AGAIN_MS + 1))
-    await clock.runPromise(round)
-    expect(await attempts()).not.toBe(first)
+    await grant(tenant, { ...notYet, revision: 2 })
+    expect(await triesAfter(0)).toBe(true)
     await clock.dispose()
   })
 

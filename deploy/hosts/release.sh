@@ -393,9 +393,34 @@ if [ -f "$own" ]; then
 fi
 is_late() { local l; for l in ${late[@]+"${late[@]}"}; do [ "$l" != "$1" ] || return 0; done; return 1; }
 
+has_address() { # whether the machine in use has the shared address
+  [ -f "$own" ] || return 1
+  case $(docker exec platform-control-address-1 ip -o -4 addr show 2>/dev/null) in *" $(needed SHARED_ADDRESS "$own") "*) ;; *) return 1 ;; esac
+}
+# Has another machine take the address, in good order. That cuts connections, and who is cut off tries again within seconds:
+# until then nothing else is taken away.
+leave_address() {
+  local had=no
+  if has_address; then had=yes; fi
+  on stop address
+  [ "$had" = no ] || sleep 10
+}
+
+# Who has what the others wait for has its turn after them: the shared address, and last the copy of Postgres that writes.
+# So the address moves once or twice and the writing once, not with each machine that they come to. When the writing moves
+# nobody has a database for some seconds: by then every other machine has the new release, and holds the address by one rule.
+turns=() with_address=() with_writer=()
+for h in "${control[@]}"; do
+  use "$h"
+  if [ "$clusters" = yes ] && writes; then with_writer+=("$h")
+  elif has_address; then with_address+=("$h")
+  else turns+=("$h"); fi
+done
+turns+=(${with_address[@]+"${with_address[@]}"} ${with_writer[@]+"${with_writer[@]}"})
+
 tables=old
 # The API before the workers: a worker may ask what only the new API answers.
-for h in "${control[@]}"; do
+for h in "${turns[@]}"; do
   name=$(basename "$h" .env)
   use "$h"
   say "$release: the images of control host $name"
@@ -406,7 +431,7 @@ for h in "${control[@]}"; do
     if ! runs_already base platform-base etcd postgres balancer temporal backup alarm; then
       say "$release: Postgres and Temporal on $name"
       # Its people go to the others first, as its API is without a database for a moment.
-      on stop address
+      leave_address
       on stop api hooks
       base_up
     fi
@@ -421,10 +446,9 @@ for h in "${control[@]}"; do
     tables=new
   fi
   say "$release: control host $name"
-  # The address goes to another machine first, in good order, and not when this one has stopped answering. But each move cuts
-  # connections, and two within seconds cut off who tries again: so only when what answers there is replaced. That is not
-  # the API, as the gateway sends people to the others' meanwhile.
-  if [ -f "$own" ] && ! runs_already on platform-control gateway console address; then on stop address; fi
+  # The address goes to another machine first, and not when this one has stopped answering. But only when what answers there is
+  # replaced, as each move cuts connections. That is not the API: the gateway sends people to the others' meanwhile.
+  if [ -f "$own" ] && ! runs_already on platform-control gateway console address; then leave_address; fi
   its=()
   ! is_late "$h" || its=(gateway api hooks)
   on "${up[@]}" ${its[@]+"${its[@]}"} || {

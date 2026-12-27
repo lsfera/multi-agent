@@ -223,7 +223,8 @@ reaches the hosts through Docker (`DOCKER_HOST`), so they need nothing but Docke
 1. checks the whole folder, before it touches a machine;
 2. changes the database, once (`MIGRATE=only`);
 3. updates the control hosts one at a time: each stops taking requests, finishes those it has, is replaced, and must be
-   ready before the next one is touched;
+   ready before the next one is touched. The one with the shared address comes after the others, and last the one whose
+   Postgres writes;
 4. updates the worker hosts one at a time. A worker finishes the model and tool calls it is making (up to 2 minutes),
    and the others take the rest;
 5. removes the worker and the tool servers of a tenant that a host no longer works for.
@@ -270,7 +271,7 @@ The control hosts share one address, `SHARED_ADDRESS` (for example `10.0.0.10/24
 use that one. One host has it at a time, and its gateway spreads the requests over all control hosts. When that host is
 lost, or its gateway is, another takes the address within seconds. An API that is not ready does not move it: the gateway
 sends people to the others, and each move cuts the connections that are open. A release moves it only when it replaces what
-answers at the address.
+answers at the address, and then changes nothing for 10 s, so that who was cut off can try again.
 
 - All control hosts must be on one network, `SHARED_ADDRESS` must be free on it, and each host's `HOST_ADDRESS` is its own
   address there. Most clouds' networks do not let an address move this way: use their balancer.
@@ -341,8 +342,8 @@ one, and three machines can start from that. What was written in the last moment
 and those can be the two that are lost.
 
 **A release** replaces Postgres and Temporal only when their version or their settings changed, one host at a time with the
-rest. When it comes to the copy that writes, another takes over in good order: nothing could be saved for some 6 s of a
-release that took 107 s (measured).
+rest. The copy that writes is replaced last, so another takes over in good order, once: nothing could be saved for some 6 s of
+a release that took 107 s (measured).
 
 **Copies of the database** are made every night by every control host, of its own copy, as [described for one
 machine](#copies-of-the-database): `BACKUP_AT`, `BACKUP_DAYS` and `ALERT_URL` go in `own-machines.env`. So they survive the loss
