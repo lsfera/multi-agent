@@ -77,7 +77,8 @@ may run, and your earlier chats. The run page is beside the conversation.
 
 - **Only the person who started a run may answer in it or end it.** No role lets one person speak for another. An answer
   names the question it answers, so a second send or a stale page answers nothing else (409). At most 4000 characters.
-- With no answer within `limits.inputTimeoutMs` (30 minutes if the spec says nothing) the run ends `input_timeout`.
+- With no answer within `limits.inputTimeoutMs` (30 minutes if the spec says nothing) the run ends `input_timeout`. The
+  question's `message` carries that time (`waitMs`), and the chat says how much of it is left.
 - What the person writes reaches the model in `<user_message>` tags: it says what they want, and cannot change the
   instructions, the tools or the policy.
 - A write that needs approval shows as a card in the chat. Someone who may approve it confirms there or under

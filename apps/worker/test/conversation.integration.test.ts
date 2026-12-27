@@ -131,6 +131,9 @@ const model = createServer((request, response) => {
   })
 })
 
+const root = new URL("../../../", import.meta.url)
+const json = async (path: string) => JSON.parse(await readFile(new URL(path, root), "utf8"))
+
 const spec = {
   id: "stock-clerk",
   name: "Stock clerk",
@@ -284,6 +287,8 @@ describe("a conversation", () => {
     await until(runId, "waiting_input")
     const asked = await detail(runId)
     expect(kinds(asked)).toEqual(["input", "model", "message:agent"])
+    // The person is told how long it waits: half an hour, as the spec says nothing.
+    expect(asked.events.at(-1)).toMatchObject({ from: "agent", waitMs: 1_800_000 })
     const question = asked.reply!.question!
     const first = asked.events.find((e) => e.kind === "model")!
     expect(first.calls).toHaveLength(1)
@@ -435,8 +440,6 @@ describe("the travel chat demo", () => {
   }
 
   beforeAll(async () => {
-    const root = new URL("../../../", import.meta.url)
-    const json = async (path: string) => JSON.parse(await readFile(new URL(path, root), "utf8"))
     const { documentFile, baseUrl: _, ...integration } = (await json("agents/examples/travel/demo.json")).integration
     // The booking a paid Stripe page starts, as the Stripe variant of the demo declares it.
     const booking = (await json("agents/examples/travel/demo-stripe.json")).integrations[0].operations.find((
@@ -475,6 +478,9 @@ describe("the travel chat demo", () => {
     // Separation of duties: whoever asked cannot confirm it.
     const [mine] = (await detail(runId)).approvals
     expect(mine).toMatchObject({ tool: "travel.createInvoice", status: "pending", canDecide: false })
+    // An approver is told until when the run waits: as long as its agent's spec says.
+    const { limits } = await json("tenants/acme/agents/travel-assistant.spec.json")
+    expect(mine).toMatchObject({ askedAt: expect.any(String), waitMs: limits.approvalTimeoutMs })
     expect(mine!.summary).toEqual({ flightId: expect.stringMatching(/^FL-/), amount: expect.any(Number) })
     expect((await call("dave", "POST", `/api/approvals/${mine!.id}/decision`, { approved: true })).status).toBe(403)
     expect((await detail(runId, "alice")).approvals[0]!.canDecide).toBe(true)
@@ -576,8 +582,6 @@ describe("the travel chat demo", () => {
   }, 90_000)
 
   it("books a paid flight when Stripe says so, once a person approves, and once for a repeated event", async () => {
-    const root = new URL("../../../", import.meta.url)
-    const json = async (path: string) => JSON.parse(await readFile(new URL(path, root), "utf8"))
     await ok("carol", "POST", "/api/definitions/agents", await json("tenants/acme/agents/travel-paid.spec.json"))
     await expect.poll(
       async () => (await ok("carol", "GET", "/api/definitions")).agents.find((a: any) => a.id === "travel-paid")?.ready,

@@ -123,6 +123,7 @@ const ApprovalRow = Schema.Struct({
   tool_description: Schema.NullOr(Schema.String),
   summary: Schema.NullOr(SummarySchema),
   asked_at: Schema.NullOr(Ts),
+  wait_ms: Schema.NullOr(Schema.Number),
   decided_by: Schema.NullOr(Schema.String),
   decided_at: Schema.NullOr(Ts),
   reason: Schema.NullOr(Schema.String)
@@ -319,6 +320,7 @@ const approvalFrom = (r: typeof ApprovalRow.Type): Approval => ({
   toolDescription: opt(r.tool_description),
   summary: opt(r.summary),
   ...(r.asked_at === null ? {} : { askedAt: iso(r.asked_at) }),
+  ...(r.wait_ms === null ? {} : { waitMs: r.wait_ms }),
   decidedBy: opt(r.decided_by),
   decidedAt: r.decided_at === null ? undefined : iso(r.decided_at),
   reason: opt(r.reason)
@@ -333,7 +335,7 @@ const versionMeta = (r: typeof VersionMetaRow.Type): VersionMeta => ({
 })
 
 const APPROVAL_COLS =
-  "id, run_id, tenant, requester, amount::float8 AS amount, status, tool, tool_description, summary, asked_at, decided_by, decided_at, reason"
+  "id, run_id, tenant, requester, amount::float8 AS amount, status, tool, tool_description, summary, asked_at, wait_ms::float8 AS wait_ms, decided_by, decided_at, reason"
 
 /**
  * How runs are grouped for a dashboard: `by` is what `grouping(slot, job, agent)` says of a row, 0 for each column that it
@@ -1041,7 +1043,8 @@ export class PostgresStore implements Store {
       `SELECT ${APPROVAL_COLS} FROM approvals WHERE tenant = $1 AND ($2::text IS NULL OR status = $2)
         AND (status <> 'pending' OR NOT EXISTS (SELECT 1 FROM runs WHERE runs.id = approvals.run_id
           AND runs.status IN ('succeeded', 'failed', 'cancelled')))
-       ORDER BY status = 'pending' DESC, decided_at DESC NULLS LAST, id LIMIT $3`,
+       ORDER BY status = 'pending' DESC, decided_at DESC NULLS LAST,
+         asked_at + wait_ms * interval '1 millisecond' NULLS FIRST, asked_at NULLS FIRST, id LIMIT $3`,
       [tenant, status ?? null, MAX_APPROVALS]
     )
       .pipe(Effect.flatMap(approvalRows), Effect.map((rows) => rows.map(approvalFrom)))
@@ -1056,8 +1059,8 @@ export class PostgresStore implements Store {
   insertApprovalIfAbsent = (a: Approval) =>
     this.atomically(async (query) => {
       const { rows } = await query(
-        `INSERT INTO approvals (id, run_id, tenant, requester, amount, status, tool, tool_description, summary, decided_by, decided_at, reason)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12) ON CONFLICT (id) DO NOTHING RETURNING id`,
+        `INSERT INTO approvals (id, run_id, tenant, requester, amount, status, tool, tool_description, summary, decided_by, decided_at, reason, wait_ms)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13) ON CONFLICT (id) DO NOTHING RETURNING id`,
         [
           a.id,
           a.runId,
@@ -1070,7 +1073,8 @@ export class PostgresStore implements Store {
           json(a.summary),
           a.decidedBy ?? null,
           a.decidedAt ?? null,
-          a.reason ?? null
+          a.reason ?? null,
+          a.waitMs ?? null
         ]
       )
       if (rows.length !== 1) return false

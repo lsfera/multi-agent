@@ -22,5 +22,6 @@ export const toApproval = (a: ApprovalRecord): typeof ApprovalSchema.Encoded => 
   status: "pending",
   tool: a.tool,
   toolDescription: a.toolDescription,
-  summary: a.summary
+  summary: a.summary,
+  ...(a.waitMs === undefined ? {} : { waitMs: a.waitMs })
 })

@@ -4,7 +4,7 @@ import { Clock, Effect, Schema, Stream } from "effect"
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { Html, HtmlCommand, HtmlFiles } from "effect/ui/html"
 import { KillRun } from "../api/commands"
-import { ApprovalCard } from "../pages/ApprovalCard"
+import { ApprovalCard, timeToAnswer } from "../pages/ApprovalCard"
 import { short } from "../short"
 import { aria, Badge, ConfirmButton, Json, RunLink } from "../ui"
 import { amountText, fieldText, statusText, valueText } from "../words"
@@ -425,7 +425,8 @@ export const RunRecord = RunRecordDef.make({
           "Waiting for an approver to decide ",
           h.strong(a.tool ?? "an action"),
           `${a.amount !== 0 ? ` (amount ${amountText(a.amount)})` : ""}, asked for by ${a.requester}. `,
-          "An approver decides it under Approvals."
+          "An approver decides it under Approvals. ",
+          ...timeToAnswer(h, a)
         )
       ),
       shown.approvals.filter((a) => a.status === "pending" && a.canDecide === true).map((approval) =>

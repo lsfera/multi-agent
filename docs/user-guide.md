@@ -48,10 +48,11 @@ Carol is the tenant admin and Mia the manager. Olga runs the platform and has no
 ## Approving
 
 An agent that wants to change something stops, and its question appears under **Approvals**. The number in the menu says
-how many wait for you.
+how many wait for you. The one whose time is up first stands at the top.
 
 1. Read the card from the top: what it would do, and how much it would move.
-2. Read who asked and the details below. **See what the run did so far** shows what the agent read before it asked.
+2. Read who asked, how long there still is to answer, and the details below. **See what the run did so far** shows what the
+   agent read before it asked.
 3. Give a reason if you like, then choose **Approve** or **Reject**.
 
 What happens next:
@@ -79,7 +80,8 @@ You see only the buttons your roles were given for that job. If one is missing, 
 
 Under **Chat**, choose an agent, write your first message and choose **Start chat**. The agent may ask you questions; only
 you can answer them. It still stops for an approval before it changes something. If you may give it yourself, it asks in
-the chat; if not, it waits for an approver. **End chat** stops it.
+the chat; if not, it waits for an approver. A chat that waits for you says for how long: after that it ends by itself.
+**End chat** stops it at once.
 
 ## Reading a run
 

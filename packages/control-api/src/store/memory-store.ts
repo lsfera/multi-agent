@@ -68,7 +68,7 @@ import type {
   TestRun,
   VersionMeta
 } from "./store"
-import { MAX_APPROVALS, newestFirst } from "./store-rules"
+import { MAX_APPROVALS, newestFirst, soonestFirst } from "./store-rules"
 
 const bindingKey = (b: Pick<Binding, "tenant" | "level" | "scopeId" | "slot">) =>
   JSON.stringify([b.tenant, b.level, b.scopeId, b.slot])
@@ -667,9 +667,9 @@ export class MemoryStore implements Store {
       const all = [...this.approvals.values()].filter((a) => a.tenant === tenant && (!status || a.status === status))
       const ended = (a: Approval) => isEnded(this.runs.get(a.runId)?.status ?? "running")
       return [
-        ...all.filter((a) => a.status === "pending" && !ended(a)).sort((a, b) => a.id < b.id ? -1 : 1),
+        ...all.filter((a) => a.status === "pending" && !ended(a)).sort(soonestFirst),
         ...all.filter((a) => a.status !== "pending").sort((a, b) =>
-          (b.decidedAt ?? "").localeCompare(a.decidedAt ?? "") || (a.id < b.id ? -1 : 1)
+          (b.decidedAt ?? "").localeCompare(a.decidedAt ?? "") || soonestFirst(a, b)
         )
       ].slice(0, MAX_APPROVALS)
     })

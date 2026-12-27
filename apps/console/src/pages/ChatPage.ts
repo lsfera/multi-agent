@@ -11,7 +11,8 @@ import { AppRoute, openRun, runHref } from "../routes"
 import { isActive, type Item, linked, transcriptOf } from "../run/model"
 import { RunRecord } from "../run/RunRecord"
 import { notFoundYet } from "../run/RunView"
-import { Badge, EmptyState, failureText, Loading, PageHeader, Problem, when } from "../ui"
+import { after } from "../time"
+import { Badge, EmptyState, failureText, Loading, PageHeader, Problem, when, Within } from "../ui"
 
 // ---- Starting a chat ----
 
@@ -314,6 +315,7 @@ const conversation = (
   const active = isActive(run)
   const question = reply?.question
   const canSay = question !== undefined && m.sent !== question
+  const asked = detail.events.find((e) => e.kind === "message" && e.from === "agent" && e.step === question)
   const waiting = run.status === "queued"
     ? "Waiting for its turn: others are at work"
     : run.status === "waiting_approval"
@@ -330,6 +332,11 @@ const conversation = (
       )
     ),
     m.error !== null && h.p.class("error").attr("role", "alert").children(m.error),
+    canSay && asked?.kind === "message" && asked.waitMs !== undefined && h.p.class("muted").children(
+      "If you do not answer ",
+      Within(h, { key: `time to answer ${question}`, props: { iso: after(asked.ts, asked.waitMs) } }),
+      ", the chat ends."
+    ),
     active
       ? h.form.class("row").on("submit", ChatRunMessage.SubmittedMessage()).children(
         h.input.class("grow")
