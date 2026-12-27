@@ -16,9 +16,9 @@ import {
   eventsOfNewApproval,
   eventsOfReport,
   MAX_DELIVERY_ATTEMPTS,
-  RETRY_STEP_MS,
   type StoredEvent,
-  turnGranted
+  turnGranted,
+  waitAfter
 } from "../domain/events"
 import { runId } from "../domain/ids"
 import { GONE_MS, type ToolHost } from "../domain/installs"
@@ -130,21 +130,18 @@ export class MemoryStore implements Store {
     Effect.sync((): ReadonlyArray<StoredEvent> => {
       const now = Date.parse(this.clock())
       const due = (e: { attempts: number; lastAttemptMs?: number }) =>
-        e.attempts < MAX_DELIVERY_ATTEMPTS &&
-        (e.lastAttemptMs === undefined || e.lastAttemptMs + e.attempts * RETRY_STEP_MS <= now)
+        e.lastAttemptMs === undefined || e.lastAttemptMs + waitAfter(e.attempts) <= now
       // A run's later events stay behind one of its events that is waiting for its back-off, or is parked.
       const held = new Set<string>()
       const out: StoredEvent[] = []
       for (const e of [...this.outbox.values()].filter((x) => !x.delivered).sort((a, b) => a.seq - b.seq)) {
         const subject = `${e.event.tenant}/${e.event.runId}`
         if (held.has(subject)) continue
-        if (!due(e)) {
-          held.add(subject)
-          continue
-        }
-        out.push({ seq: e.seq, at: e.at, event: e.event, takenBy: [...e.takenBy] })
+        const parked = e.attempts >= MAX_DELIVERY_ATTEMPTS
+        if (parked || !due(e)) held.add(subject)
+        if (due(e)) out.push({ seq: e.seq, at: e.at, event: e.event, takenBy: [...e.takenBy], parked })
       }
-      return out.slice(0, limit)
+      return [...out.filter((e) => !e.parked), ...out.filter((e) => e.parked)].slice(0, limit)
     })
   eventTaken = (id: string, handler: string) => Effect.sync(() => void this.outbox.get(id)?.takenBy.add(handler))
   countParkedEvents = () =>

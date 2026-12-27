@@ -50,13 +50,25 @@ export interface StoredEvent {
   readonly event: DomainEvent
   /** The handlers that have taken it already (by name), so a retry goes only to the others. */
   readonly takenBy: ReadonlyArray<string>
+  /** Failed `MAX_DELIVERY_ATTEMPTS` times or more, and offered now for one more try. */
+  readonly parked: boolean
 }
 
 /** After its n-th failure an event waits n times this before it is offered again: a handler that is down is not hammered. */
 export const RETRY_STEP_MS = 10_000
 
-/** How many times a handler may fail on an event before it is left for a person (and logged). */
+/** How many times a handler may fail on an event before the event is parked: said in the log, and counted for an alarm. */
 export const MAX_DELIVERY_ATTEMPTS = 8
+
+/**
+ * How long a parked event waits before each further try. What parked it may be over with nobody to say so: Temporal is
+ * back, or this API knows a kind of event that the one before it, in an upgrade, did not.
+ */
+export const PARKED_RETRY_MS = 10 * 60_000
+
+/** How long an event waits after its n-th failure. */
+export const waitAfter = (failures: number) =>
+  failures >= MAX_DELIVERY_ATTEMPTS ? PARKED_RETRY_MS : failures * RETRY_STEP_MS
 
 export const runStarted = (r: Run): DomainEvent => ({
   _tag: "RunStarted",

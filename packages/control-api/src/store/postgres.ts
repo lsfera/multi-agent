@@ -8,6 +8,7 @@ import {
   eventsOfNewApproval,
   eventsOfReport,
   MAX_DELIVERY_ATTEMPTS,
+  PARKED_RETRY_MS,
   RETRY_STEP_MS,
   type StoredEvent,
   turnGranted
@@ -881,9 +882,10 @@ export class PostgresStore implements Store {
 
   pendingEvents = (limit: number) =>
     this.q(
-      `SELECT seq, created_at, taken_by, doc FROM outbox
-        WHERE delivered_at IS NULL AND attempts < $1
-          AND (last_attempt_at IS NULL OR last_attempt_at <= now() - (attempts * $3::int) * interval '1 millisecond')
+      `SELECT seq, created_at, taken_by, attempts, doc FROM outbox
+        WHERE delivered_at IS NULL
+          AND (last_attempt_at IS NULL OR last_attempt_at <=
+            now() - (CASE WHEN attempts >= $1 THEN $4::int ELSE attempts * $3::int END) * interval '1 millisecond')
           AND NOT EXISTS ( -- a run's later events stay behind one of its events that waits for its back-off or is parked
             SELECT 1 FROM outbox o
             WHERE o.delivered_at IS NULL AND o.seq < outbox.seq AND o.tenant = outbox.tenant
@@ -891,25 +893,37 @@ export class PostgresStore implements Store {
               AND (o.attempts >= $1
                 OR (o.last_attempt_at IS NOT NULL
                   AND o.last_attempt_at > now() - (o.attempts * $3::int) * interval '1 millisecond')))
-        ORDER BY seq LIMIT $2`,
-      [MAX_DELIVERY_ATTEMPTS, limit, RETRY_STEP_MS]
+        ORDER BY attempts >= $1, seq LIMIT $2`,
+      [MAX_DELIVERY_ATTEMPTS, limit, RETRY_STEP_MS, PARKED_RETRY_MS]
     ).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({
         seq: Schema.NumberFromString,
         created_at: Schema.instanceOf(Date),
         taken_by: Schema.Array(Schema.String),
+        attempts: Schema.Number,
         doc: Schema.Unknown
       })))),
       Effect.mapError((cause) => new Unavailable({ cause })),
-      // Each row on its own: one that no longer reads (an event changed under it) is parked and said so, and the rest go on.
+      // Each row on its own: one that does not read is parked and said so once, and the rest go on. Its event changed
+      // under it, which a person mends, or a newer API of an upgrade kept it, which reads it at the next try.
       Effect.flatMap(Effect.forEach((r) =>
         Option.match(Schema.decodeUnknownOption(DomainEventSchema)(r.doc), {
           onSome: (event) =>
-            Effect.succeed([{ seq: r.seq, at: r.created_at.toISOString(), event, takenBy: r.taken_by } as StoredEvent]),
+            Effect.succeed<StoredEvent[]>([{
+              seq: r.seq,
+              at: r.created_at.toISOString(),
+              event,
+              takenBy: r.taken_by,
+              parked: r.attempts >= MAX_DELIVERY_ATTEMPTS
+            }]),
           onNone: () =>
             Effect.logError(`outbox event ${r.seq} does not read as a domain event: parked`).pipe(
-              Effect.andThen(this.q("UPDATE outbox SET attempts = $2 WHERE seq = $1", [r.seq, MAX_DELIVERY_ATTEMPTS])),
-              Effect.as([] as StoredEvent[])
+              Effect.when(Effect.sync(() => r.attempts < MAX_DELIVERY_ATTEMPTS)),
+              Effect.andThen(this.q(
+                "UPDATE outbox SET attempts = GREATEST(attempts + 1, $2), last_attempt_at = now() WHERE seq = $1",
+                [r.seq, MAX_DELIVERY_ATTEMPTS]
+              )),
+              Effect.as<StoredEvent[]>([])
             )
         })
       )),

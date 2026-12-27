@@ -393,17 +393,17 @@ export interface PackStore {
  */
 export interface OutboxStore {
   /**
-   * Events not yet delivered and due, oldest first: leaving out those that failed too often (`MAX_DELIVERY_ATTEMPTS`)
-   * and those whose last failure is too recent (`RETRY_STEP_MS` times the failures so far).
+   * Events not yet delivered and due, oldest first: leaving out those whose last failure is too recent (`waitAfter`),
+   * and the later ones of a run behind one that waits or is parked. Parked ones (`MAX_DELIVERY_ATTEMPTS`) come last.
    */
   pendingEvents(limit: number): Effect.Effect<ReadonlyArray<StoredEvent>, Unavailable>
   /** A handler has taken it (kept by name, so a retry does not send it again to that handler). */
   eventTaken(id: string, handler: string): Effect.Effect<void, Unavailable>
   /** Every handler has taken it. */
   eventDelivered(id: string): Effect.Effect<void, Unavailable>
-  /** A handler failed on it: counted, and tried again until the limit. Returns how many failures it has now. */
+  /** A handler failed on it: counted, and tried again after a wait. Returns how many failures it has now. */
   eventFailed(id: string): Effect.Effect<number, Unavailable>
-  /** How many failed too often and are offered no more, until a person looks. */
+  /** How many are parked: they failed too often, and wait for their cause to be over or for a person. */
   countParkedEvents(): Effect.Effect<number, Unavailable>
   /** Takes away what was delivered before `before` (an ISO time), and says how many. Parked events stay. */
   pruneEvents(before: string): Effect.Effect<number, Unavailable>
