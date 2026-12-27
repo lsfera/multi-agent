@@ -442,10 +442,11 @@ const OperationChoice = Schema.Struct({
 })
 export type OperationChoice = typeof OperationChoice.Type
 
-const NewIntegration = Schema.Struct({
+const IntegrationBody = Schema.Struct({
   id: Schema.String,
   baseUrl: Schema.String,
-  document: Document,
+  /** Absent: one saved before keeps its operations as they were read. */
+  document: Schema.optional(Document),
   operations: Schema.Array(OperationChoice),
   subscription: Schema.optional(Schema.Struct({
     header: Schema.String,
@@ -453,15 +454,23 @@ const NewIntegration = Schema.Struct({
     scheme: Schema.optional(Schema.Literals(["bearer", "basic"]))
   }))
 })
-export type NewIntegration = typeof NewIntegration.Type
 
-export class CreateIntegration extends Command.Service<CreateIntegration>()("console/CreateIntegration", {
-  args: NewIntegration,
+export class SaveIntegration extends Command.Service<SaveIntegration>()("console/SaveIntegration", {
+  args: { integration: IntegrationBody, existing: Schema.Boolean },
   success: OkSchema,
   error: ApiFailure
 }) {
   static readonly layer = this.toLayer(
-    writes(["integrations"], (api, body: NewIntegration) => api.call("POST", "/api/integrations", OkSchema, body))
+    writes(
+      ["integrations"],
+      (
+        api,
+        { existing, integration }: { readonly integration: typeof IntegrationBody.Type; readonly existing: boolean }
+      ) =>
+        existing
+          ? api.call("PUT", `/api/integrations/${seg(integration.id)}`, OkSchema, integration)
+          : api.call("POST", "/api/integrations", OkSchema, integration)
+    )
   )
 }
 
@@ -689,7 +698,7 @@ export const commandsLayer = Layer.mergeAll(
   UploadPack.layer,
   RemovePackFile.layer,
   PreviewIntegration.layer,
-  CreateIntegration.layer,
+  SaveIntegration.layer,
   DeleteIntegration.layer,
   SaveAgent.layer,
   TryAgent.layer,

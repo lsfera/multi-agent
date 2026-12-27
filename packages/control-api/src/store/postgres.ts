@@ -493,12 +493,13 @@ const noBindings = (tenant: TenantId, jobId: JobId): Statement => [
   "DELETE FROM bindings WHERE tenant = $1 AND level = 'job' AND scope_id = $2",
   [tenant, jobId]
 ]
+const integrationAgain = (i: ApiIntegration): Statement => [
+  "UPDATE api_integrations SET doc = $3::jsonb WHERE tenant = $1 AND id = $2 RETURNING id",
+  [i.tenant, i.id, json(i)]
+]
 /** The same definitions under other content. Each gives back a row only when there was one. */
 const newContent = ({ agents, integrations, jobs, skills }: PackDefinitions): Statement[] => [
-  ...integrations.map((i): Statement => [
-    "UPDATE api_integrations SET doc = $3::jsonb WHERE tenant = $1 AND id = $2 RETURNING id",
-    [i.tenant, i.id, json(i)]
-  ]),
+  ...integrations.map(integrationAgain),
   ...skills.map((d): Statement => [
     "UPDATE skill_definitions SET doc = $3::jsonb WHERE tenant = $1 AND id = $2 RETURNING id",
     [d.tenant, d.id, json(d)]
@@ -1352,6 +1353,8 @@ export class PostgresStore implements Store {
       Effect.flatMap(integrationDocs)
     )
   insertIntegration = (i: ApiIntegration) => this.q(...newIntegration(i)).pipe(Effect.map((rows) => rows.length === 1))
+  updateIntegration = (i: ApiIntegration) =>
+    this.q(...integrationAgain(i)).pipe(Effect.map((rows) => rows.length === 1))
   deleteIntegration = (tenant: TenantId, id: string) =>
     this.q("DELETE FROM api_integrations WHERE tenant = $1 AND id = $2", [tenant, id]).pipe(Effect.asVoid)
 

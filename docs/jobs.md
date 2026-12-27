@@ -33,8 +33,8 @@ A webhook's `maxConcurrent` counts a run from the moment it is started, and hold
 start under one lock). It refuses what is over it; the limits of [How many runs at once](#how-many-runs-at-once) make it
 wait.
 
-For an **API integration** (a tool named `<integration>.<operation>`) a change means deleting it, or saving it again with
-another address, key or operation, description and sensitivity included. Saving the same definition again changes nothing.
+For an **API integration** (a tool named `<integration>.<operation>`) a change means deleting it, or saving it with another
+address, key or operation, description and sensitivity included. Saving the same definition again changes nothing.
 For a **data source** of `db-catalog/` it means another `source.json`, or the tenant losing it in `scopes.json`; for a
 **catalog server**, another reviewed entry, manifest or configuration, its grant removed, or its install failed (a grant
 being installed again still counts). Those change with a

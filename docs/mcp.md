@@ -331,8 +331,15 @@ server inside its own process, with a token made at startup, and checks before e
 unchanged and its key still allowed for the host. A job's admission covers the integrations its agent reads
 ([jobs.md](jobs.md)).
 
-Not built yet: a test call, editing a saved integration, and installing its server apart from the worker (the
-`rest-server` command above serves one integration from a file; nothing yet feeds it the saved ones). Whether jobs
+**Edit** changes a saved integration under its name (`PUT /api/integrations/<id>`), so agents go on naming its tools. The
+OpenAPI document is not kept. Without it the words, the sensitivity, the kept fields, the address and the key change, and
+operations can be taken away; to add one, to change which values of a body are offered or fixed, or to take over what
+changed in the API, the document is given again, and the form keeps what was chosen for everything still in it. An
+operation that an agent uses, in git or made in the console, cannot be taken away (409, naming the agent). Deleting the
+whole integration is not held back so.
+
+Not built yet: a test call, and installing its server apart from the worker (the `rest-server` command above serves one
+integration from a file; nothing yet feeds it the saved ones). Whether jobs
 get their own key is undecided.
 
 ### Try it

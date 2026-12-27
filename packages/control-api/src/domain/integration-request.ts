@@ -10,6 +10,7 @@ import {
 import { ClassificationSchema } from "@agent-platform/arc-runtime"
 import { Effect, Schema } from "effect"
 import { BadRequest } from "./errors"
+import type { ApiIntegration } from "./types"
 
 // An API as it is asked for, by the console's form or by a pack: the OpenAPI document, the operations to offer and what
 // is said about each. Drafting it gives the tools that would be saved. Nothing here calls the API or reads a store.
@@ -56,6 +57,16 @@ export const IntegrationRequestSchema = Schema.Struct({
 })
 export type IntegrationRequest = typeof IntegrationRequestSchema.Type
 
+/**
+ * A change of a saved integration. The document it came from is not kept: without one, the operations stay as they were
+ * read, and what is said about each, which of them are offered, the address and the key change.
+ */
+export const IntegrationChangeSchema = Schema.Struct({
+  ...IntegrationRequestSchema.fields,
+  document: Schema.optional(Schema.Unknown)
+})
+export type IntegrationChange = typeof IntegrationChangeSchema.Type
+
 export const NOT_AN_ADDRESS = "the base URL must be a plain http or https address"
 
 /** The address in one canonical form, so what is checked is what is later called. Credentials in it would be stored. */
@@ -73,6 +84,36 @@ export const requestAddress = (q: Pick<IntegrationRequest, "baseUrl">) => {
     ? Effect.succeed(address)
     : Effect.fail(new BadRequest({ reason: NOT_AN_ADDRESS }))
 }
+
+/** The whole of it held to the rules of an integration, whatever its tools were made from. */
+const drafted = Effect.fnUntraced(function*(
+  { id, subscription }: Pick<IntegrationRequest, "id" | "subscription">,
+  baseUrl: string,
+  title: string,
+  tools: ReadonlyArray<unknown>
+) {
+  const definition = yield* invalid(decodeIntegration({
+    id,
+    baseUrl,
+    ...(subscription
+      ? {
+        subscription: {
+          header: subscription.header,
+          ...(subscription.scheme ? { scheme: subscription.scheme } : {})
+        }
+      }
+      : {}),
+    tools
+  }))
+  return {
+    id: definition.id,
+    title,
+    baseUrl: definition.baseUrl,
+    ...(subscription ? { subscription } : {}),
+    tools: definition.tools,
+    definition
+  }
+})
 
 /** What saving a request would give: everything that is saved, apart from who saved it and when. */
 export const draftRequest = Effect.fnUntraced(function*(q: IntegrationRequest) {
@@ -96,22 +137,30 @@ export const draftRequest = Effect.fnUntraced(function*(q: IntegrationRequest) {
     if (typeof shaped === "string") return Effect.fail(new BadRequest({ reason: shaped }))
     return Effect.succeed({ ...shaped, description, classification, ...(amountParam ? { amountParam } : {}) })
   })
-  const subscription = q.subscription && {
-    header: q.subscription.header,
-    ...(q.subscription.scheme ? { scheme: q.subscription.scheme } : {})
-  }
-  const definition = yield* invalid(decodeIntegration({
-    id: q.id,
-    baseUrl,
-    ...(subscription ? { subscription } : {}),
-    tools
-  }))
-  return {
-    id: definition.id,
-    title: api.title.slice(0, 100),
-    baseUrl: definition.baseUrl,
-    ...(q.subscription ? { subscription: q.subscription } : {}),
-    tools: definition.tools,
-    definition
-  }
+  return yield* drafted(q, baseUrl, api.title.slice(0, 100), tools)
+})
+
+/** What a change without a document would give: the saved operations, in their order, with what is said of them now. */
+export const rewordedRequest = Effect.fnUntraced(function*(q: IntegrationChange, saved: ApiIntegration) {
+  const { base: baseUrl } = yield* requestAddress(q)
+  const needsDocument = (what: string) =>
+    Effect.fail(new BadRequest({ reason: `${what}: give the API's document again` }))
+  const said = new Map(q.operations.map((o) => [o.id, o]))
+  const added = q.operations.find((o) => !saved.tools.some((t) => t.operationId === o.id))
+  if (added) return yield* needsDocument(`to add ${added.id}`)
+  const reshaped = q.operations.find((o) => o.arguments || o.fixed)
+  if (reshaped) return yield* needsDocument(`to change which values ${reshaped.id} is given`)
+  const tools = saved.tools.flatMap(({ amountParam: _, keep: __, ...tool }) => {
+    const choice = said.get(tool.operationId)
+    if (!choice) return []
+    const { amountParam, classification, description, keep } = choice
+    return [{
+      ...tool,
+      description,
+      classification,
+      ...(amountParam ? { amountParam } : {}),
+      ...(keep ? { keep } : {})
+    }]
+  })
+  return yield* drafted(q, baseUrl, saved.title, tools)
 })

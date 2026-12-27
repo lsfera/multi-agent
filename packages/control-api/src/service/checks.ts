@@ -135,6 +135,45 @@ export const jobProblems = (w: World, job: Job): readonly JobProblem[] => {
   ]
 }
 
+/** Something that would stop working, and who can do something about it. */
+export interface Broken {
+  readonly reason: string
+  readonly solvedBy: "tenant_admin" | "platform"
+}
+
+/**
+ * What of `others` and `jobs` works in the world as it is and would not in the one a change makes: an agent whose tool,
+ * skill or team member is going, a job whose agent is. Only what works now is looked at, so nothing is refused for a
+ * fault it had already.
+ */
+export const newlyBroken = (
+  now: World,
+  then: World,
+  others: Pick<Holdings, "made" | "registered">,
+  jobs: readonly Job[]
+): readonly Broken[] => {
+  const newly = (before: readonly string[], after: readonly string[]) => after.filter((r) => !before.includes(r))
+  const broken = (what: string, reasons: readonly string[], solvedBy: Broken["solvedBy"]): Broken[] =>
+    reasons.map((r) => ({ reason: `${what} would no longer work: ${r}`, solvedBy }))
+  const problems = (w: World, a: AgentSpec) => [...specProblems(w, a), ...(a.team ? teamProblems(w, [a]) : [])]
+  const lacks = (w: World, a: Agent) => {
+    const tools = new Set(w.sources.flatMap((s) => s.tools.map((t) => t.name)))
+    const skills = new Set(w.sources.flatMap((s) => s.skill ?? []))
+    return [
+      ...a.tools.filter((t) => !tools.has(t.name)).map((t) => `tool ${t.name} is not in the catalog`),
+      ...(a.skills ?? []).filter((s) => !skills.has(s)).map((s) => `${s} is not one of this tenant's skills`)
+    ]
+  }
+  const reasons = (w: World, j: Job) => jobProblems(w, j).map((p) => p.reason)
+  return [
+    ...others.made.flatMap((a) => broken(`agent ${a.id}`, newly(problems(now, a), problems(then, a)), "tenant_admin")),
+    ...others.registered.filter((a) => !now.made.has(a.id)).flatMap((a) =>
+      broken(`agent ${a.id}, in git,`, newly(lacks(now, a), lacks(then, a)), "platform")
+    ),
+    ...jobs.flatMap((j) => broken(`job ${j.id}`, newly(reasons(now, j), reasons(then, j)), "tenant_admin"))
+  ]
+}
+
 /** The installed pack this definition is a part of. */
 export const packOf = (
   installs: readonly PackInstall[],

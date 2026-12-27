@@ -117,13 +117,14 @@ input[type=text], input[type=number], input:not([type]) { padding: .4rem .6rem; 
 .badge-failed, .badge-rejected, .badge-cancelled { background: var(--bad); }
 .badge-trial, .badge-test { background: var(--info); } .badge-pass { background: var(--ok); } .badge-fail { background: var(--bad); }
 .badge-would_write { background: var(--warn); }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; margin: 0; } dl div { display: contents; } dt { color: var(--muted); } dd { margin: 0; }
-.steps { display: flex; gap: 1rem; list-style: none; padding: 0; margin: 0; counter-reset: step; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; margin: 0; } dl > div { display: contents; } dt { color: var(--muted); } dd { margin: 0; }
+.steps { display: flex; flex-wrap: wrap; gap: .25rem 1rem; list-style: none; padding: 0; margin: 0; counter-reset: step; }
 .steps li { counter-increment: step; color: var(--muted); } .steps li::before { content: counter(step) ". "; }
-.steps li[aria-current] { color: var(--text); font-weight: 600; }
+.steps li[aria-current=step] { color: var(--text); font-weight: 600; }
 .checks { list-style: none; padding: 0; margin: 0; } .checks li::before { content: "✓ "; color: var(--ok-strong); }
 textarea { font-family: ui-monospace, monospace; font-size: .85rem; padding: .4rem .6rem; border: 1px solid var(--border-control); border-radius: 6px; }
-fieldset { border: 1px solid var(--border); border-radius: 6px; }
+fieldset { border: 1px solid var(--border); border-radius: 6px; min-width: 0; }
+label.line { display: block; margin: .25rem 0; }
 select { padding: .35rem .5rem; border: 1px solid var(--border-control); border-radius: 6px; }
 pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: .6rem; overflow: auto; margin: 0; }
 label textarea { display: block; width: 100%; box-sizing: border-box; }
@@ -287,6 +288,7 @@ td .badge { white-space: nowrap; }
   table.stack tr.member td:first-child { padding-left: 7rem; }
   .ask-head { flex-wrap: wrap; }
   input[type=search] { min-width: 0; width: 100%; box-sizing: border-box; }
+  input:not([type=checkbox]):not([type=radio]), select, textarea { max-width: 100%; box-sizing: border-box; }
 }
 
 /* Dashboard. A chart's colours say how something ended (good, bad), or which of two or three it is, in this order: they

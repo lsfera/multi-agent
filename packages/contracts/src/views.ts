@@ -757,7 +757,10 @@ export const ApiIntegrationSchema = Schema.Struct({
   })),
   tools: Schema.Array(ApiToolSchema),
   createdBy: Schema.String,
-  createdAt: Schema.String
+  createdAt: Schema.String,
+  /** Absent: it is as it was made. */
+  updatedBy: Schema.optional(Schema.String),
+  updatedAt: Schema.optional(Schema.String)
 })
 /** A saved integration as the console shows it. `keyPermitted` is false when the key may no longer be sent to this host. */
 export const ApiIntegrationViewSchema = Schema.Struct({

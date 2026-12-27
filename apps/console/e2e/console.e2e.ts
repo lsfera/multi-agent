@@ -563,6 +563,64 @@ test("apis: a tenant admin makes an integration from an OpenAPI document, choosi
   await expect(card).toContainText("Fixed: mode = payment")
   await expect(card).toContainText("amount → items[0][unit_amount] (×100)")
   await expect(card).toContainText("Keeps from the answer: id, url")
+
+  // Changed without its document: the words, the sensitivity, and an operation taken away.
+  await card.getByRole("button", { name: "Edit" }).click()
+  const form = page.getByLabel("edit integration parcels")
+  const on = form.getByRole("button", { name: "Next" })
+  await expect(form.getByLabel("Name")).toBeDisabled()
+  await expect(form.getByLabel("Base URL")).toHaveValue("https://api.parcels.example/v1")
+  await on.click()
+  await expect(form.getByRole("checkbox")).toHaveCount(3)
+  await form.getByRole("checkbox", { name: /createParcel/ }).uncheck()
+  await on.click()
+  const listed = form.getByRole("group", { name: "listParcels" })
+  await expect(listed.getByLabel("Description")).toHaveValue("Parcels on their way")
+  await listed.getByLabel("Description").fill("Parcels not delivered yet")
+  await expect(form.getByRole("group", { name: "charge" })).toContainText("Fixed: mode = payment")
+  await on.click()
+  await expect(form.getByLabel("Secret")).toHaveValue("api-acme-parcels")
+  await on.click()
+  await form.getByRole("button", { name: "Save integration" }).click()
+  await expect(card).toContainText("Parcels not delivered yet")
+  await expect(card).toContainText("2 offered, 1 change something")
+  await expect(card).toContainText("changed by carol")
+  await expect(card).toContainText("amount → items[0][unit_amount] (×100)")
+
+  // Changed with a newer document: what was chosen is still so, one operation is gone and another can be added.
+  const { "/search": _, ...paths } = document.paths
+  const newer = {
+    ...document,
+    paths: {
+      ...paths,
+      "/parcels": { post: { operationId: "createParcel" } },
+      "/late": { get: { operationId: "lateParcels", summary: "Late parcels" } }
+    }
+  }
+  await card.getByRole("button", { name: "Edit" }).click()
+  await form.getByLabel("OpenAPI document").fill(JSON.stringify(newer))
+  await expect(on).toBeDisabled() // not past a document that is not read yet
+  await form.getByRole("button", { name: "Read document" }).click()
+  await on.click()
+  await expect(form).toContainText("The document no longer has listParcels")
+  await expect(form.getByRole("checkbox", { name: /charge/ })).toBeChecked()
+  await expect(form.getByRole("checkbox", { name: /createParcel/ })).not.toBeChecked()
+  await form.getByRole("checkbox", { name: /lateParcels/ }).check()
+  await on.click()
+  const charged = form.getByRole("group", { name: "charge" })
+  await expect(charged.getByLabel("value of mode")).toHaveValue("payment")
+  await expect(charged.getByLabel("use of note")).toHaveValue("left")
+  await expect(charged.getByLabel("name of items[0][unit_amount]")).toHaveValue("amount")
+  await expect(charged.getByLabel("scale of items[0][unit_amount]")).toHaveValue("100")
+  await expect(charged.getByLabel("money at stake in charge")).toHaveValue("amount")
+  await expect(charged.getByLabel("answer fields kept by charge")).toHaveValue("id, url")
+  await on.click()
+  await on.click()
+  await form.getByRole("button", { name: "Save integration" }).click()
+  await expect(card).toContainText("Late parcels")
+  await expect(card).not.toContainText("Parcels not delivered yet")
+  await expect(card).toContainText("Fixed: mode = payment")
+
   await card.getByRole("button", { name: "Delete" }).click()
   await card.getByRole("button", { name: "Click again to delete this integration" }).click()
   await expect(page.getByText("No API integrations yet.")).toBeVisible()

@@ -454,7 +454,8 @@ describe("a request's body", () => {
     const routes = t.app.routes.filter((r) => r.path.startsWith("/api/") && /^(POST|PUT|DELETE)$/.test(r.method))
     expect(routes.length).toBeGreaterThan(20)
     for (const { method, path } of [...routes, { method: "POST", path: "/auth/dev-login" }]) {
-      const large = ["/api/integrations", "/api/integrations/preview", "/api/packs"].includes(path)
+      const large = ["/api/integrations", "/api/integrations/preview", "/api/packs"].includes(path) ||
+        (method === "PUT" && path === "/api/integrations/:id")
       const { body, sent } = endless()
       const res = await send(method, path.replaceAll(/:\w+/g, "x"), body)
       expect(res.status, `${method} ${path}`).toBe(413)

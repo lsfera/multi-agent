@@ -25,6 +25,7 @@ import {
   type Holdings,
   holdings,
   jobProblems,
+  newlyBroken,
   offeredElsewhere,
   offeredTools,
   offeredTwice,
@@ -332,32 +333,9 @@ export const keysToBind = (
 export const toAdmit = (jobs: readonly Job[]): PackPlan["todo"] =>
   jobs.map((j) => ({ kind: "admit_job", reason: `a manager admits ${j.id} before it runs`, jobs: [j.id] }))
 
-/**
- * What is not of this pack and would no longer work: an agent whose tool, skill or team member is going, a job whose agent
- * is. Only what works now is looked at, so nothing is refused for a fault it had already.
- */
-const inUse = (now: World, then: World, others: Holdings, jobs: readonly Job[]): readonly PackBlocker[] => {
-  const newly = (before: readonly string[], after: readonly string[]) => after.filter((r) => !before.includes(r))
-  const broken = (what: string, reasons: readonly string[], solvedBy: PackBlocker["solvedBy"]): PackBlocker[] =>
-    reasons.map((r) => ({ kind: "in_use", reason: `${what} would no longer work: ${r}`, parts: [], solvedBy }))
-  const problems = (w: World, a: AgentSpec) => [...specProblems(w, a), ...(a.team ? teamProblems(w, [a]) : [])]
-  const lacks = (w: World, a: Agent) => {
-    const tools = new Set(w.sources.flatMap((s) => s.tools.map((t) => t.name)))
-    const skills = new Set(w.sources.flatMap((s) => s.skill ?? []))
-    return [
-      ...a.tools.filter((t) => !tools.has(t.name)).map((t) => `tool ${t.name} is not in the catalog`),
-      ...(a.skills ?? []).filter((s) => !skills.has(s)).map((s) => `${s} is not one of this tenant's skills`)
-    ]
-  }
-  const reasons = (w: World, j: Job) => jobProblems(w, j).map((p) => p.reason)
-  return [
-    ...others.made.flatMap((a) => broken(`agent ${a.id}`, newly(problems(now, a), problems(then, a)), "tenant_admin")),
-    ...others.registered.filter((a) => !now.made.has(a.id)).flatMap((a) =>
-      broken(`agent ${a.id}, in git,`, newly(lacks(now, a), lacks(then, a)), "platform")
-    ),
-    ...jobs.flatMap((j) => broken(`job ${j.id}`, newly(reasons(now, j), reasons(then, j)), "tenant_admin"))
-  ]
-}
+/** What is not of this pack and would no longer work. */
+const inUse = (now: World, then: World, others: Holdings, jobs: readonly Job[]): readonly PackBlocker[] =>
+  newlyBroken(now, then, others, jobs).map((b) => ({ kind: "in_use", parts: [], ...b }))
 
 /**
  * What changing or taking away these parts interrupts: the jobs, of this pack or not, that are admitted now and would have

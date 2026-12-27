@@ -4,11 +4,19 @@ import { Effect, Schema } from "effect"
 import type { ResourceRef } from "../domain/authz"
 import { nowIso } from "../domain/clock"
 import { BadRequest, Conflict, NotFound } from "../domain/errors"
-import { draftRequest, IntegrationRequestSchema, invalid, requestAddress } from "../domain/integration-request"
+import {
+  draftRequest,
+  IntegrationChangeSchema,
+  type IntegrationRequest,
+  IntegrationRequestSchema,
+  invalid,
+  requestAddress,
+  rewordedRequest
+} from "../domain/integration-request"
 import type { ApiIntegration, ApiPreview, IntegrationsView, User } from "../domain/types"
 import { integrationVersion } from "../domain/versions"
 import type { AuditStore, DefinitionStore } from "../store/store"
-import { offeredElsewhere, partOfPack, requireNotOfPack, reviewedId } from "./checks"
+import { holdings, newlyBroken, offeredElsewhere, partOfPack, requireNotOfPack, reviewedId, worldOf } from "./checks"
 import {
   allowed,
   DataSourcesTag,
@@ -19,6 +27,7 @@ import {
   require_,
   ScopesTag,
   store,
+  tenantJobs,
   tenantSources,
   thenSchedules
 } from "./index"
@@ -88,16 +97,29 @@ const audit = (user: User, what: string, ts: string) =>
     s.appendTenantAudit(user.tenant, { ts, step: "integration", outcome: `${user.tenant} ${what} by ${user.id}` })
   )
 
+/** The address a request asks for, once its key may be sent there. */
+const permittedAddress = Effect.fnUntraced(function*(
+  tenant: TenantId,
+  q: Pick<IntegrationRequest, "baseUrl" | "subscription">
+) {
+  const address = yield* requestAddress(q)
+  if (q.subscription && !permitted(yield* keysOf(tenant), q.subscription.secret, address.host)) {
+    return yield* Effect.fail(new BadRequest({ reason: `this secret may not be sent to ${address.host}` }))
+  }
+  return address
+})
+
+/** For the audit: how much it offers, of what, with which key. */
+const described = (i: Pick<ApiIntegration, "tools" | "subscription">, host: string) =>
+  `${i.tools.length} operations of ${host}, ${i.subscription ? `key ${i.subscription.secret}` : "no key"}`
+
 export const createIntegration = Effect.fn("api.createIntegration")(
   function*(user: User, body: unknown) {
     yield* require_(user, "integrations/write", ref(user, "-"))
     const q = yield* parse(IntegrationRequestSchema, body)
     const reviewed = reviewedId(q.id, yield* PluginsTag, yield* DataSourcesTag)
     if (reviewed) return yield* Effect.fail(new Conflict({ reason: reviewed }))
-    const address = yield* requestAddress(q)
-    if (q.subscription && !permitted(yield* keysOf(user.tenant), q.subscription.secret, address.host)) {
-      return yield* Effect.fail(new BadRequest({ reason: `this secret may not be sent to ${address.host}` }))
-    }
+    const address = yield* permittedAddress(user.tenant, q)
     const { definition: _, ...draft } = yield* draftRequest(q)
     const at = yield* nowIso
     const saved: ApiIntegration = { tenant: user.tenant, ...draft, createdBy: user.id, createdAt: at }
@@ -110,13 +132,55 @@ export const createIntegration = Effect.fn("api.createIntegration")(
     }
     yield* keepVersion(user.tenant, user.id, integrationVersion(saved))
     if (!(yield* store((s: DefinitionStore) => s.insertIntegration(saved)))) return yield* Effect.fail(taken)
-    const key = q.subscription ? `key ${q.subscription.secret}` : "no key"
-    yield* audit(user, `${saved.id} created (${saved.tools.length} operations of ${address.host}, ${key})`, at)
+    yield* audit(user, `${saved.id} created (${described(saved, address.host)})`, at)
     return { ok: true }
   },
   oneAtATime,
   thenSchedules
 ) // a job whose API changed is out of the catalog until admitted again
+
+/**
+ * Changes one in place, under its name: agents go on naming its tools, and jobs whose agents do have to be admitted
+ * again, as after any change of what their agent is made of. What an agent uses cannot be taken from it here.
+ */
+export const updateIntegration = Effect.fn("api.updateIntegration")(
+  function*(user: User, id: string, body: unknown) {
+    yield* require_(user, "integrations/write", ref(user, id))
+    const q = yield* parse(IntegrationChangeSchema, body)
+    if (q.id !== id) {
+      return yield* Effect.fail(new BadRequest({ reason: "the id cannot change: make a new integration instead" }))
+    }
+    const now = yield* holdings(user.tenant)
+    const saved = now.inputs.integrations.find((i) => i.id === id)
+    if (!saved) return yield* Effect.fail(new NotFound())
+    const address = yield* permittedAddress(user.tenant, q)
+    const { definition: _, ...draft } = yield* (
+      q.document === undefined ? rewordedRequest(q, saved) : draftRequest({ ...q, document: q.document })
+    )
+    const at = yield* nowIso
+    const { createdAt, createdBy, tenant } = saved
+    const next: ApiIntegration = { tenant, ...draft, createdBy, createdAt, updatedBy: user.id, updatedAt: at }
+    const version = integrationVersion(next)
+    if (version.hash === integrationVersion(saved).hash && next.title === saved.title) return { ok: true }
+    yield* requireNotOfPack(user.tenant, "integration", id)
+    const before = worldOf(user.tenant, now)
+    const then = worldOf(user.tenant, {
+      ...now,
+      inputs: { ...now.inputs, integrations: now.inputs.integrations.map((i) => i.id === id ? next : i) }
+    })
+    const [stands] = [
+      ...offeredElsewhere(before.sources, next),
+      ...newlyBroken(before, then, now, yield* tenantJobs(user.tenant)).map((b) => b.reason)
+    ]
+    if (stands) return yield* Effect.fail(new Conflict({ reason: stands }))
+    yield* keepVersion(user.tenant, user.id, version)
+    if (!(yield* store((s: DefinitionStore) => s.updateIntegration(next)))) return yield* Effect.fail(new NotFound())
+    yield* audit(user, `${id} changed (${described(next, address.host)})`, at)
+    return { ok: true }
+  },
+  oneAtATime,
+  thenSchedules
+)
 
 export const deleteIntegration = Effect.fn("api.deleteIntegration")(
   function*(user: User, id: string) {

@@ -360,6 +360,8 @@ export interface DefinitionStore {
   listIntegrations(tenant: TenantId): Effect.Effect<ReadonlyArray<ApiIntegration>, Unavailable>
   /** Saves a new integration. False when the tenant already has one with this id: nothing is replaced. */
   insertIntegration(i: ApiIntegration): Effect.Effect<boolean, Unavailable>
+  /** Saves one again. False when the tenant has none with this id. */
+  updateIntegration(i: ApiIntegration): Effect.Effect<boolean, Unavailable>
   deleteIntegration(tenant: TenantId, id: string): Effect.Effect<void, Unavailable>
   listSkillDefinitions(tenant: TenantId): Effect.Effect<ReadonlyArray<SkillDefinition>, Unavailable>
   /** False when the tenant has a skill with this id already. */
