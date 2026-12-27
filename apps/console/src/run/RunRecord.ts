@@ -6,7 +6,7 @@ import { Html, HtmlCommand, HtmlFiles } from "effect/ui/html"
 import { KillRun } from "../api/commands"
 import { ApprovalCard, timeToAnswer } from "../pages/ApprovalCard"
 import { isVersion, short } from "../short"
-import { aria, Badge, ConfirmButton, Json, RunLink } from "../ui"
+import { aria, Badge, ConfirmButton, isTab, Json, RunLink } from "../ui"
 import { amountText, fieldText, statusText, valueText } from "../words"
 import { KeepTestForm } from "./KeepTestForm"
 import {
@@ -125,7 +125,8 @@ const timeline = RunRecordDef.fragment((h, shown: RunDetail, now: number, over: 
   const total = Math.max(1, end - from, ...spans.map((s) => s.end - from))
   const pct = (ms: number) => `${(100 * ms) / total}%`
   const marks = ticks(total)
-  return h.div.class("timeline-chart").children(
+  // Left as a whole too: a row that changes while the run goes on is another element, which nobody leaves.
+  return h.div.class("timeline-chart").on("pointerleave", RunRecordMessage.LeftSpan()).children(
     h.div.class("legend").children(
       LEGEND.map((l) => h.span.key(l.kind).children(h.i.class("swatch", `span-${l.kind}`), l.label))
     ),
@@ -146,8 +147,10 @@ const timeline = RunRecordDef.fragment((h, shown: RunDetail, now: number, over: 
         .on("click", RunRecordMessage.ClickedSpan({ eventId: s.eventId }))
         .on("pointerenter", RunRecordMessage.HoveredSpan({ index: i }))
         .on("pointerleave", RunRecordMessage.LeftSpan())
-        .on("focus", RunRecordMessage.HoveredSpan({ index: i }))
+        // Not at any focus: the browser gives it again when the window is come back to, and no pointer would leave then.
+        .on("keyup", (e) => isTab(e) ? RunRecordMessage.HoveredSpan({ index: i }) : undefined)
         .on("blur", RunRecordMessage.LeftSpan())
+        .on("keydown", ({ key }) => key === "Escape" && over === i ? RunRecordMessage.LeftSpan() : undefined)
         .children(
           h.span.class("tl-label").children(
             s.failed === true && h.b.class("tl-failed").attr("aria-label", "failed").children("✕"),

@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test"
+import { expect, type Locator, type Page, test } from "@playwright/test"
 import { readdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -9,6 +9,13 @@ async function signIn(page: Page, displayName: string) {
   await page.getByRole("button", { name: displayName }).click()
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible()
 }
+
+/** As when somebody comes back to the window: the browser gives the focus again to what had it. */
+const comeBackTo = (place: Locator) =>
+  place.evaluate((e: HTMLElement) => {
+    e.blur()
+    e.focus()
+  })
 
 test("sign-in lists the demo accounts and shows only the tabs the roles allow", async ({ page }) => {
   await signIn(page, "Alice (approver)")
@@ -28,12 +35,23 @@ test("the dashboard counts what runs came to, narrowed by its address, for a man
   await expect(page.getByText("of 1 that ended")).toBeVisible()
   // With the keyboard, slot by slot; and every number again in a table.
   const chart = page.getByRole("group", { name: /^How runs ended/ })
+  const said = chart.getByRole("status")
   await chart.focus()
-  await expect(chart.getByRole("status")).toContainText("so far")
+  await expect(said).toBeEmpty() // the focus alone opens nothing
+  await page.keyboard.press("Shift+Tab")
+  await page.keyboard.press("Tab")
+  await expect(said).toContainText("so far")
   await page.keyboard.press("Home")
   await expect(chart.getByRole("status")).not.toContainText("so far")
   await page.keyboard.press("Escape")
-  await expect(chart.getByRole("status")).toBeEmpty()
+  await expect(said).toBeEmpty()
+  // With the pointer: what it says goes with it, and does not open again when the window is come back to.
+  await chart.click()
+  await expect(said).not.toBeEmpty()
+  await page.mouse.move(5, 5)
+  await expect(said).toBeEmpty()
+  await comeBackTo(chart)
+  await expect(said).toBeEmpty()
   const figure = page.getByRole("figure").filter({ hasText: "How runs ended" })
   await figure.getByText("As a table").click()
   await expect(figure.getByRole("row")).toHaveCount(25)
@@ -230,6 +248,20 @@ test("operator inspects a run and kills it with two clicks", async ({ page }) =>
   await page.getByLabel("Find a run").fill("")
   await page.getByRole("row", { name: /run-1/ }).click()
   await expect(page.getByRole("button", { name: /approval\.requested/ })).toBeVisible()
+  // The timeline says more of what is pointed at, and stops when the pointer leaves, or at Escape.
+  const step = page.locator("button.tl-row").first()
+  const tip = page.getByRole("tooltip")
+  await step.click()
+  await expect(tip).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(tip).toHaveCount(0)
+  await page.mouse.move(5, 5)
+  await comeBackTo(step)
+  await expect(tip).toHaveCount(0)
+  await step.hover()
+  await expect(tip).toBeVisible()
+  await page.mouse.move(5, 5)
+  await expect(tip).toHaveCount(0)
   const kill = page.getByRole("button", { name: "Kill run" })
   await kill.click()
   await expect(page.getByRole("button", { name: "Click again to kill this run" })).toBeVisible()
