@@ -13,6 +13,9 @@ import { aboutRun, count, runName, statusText } from "./words"
 /** A boolean as an ARIA state. */
 export const aria = (on: boolean): "true" | "false" => on ? "true" : "false"
 
+/** The Tab key alone, as it is let go: what has the focus was come to with it. */
+export const isTab = (e: Html.KeyPayload): boolean => e.key === "Tab" && !e.ctrl && !e.alt && !e.meta
+
 /** A link to a run's page. Without words of its own it shows the id, shortened; the whole of it is on the page, and on hover. */
 export const RunLink = <M>(h: Html.H<M>, id: string, text?: string) =>
   h.a.attrs({ href: runHref(id), title: id }).children(text ?? readRunId(id).short)

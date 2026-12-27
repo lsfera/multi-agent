@@ -2,7 +2,7 @@ import { Schema } from "effect"
 import { UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { marksOf, named, shortNumber, tookText } from "./scale"
-import { Accordion } from "./ui"
+import { Accordion, isTab } from "./ui"
 
 /**
  * Colours by what they say, not by their place: `good` and `bad` are kept for how something ended, `rest` for what is
@@ -52,7 +52,6 @@ export const Chart = Html.component({
   init: () => ({ at: null }),
   update: {
     Pointed: ($, { at }) => $.evolve({ at }),
-    // A click gives the focus too, and stays where the pointer is.
     Focused: ($) => $.evolve({ at: (at) => at ?? $.props.slots.length - 1 }),
     Moved: ($, { by }) => {
       const last = $.props.slots.length - 1
@@ -77,6 +76,8 @@ export const Chart = Html.component({
         slots.map((_, i) =>
           h.div.key(String(i)).class("chart-slot", at === i && "on")
             .on("pointerenter", ChartMessage.Pointed({ at: i }))
+            // A finger leaves as it is lifted, and only then is this a click: what was tapped stays, until a tap elsewhere.
+            .on("click", ChartMessage.Pointed({ at: i }))
             .children(body(i))
         )
       )
@@ -170,7 +171,9 @@ export const Chart = Html.component({
           "aria-label": `${title}: the arrow keys go through it, and the table below has all of its numbers`
         })
         .on("pointerleave", ChartMessage.Left())
-        .on("focus", ChartMessage.Focused())
+        // Come to by the Tab key. Not at any focus: the browser gives it again when the window is come back to, and what
+        // opened then would stay, as no pointer leaves it.
+        .on("keyup", (e) => isTab(e) ? ChartMessage.Focused() : undefined)
         .on("blur", ChartMessage.Left())
         .on("keydown", (e) => {
           const by = KEYS[e.key]
