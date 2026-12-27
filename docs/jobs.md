@@ -26,8 +26,9 @@ Another release (the definition, the agent spec or a source of tools the agent r
 **stale**: the job leaves the catalog and its schedule is removed until a manager admits it again. Staleness is checked when the API starts and after each admit, revoke, key
 binding, integration change, and new or changed agent registration. If the check fails when an agent registers (Temporal
 unreachable), the next registration retries it; workers repeat theirs every 15 s, which changes nothing unless the
-version is newer ([Several workers](#several-workers-of-one-tenant)). Removing a schedule does not stop a run
-already under way. [Unverified for several API instances: each checks only after what it received itself.]
+version is newer ([Several workers](#several-workers-of-one-tenant)). Each API instance looks once more, a minute or two
+after a change of its own: Temporal's list of schedules lags a little, so the schedule of a job that is withdrawn within
+a second of its admission may not be found at once. Removing a schedule does not stop a run already under way. [Unverified for several API instances: each checks only after what it received itself.]
 
 A webhook's `maxConcurrent` counts a run from the moment it is started, and holds across API instances (they count and
 start under one lock). It refuses what is over it; the limits of [How many runs at once](#how-many-runs-at-once) make it

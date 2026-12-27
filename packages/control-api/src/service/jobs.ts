@@ -487,16 +487,27 @@ const syncSchedules = (tenant?: TenantId) =>
     }))
   }).pipe(Effect.withSpan("api.reconcileSchedules"))
 
-/**
- * After anything of a tenant's that can change what is admitted. It fails when that tenant's schedules could not be made
- * to match, and not for another's: those are owed, and tried again (`retrySchedules`).
- */
-export const reconcileSchedules = (tenant: TenantId) =>
+/** For one tenant. It fails when its schedules could not be made to match, and not for another's: those are owed. */
+const matchSchedules = (tenant: TenantId) =>
   syncSchedules(tenant).pipe(
     Effect.catchTag(
       "SchedulesNotSet",
       (e) => e.tenants.has(tenant) ? Effect.fail(new Unavailable({ cause: e })) : Effect.logWarning(e.message)
     )
+  )
+
+/**
+ * After anything of a tenant's that can change what is admitted. What it could not do is tried again, and what it did is
+ * looked at once more (`retrySchedules`).
+ */
+export const reconcileSchedules = (tenant: TenantId) =>
+  Effect.tap(
+    matchSchedules(tenant),
+    () =>
+      Effect.flatMap(
+        SchedulesTag,
+        ({ changed }) => Ref.update(changed, (c) => ({ ...c, now: new Set(c.now).add(tenant) }))
+      )
   )
 
 /** The same, as the last step of a use case whose first argument is the person: `Effect.fn(name)(body, thenSchedules)`. */
@@ -508,14 +519,21 @@ export const reconcileAllSchedules = syncSchedules().pipe(
   Effect.catchTag("SchedulesNotSet", (e) => Effect.logWarning(`${e.message}: tried again every minute`))
 )
 
-/** Tries again for the tenants whose schedules are owed. */
+/**
+ * Tries again for the tenants whose schedules are owed, and looks once more at those that changed. Temporal's list, which
+ * says what is to be deleted, names a schedule only some time after it was made (half a second on a busy server): one
+ * whose job was withdrawn that soon was not found, and would go on starting runs. A change is looked at in the second
+ * round after it, never just after it was made.
+ */
 export const retrySchedules = Effect.gen(function*() {
-  const { owed } = yield* SchedulesTag
+  const { changed, owed } = yield* SchedulesTag
+  const { before: due } = yield* Ref.getAndUpdate(changed, (c) => ({ now: new Set<TenantId>(), before: c.now }))
+  const again = yield* Ref.get(owed)
   yield* Effect.forEach(
-    yield* Ref.get(owed),
+    new Set([...again, ...due]),
     (tenant) =>
       Effect.catch(
-        reconcileSchedules(tenant),
+        again.has(tenant) ? reconcileSchedules(tenant) : matchSchedules(tenant),
         (e) => Effect.logWarning(`the schedules of ${tenant} still do not match its jobs`, e)
       ),
     { discard: true }
