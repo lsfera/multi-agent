@@ -7,6 +7,7 @@ export type PageId =
   | "Approvals"
   | "Runs"
   | "Chat"
+  | "Dashboard"
   | "Packs"
   | "Apis"
   | "Catalog"
@@ -31,6 +32,13 @@ export const pages: ReadonlyArray<Page> = [
   { id: "Approvals", label: "Approvals", group: "work", roles: ["approver"] },
   { id: "Runs", label: "Runs", group: "work", roles: ["operator", "approver", "tenant_admin"] },
   { id: "Chat", label: "Chat", group: "work", roles: ["operator", "tenant_admin", "manager", "approver"] },
+  // After what each person came to do, so that nobody's first page changes.
+  {
+    id: "Dashboard",
+    label: "Dashboard",
+    group: "work",
+    roles: ["operator", "tenant_admin", "manager", "approver"]
+  },
   { id: "Packs", label: "Packs", group: "build", roles: ["tenant_admin", "operator", "manager"] },
   { id: "Apis", label: "APIs", group: "build", roles: ["tenant_admin", "operator", "manager"] },
   { id: "Catalog", label: "Catalog", group: "build", roles: ["tenant_admin", "operator", "manager"] },

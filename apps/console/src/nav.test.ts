@@ -11,12 +11,23 @@ const parse = (hash: string) => Option.getOrUndefined(AppRoute.parse(hash))
 
 describe("visiblePages", () => {
   it("shows each role its pages, the work that comes in first", () => {
-    expect(ids(["approver"])).toEqual(["Approvals", "Runs", "Chat", "Jobs"])
-    expect(ids(["operator"])).toEqual(["Runs", "Chat", "Packs", "Apis", "Catalog", "Agents", "Skills", "Jobs"])
+    expect(ids(["approver"])).toEqual(["Approvals", "Runs", "Chat", "Dashboard", "Jobs"])
+    expect(ids(["operator"])).toEqual([
+      "Runs",
+      "Chat",
+      "Dashboard",
+      "Packs",
+      "Apis",
+      "Catalog",
+      "Agents",
+      "Skills",
+      "Jobs"
+    ])
     expect(ids(["tenant_admin"])).toEqual([
       "Home",
       "Runs",
       "Chat",
+      "Dashboard",
       "Packs",
       "Apis",
       "Catalog",
@@ -26,13 +37,25 @@ describe("visiblePages", () => {
       "Keys",
       "Settings"
     ])
-    expect(ids(["manager"])).toEqual(["Home", "Chat", "Packs", "Apis", "Catalog", "Agents", "Skills", "Jobs", "Keys"])
+    expect(ids(["manager"])).toEqual([
+      "Home",
+      "Chat",
+      "Dashboard",
+      "Packs",
+      "Apis",
+      "Catalog",
+      "Agents",
+      "Skills",
+      "Jobs",
+      "Keys"
+    ])
   })
   it("combines the pages of several roles", () => {
     expect(ids(["approver", "operator"])).toEqual([
       "Approvals",
       "Runs",
       "Chat",
+      "Dashboard",
       "Packs",
       "Apis",
       "Catalog",
@@ -49,6 +72,9 @@ describe("visiblePages", () => {
 describe("addresses", () => {
   it("prints and reads every page's address", () => {
     expect(AppRoute.Runs.href()).toBe("/runs")
+    expect(AppRoute.Dashboard.href()).toBe("/dashboard")
+    expect(parse("/dashboard?period=7d&agent=clerk&trials=yes"))
+      .toEqual(AppRoute.Dashboard({ search: { period: "7d", agent: "clerk", trials: "yes" } }))
     expect(runHref("run-1")).toBe("/runs/run-1")
     expect(runHref("run-1", true)).toBe("/chat/run-1")
     expect(AppRoute.Chat.href({ search: { job: "travel-chat" } })).toBe("/chat?job=travel-chat")

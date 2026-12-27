@@ -1,3 +1,4 @@
+import { DashboardPeriodSchema } from "@agent-platform/contracts"
 import { Schema } from "effect"
 import { Command, Route, Router } from "effect/ui"
 
@@ -11,7 +12,17 @@ export const AppRoute = Route.union({
   Root: Route.make("/"),
   Home: Route.make("/home"),
   Approvals: Route.make("/approvals"),
-  Runs: Route.make("/runs"),
+  /** `find`: as on Agents and Jobs below. */
+  Runs: Route.make("/runs", { search: { find: Schema.optional(Schema.String) } }),
+  /** All that the page shows is in its address: how far back, one job or agent only, trials and tests too. */
+  Dashboard: Route.make("/dashboard", {
+    search: {
+      period: Schema.optional(DashboardPeriodSchema),
+      job: Schema.optional(Schema.String),
+      agent: Schema.optional(Schema.String),
+      trials: Schema.optional(Schema.Literal("yes"))
+    }
+  }),
   /** A run's page, which anyone who may read the run can open, even without the Runs page. */
   Run: Route.make("/runs/:id", { params: { id: Schema.String } }),
   /** `job`: the job a chat is about to be started with. */

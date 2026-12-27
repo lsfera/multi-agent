@@ -9,7 +9,7 @@ iteration is its own branch from `main`, merged when CI is green.
 | Iteration | Status |
 |---|---|
 | B1 Keep what a chart needs: when a run ended, its tokens, when an approval was asked for | built; "How" below says what was made simpler |
-| B2 A tenant's dashboard | |
+| B2 A tenant's dashboard | built: the console's page "Dashboard" ([user-guide.md](user-guide.md#seeing-how-it-goes-the-dashboard)) |
 | B3 The installation's dashboard | |
 | B4 The same numbers for a monitoring system of one's own, with a Grafana dashboard | |
 

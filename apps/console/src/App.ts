@@ -11,6 +11,7 @@ import { AgentsPage } from "./pages/AgentsPage"
 import { ApprovalsPage } from "./pages/ApprovalsPage"
 import { CatalogPage } from "./pages/CatalogPage"
 import { ChatPage } from "./pages/ChatPage"
+import { DashboardPage } from "./pages/DashboardPage"
 import { HomePage } from "./pages/HomePage"
 import { IntegrationsPage } from "./pages/IntegrationsPage"
 import { JobsPage } from "./pages/JobsPage"
@@ -251,7 +252,8 @@ const Shell = Html.component({
           NotFound: () => null,
           Home: () => HomePage(h, { key: "home", props: { user } }),
           Approvals: () => ApprovalsPage(h, { key: "approvals", props: { user } }),
-          Runs: () => RunsPage(h, { key: "runs" }),
+          Runs: (r) => RunsPage(h, { key: `runs?${r.search.find ?? ""}`, props: { find: r.search.find ?? "" } }),
+          Dashboard: (r) => DashboardPage(h, { key: "dashboard", props: { user, asked: r.search } }),
           Run: (r) => RunView(h, { key: `run:${r.params.id}`, props: { id: r.params.id } }),
           Chat: (r) =>
             ChatPage(h, { key: `chat?${r.search.job ?? ""}`, props: { user, job: r.search.job ?? null, run: null } }),

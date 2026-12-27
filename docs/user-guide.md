@@ -6,6 +6,7 @@ You need no code for anything here. Names in bold are what you see on the screen
 - [The idea in five words](#the-idea-in-five-words)
 - [Signing in, and what your role shows you](#signing-in-and-what-your-role-shows-you)
 - [Approving](#approving) · [Running a job, or chatting](#running-a-job-or-chatting) · [Reading a run](#reading-a-run)
+- [Seeing how it goes: the dashboard](#seeing-how-it-goes-the-dashboard)
 - [Your first agent, from a ready-made pack](#your-first-agent-from-a-ready-made-pack) ·
   [Building one yourself](#building-one-yourself)
 - [Admitting a job](#admitting-a-job) · [Keys](#keys) · [Limits](#limits)
@@ -108,6 +109,31 @@ A run says how it ended:
 | cancelled | someone stopped it | |
 | would write | a trial reached its first change and stopped there, as trials do | read what it would have sent |
 | unrecorded | a test needed an answer that was not recorded when it was kept | see what changed; keep a new test if that is right |
+
+## Seeing how it goes: the dashboard
+
+**Dashboard** counts for you what the agents of your organization do. It has numbers and the names of jobs, agents and
+models, and nothing of what any run was about; so managers have it too, who do not read runs.
+
+**Now** changes by itself: how many runs are at work, and of how many at once; how many wait for their turn, for an
+approval or for a person's answer, and since when.
+
+**Over time** is the last **24 hours**, **7 days**, **30 days**, **90 days** or **12 months**, up to this moment, in your own time zone:
+
+| Chart | What it says |
+| --- | --- |
+| How runs ended | **Succeeded**: it finished and answered. **Stopped**: a person refused, did not answer or cancelled it. **Went wrong**: everything else in the table above, which somebody should look at |
+| How long they took | **Half done within** is the usual time. **95 of 100 done within** shows the slow ones. Waiting for a person counts |
+| Tokens the models used | what models read and wrote, which is what they are paid by. A run's are counted within a minute of its end |
+| Approvals asked for | how they were answered, and those that nobody answered before the run ended |
+
+Point at a chart, or go through it with the arrow keys, to read the numbers of one day; **As a table** has all of them.
+
+- Below the charts are the same numbers by job, by agent and by model. Choose a job or an agent to see only that one; its
+  number of runs opens the newest of them, if you may read runs.
+- A team counts as one run. Its members count under **By agent**, each time they were given a task.
+- **Trials and tests too** adds what was only tried. It costs tokens as well.
+- What you chose is in the page's address, so a link you send shows the same.
 
 ## Your first agent, from a ready-made pack
 
