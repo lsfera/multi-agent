@@ -351,5 +351,27 @@ export const migrations: readonly Migration[] = [
       `CREATE TABLE IF NOT EXISTS tool_hosts (tenant text NOT NULL, host text NOT NULL, heard_at timestamptz NOT NULL,
          servers jsonb NOT NULL, PRIMARY KEY (tenant, host))`
     ]
+  },
+  {
+    version: 29,
+    name: "what the dashboards count",
+    statements: [
+      // When a run ended, and whether its record has been added up (domain/sums.ts): of the runs before this neither, so
+      // they are counted from their records, as those are that an API of the version before ends during an upgrade.
+      `ALTER TABLE runs ADD COLUMN IF NOT EXISTS ended_at timestamptz,
+         ADD COLUMN IF NOT EXISTS counted boolean NOT NULL DEFAULT false`,
+      // The runner's transaction rules out CONCURRENTLY. Over 600,000 runs both indexes took a tenth of a second.
+      `-- squawk-ignore require-concurrent-index-creation
+       CREATE INDEX IF NOT EXISTS runs_uncounted ON runs (started_at) WHERE NOT counted`,
+      // The default comes in a step of its own: the approvals of before were not asked for now.
+      `ALTER TABLE approvals ADD COLUMN IF NOT EXISTS asked_at timestamptz`,
+      `-- squawk-ignore prefer-robust-stmts
+       ALTER TABLE approvals ALTER COLUMN asked_at SET DEFAULT now()`,
+      `-- squawk-ignore require-concurrent-index-creation
+       CREATE INDEX IF NOT EXISTS approvals_asked ON approvals (tenant, asked_at)`,
+      `CREATE TABLE IF NOT EXISTS run_usage (run_id text NOT NULL, provider text NOT NULL, model text NOT NULL,
+         calls bigint NOT NULL, input_tokens bigint NOT NULL, output_tokens bigint NOT NULL,
+         PRIMARY KEY (run_id, provider, model))`
+    ]
   }
 ]

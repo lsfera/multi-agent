@@ -38,23 +38,27 @@ const table = (
   return { name, columns, own: ofTenant, ...(kept ? { record: columns } : {}), ...rest }
 }
 
+const RUN = [
+  "id",
+  "tenant",
+  "agent_id",
+  "status",
+  "outcome",
+  "started_at",
+  "requester",
+  "summary",
+  "trial",
+  "parent",
+  "job_id",
+  "concurrent_runs",
+  "asked_at"
+]
+
 /** In the order they are written; they are erased the other way round, as whose a run's rows are is known by the run. */
 export const MOVED: readonly MovedTable[] = [
-  table("runs", [
-    "id",
-    "tenant",
-    "agent_id",
-    "status",
-    "outcome",
-    "started_at",
-    "requester",
-    "summary",
-    "trial",
-    "parent",
-    "job_id",
-    "concurrent_runs",
-    "asked_at"
-  ], { kept: true }),
+  // What is counted of a run may have been counted since (`countRun`), and is worked out of its record in any case.
+  table("runs", [...RUN, "ended_at", "counted"], { record: RUN.filter((c) => c !== "job_id") }),
+  table("run_usage", ["run_id", "provider", "model", "calls", "input_tokens", "output_tokens"], { own: ofItsRuns }),
   table("run_events", ["id", "run_id", "ts", "doc"], { own: ofItsRuns, inOrder: true, kept: true }),
   table("audit", ["run_id", "ts", "step", "outcome", "tenant"], {
     own: `(${ofTenant} OR ${ofItsRuns})`,
@@ -74,7 +78,8 @@ export const MOVED: readonly MovedTable[] = [
     "decided_by",
     "decided_at",
     "reason",
-    "to_deliver"
+    "to_deliver",
+    "asked_at"
   ], { record: ["id"] }), // one of a run that has ended may still be decided
   table("release_tests", ["run_id", "tenant", "job_id", "release", "tested_by", "tested_at"], { kept: true }),
   table("test_runs", [

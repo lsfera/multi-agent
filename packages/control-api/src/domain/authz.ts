@@ -10,6 +10,7 @@ export type ConsoleAction =
   "runs/read" |
   "runs/kill" |
   "runs/reply"
+  | "dashboard/read"
   | "agents/read" |
   "agents/try" |
   "tests/read" |

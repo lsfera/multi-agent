@@ -363,6 +363,11 @@ export function createApp(rawDeps: Deps) {
     "/agents/:id/tests/:test",
     (c) => withUser(c, (u) => svc.deleteTest(u, c.req.param("id"), c.req.param("test")))
   )
+  api.get("/dashboard", (c) => {
+    const { agent, job, period, trials, zone } = c.req.query()
+    return withUser(c, (u) => svc.getDashboard(u, { agent, job, period, trials, zone }))
+  })
+  api.get("/dashboard/now", (c) => withUser(c, svc.getDashboardNow))
   api.get("/jobs", (c) => withUser(c, svc.listJobs))
   api.post("/jobs/:id/run", async (c) => {
     const body = await json(c)
@@ -518,6 +523,8 @@ export function createApp(rawDeps: Deps) {
     measure: () => runtime.runPromise(Effect.andThen(svc.measurePools, svc.measureEvents)),
     /** Removes the events delivered a week ago. */
     pruneEvents: () => runtime.runPromise(svc.pruneDeliveredEvents).then(() => undefined),
+    /** Adds up what runs that have ended used, for the dashboards. Returns how many. */
+    countEndedRuns: () => runtime.runPromise(svc.countEndedRuns()),
     /** Closes the runs whose workflow ended without saying how. */
     reconcileRuns: () => runtime.runPromise(svc.reconcileRuns),
     /** Runs a program on the app's runtime, so its spans and logs are exported like the API's own. */

@@ -277,6 +277,7 @@ const main = Effect.scoped(Effect.gen(function*() {
     Effect.forkScoped
   )
   yield* again("pruning events", () => app.pruneEvents(), "1 minute")
+  yield* again("counting ended runs", () => app.countEndedRuns().then(() => undefined), "10 seconds")
   // Asks Temporal about each run still going, so less often.
   // The sample runs have no workflow behind them, and would all be closed.
   if (sampleData === "off") yield* again("reconciling runs", () => app.reconcileRuns(), "1 minute")

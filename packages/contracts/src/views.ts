@@ -53,6 +53,70 @@ export const MeSchema = Schema.Struct({
   move: Schema.optional(TenantMoveSchema)
 })
 
+// ---- Dashboards ----
+
+const Whole = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))
+/** The last 24 hours by the hour; 7, 30 or 90 days by the day; 12 months by the month. */
+export const DashboardPeriodSchema = Schema.Literals(["24h", "7d", "30d", "90d", "12m"])
+/** What some runs add up to. */
+const tally = {
+  /** How many ended how: by their outcome, and `open` for those still going. */
+  ends: Schema.Record(Schema.String, Whole),
+  /** From start to end, in seconds, what a run waited included: half were faster than the median, 95 of 100 than `p95`. */
+  seconds: Schema.optional(Schema.Struct({ median: Schema.Number, p95: Schema.Number })),
+  /** Of the runs that have ended. */
+  inputTokens: Whole,
+  outputTokens: Whole
+}
+export const TallySchema = Schema.Struct(tally)
+const ApprovalTallySchema = Schema.Struct({
+  asked: Whole,
+  approved: Whole,
+  rejected: Whole,
+  /** Nobody decided before the run was over. */
+  expired: Whole,
+  /** The median time to a decision. */
+  seconds: Schema.optional(Schema.Number)
+})
+const NamedTallySchema = Schema.Struct({ ...tally, id: Schema.String })
+/** What a tenant's runs came to over a period. Numbers and the names of jobs, agents and models: nothing of any run. */
+export const DashboardSchema = Schema.Struct({
+  period: DashboardPeriodSchema,
+  step: Schema.Literals(["hour", "day", "month"]),
+  /** One for each step, the one under way being the last. `at` is when it began. */
+  slots: list(Schema.Struct({ ...tally, at: Schema.String, approvals: ApprovalTallySchema })),
+  total: Schema.Struct({ ...tally, approvals: ApprovalTallySchema }),
+  /** The busiest first. An empty id: the runs of no job, as a trial of an agent. */
+  jobs: list(NamedTallySchema),
+  /** A team's members count here, each as a run of its agent. */
+  agents: list(NamedTallySchema),
+  models: list(Schema.Struct({
+    provider: Schema.String,
+    model: Schema.String,
+    calls: Whole,
+    inputTokens: Whole,
+    outputTokens: Whole
+  })),
+  /** Runs that started before this may still lack their times and tokens, as they are still being counted. */
+  completeFrom: Schema.optional(Schema.String)
+})
+/** What a tenant has going now. A team counts once. */
+export const DashboardNowSchema = Schema.Struct({
+  atWork: Whole,
+  /** How many may be at work at once, when there is a limit. */
+  limit: Schema.optional(Whole),
+  queued: Whole,
+  waitingApproval: Whole,
+  waitingInput: Whole,
+  /** Since when the longest wait for a turn, and for an approval, lasts. */
+  queuedSince: Schema.optional(Schema.String),
+  approvalSince: Schema.optional(Schema.String)
+})
+export type DashboardPeriod = typeof DashboardPeriodSchema.Type
+export type Tally = typeof TallySchema.Type
+export type Dashboard = typeof DashboardSchema.Type
+export type DashboardNow = typeof DashboardNowSchema.Type
+
 /** How the console signs in: told by the API before anyone is signed in. */
 export const OidcConfigSchema = Schema.Struct({
   clientId: Schema.String,

@@ -1,6 +1,6 @@
 import { Cedar } from "@agent-platform/cedar"
 import type { TenantId } from "@agent-platform/contracts"
-import { Context, Effect, Layer, Ref, Schema } from "effect"
+import { Cache, Context, Effect, Layer, Ref, Schema } from "effect"
 import { type DataSourceCatalog, noDataSources } from "../catalog/data-sources"
 import { noPacks, type PackCatalog } from "../catalog/packs"
 import { noPeers, type PeerCatalog } from "../catalog/peers"
@@ -14,6 +14,7 @@ import { BadRequest, Conflict, Forbidden, type Unavailable } from "../domain/err
 import type { Job } from "../domain/jobs"
 import { awayWords, isAtWork } from "../domain/moves"
 import { noScopes, type Scopes } from "../domain/scopes"
+import type { Stats, StatsQuery } from "../domain/stats"
 import { isLimited, type TurnLimits } from "../domain/turns"
 import type { Approval, Run, User } from "../domain/types"
 import type { Version } from "../domain/versions"
@@ -41,8 +42,21 @@ export class DataSourcesTag extends Context.Service<DataSourcesTag, DataSourceCa
 export class SchedulesTag extends Context.Service<SchedulesTag, {
   readonly owed: Ref.Ref<ReadonlySet<TenantId>>
 }>()("api/Schedules") {}
+/** A dashboard's numbers, each answer kept for some seconds: however many people look, they are counted once. */
+export class StatsTag extends Context.Service<StatsTag, {
+  readonly read: (q: StatsQuery) => Effect.Effect<Stats, Unavailable>
+}>()("api/Stats") {}
+const statsKept = (store: Store) =>
+  Effect.map(
+    Cache.makeWith((key: string) => store.readStats(JSON.parse(key) as StatsQuery), {
+      capacity: 200,
+      timeToLive: (exit) => exit._tag === "Success" ? "5 seconds" : 0
+    }),
+    (kept) => ({ read: (q: StatsQuery) => Cache.get(kept, JSON.stringify(q)) })
+  )
 export type ApiServices =
   | StoreTag
+  | StatsTag
   | AuthTag
   | ControllerTag
   | JobsTag
@@ -72,6 +86,7 @@ export const apiLayer = <E>(
 ) =>
   Layer.mergeAll(
     Layer.succeed(StoreTag, d.store),
+    Layer.effect(StatsTag, statsKept(d.store)),
     Layer.succeed(AuthTag, d.auth),
     Layer.succeed(ControllerTag, d.controller),
     Layer.succeed(JobsTag, d.jobs ?? []),

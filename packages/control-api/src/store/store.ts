@@ -15,6 +15,8 @@ import type { ToolHost } from "../domain/installs"
 import type { Job } from "../domain/jobs"
 import type { MoveState, TenantMove } from "../domain/moves"
 import type { Served, Standing } from "../domain/registrations"
+import type { Stats, StatsQuery } from "../domain/stats"
+import type { RunSums } from "../domain/sums"
 import type { TurnLimits } from "../domain/turns"
 import type {
   Agent,
@@ -225,6 +227,20 @@ export interface RunStore {
   listRunEvents(runId: RunId): Effect.Effect<ReadonlyArray<RunEvent>, Unavailable>
   /** Stores an entry once: the same id again changes nothing. */
   appendRunEvent(e: RunEvent): Effect.Effect<void, Unavailable>
+}
+
+/** What the dashboards show (docs/dashboards-plan.md): worked out of the runs when asked, but for what `countRun` keeps. */
+export interface StatsStore {
+  /**
+   * Runs that have ended and whose record is not added up yet, the newest first. Only those that ended half a minute ago,
+   * as a step that was under way when a run was stopped may still say what it did; and none of a tenant that is being
+   * moved or has moved, whose rows must stay as they are.
+   */
+  listUncounted(limit: number): Effect.Effect<ReadonlyArray<RunId>, Unavailable>
+  /** Keeps what a run's record adds up to, once: a run that is counted stays as it is. */
+  countRun(id: RunId, sums: RunSums): Effect.Effect<void, Unavailable>
+  /** Counts a tenant's runs and approvals (`statsOf`, domain/stats.ts, says how). */
+  readStats(q: StatsQuery): Effect.Effect<Stats, Unavailable>
 }
 
 /** An audit entry about something else of a tenant's than a run. */
@@ -449,6 +465,7 @@ export interface Store
   extends
     LedgerStore,
     RunStore,
+    StatsStore,
     AuditStore,
     ApprovalStore,
     ConfigStore,

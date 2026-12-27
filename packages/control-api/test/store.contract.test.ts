@@ -50,6 +50,8 @@ const adapters: Array<
       store: Store
       sql?: (q: string) => Promise<unknown>
       rewind: () => Promise<void>
+      /** Makes every run and approval one of before it was kept when they ended and were asked for. */
+      asBefore: () => Promise<void>
       /** Makes the machine's last word this old. */
       unheardFor: (host: string, ms: number) => Promise<void>
       /** Another API instance on the same database (a store of its own, with a pool of its own, of this size). */
@@ -63,6 +65,10 @@ const adapters: Array<
     return {
       store,
       rewind: async () => void [...store.outbox.values()].forEach((e) => (e.lastAttemptMs = 0)),
+      asBefore: async () => {
+        store.ended.clear()
+        for (const { askedAt: _, ...a } of store.approvals.values()) store.approvals.set(a.id, a)
+      },
       unheardFor: async (host, ms) => {
         for (const [k, h] of store.toolHosts) {
           if (h.host === host) store.toolHosts.set(k, { ...h, heardAt: Date.now() - ms })
@@ -90,6 +96,10 @@ const adapters: Array<
         return new PostgresStore(poolQueryable(other))
       },
       rewind: async () => void (await pool.query("UPDATE outbox SET last_attempt_at = now() - interval '1 day'")),
+      asBefore: async () => {
+        await pool.query("UPDATE runs SET ended_at = NULL")
+        await pool.query("UPDATE approvals SET asked_at = NULL")
+      },
       unheardFor: async (host, ms) =>
         void (await pool.query(
           "UPDATE tool_hosts SET heard_at = now() - $2::int * interval '1 millisecond' WHERE host = $1",
@@ -505,7 +515,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       const { store } = await make()
       const a = mkApproval(tenantOf())
       expect(await run(store.insertApprovalIfAbsent(a))).toBe(true)
-      expect(await run(store.getApproval(a.id))).toEqual(a)
+      expect(await run(store.getApproval(a.id))).toEqual({ ...a, askedAt: expect.any(String) })
       expect(
         await run(
           store.decideApproval({
@@ -638,6 +648,164 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       }
       expect((await run(store.listAudit(runId))).map((e) => e.step)).toEqual(["a", "b", "c"])
       expect(await run(store.listAudit(runOf()))).toEqual([])
+    })
+  })
+
+  describe("StatsStore", () => {
+    const at = (day: number, seconds = 0) => new Date(Date.UTC(2026, 10, day) + seconds * 1000).toISOString()
+    const bounds = [at(1), at(2), at(3), at(4)]
+    const usage = (model: string, calls: number, inputTokens: number, outputTokens: number) => ({
+      provider: "anthropic",
+      model,
+      calls,
+      inputTokens,
+      outputTokens
+    })
+    const none = { asked: 0, approved: 0, rejected: 0, expired: 0 }
+    const j1 = `j1-${id()}`
+
+    /** Three days of a tenant: two runs of a job, one of them a team's; a trial; one still going; and what is not asked for. */
+    const threeDays = async () => {
+      const made = await make()
+      const { asBefore, store } = made
+      const tenant = tenantOf()
+      const add = async (r: Run, seconds?: number, used: ReturnType<typeof usage>[] = [], asked: string[] = []) => {
+        await run(store.upsertRun(r))
+        return () =>
+          seconds === undefined ? Promise.resolve() : run(store.countRun(r.id, {
+            lastAt: new Date(Date.parse(r.startedAt) + seconds * 1000).toISOString(),
+            usage: used,
+            asked: asked.map((approvalId) => ({
+              approvalId,
+              at: new Date(Date.parse(r.startedAt) + 10_000).toISOString()
+            }))
+          }))
+      }
+      const done = { status: "succeeded", outcome: "succeeded" } as const
+      const first = mkRun(tenant, { id: manualRunId(jobId(j1), id()), agentId: "a", startedAt: at(1, 100), ...done })
+      const lead = mkRun(tenant, {
+        id: manualRunId(jobId(j1), id()),
+        agentId: "a",
+        startedAt: at(1, 200),
+        status: "failed",
+        outcome: "escalated"
+      })
+      const member = mkRun(tenant, {
+        id: toRunId(`${lead.id}.1.0`),
+        parent: lead.id,
+        agentId: "b",
+        startedAt: at(1, 210),
+        ...done
+      })
+      const trial = mkRun(tenant, { agentId: "a", startedAt: at(2), trial: true, ...done, outcome: "would_write" })
+      const approvals = [
+        mkApproval(tenant, { runId: lead.id }),
+        mkApproval(tenant, { runId: lead.id }),
+        mkApproval(tenant, { runId: lead.id })
+      ]
+      const count = [
+        await add(first, 60, [usage("m1", 2, 200, 20)]),
+        await add(lead, 120, [usage("m1", 1, 50, 5)], approvals.map((a) => a.id)),
+        await add(member, 30, [usage("m2", 1, 1000, 100)]),
+        await add(trial, 10, [usage("m1", 1, 7, 7)]),
+        await add(mkRun(tenant, { agentId: "a", startedAt: at(3, 5) })),
+        await add(mkRun(tenant, { agentId: "a", startedAt: at(0, 86_399), ...done }), 1, [usage("m1", 1, 9, 9)]),
+        await add(mkRun(tenant, { agentId: "a", startedAt: at(4), ...done }), 1, [usage("m1", 1, 9, 9)]),
+        await add(mkRun(tenantOf(), { agentId: "a", startedAt: at(1), ...done }), 1, [usage("m1", 1, 9, 9)])
+      ]
+      for (const a of approvals) await run(store.insertApprovalIfAbsent(a))
+      await run(store.decideApproval({ ...approvals[0]!, status: "approved", decidedBy: "x", decidedAt: at(1, 240) }))
+      await run(store.decideApproval({ ...approvals[1]!, status: "rejected", decidedBy: "x", decidedAt: at(1, 220) }))
+      await asBefore()
+      return { ...made, tenant, count: () => Promise.all(count.map((f) => f())), first, lead, member }
+    }
+
+    it("counts runs by how they ended, how long they took, what they used, and approvals", async () => {
+      const { count, store, tenant } = await threeDays()
+      await count()
+      const stats = await run(store.readStats({ tenant, bounds, trials: false }))
+      const day1 = {
+        ends: { succeeded: 1, escalated: 1 },
+        seconds: { median: 90, p95: 117 },
+        inputTokens: 1250,
+        outputTokens: 125,
+        approvals: { asked: 3, approved: 1, rejected: 1, expired: 1, seconds: 20 }
+      }
+      const nothing = { ends: {}, inputTokens: 0, outputTokens: 0, approvals: none }
+      expect(stats).toEqual({
+        slots: [day1, nothing, { ...nothing, ends: { open: 1 } }],
+        total: { ...day1, ends: { succeeded: 1, escalated: 1, open: 1 } },
+        jobs: [
+          { id: j1, ends: day1.ends, seconds: day1.seconds, inputTokens: 1250, outputTokens: 125 },
+          { id: "", ends: { open: 1 }, inputTokens: 0, outputTokens: 0 }
+        ],
+        agents: [
+          {
+            id: "a",
+            ends: { succeeded: 1, escalated: 1, open: 1 },
+            seconds: day1.seconds,
+            inputTokens: 250,
+            outputTokens: 25
+          },
+          { id: "b", ends: { succeeded: 1 }, seconds: { median: 30, p95: 30 }, inputTokens: 1000, outputTokens: 100 }
+        ],
+        models: [usage("m2", 1, 1000, 100), usage("m1", 3, 250, 25)]
+      })
+    })
+
+    it("counts one job, one agent also as a member of a team, and trials when they are asked for", async () => {
+      const { count, store, tenant } = await threeDays()
+      await count()
+      const read = (q: { job?: string; agent?: string; trials?: boolean }) =>
+        run(store.readStats({ tenant, bounds, trials: false, ...q }))
+      expect((await read({ job: j1 })).total).toMatchObject({ ends: { succeeded: 1, escalated: 1 }, inputTokens: 1250 })
+      expect((await read({ job: "" })).total).toMatchObject({ ends: { open: 1 }, inputTokens: 0, approvals: none })
+      expect((await read({ agent: "b" })).total).toMatchObject({ ends: { succeeded: 1 }, inputTokens: 1000 })
+      expect((await read({ job: "no-such-job" })).total).toMatchObject({ ends: {}, inputTokens: 0 })
+      const all = await read({ trials: true })
+      expect(all.slots[1]).toMatchObject({ ends: { would_write: 1 }, seconds: { median: 10, p95: 10 }, inputTokens: 7 })
+    })
+
+    it("counts a run once, only when it has ended, and says from when on all are counted", async () => {
+      const { count, first, lead, member, store, tenant } = await threeDays()
+      const read = () => run(store.readStats({ tenant, bounds, trials: false }))
+      const mine = async () => {
+        const ids: string[] = [first.id, lead.id, member.id]
+        return (await run(store.listUncounted(1000))).filter((r) => ids.includes(r))
+      }
+      expect(await mine()).toEqual([member.id, lead.id, first.id]) // the newest first
+      expect((await read()).completeFrom).toBe(at(4)) // the newest that has ended
+      await count()
+      expect(await mine()).toEqual([])
+      const before = await read()
+      expect(before.completeFrom).toBeUndefined()
+      await run(store.countRun(first.id, { lastAt: at(3), usage: [usage("m1", 9, 9, 9)], asked: [] }))
+      expect(await read()).toEqual(before)
+      const going = mkRun(tenant, { startedAt: at(1) })
+      await run(store.upsertRun(going))
+      await run(store.countRun(going.id, { usage: [usage("m1", 9, 9, 9)], asked: [] }))
+      expect((await read()).total.inputTokens).toBe(before.total.inputTokens)
+    })
+
+    it("knows when a run ends, waits half a minute with its record, and lets a tenant be that is being moved", async () => {
+      const { store } = await make()
+      const tenant = tenantOf()
+      const r = mkRun(tenant, { startedAt: new Date(Date.now() - 60_000).toISOString() })
+      await run(store.upsertRun(r))
+      await run(store.upsertRun({ ...r, status: "succeeded", outcome: "succeeded" }))
+      const now = Date.now()
+      const around = [now - 3_600_000, now + 3_600_000].map((ms) => new Date(ms).toISOString())
+      const read = async () =>
+        (await run(store.readStats({ tenant, bounds: around, trials: false }))).total.seconds?.median
+      expect(await read()).toBeGreaterThan(59)
+      expect(await read()).toBeLessThan(75)
+      expect(await run(store.listUncounted(1000))).not.toContain(r.id)
+      const moved = mkRun(tenantOf(), { startedAt: at(1), status: "succeeded" })
+      await run(store.upsertRun(moved))
+      await run(store.setMove(undefined, { tenant: moved.tenant, state: "paused", since: at(1), schedules: {} }))
+      await run(store.countRun(moved.id, { usage: [usage("m1", 1, 9, 9)], asked: [] }))
+      const theirs = { tenant: moved.tenant, bounds, trials: false }
+      expect((await run(store.readStats(theirs))).total).toMatchObject({ ends: { succeeded: 1 }, inputTokens: 0 })
     })
   })
 
