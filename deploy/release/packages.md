@@ -4,7 +4,8 @@
 | `api` | The control API. It is what the console talks to: it checks every request against the policies, keeps the runs, approvals and audit trail in Postgres, and takes webhooks and calls from other agents. Also the command that moves a tenant to another installation. | control machines |
 | `worker` | The program that runs the agents. It asks the model, checks each tool call against the policies, and makes the call. Each tenant has its own. | worker machines |
 | `console` | The web console as a finished site, with the web server that hands it out: runs, approvals, jobs, agents, packs and settings. | control machines |
-| `gateway` | The one address in front of the API, the webhooks and the console (nginx). It takes HTTPS and says which requests go where. | control machines |
+| `manual` | The user manual as a finished site, with a search and the web server that hands it out. The console links to it, and the gateway shows it under `/manual/`. | control machines |
+| `gateway` | The one address in front of the API, the webhooks, the console and its manual (nginx). It takes HTTPS and says which requests go where. | control machines |
 | `content` | What the platform reads from files: the tenants and their limits, agents, jobs and skills, and the catalogs of tool servers, databases, other agents and packs. In this repository's releases these are examples, most of them of a made-up tenant, `acme`. | control and worker machines |
 | `installer` | Runs the tool servers that each tenant was granted, with the machine's own Docker. It also stops a tenant's worker while there is nothing for it to do. | worker machines |
 | `operator` | The operator's own programs. They make the keys, certificates and passwords of an installation, give each tenant its place in Temporal, and keep settings and secrets in the database. | a control machine, while `release.sh` needs it |

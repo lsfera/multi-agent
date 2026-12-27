@@ -2,6 +2,7 @@
 #   docker build -f deploy/images/Dockerfile --target api     -t agent-api .
 #   docker build -f deploy/images/Dockerfile --target worker  -t agent-worker .
 #   docker build -f deploy/images/Dockerfile --target console -t agent-console .
+#   docker build -f deploy/images/Dockerfile --target manual  -t agent-manual .
 #   docker build -f deploy/images/Dockerfile --target content -t agent-content .      (--build-arg "TENANTS=acme": only theirs)
 #   docker build -f deploy/images/Dockerfile --target gateway -t agent-gateway .
 #   docker build -f deploy/images/Dockerfile --target installer -t agent-installer .
@@ -70,6 +71,7 @@ RUN pnpm install --frozen-lockfile --ignore-scripts \
   --filter "@agent-platform/operator..." \
   --filter "@agent-platform/installer..." \
   --filter "@agent-platform/console..." \
+  --filter "@agent-platform/manual..." \
   --filter "@agent-platform/api-modules..." \
   --filter "@agent-platform/worker-modules..."
 
@@ -163,7 +165,19 @@ COPY --from=console-build /out/bundled/console /usr/share/nginx/bundled
 COPY deploy/images/console.nginx.conf /etc/nginx/conf.d/default.conf
 EXPOSE 8080
 
-# ---- gateway: one address for the API, the hook port and the console, on every control host (deploy/hosts) and in the dev
+# ---- manual: the user manual, beside the console. Finished pages and a script of our own: no package is in it. Its guides are
+# named here and in push.sh, one by one, as most of docs/ is for whoever works on the platform (tested in apps/manual). ----
+FROM deps AS manual-build
+COPY docs/images ./docs/images
+COPY docs/user-guide.md docs/write-agents-with-ai.md docs/write-tools.md ./docs/
+RUN pnpm --filter @agent-platform/manual exec tsx src/main.ts build /out
+
+FROM nginx AS manual
+COPY --from=manual-build /out /srv/manual
+COPY deploy/images/manual.nginx.conf /etc/nginx/conf.d/default.conf
+EXPOSE 8080
+
+# ---- gateway: one address for the API, the hook port, the console and its manual, on every control host (deploy/hosts) and in the dev
 # stack; a cluster uses the chart's Ingress for the same routes. Its settings are at the top of gateway.sh. ----
 FROM nginx AS gateway
 COPY deploy/images/gateway.sh /docker-entrypoint.d/40-gateway.sh

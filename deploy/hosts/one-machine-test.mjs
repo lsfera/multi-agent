@@ -143,6 +143,11 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
 
   say("another release, while a run waits for its approval")
   const upgrade = await release(next)
+  const chapter = await call("GET", "/manual/approving")
+  check(
+    chapter.status === 200 && chapter.text.includes("<h1>Approving</h1>"),
+    "the user manual is there, with no sign-in"
+  )
   check(
     upgrade.said.includes("a copy of the database first"),
     `release.sh made a copy, then replaced everything, in ${upgrade.seconds} s`

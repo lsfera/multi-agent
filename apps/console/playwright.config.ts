@@ -11,12 +11,16 @@ const catalogDir = fileURLToPath(new URL("../../packages/testing/catalog", impor
 // The demo data is mutated by the tests, so they run serially in one worker, in file order.
 // PW_CHROMIUM_PATH points at a preinstalled Chromium; CI uses `playwright install chromium` instead.
 // E2E_MODE=oidc runs the sign-in flow against Dex, a real OpenID Connect provider (in Docker), instead of dev login.
+// E2E_MODE=pictures takes the user manual's pictures instead (e2e/pictures.e2e.ts), of servers of its own: with those of
+// somebody who is working, the pictures would show their data.
 const oidc = process.env.E2E_MODE === "oidc"
+const pictures = process.env.E2E_MODE === "pictures"
+const reuseExistingServer = !process.env.CI && !pictures
 const chromiumPath = process.env.PW_CHROMIUM_PATH
 
 export default defineConfig({
   testDir: "./e2e",
-  testMatch: oidc ? "**/*.oidc.e2e.ts" : "**/console.e2e.ts",
+  testMatch: oidc ? "**/*.oidc.e2e.ts" : pictures ? "**/pictures.e2e.ts" : ["**/console.e2e.ts", "**/manual.e2e.ts"],
   fullyParallel: false,
   workers: 1,
   retries: process.env.CI ? 1 : 0,
@@ -34,13 +38,13 @@ export default defineConfig({
         // A Dex already answering on this address is used as it is: it must be this suite's (e2e/dex.yaml), not the
         // Compose stand-in's, which lacks the account the test needs.
         timeout: 120_000,
-        reuseExistingServer: !process.env.CI
+        reuseExistingServer
       }]
       : []),
     {
       command: "pnpm --filter @agent-platform/control-api dev",
       url: "http://localhost:8787/auth/config",
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer,
       env: oidc
         ? {
           PORT: "8787",
@@ -69,6 +73,7 @@ export default defineConfig({
           SAMPLE_DATA: "on"
         }
     },
-    { command: "pnpm dev --strictPort", url: "http://localhost:5173", reuseExistingServer: !process.env.CI }
+    { command: "pnpm --filter @agent-platform/manual dev", url: "http://127.0.0.1:5175/manual/", reuseExistingServer },
+    { command: "pnpm dev --strictPort", url: "http://localhost:5173", reuseExistingServer }
   ]
 })

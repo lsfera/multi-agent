@@ -52,6 +52,7 @@ on the host. Then sign in as Dave and open **Chat** ([the demo's page](../agents
 | Worker: generic (travel) | The generic worker, allowed to call an API on this machine | As Worker: generic |
 | Set up: travel chat demo | Adds the travel API and admits the chat job | A control API, a worker, the travel API |
 | Console | Vite on port 5173 and a Chrome debug session | A running control API |
+| User manual | The manual's pages on port 5175, made again at each request; the console's **User manual** leads there. Every configuration with the console starts it too | Nothing |
 | Worker: refund | Use case 01 worker, scripted (no model calls) | Temporal and a control API |
 | Worker: triage | Use case 02 worker, calls a model when a run executes | Temporal and a control API; `.env` for real model calls |
 | Test: current file | Vitest on the open test file | Docker for tests that start real services; some download Temporal's test server |

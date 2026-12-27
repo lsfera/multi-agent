@@ -60,7 +60,8 @@ pnpm --filter @agent-platform/console build
 
 ## Documents
 
-- **Using the console**: [user guide](docs/user-guide.md), for approvers, operators, managers and tenant administrators
+- **Using the console**: [user manual](docs/user-guide.md), for approvers, operators, managers and tenant administrators;
+  the console links to it as a website with a search (`apps/manual`)
 - Agents and jobs: [agent spec](docs/agent-spec.md), [jobs](docs/jobs.md), [run record and chat](docs/run-record.md)
 - Writing agents: [with an AI assistant](docs/write-agents-with-ai.md), [agent packs](packs/README.md), [their formats, a beta](docs/author-formats.md), [a tool of your own](docs/write-tools.md)
 - Tools: [MCP servers](docs/mcp.md), [databases](docs/database.md)

@@ -154,11 +154,11 @@ Four images and a content layer:
     `nosniff` and a referrer policy. `connect-src` is open, because the provider's address is known only when the page
     asks the API for it: an operator who puts a gateway in front can narrow it there.
   - `deploy/compose/stack.yml` runs all of it on the local stand-ins (`up --build --wait`: Postgres, Temporal, content,
-    API, worker, console, gateway on :8080) and `deploy/compose/stack-smoke.sh` checks it from inside its network:
-    the console, `/auth/config`, a 401 on `/api/me` and `/api/events`, the hook port (`/hooks`, `/a2a`), and each
+    API, worker, console, user manual, gateway on :8080) and `deploy/compose/stack-smoke.sh` checks it from inside its network:
+    the console, the manual, `/auth/config`, a 401 on `/api/me` and `/api/events`, the hook port (`/hooks`, `/a2a`), and each
     process's own probes (the API on both ports, the worker). The worker came up ready with the repository's specs.
     It does not run an agent: that needs a model, which the stack does not have.
-  - CI: the job `images` builds the stack, runs the smoke and scans its five images with Trivy (`deploy/release/scan.sh`: HIGH
+  - CI: the job `images` builds the stack, runs the smoke and scans its images with Trivy (`deploy/release/scan.sh`: HIGH
     and CRITICAL with a fix). What it finds is a warning on the change, and the workflow `watch` fails on it, each day for
     the last release. It was only reported at first: the console had 39 findings, five of them critical and four of those in
     nginx, and nobody had read the log. *Open:* whether a finding should also stop a change.

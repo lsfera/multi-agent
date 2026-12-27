@@ -27,7 +27,8 @@ tenants=${TENANTS:-}
 # What the images and the release are made of. The same files are not released twice for the same tenants.
 files=$({
   git ls-tree -r HEAD -- package.json pnpm-lock.yaml pnpm-workspace.yaml packages apps deploy policy config tenants \
-    agents/specs skills db-catalog peer-catalog mcp-catalog packs
+    agents/specs skills db-catalog peer-catalog mcp-catalog packs \
+    docs/images docs/user-guide.md docs/write-agents-with-ai.md docs/write-tools.md
   echo "$tenants"
 } | git hash-object --stdin)
 
@@ -73,7 +74,7 @@ TEMPORAL_IMAGE=temporalio/server:1.33.0@sha256:186e82429c2c22489a82cd1ef38f22b10
 TEMPORAL_TOOLS_IMAGE=temporalio/admin-tools:1.33.0@sha256:6a92ffde3fd4d949204e3216b0c749bcc536b2902ec808ea665059762fcca27f
 BALANCER_IMAGE=haproxy:3.4-alpine@sha256:eb760ad68bff4bef110822057c299adf13919dcf21bcd4883e16516e8c7f9388"
 
-parts=(api worker console content gateway installer address database operator)
+parts=(api worker console manual content gateway installer address database operator)
 echo "== ${parts[*]}"
 # All at once: they share their first steps, which the builder does once.
 builds=()

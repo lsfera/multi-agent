@@ -1,0 +1,30 @@
+/* Colours, each as its light and its dark value. The system's setting picks, unless the person chose (theme.ts). The user
+   manual (apps/manual) takes this file too, so that the two look alike. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f6f7f9, #11151b);
+  --surface: light-dark(#fff, #1a2029);
+  --text: light-dark(#1c2430, #e4e8ee);
+  --text-strong: light-dark(#191919, #fff);
+  --muted: light-dark(#64707f, #9aa6b5);
+  --border: light-dark(#dde1e7, #2d3542);
+  --border-soft: light-dark(#eef0f3, #262d38);
+  --grid: light-dark(#e7e7e7, #2a323e);
+  --border-control: light-dark(#c3cad4, #4a5466);
+  --accent: light-dark(#1f5eff, #2f66e8);
+  --link: light-dark(#1f5eff, #82a9ff);
+  --danger: light-dark(#b3261e, #c0362d);
+  --danger-text: light-dark(#b3261e, #ff8a80);
+  --danger-border: light-dark(#e3a29d, #7d3d39);
+  --tint: light-dark(#eef4ff, #1f2b47);
+  --tint-border: light-dark(#c9d8ff, #35497c);
+  --hover: light-dark(#f4f7fd, #222b3a);
+  --chip: light-dark(#eceff3, #2b3340);
+  --warn: light-dark(#fff1d6, #4a3a12);
+  --ok: light-dark(#d9f2e0, #17402a);
+  --ok-strong: light-dark(#1f7a3d, #2c8a4d);
+  --bad: light-dark(#fbdcd9, #502522);
+  --info: light-dark(#e3e8ff, #29335e);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }

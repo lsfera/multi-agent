@@ -22,7 +22,7 @@ Every host of a group runs the same containers, so nothing has to decide what ru
 
 | Group | What each host runs | How many |
 |---|---|---|
-| **control** | the gateway, the console, the API, and the API once more for webhooks and calls from other platforms | 2 at least; 3 to update one and still survive the loss of another |
+| **control** | the gateway, the console and its [user manual](user-guide.md), the API, and the API once more for webhooks and calls from other platforms | 2 at least; 3 to update one and still survive the loss of another |
 | **worker** | one worker for each tenant it works for, and the [tool servers](#tool-servers) those tenants were granted | 2 at least |
 
 One machine may be in both groups. Adding a host is adding a file and running the release again.
@@ -256,7 +256,7 @@ the host:
 
 | | Port on each host | Who may reach it |
 |---|---|---|
-| The console, its API, `/hooks` and `/a2a` | 8080 | the public balancer, which holds the certificate |
+| The console, its API, `/manual/`, `/hooks` and `/a2a` | 8080 | the public balancer, which holds the certificate |
 | What workers and the installer call | 8081 | worker hosts only, through a balancer inside the network |
 
 - Health check: `GET /readyz` on 8080, for both ports. It fails when the host's API cannot reach Postgres or Temporal,

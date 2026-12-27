@@ -5,6 +5,7 @@
 //   control-client                                      what a worker says to the API: knows the above, never control-api
 //   control-api                                         the server: never control-client (only its tests use it)
 //   console                                             knows contracts only
+//   manual                                              knows nobody: it is made from docs/, in the console's colours
 //   apps and agent examples                             use the above; nothing depends on them, but for operator, which
 //                                                       makes an installation's keys as temporal-access does
 // A package that is not in the table, or has a runtime dependency the table does not give it, fails here: change the
@@ -39,6 +40,7 @@ export const ALLOWED: Record<string, readonly string[]> = {
     "telemetry"
   ],
   console: ["contracts"],
+  manual: [],
   box: ["arc-llm", "arc-runtime"],
   installer: ["arc-config", "arc-mcp"],
   "temporal-access": ["arc-config", "arc-runtime"],

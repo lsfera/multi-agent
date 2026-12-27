@@ -1,32 +1,4 @@
-/* Colours, each as its light and its dark value. The system's setting picks, unless the person chose (theme.ts). */
-:root {
-  color-scheme: light dark;
-  --bg: light-dark(#f6f7f9, #11151b);
-  --surface: light-dark(#fff, #1a2029);
-  --text: light-dark(#1c2430, #e4e8ee);
-  --text-strong: light-dark(#191919, #fff);
-  --muted: light-dark(#64707f, #9aa6b5);
-  --border: light-dark(#dde1e7, #2d3542);
-  --border-soft: light-dark(#eef0f3, #262d38);
-  --grid: light-dark(#e7e7e7, #2a323e);
-  --border-control: light-dark(#c3cad4, #4a5466);
-  --accent: light-dark(#1f5eff, #2f66e8);
-  --link: light-dark(#1f5eff, #82a9ff);
-  --danger: light-dark(#b3261e, #c0362d);
-  --danger-text: light-dark(#b3261e, #ff8a80);
-  --danger-border: light-dark(#e3a29d, #7d3d39);
-  --tint: light-dark(#eef4ff, #1f2b47);
-  --tint-border: light-dark(#c9d8ff, #35497c);
-  --hover: light-dark(#f4f7fd, #222b3a);
-  --chip: light-dark(#eceff3, #2b3340);
-  --warn: light-dark(#fff1d6, #4a3a12);
-  --ok: light-dark(#d9f2e0, #17402a);
-  --ok-strong: light-dark(#1f7a3d, #2c8a4d);
-  --bad: light-dark(#fbdcd9, #502522);
-  --info: light-dark(#e3e8ff, #29335e);
-}
-:root[data-theme="light"] { color-scheme: light; }
-:root[data-theme="dark"] { color-scheme: dark; }
+@import "./colours.css";
 :root { font-family: system-ui, sans-serif; color: var(--text); background: var(--bg); }
 body { margin: 0; }
 /* The layout: a menu down the left, in sections that fold (nav.ts); the page beside it. Narrow screens stack them. */
@@ -44,6 +16,7 @@ body { margin: 0; }
 .sidebar a.tab { display: flex; justify-content: space-between; align-items: center; border: 0; border-radius: 6px; background: none; padding: .4rem .6rem; }
 .sidebar a.tab:hover { background: var(--hover); }
 .sidebar a.tab.active { background: var(--tint); color: var(--text-strong); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+.to-manual { flex: none; }
 .account { display: grid; align-content: start; gap: .5rem; padding-top: .8rem; border-top: 1px solid var(--border-soft); flex: none; box-sizing: border-box; height: var(--account, auto); max-height: 60vh; overflow-y: auto; }
 .account .nav-title { font-size: .92rem; font-weight: 400; letter-spacing: 0; text-transform: none; }
 .account .row { flex-wrap: wrap; padding: 0 .6rem; }
@@ -60,7 +33,7 @@ main:focus { outline: none; }
   .menu-button { display: inline-block; }
   .sidebar nav { overflow-y: visible; }
   .account { height: auto; max-height: none; }
-  .sidebar:not(.open) nav, .sidebar:not(.open) .account { display: none; }
+  .sidebar:not(.open) nav, .sidebar:not(.open) .account, .sidebar:not(.open) .to-manual { display: none; }
   main { padding: 1.1rem 1rem; }
 }
 /* The top of a page: one heading, then what the page is for. */
@@ -197,6 +170,8 @@ button.tl-row:hover, button.tl-row:focus-visible { background: var(--hover); }
 .chat-page { container-type: inline-size; }
 .chat-bar { justify-content: space-between; margin-bottom: .8rem; white-space: nowrap; }
 .chat-bar, .chat-bar > .row { flex-wrap: wrap; }
+.conversation form input { min-width: 0; }
+.conversation form button { flex: none; }
 .chat-split { display: grid; grid-template-columns: clamp(18rem, var(--chat), 100% - 20rem) 1.2rem minmax(0, 1fr); align-items: start; }
 .chat-split > div { min-width: 0; }
 .chat { display: flex; flex-direction: column; gap: .6rem; position: sticky; top: 1rem; max-height: calc(100vh - 7rem); }
