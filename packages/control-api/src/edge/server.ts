@@ -22,6 +22,29 @@ import { MissingServiceTokens, resolveServiceTokens } from "./service-tokens"
 import { databasePool, deployedContent } from "./setup"
 import { dispatchOnWake, Wake } from "./wake"
 
+/**
+ * How long a connection may be idle between requests: longer than any gateway or balancer in front keeps it (60 s), so that
+ * those close it and never the API. If the API did, a request that comes just then would be lost with its connection, and the
+ * gateway would leave this API out for some seconds. A gateway held up for a moment loses several at once, of every API.
+ */
+const IDLE_MS = 75_000
+
+/** Listens until the scope ends, then for as long as the requests under way take. */
+const listening = (options: Pick<Parameters<typeof serve>[0], "fetch" | "port" | "hostname">) =>
+  Effect.acquireRelease(
+    Effect.sync(() => serve({ ...options, serverOptions: { keepAliveTimeout: IDLE_MS } })),
+    (server) =>
+      Effect.callback<void>((resume) => {
+        // Closing ends the connections that are idle now. One that becomes idle after its last answer would hold up the end for
+        // as long as it may be idle.
+        const idle = setInterval(() => "closeIdleConnections" in server && server.closeIdleConnections(), 100)
+        server.close(() => {
+          clearInterval(idle)
+          resume(Effect.void)
+        })
+      })
+  )
+
 // The control API's process, in development and in production alike: what it runs on (memory or Postgres, dev login or
 // OIDC, Temporal or none) comes from its settings, and requireProduction refuses the development ones with OIDC on.
 // Every resource is acquired in a scope, so SIGTERM/SIGINT releases them in reverse order (HTTP server first,
@@ -191,13 +214,7 @@ const main = Effect.scoped(Effect.gen(function*() {
     if (drainSeconds > 0) await new Promise((r) => setTimeout(r, drainSeconds * 1000))
   }
 
-  yield* Effect.acquireRelease(
-    Effect.sync(() => serve({ fetch: app.fetch, port, hostname: listenHost(signIn, listenSetting) })),
-    (server) =>
-      Effect.callback<void>((resume) => {
-        server.close(() => resume(Effect.void))
-      })
-  )
+  yield* listening({ fetch: app.fetch, port, hostname: listenHost(signIn, listenSetting) })
   // Push hooks (docs/job-input-modes.md) run on their own port so they can be exposed, scaled and throttled apart from the console API.
   // Hook-started runs go through the app's store so the console gets live updates. Always on: a job made in the
   // console may get a hook at any time; a hook of a job that is not admitted answers 404.
@@ -217,13 +234,7 @@ const main = Effect.scoped(Effect.gen(function*() {
         publicUrl: Option.getOrUndefined(yield* Config.option(Config.String("A2A_PUBLIC_URL")))
       }
     })
-    yield* Effect.acquireRelease(
-      Effect.sync(() => serve({ fetch: hooks.fetch, port: hookPort })),
-      (server) =>
-        Effect.callback<void>((resume) => {
-          server.close(() => resume(Effect.void))
-        })
-    )
+    yield* listening({ fetch: hooks.fetch, port: hookPort })
     yield* Effect.logInfo(`webhook ingress on :${hookPort}`)
   }
   // What an outage left undone is picked up here, at startup and then again and again.

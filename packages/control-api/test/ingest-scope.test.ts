@@ -95,7 +95,7 @@ describe("a run's first report", () => {
   it("waits while Temporal cannot say whose it is, and a run already known needs no asking", async () => {
     const down = { ...temporal.controller, isRunOf: () => Effect.fail(new Unavailable({ cause: "temporal is down" })) }
     const t = await setup(down)
-    expect((await t.post("/runs", "acme-token", run())).status).toBe(500)
+    expect((await t.post("/runs", "acme-token", run())).status).toBe(503)
     expect(await Effect_run(t.store.getRun(runId("run-1")))).toBeUndefined()
     await Effect_run(t.store.upsertRun({ ...run(), id: runId("run-1"), tenant: tenantId("acme") } as never))
     expect((await t.post("/runs", "acme-token", run({ status: "succeeded", outcome: "succeeded" }))).status).toBe(200)

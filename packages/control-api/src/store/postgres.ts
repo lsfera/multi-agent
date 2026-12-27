@@ -1,4 +1,5 @@
 import { Effect, Option, Schema, Semaphore } from "effect"
+import pg from "pg"
 import { Unavailable } from "../domain/errors"
 import {
   approvalDecided,
@@ -330,11 +331,21 @@ const APPROVAL_COLS =
 
 const StoredRunEvent = Schema.fromJsonString(RunEventSchema)
 
+/**
+ * What Postgres says when it cannot now, and may in a moment (the class of its code): the connection, a state it is not in
+ * (as a copy that no longer writes, after another took over), a transaction to make again, resources, an operator's doing.
+ */
+const PASSING = new Set(["08", "25", "40", "53", "57"])
+/** Postgres refused a statement for what it says: asked again, it would refuse it again. */
+const refused = (cause: unknown) => cause instanceof pg.DatabaseError && !PASSING.has(cause.code?.slice(0, 2) ?? "")
+const failed = (cause: unknown) => new Unavailable({ cause, lasting: refused(cause) })
+const unreadable = (cause: unknown) => new Unavailable({ cause, lasting: true })
+
 /** A row this version cannot read is an error (Unavailable), not a value of the wrong shape. */
 const decodeRows = <S extends Schema.Decoder<unknown>>(schema: S) => {
   const decode = Schema.decodeUnknownEffect(Schema.Array(schema))
   return (rows: readonly unknown[]): Effect.Effect<ReadonlyArray<S["Type"]>, Unavailable, S["DecodingServices"]> =>
-    decode(rows).pipe(Effect.mapError((cause) => new Unavailable({ cause })))
+    decode(rows).pipe(Effect.mapError(unreadable))
 }
 const runRows = decodeRows(RunRow)
 const tenantRows = decodeRows(Schema.Struct({ tenant: TenantIdSchema }))
@@ -492,7 +503,7 @@ export class PostgresStore implements Store {
   private q(sql: string, params: unknown[] = []): Effect.Effect<unknown[], Unavailable> {
     return Effect.tryPromise({
       try: async () => (await this.db.query(sql, params)).rows,
-      catch: (cause) => new Unavailable({ cause })
+      catch: failed
     })
   }
 
@@ -520,7 +531,7 @@ export class PostgresStore implements Store {
         conn.release()
         return undefined
       },
-      catch: (cause) => new Unavailable({ cause })
+      catch: failed
     })
     // One try is one acquire (not to be interrupted halfway, so no lock or connection is left behind), the work is the
     // use, and the unlock the release. A try that did not get the lock gives its connection back and the wait between
@@ -590,7 +601,7 @@ export class PostgresStore implements Store {
   private atomically<A>(fn: (q: Queryable["query"]) => Promise<A>): Effect.Effect<A, Unavailable> {
     return Effect.tryPromise({
       try: () => this.db.transaction((tx) => fn(tx.query)),
-      catch: (cause) => new Unavailable({ cause })
+      catch: failed
     })
   }
 
@@ -1105,7 +1116,7 @@ export class PostgresStore implements Store {
         // The hash is the promise: content someone changed underneath is not handed out as that version.
         return intact(version)
           ? Effect.succeed(version)
-          : Effect.fail(new Unavailable({ cause: `stored ${kind} ${hash} does not match its hash` }))
+          : Effect.fail(unreadable(`stored ${kind} ${hash} does not match its hash`))
       })
     )
   /** Only what the list shows: the content of a version is read one at a time, by its hash. */

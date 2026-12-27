@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process"
+import { Agent, request } from "node:http"
 import { createServer } from "node:net"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -57,6 +58,10 @@ describe("stopping the API process", () => {
     for (let i = 0; i < 150 && (await status(`${url}/readyz`)) !== 200; i++) await pause(200)
     expect(await status(`${url}/readyz`)).toBe(200)
     expect(await status(`http://127.0.0.1:${hookPort}/readyz`)).toBe(200)
+    // Longer than the 60 s of a gateway or a balancer, so that it is never the API that closes a connection between requests.
+    for (const at of [port, hookPort]) {
+      expect((await fetch(`http://127.0.0.1:${at}/livez`)).headers.get("keep-alive")).toBe("timeout=75")
+    }
 
     const stopped = Date.now()
     child.kill("SIGTERM")
@@ -65,8 +70,24 @@ describe("stopping the API process", () => {
     expect(await status(`${url}/readyz`)).toBe(503)
     expect(await status(`http://127.0.0.1:${hookPort}/readyz`)).toBe(503)
     expect(await status(`${url}/livez`)).toBe(200)
+    // A request that is still being sent when the servers close is answered. Its connection could be used again, as a
+    // gateway's could: nobody waits for that.
+    const answered = new Promise<number | undefined>((resolve, reject) => {
+      const login = request(`${url}/auth/dev-login`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "transfer-encoding": "chunked" },
+        agent: new Agent({ keepAlive: true })
+      }, (r) => {
+        r.resume()
+        resolve(r.statusCode)
+      }).on("error", reject)
+      login.write("{\"userId\":")
+      setTimeout(() => login.end("\"nobody\"}"), 3_500 - (Date.now() - stopped))
+    })
+    expect(await answered).toBe(401)
     expect(await exited).toBe(0)
     expect(Date.now() - stopped).toBeGreaterThanOrEqual(2_800) // it waited out the drain
+    expect(Date.now() - stopped).toBeLessThan(10_000)
     expect(await status(`${url}/livez`)).toBeUndefined()
   }, 60_000)
 })

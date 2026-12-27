@@ -126,7 +126,10 @@ const spacesOf = (connection: Connection, pattern: string, tenants: readonly Ten
       return space
         ? Effect.succeed(space)
         : Effect.fail(
-          new Unavailable({ cause: `tenant ${tenant} has no Temporal namespace: it is not in scopes.json` })
+          new Unavailable({
+            cause: `tenant ${tenant} has no Temporal namespace: it is not in scopes.json`,
+            lasting: true
+          })
         )
     }
   }

@@ -24,6 +24,8 @@ import { Api, ApiFailure } from "./Api"
  * What the console reads, one query per answer. The cache shares an answer between the components that show it.
  * Each query follows the topics the server announces (see `live.ts`): a change there reads it again at once. They
  * are also read every 30 seconds, a safety net for a missed announcement, and again when a page that shows them opens.
+ * While the platform does not answer, a read goes on asking (`Api.read`), so a page keeps what it shows; only what the
+ * sign-in page needs fails, as nothing is there to keep.
  */
 
 /** The server's change topics; an event carries only one of these, never data. */
@@ -43,6 +45,9 @@ export type Topic = (typeof TOPICS)[number]
 const seg = encodeURIComponent
 const SAFETY_NET = "30 seconds"
 const get = <S extends Schema.Decoder<unknown>>(path: string, schema: S) =>
+  Effect.map(Effect.service(Api), (api) => api.read(path, schema))
+/** For the sign-in page. */
+const getOnce = <S extends Schema.Decoder<unknown>>(path: string, schema: S) =>
   Effect.map(Effect.service(Api), (api) => api.call("GET", path, schema))
 
 export const RunsSchema = Schema.Array(RunSchema)
@@ -51,9 +56,10 @@ export const ApprovalsSchema = Schema.Array(ApprovalSchema)
 export class GetAuthConfig extends Query.Service<GetAuthConfig>()("console/GetAuthConfig", {
   success: AuthConfigSchema,
   error: ApiFailure,
-  staleTime: "Infinity"
+  staleTime: "Infinity",
+  refetchInterval: (result) => result._tag === "Failure" ? "3 seconds" : undefined
 }) {
-  static readonly layer = this.toLayer(Effect.map(get("/auth/config", AuthConfigSchema), (f) => () => f))
+  static readonly layer = this.toLayer(Effect.map(getOnce("/auth/config", AuthConfigSchema), (f) => () => f))
 }
 
 export class GetDevUsers extends Query.Service<GetDevUsers>()("console/GetDevUsers", {
@@ -61,7 +67,7 @@ export class GetDevUsers extends Query.Service<GetDevUsers>()("console/GetDevUse
   error: ApiFailure,
   staleTime: "Infinity"
 }) {
-  static readonly layer = this.toLayer(Effect.map(get("/auth/dev-users", DevUsersSchema), (f) => () => f))
+  static readonly layer = this.toLayer(Effect.map(getOnce("/auth/dev-users", DevUsersSchema), (f) => () => f))
 }
 
 export class GetRuns extends Query.Service<GetRuns>()("console/GetRuns", {
@@ -77,8 +83,7 @@ export class GetRuns extends Query.Service<GetRuns>()("console/GetRuns", {
     Effect.map(
       Effect.service(Api),
       (api) => ({ limit, open }: { readonly limit?: number | undefined; readonly open?: boolean | undefined }) =>
-        api.call(
-          "GET",
+        api.read(
           open === true ? "/api/runs?open=yes" : limit === undefined ? "/api/runs" : `/api/runs?limit=${limit}`,
           RunsSchema
         )
@@ -98,7 +103,7 @@ export class GetRun extends Query.Service<GetRun>()("console/GetRun", {
   static readonly layer = this.toLayer(
     Effect.map(
       Effect.service(Api),
-      (api) => ({ id }: { readonly id: string }) => api.call("GET", `/api/runs/${seg(id)}`, RunDetailSchema)
+      (api) => ({ id }: { readonly id: string }) => api.read(`/api/runs/${seg(id)}`, RunDetailSchema)
     )
   )
 }
@@ -115,7 +120,7 @@ export class GetApprovals extends Query.Service<GetApprovals>()("console/GetAppr
     Effect.map(
       Effect.service(Api),
       (api) => ({ status }: { readonly status?: "pending" | undefined }) =>
-        api.call("GET", `/api/approvals${status ? `?status=${seg(status)}` : ""}`, ApprovalsSchema)
+        api.read(`/api/approvals${status ? `?status=${seg(status)}` : ""}`, ApprovalsSchema)
     )
   )
 }
@@ -153,7 +158,7 @@ export class GetAgentTests extends Query.Service<GetAgentTests>()("console/GetAg
     Effect.map(
       Effect.service(Api),
       (api) => ({ agentId }: { readonly agentId: string }) =>
-        api.call("GET", `/api/agents/${seg(agentId)}/tests`, AgentTestsViewSchema)
+        api.read(`/api/agents/${seg(agentId)}/tests`, AgentTestsViewSchema)
     )
   )
 }
@@ -230,12 +235,18 @@ export class GetMe extends Query.Service<GetMe>()("console/GetMe", {
   static readonly layer = this.toLayer(Effect.map(get("/api/me", MeSchema), (f) => () => f))
 }
 
+/** Whether what is shown may be old, because the platform does not answer. */
+export class GetAway extends Query.StreamService<GetAway>()("console/GetAway", { success: Schema.Boolean }) {
+  static readonly layer = this.toLayer(Effect.map(Effect.service(Api), (api) => () => api.away))
+}
+
 export { MeSchema }
 
 /** Every read the console makes, for the root to provide once. */
 export const queriesLayer = Layer.mergeAll(
   GetAuthConfig.layer,
   GetDevUsers.layer,
+  GetAway.layer,
   GetMe.layer,
   GetRuns.layer,
   GetRun.layer,

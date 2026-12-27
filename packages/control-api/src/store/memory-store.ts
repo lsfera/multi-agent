@@ -189,7 +189,7 @@ export class MemoryStore implements Store {
       const version: StoredVersion = structuredClone(found)
       return intact(version)
         ? Effect.succeed(version)
-        : Effect.fail(new Unavailable({ cause: `stored ${kind} ${hash} does not match its hash` }))
+        : Effect.fail(new Unavailable({ cause: `stored ${kind} ${hash} does not match its hash`, lasting: true }))
     })
   listVersions = (tenant: TenantId, kind: DefinitionKind, name: string) =>
     Effect.sync(() =>

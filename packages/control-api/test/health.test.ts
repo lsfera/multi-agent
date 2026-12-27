@@ -1,5 +1,6 @@
 import { staticSecrets } from "@agent-platform/arc-config"
 import { startTemporal } from "@agent-platform/testing"
+import pg from "pg"
 import { afterAll, describe, expect, it } from "vitest"
 import { createApp, createHookApp, createTemporalController, demoUsers, DevAuthenticator } from "../src"
 import { freshStore } from "./support/store"
@@ -40,6 +41,40 @@ describe("liveness and readiness", () => {
     const ready = await app.request("/readyz")
     expect(ready.status).toBe(503)
     expect(await ready.json()).toMatchObject({ ready: false, checks: { store: false, temporal: true } })
+  })
+
+  it("says that it cannot now while the database moves to another copy, and answers as soon as it can", async () => {
+    const { app, devAuth, opened } = await build()
+    /** The copy that takes connections from now on is as this says, and those to the last one end. */
+    const moved = async (setting: string) => {
+      const options = "-c default_transaction_read_only=off"
+      const admin = new pg.Client({ connectionString: opened.url, options })
+      await admin.connect()
+      await admin.query(`ALTER DATABASE "${new URL(opened.url).pathname.slice(1)}" ${setting}`)
+      await admin.query(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()"
+      )
+      await admin.end()
+      await expect.poll(() => opened.pool.totalCount).toBe(0)
+    }
+    const headers = {
+      authorization: `Bearer ${devAuth.issue("carol", Date.now())}`,
+      "content-type": "application/json"
+    }
+    const read = () => app.request("/api/settings", { headers })
+    const change = async () => {
+      const r = await app.request("/api/settings", { method: "PUT", headers, body: JSON.stringify({ amountCap: 900 }) })
+      return [r.status, (await r.json()).error]
+    }
+    // One that does not write, as the last one after another took over.
+    await moved("SET default_transaction_read_only = on")
+    expect((await read()).status).toBe(200)
+    expect(await change()).toEqual([503, "temporarily unavailable"])
+    await moved("RESET default_transaction_read_only")
+    expect(await change()).toEqual([200, undefined])
+    // No copy takes any.
+    await opened.pool.end()
+    expect((await read()).status).toBe(503)
   })
 
   it("is not ready when Temporal stops answering", async () => {

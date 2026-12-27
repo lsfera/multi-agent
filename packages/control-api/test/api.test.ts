@@ -307,9 +307,9 @@ describe("operator", () => {
 
   it("is told of a failure when Temporal cannot be reached: the run may still be going", async () => {
     t.controller.kill = () => Effect.fail(new Unavailable({ cause: "temporal is down" }))
-    expect((await t.app.request("/api/runs/run-1/kill", { method: "POST", headers: t.as("bob") })).status).toBe(500)
+    expect((await t.app.request("/api/runs/run-1/kill", { method: "POST", headers: t.as("bob") })).status).toBe(503)
     t.controller.isOpen = () => Effect.fail(new Unavailable({ cause: "temporal is down" }))
-    expect((await t.app.request("/api/runs/run-1/kill", { method: "POST", headers: t.as("bob") })).status).toBe(500)
+    expect((await t.app.request("/api/runs/run-1/kill", { method: "POST", headers: t.as("bob") })).status).toBe(503)
   })
 
   describe("pages of runs", () => {

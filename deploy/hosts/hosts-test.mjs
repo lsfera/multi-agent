@@ -432,6 +432,20 @@ await test(async ({ named, folder, check, on, beside, ...kit }) => {
         ]}), ${s.lost.length} lost ${s.lost.slice(0, 5).join("; ")}`
       )
     }
+    // The reason is in the log of the gateway that had the address, and at the end of the test that is another container.
+    for (const h of Object.values(seen).some((s) => s.lost.length > 0) ? hosts : []) {
+      const its = await ran(
+        "docker",
+        ["logs", "--since", new Date(began).toISOString(), "platform-control-gateway-1"],
+        at(h)
+      )
+        .catch(() => "")
+      const why = its.split("\n").filter((l) => /\[(error|warn)\]/.test(l) && !l.includes("/-/"))
+      console.log(`--- ${h.name}: its gateway, ${why.length} times\n${why.slice(-40).join("\n")}`)
+    }
+    // What passes is said as such: people are to ask again, and the console does so by itself.
+    const faults = Object.values(seen).flatMap((s) => s.retried).filter((code) => code === 500)
+    check(faults.length === 0, `nobody is told of a fault (${faults.length} times 500)`)
     const { bad, seconds } = await ended(mine)
     check(
       mine.length > 0 && bad.length === 0,
