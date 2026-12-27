@@ -91,7 +91,7 @@ export const ApprovalCard = Html.component({
         " wants to call ",
         h.code(approval.tool ?? "a tool"),
         `, for ${approval.requester}.`,
-        ...(run === undefined ? [] : [" The run started ", when(h, run.startedAt), "."])
+        ...(run === undefined ? [] : [" The run started ", when(h, run.startedAt, "run"), "."])
       ),
       lead !== undefined && h.div.class("muted").children(
         "Part of the work of ",
@@ -102,7 +102,7 @@ export const ApprovalCard = Html.component({
       ),
       approval.askedAt !== undefined && h.p.class("muted").children(
         "Asked ",
-        when(h, approval.askedAt),
+        when(h, approval.askedAt, "approval"),
         ". ",
         ...timeToAnswer(h, approval)
       ),

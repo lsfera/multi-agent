@@ -421,7 +421,7 @@ const InstalledCard = Html.component({
       h.div(h.strong(p.title), " ", h.span.class("muted").children(`${p.packId} · version ${p.version}`)),
       h.div.class("muted").children(
         `${whereFrom(p.origin)} · installed by ${p.installedBy} `,
-        when(h, p.installedAt),
+        when(h, p.installedAt, "installed"),
         ` · content ${short(p.hash)}`
       ),
       newer && h.p.key("newer").class("notice").children(
@@ -558,7 +558,7 @@ const AvailableCard = Html.component({
       h.div.class("muted").children(
         whereFrom(pack.origin),
         pack.uploadedBy !== undefined && `, uploaded by ${pack.uploadedBy} `,
-        pack.uploadedAt !== undefined && when(h, pack.uploadedAt),
+        pack.uploadedAt !== undefined && when(h, pack.uploadedAt, "uploaded"),
         ` · content ${short(pack.hash)}`
       ),
       Accordion(

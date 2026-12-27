@@ -87,7 +87,7 @@ export const ApprovalsPage = Html.component({
             Cell(h, "For").children(a.requester),
             Cell(h, "Decision").children(Badge(h, a.status)),
             Cell(h, "By").children(a.decidedBy ?? ""),
-            Cell(h, "When").children(a.decidedAt === undefined ? null : when(h, a.decidedAt)),
+            Cell(h, "When").children(a.decidedAt === undefined ? null : when(h, a.decidedAt, a.id)),
             Cell(h, "Reason").children(a.reason ?? "")
           )
         ))
