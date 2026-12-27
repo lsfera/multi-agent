@@ -44,13 +44,14 @@ export const now = <M, R = never>(h: Html.H<M>, n: DashboardNow, approvals: bool
       h,
       "Waiting for their turn",
       n.queued.toLocaleString(),
-      n.queuedSince !== undefined && h.span.children("the first asked ", when(h, n.queuedSince))
+      n.queuedSince !== undefined && h.span.children("the first asked ", when(h, n.queuedSince, "turn"))
     ),
     Tile(
       h,
       "Waiting for approval",
       n.waitingApproval.toLocaleString(),
-      n.approvalSince !== undefined && h.span.key("since").children("the oldest asked ", when(h, n.approvalSince), " "),
+      n.approvalSince !== undefined &&
+        h.span.key("since").children("the oldest asked ", when(h, n.approvalSince, "approval"), " "),
       n.waitingApproval > 0 && approvals &&
         h.a.key("open").attr("href", pageHref("Approvals")).children("Open approvals")
     ),

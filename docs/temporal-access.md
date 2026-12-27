@@ -111,8 +111,8 @@ replacing the key:
 1. `temporal-access key new`, and give the server the new `jwks.json`. It takes both keys now, and new credentials are
    signed with the new one. Wait a minute.
 2. Sign and replace **every** credential: the control API's and each worker's.
-3. `temporal-access key list` shows the old key; `temporal-access key retire <id>`, and give the server `jwks.json` again.
-   Within a minute it refuses whatever the old key signed.
+3. `temporal-access key list` shows the old key; `temporal-access key retire <id>` (`key retire -- <id>` for an older key
+   whose id begins with `-`), and give the server `jwks.json` again. Within a minute it refuses whatever the old key signed.
 
 When it cannot wait, do step 3 straight after step 1: the platform then stands still until step 2 is done.
 

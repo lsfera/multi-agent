@@ -231,8 +231,11 @@ export const When = Html.component({
     )
 })
 
-/** `When` keyed by the moment, for a list. `of`: whose moment it is, on a page where two things may have the same. */
-export const when = <M>(h: Html.H<M>, iso: string, of = "") => When(h, { key: `${of}${iso}`, props: { iso } })
+/**
+ * `When` with a key of its own. `of`: whose moment it is, as two things of a page may have the same one (runs that were
+ * started together), and a page with one key twice is not drawn at all by the development server.
+ */
+export const when = <M>(h: Html.H<M>, iso: string, of: string) => When(h, { key: `${of} ${iso}`, props: { iso } })
 
 /** The time there is until a moment, as "in the next 40 min", with the exact time on hover. */
 export const Within = Html.component({

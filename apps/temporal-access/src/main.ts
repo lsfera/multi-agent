@@ -12,7 +12,7 @@ import { makeNamespace, removeNamespace } from "./namespace"
 const USAGE = `temporal-access, for a Temporal server of your own that checks its callers (docs/temporal-access.md)
   key new                make a signing key: credentials are signed with it from now on
   key list               the keys the server takes, the one that signs last
-  key retire <id>        have the server refuse everything this key signed
+  key retire <id>        have the server refuse everything this key signed (-- <id> when it begins with "-")
   namespace <tenant>     make the tenant's namespace [--retention-days 30]
   forget <tenant>        delete the namespace of a tenant that is not in scopes.json any more, with all its runs
   token <tenant>         a credential for the tenant's worker [--days 90] [--out <file>]

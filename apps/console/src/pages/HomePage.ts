@@ -141,7 +141,7 @@ export const HomePage = Html.component({
               RunCell(h, r, jobs.value),
               Cell(h, "Agent").children(r.agentId),
               Cell(h, "Status").children(Badge(h, r.status)),
-              Cell(h, "Started").children(when(h, r.startedAt))
+              Cell(h, "Started").children(when(h, r.startedAt, r.id))
             )
           ))
         ))

@@ -144,7 +144,7 @@ export const RunsPage = Html.component({
                       Badge(h, r.status),
                       whyEnded(r) !== undefined && h.div.class("muted", "why").children(whyEnded(r))
                     ),
-                    Cell(h, "Started").children(when(h, r.startedAt))
+                    Cell(h, "Started").children(when(h, r.startedAt, r.id))
                   )
                 ))
               )

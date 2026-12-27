@@ -33,7 +33,7 @@ const chat = (h: H, { channel }: SettingsView) =>
       h.strong("The channel takes no message:"),
       ` it was not told of ${count(channel.untold, "approval")} that ${channel.untold === 1 ? "waits" : "wait"}`,
       channel.since !== undefined &&
-        [channel.untold === 1 ? ", asked for " : ", the first asked for ", when(h, channel.since, "channel ")],
+        [channel.untold === 1 ? ", asked for " : ", the first asked for ", when(h, channel.since, "channel")],
       ". It is tried again. Whoever runs the platform can see why."
     )
   )

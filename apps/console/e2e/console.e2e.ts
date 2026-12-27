@@ -962,6 +962,11 @@ test("a tenant admin changes an agent and tries it: the trial stops before its f
   await card.getByRole("button", { name: "Delete" }).click()
   await card.getByRole("button", { name: "Click again to delete this agent" }).click()
   await expect(card).toHaveCount(0)
+
+  // The three were started together, at one moment to the millisecond, and each has its row.
+  await page.getByRole("link", { name: "Runs", exact: true }).click()
+  await expect(page.getByRole("heading", { level: 1, name: "Runs" })).toBeVisible()
+  await expect(page.locator("a.row-link[title^=\"replay-\"]")).toHaveCount(3)
 })
 
 test("chat: whoever started a chat sees it beside its run and answers the agent's question", async ({ page, request }) => {
