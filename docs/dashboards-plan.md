@@ -3,12 +3,12 @@
 Written 2026-12-27, from Luca's request of that day: "We need to implement dashboards too, by tenant/installation with
 real/time historical data".
 
-A design, nothing of it built. The four decisions at the end are made (Luca, 2026-12-27). Items marked [Unverified] are not confirmed. Each
+The four decisions at the end are made (Luca, 2026-12-27). Items marked [Unverified] are not confirmed. Each
 iteration is its own branch from `main`, merged when CI is green.
 
 | Iteration | Status |
 |---|---|
-| B1 Keep what a chart needs: when a run ended, its tokens, when an approval was asked for | |
+| B1 Keep what a chart needs: when a run ended, its tokens, when an approval was asked for | built; "How" below says what was made simpler |
 | B2 A tenant's dashboard | |
 | B3 The installation's dashboard | |
 | B4 The same numbers for a monitoring system of one's own, with a Grafana dashboard | |
@@ -64,14 +64,20 @@ one tenant (a warm cache, 16 cores, nothing else running, so a small machine wil
 Totals by the hour, kept in a table of their own, would answer the year in 54 ms instead of 150. That is not worth a second
 place for the truth; it is what to do if an installation has millions of runs.
 
+As built, one answer has all of a dashboard: slots, totals, jobs, agents and models. For the tenant with 300,000 runs a year
+it takes 3 ms for 24 hours, 55 ms for 30 days, 0.12 s for 90 days and 0.4 s for the year, on the same machine.
+
 - **What is kept in addition (B1).** `runs.ended_at`, set by the write that ends a run; `approvals.asked_at`; and a table
-  `run_usage` with a line for each run and model: calls, tokens in, tokens out. It is written in the same transaction as
-  the model's answer in the run's record, so a repeated report counts once. Counting made that write no slower that could be
-  measured (0.33 to 0.44 ms without, 0.37 to 0.39 ms with). `run_usage` moves with a tenant and is erased with it.
-- **The runs of the past** are filled in from their records in the background, some at a time, by one instance of the API.
-  Until that is done, the page says from which day its times and tokens are complete.
-- **Real time.** The console already hears at once that a run or an approval of its tenant changed, and reads again. The
-  dashboard does so too, at most every 5 seconds. The installation's page asks every 10 seconds, as those messages are a
+  `run_usage` with a line for each run and model: calls, tokens in, tokens out. It moves with a tenant and is erased with it.
+- **A run's record is added up once, after it has ended** (`runs.counted`): every 10 seconds one instance of the API takes
+  the runs that ended at least 30 seconds ago, 500 at a time, the newest first. The plan was to count each model's answer as
+  it is recorded. This way there is one mechanism for four cases instead of one each: new runs, those of before this version,
+  those that the version before ends during an upgrade, and those of a tenant that has moved here. The price: a run's tokens
+  appear up to a minute after its end, and those of a run still going are not shown.
+- **The runs of the past** come after the new ones, so an installation with many of them takes a while: some 180,000 runs an
+  hour at most. Until all are done, the page says from when on its times and tokens are complete.
+- **Real time.** The console already hears at once that a run or an approval of its tenant changed, and reads again: so does
+  what the page says of now. The charts are read again every 10 seconds (each minute from 30 days on). The installation's page asks every 10 seconds, as those messages are a
   tenant's own.
 - **Many people looking** cost one query: an API instance keeps an answer for 5 seconds.
 - **Days are the reader's**: the browser says its time zone, and days with a change of the clock have 23 or 25 hours.

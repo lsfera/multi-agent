@@ -67,6 +67,13 @@ when { principal.tenant == resource.tenant &&
 permit (principal is User, action in [Action::"runs/read", Action::"runs/reply"], resource is Run)
 when { principal.tenant == resource.tenant && resource.requester == principal };
 
+// The dashboard has numbers and the names of jobs and agents, nothing of a run: so managers see it too, who answer for
+// the jobs it counts.
+permit (principal is User, action == Action::"dashboard/read", resource is Settings)
+when { principal.tenant == resource.tenant &&
+       (principal.roles.contains("approver") || principal.roles.contains("operator") ||
+        principal.roles.contains("manager") || principal.roles.contains("tenant_admin")) };
+
 permit (principal is User, action == Action::"agents/read", resource is Settings)
 when { principal.tenant == resource.tenant &&
        (principal.roles.contains("operator") || principal.roles.contains("tenant_admin")) };

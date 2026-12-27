@@ -17,6 +17,7 @@ export const seedTenant = async (pool: pg.Pool, tenant: string, prefix = tenant)
     at,
     `${prefix}-digest`
   )
+  await sql("INSERT INTO run_usage VALUES ($1,'anthropic','model-a',2,900719925474099,20)", run)
   // In turn for two runs, so that the order of one is not the order they were written in.
   for (const n of [1, 2, 3]) {
     for (const of of [run, `${run}-m`]) {

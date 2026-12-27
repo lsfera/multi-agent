@@ -18,6 +18,8 @@ import type { MoveState, TenantMove } from "../domain/moves"
 import { announced, type Served } from "../domain/registrations"
 import { isEnded } from "../domain/run"
 import { jobOfRun } from "../domain/run-ids"
+import { type StatsQuery, StatsSheet } from "../domain/stats"
+import type { RunSums } from "../domain/sums"
 import { nextTurns, type TurnLimits } from "../domain/turns"
 import type {
   Agent,
@@ -120,6 +122,7 @@ const ApprovalRow = Schema.Struct({
   tool: Schema.NullOr(Schema.String),
   tool_description: Schema.NullOr(Schema.String),
   summary: Schema.NullOr(SummarySchema),
+  asked_at: Schema.NullOr(Ts),
   decided_by: Schema.NullOr(Schema.String),
   decided_at: Schema.NullOr(Ts),
   reason: Schema.NullOr(Schema.String)
@@ -246,13 +249,14 @@ const TestRunRow = Schema.Struct({
 })
 
 const INSERT_RUN = `INSERT INTO runs
-     (id, tenant, agent_id, status, outcome, started_at, requester, summary, trial, parent, job_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11)`
+     (id, tenant, agent_id, status, outcome, started_at, requester, summary, trial, parent, job_id, ended_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,
+       CASE WHEN $4::text IN ('succeeded', 'failed', 'cancelled') THEN now() END)`
 // The rule of domain/run.ts (applyReport): a run id never moves between tenants, an ended run stays ended, one that has
 // begun does not wait again, a trial is one from its start.
 const UPSERT_RUN = `${INSERT_RUN}
      ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, outcome = EXCLUDED.outcome, summary = EXCLUDED.summary,
-       started_at = EXCLUDED.started_at, job_id = EXCLUDED.job_id
+       started_at = EXCLUDED.started_at, job_id = EXCLUDED.job_id, ended_at = coalesce(runs.ended_at, EXCLUDED.ended_at)
      WHERE runs.tenant = EXCLUDED.tenant
        AND (runs.status NOT IN ('succeeded', 'failed', 'cancelled')
          OR (runs.status = EXCLUDED.status AND runs.outcome IS NOT DISTINCT FROM EXCLUDED.outcome))
@@ -314,6 +318,7 @@ const approvalFrom = (r: typeof ApprovalRow.Type): Approval => ({
   tool: opt(r.tool),
   toolDescription: opt(r.tool_description),
   summary: opt(r.summary),
+  ...(r.asked_at === null ? {} : { askedAt: iso(r.asked_at) }),
   decidedBy: opt(r.decided_by),
   decidedAt: r.decided_at === null ? undefined : iso(r.decided_at),
   reason: opt(r.reason)
@@ -328,7 +333,27 @@ const versionMeta = (r: typeof VersionMetaRow.Type): VersionMeta => ({
 })
 
 const APPROVAL_COLS =
-  "id, run_id, tenant, requester, amount::float8 AS amount, status, tool, tool_description, summary, decided_by, decided_at, reason"
+  "id, run_id, tenant, requester, amount::float8 AS amount, status, tool, tool_description, summary, asked_at, decided_by, decided_at, reason"
+
+/**
+ * How runs are grouped for a dashboard: `by` is what `grouping(slot, job, agent)` says of a row, 0 for each column that it
+ * is grouped by.
+ */
+const BY_SLOT = 3
+const BY_JOB = 5
+const BY_AGENT = 6
+const BY_NONE = 7
+const grouped = { by: Schema.Number, slot: Schema.NullOr(Schema.Number), job: Schema.NullOr(Schema.String) }
+const Percentiles = Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Number)))
+/** The runs of a query (domain/stats.ts): `$1` the tenant, `$2` the bounds, `$3` a job, `$4` an agent, `$5` trials too. */
+// `greatest` leaves a NULL out, so a run without an end would have taken no time at all.
+const COUNTED_RUNS = `SELECT id, width_bucket(started_at, $2::timestamptz[]) - 1 AS slot, coalesce(job_id, '') AS job,
+    agent_id AS agent, parent IS NULL OR $4::text IS NOT NULL AS alone,
+    CASE WHEN status IN ('succeeded', 'failed', 'cancelled') THEN coalesce(outcome, status) ELSE 'open' END AS "end",
+    CASE WHEN ended_at IS NOT NULL THEN greatest(0, extract(epoch FROM ended_at - started_at)) END::float8 AS seconds
+  FROM runs WHERE tenant = $1 AND started_at >= ($2::timestamptz[])[1]
+    AND started_at < ($2::timestamptz[])[cardinality($2::timestamptz[])]
+    AND ($3::text IS NULL OR coalesce(job_id, '') = $3) AND ($4::text IS NULL OR agent_id = $4) AND ($5 OR NOT trial)`
 
 const StoredRunEvent = Schema.fromJsonString(RunEventSchema)
 
@@ -349,6 +374,32 @@ const decodeRows = <S extends Schema.Decoder<unknown>>(schema: S) => {
     decode(rows).pipe(Effect.mapError(unreadable))
 }
 const runRows = decodeRows(RunRow)
+const idRows = decodeRows(Schema.Struct({ id: RunIdSchema }))
+const endRows = decodeRows(Schema.Struct({
+  ...grouped,
+  agent: Schema.NullOr(Schema.String),
+  end: Schema.String,
+  n: Schema.Number
+}))
+const timeRows = decodeRows(Schema.Struct({ ...grouped, agent: Schema.NullOr(Schema.String), p: Percentiles }))
+const tokenRows = decodeRows(Schema.Struct({
+  ...grouped,
+  agent: Schema.NullOr(Schema.String),
+  provider: Schema.NullOr(Schema.String),
+  model: Schema.NullOr(Schema.String),
+  calls: Schema.Number,
+  input: Schema.Number,
+  output: Schema.Number
+}))
+const askedRows = decodeRows(Schema.Struct({
+  slot: Schema.NullOr(Schema.Number),
+  asked: Schema.Number,
+  approved: Schema.Number,
+  rejected: Schema.Number,
+  expired: Schema.Number,
+  seconds: Schema.NullOr(Schema.Number)
+}))
+const sinceRows = decodeRows(Schema.Struct({ at: Schema.NullOr(Ts) }))
 const tenantRows = decodeRows(Schema.Struct({ tenant: TenantIdSchema }))
 const countRows = decodeRows(Schema.Struct({ n: Schema.Number }))
 const tenantCountRows = decodeRows(Schema.Struct({ tenant: TenantIdSchema, n: Schema.Number }))
@@ -827,6 +878,143 @@ export class PostgresStore implements Store {
       e.ts,
       JSON.stringify(e)
     ]).pipe(Effect.asVoid)
+  listUncounted = (limit: number) =>
+    this.q(
+      `SELECT id FROM runs WHERE NOT counted AND status IN ('succeeded', 'failed', 'cancelled')
+          AND (ended_at IS NULL OR ended_at < now() - interval '30 seconds')
+          AND NOT EXISTS (SELECT 1 FROM tenant_moves m WHERE m.tenant = runs.tenant)
+        ORDER BY started_at DESC LIMIT $1`,
+      [limit]
+    ).pipe(Effect.flatMap(idRows), Effect.map((rows) => rows.map((r) => r.id)))
+  countRun = (id: RunId, sums: RunSums) =>
+    this.atomically(async (query) => {
+      const { rows } = await query(
+        `UPDATE runs SET counted = true, ended_at = coalesce(ended_at, $2), job_id = coalesce(job_id, $3)
+          WHERE id = $1 AND NOT counted AND status IN ('succeeded', 'failed', 'cancelled')
+            AND NOT EXISTS (SELECT 1 FROM tenant_moves m WHERE m.tenant = runs.tenant) RETURNING id`,
+        [id, sums.lastAt ?? null, jobOfRun(id) ?? null]
+      )
+      if (rows.length === 0) return
+      for (const u of sums.usage) {
+        await query(
+          "INSERT INTO run_usage (run_id, provider, model, calls, input_tokens, output_tokens) VALUES ($1,$2,$3,$4,$5,$6)",
+          [id, u.provider, u.model, u.calls, u.inputTokens, u.outputTokens]
+        )
+      }
+      for (const a of sums.asked) {
+        await query("UPDATE approvals SET asked_at = $3 WHERE id = $1 AND run_id = $2 AND asked_at IS NULL", [
+          a.approvalId,
+          id,
+          a.at
+        ])
+      }
+    })
+  readStats = (q: StatsQuery) => {
+    const asked = [q.tenant, q.bounds, q.job ?? null, q.agent ?? null, q.trials]
+    const sheet = new StatsSheet(q.bounds.length - 1)
+    /** What a row that is grouped by one of the three is about. */
+    const about = (r: { by: number; slot: number | null; job: string | null; agent: string | null }) =>
+      r.by === BY_SLOT
+        ? sheet.slots[r.slot ?? -1]
+        : r.by === BY_JOB
+        ? sheet.job(r.job ?? "")
+        : sheet.agent(r.agent ?? "")
+    const ends = this.q(
+      `WITH r AS (${COUNTED_RUNS})
+        SELECT grouping(slot, job, agent) AS by, slot, job, agent, "end",
+          (CASE WHEN grouping(agent) = 0 THEN count(*) ELSE count(*) FILTER (WHERE alone) END)::float8 AS n
+        FROM r GROUP BY GROUPING SETS ((slot, "end"), (job, "end"), (agent, "end"))`,
+      asked
+    ).pipe(
+      Effect.flatMap(endRows),
+      Effect.map((rows) => {
+        for (const r of rows) {
+          const t = about(r)
+          if (t !== undefined && r.n > 0) t.ends[r.end] = r.n
+        }
+      })
+    )
+    const times = this.q(
+      `WITH r AS (${COUNTED_RUNS}), alone AS (SELECT * FROM r WHERE alone)
+        SELECT grouping(slot, job) * 2 + 1 AS by, slot, job, NULL AS agent,
+            percentile_cont(ARRAY[0.5, 0.95]) WITHIN GROUP (ORDER BY seconds) AS p
+          FROM alone GROUP BY GROUPING SETS ((slot), (job), ())
+        UNION ALL
+        SELECT ${BY_AGENT}, NULL, NULL, agent, percentile_cont(ARRAY[0.5, 0.95]) WITHIN GROUP (ORDER BY seconds)
+          FROM r GROUP BY agent`,
+      asked
+    ).pipe(
+      Effect.flatMap(timeRows),
+      Effect.map((rows) => {
+        for (const r of rows) {
+          const [median, p95] = r.p ?? []
+          const t = r.by === BY_NONE ? sheet.total : about(r)
+          if (t !== undefined && typeof median === "number" && typeof p95 === "number") t.seconds = { median, p95 }
+        }
+      })
+    )
+    const tokens = this.q(
+      `WITH r AS (${COUNTED_RUNS})
+        SELECT grouping(slot, job, agent) AS by, slot, job, agent, provider, model, sum(calls)::float8 AS calls,
+          sum(input_tokens)::float8 AS input, sum(output_tokens)::float8 AS output
+        FROM r JOIN run_usage u ON u.run_id = r.id
+        GROUP BY GROUPING SETS ((slot), (job), (agent), (provider, model))`,
+      asked
+    ).pipe(
+      Effect.flatMap(tokenRows),
+      Effect.map((rows) => {
+        for (const r of rows) {
+          if (r.provider !== null && r.model !== null) {
+            const { calls, input: inputTokens, model, output: outputTokens, provider } = r
+            sheet.models.push({ provider, model, calls, inputTokens, outputTokens })
+          } else {
+            const t = about(r)
+            if (t !== undefined) Object.assign(t, { inputTokens: r.input, outputTokens: r.output })
+          }
+        }
+      })
+    )
+    const approvals = this.q(
+      `WITH a AS (
+          SELECT width_bucket(a.asked_at, $2::timestamptz[]) - 1 AS slot, a.status,
+            r.status IN ('succeeded', 'failed', 'cancelled') AS over,
+            CASE WHEN a.status <> 'pending' AND a.decided_at IS NOT NULL
+              THEN greatest(0, extract(epoch FROM a.decided_at - a.asked_at)) END::float8 AS seconds
+          FROM approvals a JOIN runs r ON r.id = a.run_id
+          WHERE a.tenant = $1 AND r.tenant = $1 AND a.asked_at >= ($2::timestamptz[])[1]
+            AND a.asked_at < ($2::timestamptz[])[cardinality($2::timestamptz[])]
+            AND ($3::text IS NULL OR coalesce(r.job_id, '') = $3) AND ($4::text IS NULL OR r.agent_id = $4)
+            AND ($5 OR NOT r.trial))
+        SELECT slot, count(*)::float8 AS asked, (count(*) FILTER (WHERE status = 'approved'))::float8 AS approved,
+          (count(*) FILTER (WHERE status = 'rejected'))::float8 AS rejected,
+          (count(*) FILTER (WHERE status = 'pending' AND over))::float8 AS expired,
+          percentile_cont(0.5) WITHIN GROUP (ORDER BY seconds) AS seconds
+        FROM a GROUP BY GROUPING SETS ((slot), ())`,
+      asked
+    ).pipe(
+      Effect.flatMap(askedRows),
+      Effect.map((rows) => {
+        for (const { seconds, slot, ...counts } of rows) {
+          const t = { ...counts, ...(seconds === null ? {} : { seconds }) }
+          if (slot === null) sheet.allApprovals = t
+          else sheet.approvals[slot] = t
+        }
+      })
+    )
+    // Where the runs of before this version are still being counted, the newest of them. One that has just ended is not
+    // waited for: it is counted within the minute.
+    const since = this.q(
+      `SELECT max(started_at) AS at FROM runs WHERE tenant = $1 AND NOT counted
+          AND status IN ('succeeded', 'failed', 'cancelled')
+          AND (ended_at IS NULL OR ended_at < now() - interval '5 minutes') AND started_at >= $2::timestamptz`,
+      [q.tenant, q.bounds[0]]
+    ).pipe(
+      Effect.flatMap(sinceRows),
+      Effect.map(([row]) => void (sheet.completeFrom = row?.at == null ? undefined : iso(row.at)))
+    )
+    // Two connections at most, of the pool that all of the API's work shares.
+    return Effect.all([ends, times, tokens, approvals, since], { concurrency: 2 }).pipe(Effect.map(() => sheet.done()))
+  }
   listApprovals = (tenant: TenantId, status?: Approval["status"]) =>
     this.q(
       `SELECT ${APPROVAL_COLS} FROM approvals WHERE tenant = $1 AND ($2::text IS NULL OR status = $2)

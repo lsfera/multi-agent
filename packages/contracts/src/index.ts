@@ -104,6 +104,8 @@ export const ApprovalSchema = Schema.Struct({
   toolDescription: Schema.optional(Schema.String),
   summary: Schema.optional(SummarySchema),
   status: ApprovalStatusSchema,
+  /** Said by the platform when it keeps the approval. */
+  askedAt: Schema.optional(Schema.String),
   decidedBy: Schema.optional(Schema.String),
   decidedAt: Schema.optional(Schema.String),
   reason: Schema.optional(Schema.String)

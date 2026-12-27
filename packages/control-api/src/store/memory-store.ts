@@ -26,6 +26,8 @@ import type { MoveState, TenantMove } from "../domain/moves"
 import { announced, type OnRecord, type Served } from "../domain/registrations"
 import { applyReport, isEnded } from "../domain/run"
 import { jobOfRun } from "../domain/run-ids"
+import { type ApprovalFact, type RunFact, statsOf, type StatsQuery } from "../domain/stats"
+import type { RunSums } from "../domain/sums"
 import { isAtWork, nextTurns, type TurnLimits } from "../domain/turns"
 import type {
   Agent,
@@ -493,7 +495,7 @@ export class MemoryStore implements Store {
       if (known && known.tenant !== run.tenant) return "refused" as const
       if (known && isEnded(known.status)) return "granted" as const
       const next = applyReport(known, { ...run, status: known && known.status !== "queued" ? "running" : "queued" })!
-      this.runs.set(run.id, next)
+      this.putRun(next)
       this.keep(eventsOfReport(known, next))
       if (next.status === "running") return "granted" as const
       this.asked.set(run.id, limits.job)
@@ -535,7 +537,7 @@ export class MemoryStore implements Store {
   insertRunIfAbsent = (run: Run) =>
     Effect.sync(() => {
       if (this.runs.has(run.id)) return false
-      this.runs.set(run.id, run)
+      this.putRun(run)
       this.keep(eventsOfReport(undefined, run))
       return true
     })
@@ -544,9 +546,71 @@ export class MemoryStore implements Store {
       const known = this.runs.get(run.id)
       const next = applyReport(known, run)
       if (next === undefined) return false
-      this.runs.set(run.id, next)
+      this.putRun(next)
       this.keep(eventsOfReport(known, next))
       return true
+    })
+  /** When each run ended, and what is counted of it (`countRun`). */
+  ended = new Map<RunId, string>()
+  counted = new Map<RunId, RunSums["usage"]>()
+  private putRun(run: Run) {
+    this.runs.set(run.id, run)
+    if (isEnded(run.status) && !this.ended.has(run.id)) this.ended.set(run.id, this.clock())
+  }
+  listUncounted = (limit: number) =>
+    Effect.sync(() => {
+      const before = Date.parse(this.clock()) - 30_000
+      return [...this.runs.values()]
+        .filter((r) => isEnded(r.status) && !this.counted.has(r.id) && !this.moves.has(r.tenant))
+        .filter((r) => Date.parse(this.ended.get(r.id) ?? r.startedAt) < before)
+        .sort(newestFirst).slice(0, limit).map((r) => r.id)
+    })
+  countRun = (id: RunId, sums: RunSums) =>
+    Effect.sync(() => {
+      const run = this.runs.get(id)
+      if (run === undefined || !isEnded(run.status) || this.counted.has(id) || this.moves.has(run.tenant)) return
+      this.counted.set(id, sums.usage)
+      if (!this.ended.has(id) && sums.lastAt !== undefined) this.ended.set(id, sums.lastAt)
+      for (const { approvalId, at } of sums.asked) {
+        const a = [...this.approvals.values()].find((x) => x.id === approvalId && x.runId === id)
+        if (a !== undefined && a.askedAt === undefined) this.approvals.set(a.id, { ...a, askedAt: at })
+      }
+    })
+  readStats = (q: StatsQuery) =>
+    Effect.sync(() => {
+      const since = (from: string | undefined, to: string | undefined) =>
+        from === undefined || to === undefined ? {} : { seconds: Math.max(0, Date.parse(to) - Date.parse(from)) / 1000 }
+      const runs = [...this.runs.values()].filter((r) => r.tenant === q.tenant)
+      const facts = runs.map((r): RunFact => ({
+        startedAt: r.startedAt,
+        job: jobOfRun(r.id) ?? "",
+        agent: r.agentId,
+        member: r.parent !== undefined,
+        trial: r.trial === true,
+        end: isEnded(r.status) ? r.outcome ?? r.status : "open",
+        ...since(r.startedAt, this.ended.get(r.id)),
+        usage: this.counted.get(r.id) ?? []
+      }))
+      const approvals = [...this.approvals.values()].flatMap((a): ApprovalFact[] => {
+        const run = this.runs.get(a.runId)
+        if (a.tenant !== q.tenant || run?.tenant !== q.tenant || a.askedAt === undefined) return []
+        const waiting = a.status === "pending"
+        return [{
+          askedAt: a.askedAt,
+          job: jobOfRun(a.runId) ?? "",
+          agent: run.agentId,
+          trial: run.trial === true,
+          state: a.status !== "pending" ? a.status : isEnded(run.status) ? "expired" : "waiting",
+          ...(waiting ? {} : since(a.askedAt, a.decidedAt))
+        }]
+      })
+      const now = Date.parse(this.clock())
+      const late = runs.filter((r) =>
+        isEnded(r.status) && !this.counted.has(r.id) &&
+        Date.parse(this.ended.get(r.id) ?? r.startedAt) < now - 5 * 60_000 &&
+        Date.parse(r.startedAt) >= Date.parse(q.bounds[0]!)
+      ).sort(newestFirst)[0]
+      return { ...statsOf(q, facts, approvals), ...(late === undefined ? {} : { completeFrom: late.startedAt }) }
     })
   listAudit = (runId: RunId) => Effect.sync(() => this.audit.filter((a) => a.runId === runId))
   appendAudit = (entry: AuditEntry) =>
@@ -601,14 +665,14 @@ export class MemoryStore implements Store {
   getApproval = (id: ApprovalId) => Effect.sync(() => this.approvals.get(id))
   insertApprovalIfAbsent = (a: Approval) => Effect.sync(() => {
     if (this.approvals.has(a.id)) return false
-    this.approvals.set(a.id, a)
+    this.approvals.set(a.id, { ...a, askedAt: this.clock() })
     this.keep(eventsOfNewApproval(a))
     return true
   })
   decideApproval = (decided: Approval) => Effect.sync(() => {
     const current = this.approvals.get(decided.id)
     if (!current || current.status !== "pending") return false
-    this.approvals.set(decided.id, decided)
+    this.approvals.set(decided.id, { ...decided, askedAt: current.askedAt })
     this.undelivered.add(decided.id)
     if (decided.status !== "pending") this.keep([approvalDecided({ ...decided, status: decided.status })])
     return true
