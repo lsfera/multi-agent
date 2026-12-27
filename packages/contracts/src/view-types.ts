@@ -41,6 +41,8 @@ import type {
   SlotViewSchema,
   TenantSettingsSchema,
   ToolInfoSchema,
+  TriedOperationSchema,
+  TryOperationSchema,
   UserSchema,
   VersionInfoSchema
 } from "./views"
@@ -81,6 +83,8 @@ export type ApiPreview = typeof ApiPreviewSchema.Type
 export type ApiTool = typeof ApiToolSchema.Type
 export type ApiIntegration = typeof ApiIntegrationSchema.Type
 export type IntegrationsView = typeof IntegrationsViewSchema.Type
+export type TryOperation = typeof TryOperationSchema.Type
+export type TriedOperation = typeof TriedOperationSchema.Type
 export type PackView = typeof PackSchema.Type
 export type PackSettingView = typeof PackSettingSchema.Type
 export type PacksView = typeof PacksViewSchema.Type

@@ -20,6 +20,7 @@ import { AppRoute } from "../routes"
 import { short } from "../short"
 import {
   Accordion,
+  aria,
   ConfirmButton,
   EmptyState,
   failureText,
@@ -33,14 +34,19 @@ import {
 import { count } from "../words"
 import { type BodyField, defaultChoices, type FieldChoice, keepOf, payloadOf } from "./bodyChoices"
 import { fixedInAddress, goneFrom, savedChoices, savedOperations } from "./savedChoices"
+import { TryOperation } from "./TryOperation"
 
 // ---- A saved integration ----
 
 type Integration = typeof ApiIntegrationViewSchema.Type
 
+/** Whether calling it changes something. Without a method it is a GET. */
+const changes = (t: Integration["tools"][number]) => t.method !== undefined && t.method !== "GET"
+
 const IntegrationCardMessage = UiSchema.TaggedEnum({
   ClickedEdit: {},
   ClosedEditor: {},
+  ToggledTry: { tool: Schema.String },
   ConfirmedDelete: {},
   SucceededDelete: {},
   Failed: { reason: Schema.String }
@@ -57,11 +63,17 @@ const IntegrationCard = Html.component({
     /** Whether the reader has the Keys page, so the key this sends is a link to it. */
     canOpenKeys: Schema.Boolean
   }),
-  model: Schema.Struct({ editing: Schema.Boolean, error: Schema.NullOr(Schema.String) }),
+  model: Schema.Struct({
+    editing: Schema.Boolean,
+    /** The operation that is being tried. */
+    trying: Schema.NullOr(Schema.String),
+    error: Schema.NullOr(Schema.String)
+  }),
   message: IntegrationCardMessage
 }).make({
-  init: () => ({ editing: false, error: null }),
+  init: () => ({ editing: false, trying: null, error: null }),
   update: {
+    ToggledTry: ($, { tool }) => $.evolve({ trying: (now) => now === tool ? null : tool }),
     ClickedEdit: ($) => $.evolve({ editing: true, error: null }),
     ClosedEditor: ($) => $.evolve({ editing: false }),
     ConfirmedDelete: ($) =>
@@ -110,8 +122,8 @@ const IntegrationCard = Html.component({
         {
           title: "Operations",
           hint: `${i.tools.length} offered${
-            i.tools.some((t) => t.method !== undefined && t.method !== "GET")
-              ? `, ${i.tools.filter((t) => t.method !== undefined && t.method !== "GET").length} change something`
+            i.tools.some((t) => changes(t))
+              ? `, ${i.tools.filter((t) => changes(t)).length} change something`
               : ""
           }`
         },
@@ -120,9 +132,9 @@ const IntegrationCard = Html.component({
             h.strong(t.name),
             `: ${t.description} `,
             h.span.class("muted").children(
-              `(${t.classification}${
-                t.method !== undefined && t.method !== "GET" ? `, ${t.method}, changes something` : ""
-              }${t.amountParam ? `, amount in ${t.amountParam}` : ""}${t.encoding === "form" ? ", form encoded" : ""})`
+              `(${t.classification}${changes(t) ? `, ${t.method}, changes something` : ""}${
+                t.amountParam ? `, amount in ${t.amountParam}` : ""
+              }${t.encoding === "form" ? ", form encoded" : ""})`
             ),
             (t.fixed?.length ?? 0) > 0 && h.div.class("muted").children(
               `Fixed: ${(t.fixed ?? []).map((x) => `${x.field} = ${String(x.value)}`).join(", ")}`
@@ -134,7 +146,18 @@ const IntegrationCard = Html.component({
                 ).join(", ")
               }`
             ),
-            t.keep && h.div.class("muted").children(`Keeps from the answer: ${t.keep.join(", ")}`)
+            t.keep && h.div.class("muted").children(`Keeps from the answer: ${t.keep.join(", ")}`),
+            // By hand there is no approval, so only reads are tried.
+            h.props.canChange && !changes(t) && h.div(
+              h.button.attrs({
+                type: "button",
+                "aria-expanded": aria(m.trying === t.name),
+                "aria-label": `${m.trying === t.name ? "Close" : "Try it"}: ${t.name}`
+              }).on("click", IntegrationCardMessage.ToggledTry({ tool: t.name }))
+                .children(m.trying === t.name ? "Close" : "Try it")
+            ),
+            m.trying === t.name &&
+              TryOperation(h, { key: `try:${t.name}`, props: { integrationId: i.id, tool: t } })
           )
         ))
       ),

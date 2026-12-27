@@ -106,6 +106,10 @@ dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; mar
 textarea { font-family: ui-monospace, monospace; font-size: .85rem; padding: .4rem .6rem; border: 1px solid var(--border-control); border-radius: 6px; }
 fieldset { border: 1px solid var(--border); border-radius: 6px; min-width: 0; }
 label.line { display: block; margin: .25rem 0; }
+.try { display: grid; gap: .6rem; margin: .5rem 0 1rem; max-width: 40rem; }
+.try label { display: grid; gap: .2rem; font-weight: 500; }
+.try label > input, .try label > select { font-weight: 400; box-sizing: border-box; width: 100%; }
+.try pre { max-height: 20rem; overflow: auto; margin: 0; }
 select { padding: .35rem .5rem; border: 1px solid var(--border-control); border-radius: 6px; }
 pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: .6rem; overflow: auto; margin: 0; }
 label textarea { display: block; width: 100%; box-sizing: border-box; }

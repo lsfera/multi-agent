@@ -1,3 +1,4 @@
+import type { TriedOperation, TryOperation } from "@agent-platform/contracts"
 import {
   ActivityFailure,
   type ActivityOptions,
@@ -196,6 +197,18 @@ const peerStatus = (state: string, status: string): RunOutcome =>
 const fitted = (output: Record<string, unknown>, room: number) => {
   const text = JSON.stringify(output)
   return text.length <= room ? output : { cut: cut(text, room) }
+}
+
+/**
+ * A person's test call of one read of a saved API. It is no run: a single step of a worker of the tenant, which alone
+ * reaches the tenant's systems and has its keys. Made once, as somebody waits for it and can ask again.
+ */
+export async function tryOperation(call: TryOperation): Promise<TriedOperation> {
+  const worker = proxyActivities<Pick<RuntimeActivities, "tryOperation">>({
+    startToCloseTimeout: "15 seconds",
+    retry: { maximumAttempts: 1 }
+  })
+  return worker.tryOperation(call)
 }
 
 /** The one workflow every agent runs. Use cases declare tools and a brain; they do not write workflows. */

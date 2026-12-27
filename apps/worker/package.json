@@ -21,6 +21,7 @@
     "@agent-platform/arc-llm": "workspace:*",
     "@agent-platform/arc-mcp": "workspace:*",
     "@agent-platform/arc-runtime": "workspace:*",
+    "@agent-platform/contracts": "workspace:*",
     "@agent-platform/control-api": "workspace:*",
     "@agent-platform/control-client": "workspace:*",
     "@agent-platform/telemetry": "workspace:*",

@@ -1,3 +1,4 @@
+import type { TriedOperation, TryOperation } from "@agent-platform/contracts"
 import { ApplicationFailure, Context } from "@temporalio/activity"
 import { Cause, Effect, Exit, Layer, ManagedRuntime, Match, Option } from "effect"
 import { CaptureContentFromEnv } from "./content"
@@ -89,7 +90,12 @@ export const SIGN_OF_LIFE_MS = 10_000
  * runs one core program on a shared ManagedRuntime built from the Layers the use case supplies.
  * Workflow code stays plain TypeScript (deterministic) and never imports Effect.
  */
-export function createRuntimeActivities<E>(layer: Layer.Layer<RuntimeServices, E>) {
+export function createRuntimeActivities<E>(
+  layer: Layer.Layer<RuntimeServices, E>,
+  /** What makes a person's test call of a saved API. Without it none is made. */
+  tryOperation: (call: TryOperation) => Effect.Effect<TriedOperation> = () =>
+    Effect.succeed({ ok: false, reason: "failed" })
+) {
   // provideMerge, so a ConfigProvider the use case's layers supply also decides content capture.
   const runtime = ManagedRuntime.make(CaptureContentFromEnv.pipe(Layer.provideMerge(layer)))
   const run = async <A, E extends RuntimeError>(
@@ -176,7 +182,9 @@ export function createRuntimeActivities<E>(layer: Layer.Layer<RuntimeServices, E
       say: (r: Parameters<typeof core.say>[0]) => run("say", core.say(r)),
       report: (u: RunUpdate) => run("report", core.report(u)),
       takeTurn: (u: RunUpdate) => run("takeTurn", core.takeTurn(u)),
-      audit: (e: AuditRecord) => run("audit", core.audit(e))
+      audit: (e: AuditRecord) => run("audit", core.audit(e)),
+      // Not a run's step: there is no run to record it against.
+      tryOperation: (call: TryOperation) => runtime.runPromise(tryOperation(call))
     },
     dispose: () => runtime.dispose()
   }

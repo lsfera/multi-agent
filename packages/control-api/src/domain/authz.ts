@@ -32,7 +32,8 @@ export type ConsoleAction =
   "plugins/grant" |
   "plugins/try"
   | "integrations/read" |
-  "integrations/write"
+  "integrations/write" |
+  "integrations/try"
   | "definitions/read" |
   "definitions/write"
 

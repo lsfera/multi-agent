@@ -119,6 +119,54 @@ describe("API integrations", () => {
     expect(both.map((r) => r.status)).toEqual([200, 200])
   })
 
+  it("are tried by the tenant admin, one read at a time, by a worker of the tenant", async () => {
+    const t = await setup()
+    await t.create({
+      document: paying,
+      operations: ["getParcel", "payParcel"].map((id) => ({ id, description: id, classification: "internal" }))
+    })
+    const ask = (tool: string, args: unknown, user = "carol", id = "parcels") =>
+      t.call("POST", `/api/integrations/${id}/try`, user, { tool, args })
+    for (const user of ["alice", "bob", "mia"]) {
+      expect((await ask("parcels.getParcel", { parcelId: "7" }, user)).status).toBe(403)
+    }
+    expect((await ask("parcels.getParcel", { parcelId: "7" }, "zed")).status).toBe(404)
+    expect((await ask("parcels.none", {})).status).toBe(404)
+    const pay = await ask("parcels.payParcel", { parcelId: "7", price: 1 })
+    expect([pay.status, await t.reason(pay)]).toEqual([
+      409,
+      "an operation that changes something cannot be tried by hand"
+    ])
+    const wrong = async (args: unknown) => {
+      const answer = await ask("parcels.getParcel", args)
+      return [answer.status, await t.reason(answer)]
+    }
+    expect(await wrong({})).toEqual([400, "parcelId is needed"])
+    expect(await wrong({ parcelId: "" })).toEqual([400, "parcelId is needed"])
+    expect(await wrong({ parcelId: 7 })).toEqual([400, "parcelId must be a string"])
+    expect(await wrong({ parcelId: "7", size: 1 })).toEqual([400, "parcels.getParcel takes no size"])
+    expect((await wrong({ parcelId: { nested: true } }))[0]).toBe(400)
+    const outcomes = async () => (await Effect.runPromise(t.store.listAudit(runId("-")))).map((e) => e.outcome)
+    expect(await outcomes()).toHaveLength(1) // that it was saved: nothing was asked yet
+
+    // No worker is there. What it is asked, and that a call which waits for one is no run.
+    const answer = ask("parcels.getParcel", { parcelId: "7" })
+    const waiting = async () => {
+      for await (const w of t.probe.client.workflow.list({ query: "WorkflowType = 'tryOperation'" })) return w
+      return undefined
+    }
+    await expect.poll(waiting, { timeout: 10_000 }).toBeDefined()
+    const { taskQueue, workflowId } = (await waiting())!
+    expect(taskQueue).toBe("agent-runs-test.acme")
+    expect(await Effect.runPromise(t.controller.openRuns(tenantId("acme")))).toEqual([])
+    expect(await Effect.runPromise(t.controller.isRunOf(runId(workflowId), tenantId("acme")))).toBe(false)
+    expect(await Effect.runPromise(t.controller.hasWaitingWork(tenantId("acme")))).toBe(true) // so one is woken
+    await t.probe.client.workflow.getHandle(workflowId).terminate("test: its time is up")
+    expect(await (await answer).json()).toEqual({ ok: false, reason: "unanswered" })
+    // The name of what was asked, and never with which values.
+    expect((await outcomes()).at(-1)).toBe("acme parcels tried parcels.getParcel by carol")
+  })
+
   it("show what a document offers", async () => {
     const t = await setup()
     const found =

@@ -572,7 +572,14 @@ test("apis: a tenant admin makes an integration from an OpenAPI document, choosi
     servers: [{ url: "https://api.parcels.example/v1" }],
     paths: {
       "/parcels": {
-        get: { operationId: "listParcels", summary: "List parcels" },
+        get: {
+          operationId: "listParcels",
+          summary: "List parcels",
+          parameters: [
+            { name: "sentAfter", in: "query", required: true, schema: { type: "integer" } },
+            { name: "state", in: "query", schema: { type: "string", enum: ["late", "delivered"] } }
+          ]
+        },
         post: { operationId: "createParcel" },
         delete: { operationId: "removeParcel" }
       },
@@ -659,6 +666,37 @@ test("apis: a tenant admin makes an integration from an OpenAPI document, choosi
   await expect(card).toContainText("Fixed: mode = payment")
   await expect(card).toContainText("amount → items[0][unit_amount] (×100)")
   await expect(card).toContainText("Keeps from the answer: id, url")
+
+  // A read is asked by hand; what changes something has no such button. The test has no worker, so the first answer is
+  // the platform's own, and the others are made up.
+  await card.getByText("Operations", { exact: true }).click()
+  await expect(card.getByRole("button", { name: /^Try it/ })).toHaveCount(1)
+  await card.getByRole("button", { name: "Try it: parcels.listParcels" }).click()
+  const trying = card.getByRole("form", { name: "try parcels.listParcels" })
+  const askIt = trying.getByRole("button", { name: "Ask it" })
+  await askIt.click()
+  await expect(trying.getByRole("alert")).toHaveText("sentAfter is needed")
+  await trying.getByLabel("sentAfter").fill("soon")
+  await askIt.click()
+  await expect(trying.getByRole("alert")).toHaveText("sentAfter must be a whole number")
+  await trying.getByLabel("sentAfter").fill("20261201")
+  await trying.getByLabel("state").selectOption("late")
+  await askIt.click()
+  await expect(trying.getByRole("alert")).toContainText("No worker of your organization took this up")
+  const answers = [{ ok: false, reason: "refused", status: 401 }, { ok: true, answer: "[{\"id\":\"P-1\"}]" }]
+  const asked: unknown[] = []
+  await page.route("**/api/integrations/parcels/try", (route) => {
+    asked.push(route.request().postDataJSON())
+    return route.fulfill({ json: answers.shift() })
+  })
+  await askIt.click()
+  await expect(trying.getByRole("alert")).toHaveText("The API refused the call with 401: the key is missing or wrong.")
+  await askIt.click()
+  await expect(trying.getByLabel("answer of parcels.listParcels")).toContainText("\"id\": \"P-1\"")
+  await expect(trying.getByRole("alert")).toHaveCount(0)
+  expect(asked[0]).toEqual({ tool: "parcels.listParcels", args: { sentAfter: 20261201, state: "late" } })
+  await card.getByRole("button", { name: "Close: parcels.listParcels" }).click()
+  await expect(trying).toHaveCount(0)
 
   // Changed without its document: the words, the sensitivity, and an operation taken away.
   await card.getByRole("button", { name: "Edit" }).click()

@@ -145,7 +145,8 @@ const factory = (o: RestServerOptions, key: string | undefined, idempotencyKey: 
           ...(body ? { body: body.text, type: body.type } : {}),
           maxBytes: tool.keep ? MAX_READ : MAX_ANSWER
         })
-        if ("failure" in out) return answer(out.failure, true)
+        // The status is for a person who tries the API; a run is told only that the call failed.
+        if ("failure" in out) return answer([out.failure, out.status].filter(Boolean).join(" "), true)
         const kept = answerOf(tool, out.body)
         if (kept === undefined) return answer("unreadable_answer", true)
         if (Buffer.byteLength(kept) > MAX_ANSWER) return answer("too_large", true)

@@ -6,7 +6,8 @@ import type {
   Me,
   PluginView,
   Role,
-  Run
+  Run,
+  TriedOperation
 } from "@agent-platform/contracts"
 import { readRunId } from "@agent-platform/contracts"
 
@@ -38,6 +39,35 @@ export const amountText = (amount: number): string =>
 /** A value of a summary: only the amount is written as one, since another number may be an id or a year. */
 export const valueText = (key: string, value: string | number): string =>
   key === "amount" && typeof value === "number" ? amountText(value) : String(value)
+
+const TRY_FAILURE: Readonly<Record<Extract<TriedOperation, { ok: false }>["reason"], string>> = {
+  refused: "The API refused the call",
+  timeout: "The API did not answer within 3 seconds.",
+  unreachable: "The API could not be reached: check its address.",
+  too_large: "The answer is too long for an agent. Keep only some of its fields.",
+  unreadable_answer:
+    "The answer is not JSON, so its fields cannot be picked out. Keep all of it, or use another operation.",
+  blocked_address:
+    "The address leads into a private network, or is not https. Whoever runs the workers has to allow it (REST_INTERNAL_HOSTS).",
+  no_key: "There is no key to send: whoever runs the workers has to give them the secret this API uses.",
+  bad_arguments: "These values make no safe address. Check what goes in the path.",
+  changed: "The API was changed meanwhile. Reload the page and try again.",
+  unanswered: "No worker of your organization took this up within 40 seconds. Ask whoever runs them.",
+  failed: "The worker could not make the call. Its log says why."
+}
+/** What a refusal with this status mostly means for whoever set the API up. */
+const REFUSED: Readonly<Record<number, string>> = {
+  401: "the key is missing or wrong",
+  403: "the key may not do this",
+  404: "nothing is at this address, or there is no such thing",
+  429: "it has had too many calls"
+}
+/** Why a test call of a saved API gave no answer, and what to do about it. */
+export const tryFailureText = ({ reason, status }: Extract<TriedOperation, { ok: false }>): string => {
+  if (status === undefined) return TRY_FAILURE[reason]
+  const why = REFUSED[status] ?? (status >= 500 ? "it has a fault of its own" : undefined)
+  return `${TRY_FAILURE[reason]} with ${status}${why ? `: ${why}` : ""}.`
+}
 
 /** A role's name as words. */
 export const roleText = (role: Role): string => role.replaceAll("_", " ")
