@@ -45,6 +45,21 @@ export const holdings = Effect.fn("api.holdings")(function*(tenant: TenantId) {
   } satisfies Holdings
 })
 
+/**
+ * The agents that use something. One saved in the console is what its saved spec says, not what a worker last reported,
+ * which stays as it was until a worker serves the new spec.
+ */
+export const usersOf = (
+  { made, registered }: Pick<Holdings, "made" | "registered">,
+  uses: (a: { readonly tools: readonly string[]; readonly skills: readonly string[] }) => boolean
+): string[] => {
+  const saved = new Set(made.map((a) => a.id))
+  return [
+    ...made.filter((a) => uses({ tools: a.tools, skills: a.skills ?? [] })),
+    ...registered.filter((a) => !saved.has(a.id) && uses({ tools: a.tools.map((t) => t.name), skills: a.skills ?? [] }))
+  ].map((a) => a.id).sort()
+}
+
 export const worldOf = (tenant: TenantId, { inputs, made, registered }: Holdings): World => {
   const given = inputs.scopes.tenants[tenant]
   return {

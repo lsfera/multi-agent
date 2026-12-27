@@ -174,7 +174,8 @@ The **Start** page keeps a list of these steps, ticks off what is done and marks
    document, which its developers have. Tick only the operations the agent needs, and describe each for someone who has
    never seen the system: the model chooses by these words. For one that moves money, set **Money at stake**. **Edit**
    changes it later; the document is needed again only to add an operation, to change which values the agent gives, or
-   when the system changed. Under **Catalog** are ready-made tools somebody has reviewed.
+   when the system changed. **Delete** stops an API at once, and says first how many agents will stop working without it.
+   Under **Catalog** are ready-made tools somebody has reviewed.
 2. Make an agent. Under **Agents**, choose **New agent**. Write **Instructions** as you would for a new colleague: the
    goal, the steps in order, where each value comes from, what to do when nothing is found. Choose its tools and what it
    must answer.

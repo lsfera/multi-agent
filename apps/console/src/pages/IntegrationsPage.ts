@@ -30,6 +30,7 @@ import {
   Problem,
   SearchBox
 } from "../ui"
+import { count } from "../words"
 import { type BodyField, defaultChoices, type FieldChoice, keepOf, payloadOf } from "./bodyChoices"
 import { fixedInAddress, goneFrom, savedChoices, savedOperations } from "./savedChoices"
 
@@ -89,6 +90,7 @@ const IntegrationCard = Html.component({
           short(i.version)
         }`
       ),
+      h.div.class("muted").children(i.usedBy.length > 0 ? `Used by ${i.usedBy.join(", ")}` : "No agent uses it"),
       h.div.class("muted").children(
         !i.subscription
           ? "No key"
@@ -143,7 +145,9 @@ const IntegrationCard = Html.component({
           key: "delete",
           props: {
             label: "Delete",
-            confirm: "Click again to delete this integration",
+            confirm: i.usedBy.length > 0
+              ? `Click again to delete: ${count(i.usedBy.length, "agent")} will stop working`
+              : "Click again to delete this integration",
             busy: h.isRunning(DeleteIntegration)
           },
           onEmit: { Confirmed: () => IntegrationCardMessage.ConfirmedDelete() }

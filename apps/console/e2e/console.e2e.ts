@@ -647,7 +647,7 @@ test("agents and jobs made in the console: a tenant admin writes them and a mana
   await next.click()
   await next.click()
   await wizard.getByRole("button", { name: "Save integration" }).click()
-  await expect(page.getByLabel("integration stock")).toBeVisible()
+  await expect(page.getByLabel("integration stock")).toContainText("No agent uses it")
 
   await nav.getByRole("link", { name: "Agents" }).click()
   await page.getByRole("button", { name: "New agent" }).click()
@@ -669,6 +669,13 @@ test("agents and jobs made in the console: a tenant admin writes them and a mana
   const made = page.getByLabel("agent stock-helper")
   await expect(made).toContainText("waiting for the worker")
   await expect(made).toContainText(/version [0-9a-f]{12}/)
+
+  // Whoever is about to delete the API sees who needs it.
+  await nav.getByRole("link", { name: "APIs" }).click()
+  const api = page.getByLabel("integration stock")
+  await expect(api).toContainText("Used by stock-helper")
+  await api.getByRole("button", { name: "Delete" }).click()
+  await expect(api.getByRole("button", { name: "Click again to delete: 1 agent will stop working" })).toBeVisible()
 
   await nav.getByRole("link", { name: "Jobs" }).click()
   await page.getByRole("button", { name: "New job" }).click()

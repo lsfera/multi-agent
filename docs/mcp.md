@@ -336,7 +336,8 @@ OpenAPI document is not kept. Without it the words, the sensitivity, the kept fi
 operations can be taken away; to add one, to change which values of a body are offered or fixed, or to take over what
 changed in the API, the document is given again, and the form keeps what was chosen for everything still in it. An
 operation that an agent uses, in git or made in the console, cannot be taken away (409, naming the agent). Deleting the
-whole integration is not held back so.
+whole integration is not held back so, as it is the way to stop an API at once: the card names the agents that use it
+(`usedBy`), and the button says how many of them will stop working before it deletes anything.
 
 Not built yet: a test call, and installing its server apart from the worker (the `rest-server` command above serves one
 integration from a file; nothing yet feeds it the saved ones). Whether jobs

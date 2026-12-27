@@ -26,7 +26,8 @@ import {
   requireNotOfPack,
   savedWorld,
   specProblems,
-  teamProblems
+  teamProblems,
+  usersOf
 } from "./checks"
 import {
   allowed,
@@ -65,17 +66,9 @@ const audit = (user: User, what: string, ts: string) =>
 
 const bad = (reason: string) => Effect.fail(new BadRequest({ reason }))
 
-/**
- * The agents that name a skill. One saved in the console is what its saved spec says, not what a worker last reported,
- * which stays as it was until a worker serves the new spec.
- */
-const readersOf = (skill: string, made: ReadonlyArray<AgentDefinition>, registered: ReadonlyArray<Agent>) => {
-  const saved = new Set(made.map((d) => d.id))
-  return [
-    ...made.filter((d) => d.spec.skills?.includes(skill)).map((d) => d.id),
-    ...registered.filter((a) => !saved.has(a.id) && a.skills?.includes(skill)).map((a) => a.id)
-  ].sort()
-}
+/** The agents that name a skill. */
+const readersOf = (skill: string, made: ReadonlyArray<AgentDefinition>, registered: ReadonlyArray<Agent>) =>
+  usersOf({ made: made.map((d) => d.spec), registered }, (a) => a.skills.includes(skill))
 
 export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: User) {
   yield* require_(user, "definitions/read", ref(user, "-"))

@@ -767,6 +767,8 @@ export const ApiIntegrationViewSchema = Schema.Struct({
   ...ApiIntegrationSchema.fields,
   keyPermitted: Schema.Boolean,
   version: Schema.String,
+  /** The agents that name one of its tools: they stop working without it. */
+  usedBy: list(Schema.String),
   pack: Schema.optional(PartOfPackSchema)
 })
 export const IntegrationsViewSchema = Schema.Struct({
