@@ -7,6 +7,9 @@ import type { Approval } from "./types"
 /** How many approvals one message names; of the others it says how many they are. */
 const NAMED = 10
 
+/** After this long an approval should have been told of: rounds are 10 s apart, and a message gets 5 s. */
+export const LATE_MS = 60_000
+
 /** What a chat would read as a link, or as somebody to call. */
 const plain = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
 

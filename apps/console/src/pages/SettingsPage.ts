@@ -1,3 +1,4 @@
+import type { SettingsView } from "@agent-platform/contracts"
 import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, UiSchema } from "effect/ui"
@@ -5,7 +6,8 @@ import { Html } from "effect/ui/html"
 import { SaveSettings } from "../api/commands"
 import { GetSettings } from "../api/queries"
 import { AppRoute } from "../routes"
-import { failureText, Loading, PageHeader, Problem } from "../ui"
+import { failureText, Loading, PageHeader, Problem, when } from "../ui"
+import { count } from "../words"
 
 const SettingsPageMessage = UiSchema.TaggedEnum({
   ToggledSeparation: { on: Schema.Boolean },
@@ -15,6 +17,26 @@ const SettingsPageMessage = UiSchema.TaggedEnum({
   SucceededSaveSettings: {},
   FailedSaveSettings: { reason: Schema.String }
 })
+
+type H = Html.H<typeof SettingsPageMessage.Type>
+
+/** Whether a chat is told when an approval waits. Whoever runs the platform sets it, so there is nothing to change here. */
+const chat = (h: H, { channel }: SettingsView) =>
+  h.div.class("card").children(
+    h.h2("Who is told that an approval waits"),
+    h.p.children(
+      channel === undefined
+        ? "Nobody: approvers find it in the console, when they look. Whoever runs the platform can name a chat channel of yours that is told."
+        : "A chat channel of yours is told within some 10 seconds. The message says what waits and until when, and approvers answer in the console."
+    ),
+    channel !== undefined && channel.untold > 0 && h.p.class("notice").children(
+      h.strong("The channel takes no message:"),
+      ` it was not told of ${count(channel.untold, "approval")} that ${channel.untold === 1 ? "waits" : "wait"}`,
+      channel.since !== undefined &&
+        [channel.untold === 1 ? ", asked for " : ", the first asked for ", when(h, channel.since, "channel ")],
+      ". It is tried again. Whoever runs the platform can see why."
+    )
+  )
 
 /** The rules every agent of the tenant is held to. */
 export const SettingsPage = Html.component({
@@ -111,6 +133,7 @@ export const SettingsPage = Html.component({
           )
         }
       }),
+      AsyncResult.isSuccess(h.queries.settings) && chat(h, h.queries.settings.value),
       h.p.class("muted").children(
         "The agents this tenant has, and what each may call, are under ",
         h.a.attr("href", AppRoute.Agents.href()).children("Agents"),

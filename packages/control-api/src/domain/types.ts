@@ -34,6 +34,7 @@ export type {
   Role,
   ScopeLevel,
   ScopeView,
+  SettingsView,
   SlotView,
   TenantSettings,
   ToolInfo,

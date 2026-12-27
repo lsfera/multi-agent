@@ -646,6 +646,27 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       expect(await run(store.listUntoldApprovals(other))).toHaveLength(1)
     })
 
+    it("counts by tenant what a channel should have been told of by now", async () => {
+      const { store } = await make()
+      const [t, other, none, left] = [tenantOf(), tenantOf(), tenantOf(), tenantOf()]
+      const [first, second, told] = [mkApproval(t), mkApproval(t), mkApproval(t)]
+      const ended = mkRun(t, { status: "failed", outcome: "escalated" })
+      await run(store.upsertRun(ended))
+      for (const a of [first, second, told, mkApproval(t, { runId: ended.id }), mkApproval(other), mkApproval(left)]) {
+        await run(store.insertApprovalIfAbsent(a))
+      }
+      await run(store.approvalsTold([told.id]))
+      const since = (await run(store.getApproval(first.id)))!.askedAt
+      const counted = async (ms: number) =>
+        [...await run(store.countUntoldApprovals([t, other, none], ms))].sort((a, b) => b.untold - a.untold)
+      expect(await counted(0)).toEqual([
+        { tenant: t, untold: 2, since },
+        { tenant: other, untold: 1, since: expect.any(String) }
+      ])
+      expect(await counted(3_600_000)).toEqual([]) // none waits that long yet
+      expect(await run(store.countUntoldApprovals([], 0))).toEqual([])
+    })
+
     it("lists the approvals of one run", async () => {
       const { store } = await make()
       const t = tenantOf(), runId = runOf()

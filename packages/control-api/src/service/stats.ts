@@ -7,7 +7,9 @@ import {
 import { Clock, DateTime, Effect, Option, Schema } from "effect"
 import { theInstallation } from "../domain/authz"
 import { BadRequest } from "../domain/errors"
+import { tenantId } from "../domain/ids"
 import { machinesOf } from "../domain/installs"
+import { LATE_MS } from "../domain/notices"
 import { poolsOf } from "../domain/scopes"
 import { boundsOf, goingOf, type StatsQuery, stepOf } from "../domain/stats"
 import { sumUp } from "../domain/sums"
@@ -119,17 +121,21 @@ export const getInstallation = Effect.fn("api.getInstallation")(function*(
 
 export const getInstallationNow = Effect.fn("api.getInstallationNow")(function*(user: User) {
   yield* require_(user, "installation/read", theInstallation)
-  const { atWork, hosts, moves, runs, undelivered } = yield* Effect.all(
+  const scopes = yield* ScopesTag
+  const channels = Object.entries(scopes.tenants).flatMap(([id, t]) =>
+    t.approvalsChannel === undefined ? [] : [tenantId(id)]
+  )
+  const { atWork, hosts, moves, runs, undelivered, untold } = yield* Effect.all(
     {
       runs: store((s: RunStore) => s.listUnendedRuns()),
       atWork: store((s: RunStore) => s.countRunsAtWork()),
       hosts: store((s: ConfigStore) => s.listToolHosts()),
       moves: store((s: MoveStore) => s.listMoves()),
-      undelivered: store((s: OutboxStore) => s.countParkedEvents())
+      undelivered: store((s: OutboxStore) => s.countParkedEvents()),
+      untold: store((s: ApprovalStore) => s.countUntoldApprovals(channels, LATE_MS))
     },
     { concurrency: 2 }
   )
-  const scopes = yield* ScopesTag
   const nowMs = yield* Clock.currentTimeMillis
   const pools = [...poolsOf(scopes)]
   const members = new Map<string, number>(atWork)
@@ -158,6 +164,13 @@ export const getInstallationNow = Effect.fn("api.getInstallationNow")(function*(
     })),
     // Once what it left is erased there is nothing more to do about a tenant that has moved.
     moves: moves.filter((m) => m.erasedAt === undefined).map((m) => ({ id: m.tenant, state: m.state, since: m.since })),
-    undelivered
+    undelivered,
+    ...(untold.length === 0
+      ? {}
+      : {
+        channels: untold.map((u) => ({ id: u.tenant, untold: u.untold, since: u.since })).sort((a, b) =>
+          a.id < b.id ? -1 : 1
+        )
+      })
   } satisfies InstallationNow
 })

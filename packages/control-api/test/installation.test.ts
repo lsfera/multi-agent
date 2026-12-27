@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { afterAll, describe, expect, it } from "vitest"
 import { createApp, demoUsers, DevAuthenticator, type Run } from "../src"
 import { type ConsoleAction, isAllowed, type ResourceRef, theInstallation } from "../src/domain/authz"
-import { jobId, runId, tenantId } from "../src/domain/ids"
+import { approvalId, jobId, runId, tenantId } from "../src/domain/ids"
 import { machinesOf } from "../src/domain/installs"
 import { manualRunId } from "../src/domain/run-ids"
 import { noScopes } from "../src/domain/scopes"
@@ -129,7 +129,11 @@ describe("the installation's dashboard", async () => {
     ingestToken: "ingest",
     scopes: {
       ...noScopes,
-      tenants: { acme: { ...tenant, concurrentRuns: 3 }, globex: { ...tenant, pool: "large" }, quiet: tenant }
+      tenants: {
+        acme: { ...tenant, concurrentRuns: 3, approvalsChannel: "secret-channel" },
+        globex: { ...tenant, pool: "large" },
+        quiet: { ...tenant, approvalsChannel: "secret-other" }
+      }
     }
   })
   afterAll(() => app.dispose())
@@ -222,6 +226,32 @@ describe("the installation's dashboard", async () => {
     )
     expect((await get("olga", "/installation/now")).body).toMatchObject({ undelivered: 1 })
     await pool.query("DELETE FROM outbox")
+  })
+
+  it("counts the approvals that a tenant's chat channel could not be told of", async () => {
+    const ask = (id: string, of: typeof acme) =>
+      go(store.insertApprovalIfAbsent({
+        id: approvalId(`appr-${id}-1`),
+        runId: runId(id),
+        tenant: of,
+        requester: "dave",
+        amount: 5,
+        status: "pending",
+        tool: "secret.tool",
+        summary: {}
+      }))
+    await ask("untold", acme)
+    await ask("untold-too", acme)
+    await ask("elsewhere", globex) // has no channel
+    // Just asked for: the next round tells of it.
+    expect((await get("olga", "/installation/now")).body).not.toHaveProperty("channels")
+    await pool.query("UPDATE approvals SET asked_at = now() - interval '5 minutes'")
+    const { body } = await get("olga", "/installation/now")
+    expect(body).toMatchObject({ channels: [{ id: "acme", untold: 2, since: expect.any(String) }] })
+    expect(JSON.stringify(body)).not.toMatch(/secret|dave|untold-/)
+    await pool.query("UPDATE approvals SET told_at = now()")
+    expect((await get("olga", "/installation/now")).body).not.toHaveProperty("channels")
+    await pool.query("DELETE FROM approvals")
   })
 
   it("is refused to everyone in a tenant, and to strangers", async () => {

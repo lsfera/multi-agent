@@ -677,6 +677,18 @@ export class MemoryStore implements Store {
   listUntoldApprovals = (tenant: TenantId) =>
     Effect.map(this.listApprovals(tenant, "pending"), (waiting) => waiting.filter((a) => !this.told.has(a.id)))
   approvalsTold = (ids: ReadonlyArray<ApprovalId>) => Effect.sync(() => ids.forEach((id) => this.told.add(id)))
+  countUntoldApprovals = (tenants: ReadonlyArray<TenantId>, ms: number) =>
+    Effect.map(
+      Effect.forEach(tenants, (tenant) =>
+        Effect.map(this.listUntoldApprovals(tenant), (waiting) => {
+          const late = Date.parse(this.clock()) - ms
+          const asked = waiting.flatMap(({ askedAt }) =>
+            askedAt !== undefined && Date.parse(askedAt) <= late ? [askedAt] : []
+          ).sort()
+          return asked[0] === undefined ? [] : [{ tenant, untold: asked.length, since: asked[0] }]
+        })),
+      (found) => found.flat()
+    )
   listRunApprovals = (runId: RunId) => Effect.sync(() => [...this.approvals.values()].filter((a) => a.runId === runId))
   getApproval = (id: ApprovalId) => Effect.sync(() => this.approvals.get(id))
   insertApprovalIfAbsent = (a: Approval) => Effect.sync(() => {

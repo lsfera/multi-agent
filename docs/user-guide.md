@@ -222,6 +222,9 @@ Under **Tenant settings**, a tenant admin sets two rules for every agent:
 - **How much one call may move**: at most 1000 unless you change it, in the currency of the system it is sent to. No approval
   lifts it. A new limit holds at once, also for runs under way.
 
+**Who is told that an approval waits**, on the same page, says whether your organization has a chat channel for it, and whether
+the channel takes the messages. Whoever runs the platform sets it.
+
 ## When something does not work
 
 | What you see | Why, and what to do |

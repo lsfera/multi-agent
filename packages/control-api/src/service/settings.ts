@@ -2,9 +2,10 @@ import { AmountCapSchema, type TenantId } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
 import { nowIso } from "../domain/clock"
 import { BadRequest } from "../domain/errors"
-import type { Me, TenantSettings, User } from "../domain/types"
-import type { AuditStore, ConfigStore, LockStore, MoveStore } from "../store/store"
-import { parse, require_, settingsRef, store, StoreTag } from "./core"
+import { LATE_MS } from "../domain/notices"
+import type { Me, SettingsView, TenantSettings, User } from "../domain/types"
+import type { ApprovalStore, AuditStore, ConfigStore, LockStore, MoveStore } from "../store/store"
+import { parse, require_, ScopesTag, settingsRef, store, StoreTag } from "./core"
 
 // A setting left out keeps its value; a body that changes nothing names nothing.
 const SettingsBody = Schema.Struct({
@@ -28,7 +29,13 @@ export const me = Effect.fn("api.me")(function*(user: User) {
 
 export const getSettings = Effect.fn("api.getSettings")(function*(user: User) {
   yield* require_(user, "settings/read", settingsRef(user))
-  return yield* store((s: ConfigStore) => s.getSettings(user.tenant))
+  const settings = yield* store((s: ConfigStore) => s.getSettings(user.tenant))
+  if ((yield* ScopesTag).tenants[user.tenant]?.approvalsChannel === undefined) return settings satisfies SettingsView
+  const [late] = yield* store((s: ApprovalStore) => s.countUntoldApprovals([user.tenant], LATE_MS))
+  return {
+    ...settings,
+    channel: late === undefined ? { untold: 0 } : { untold: late.untold, since: late.since }
+  } satisfies SettingsView
 })
 
 /** What the policy layer reads at every check: the tenant's cap and whether it is on, for workers (ingest token). */

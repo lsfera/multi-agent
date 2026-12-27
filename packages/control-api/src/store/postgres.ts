@@ -338,6 +338,9 @@ const APPROVAL_COLS =
   "id, run_id, tenant, requester, amount::float8 AS amount, status, tool, tool_description, summary, asked_at, wait_ms::float8 AS wait_ms, decided_by, decided_at, reason"
 /** `soonestFirst` (store-rules.ts), as PostgreSQL says it. */
 const SOONEST_FIRST = "asked_at + wait_ms * interval '1 millisecond' NULLS FIRST, asked_at NULLS FIRST, id"
+/** An approval that a person can still decide and that the tenant's channel was not told of. */
+const UNTOLD = `status = 'pending' AND told_at IS NULL AND NOT EXISTS (SELECT 1 FROM runs
+  WHERE runs.id = approvals.run_id AND runs.status IN ('succeeded', 'failed', 'cancelled'))`
 
 /**
  * How runs are grouped for a dashboard: `by` is what `grouping(slot, job, agent)` says of a row, 0 for each column that it
@@ -415,6 +418,7 @@ const sinceRows = decodeRows(Schema.Struct({ at: Schema.NullOr(Ts) }))
 const tenantRows = decodeRows(Schema.Struct({ tenant: TenantIdSchema }))
 const countRows = decodeRows(Schema.Struct({ n: Schema.Number }))
 const tenantCountRows = decodeRows(Schema.Struct({ tenant: TenantIdSchema, n: Schema.Number }))
+const untoldRows = decodeRows(Schema.Struct({ tenant: TenantIdSchema, n: Schema.Number, since: Ts }))
 const releaseTestRows = decodeRows(ReleaseTestRow)
 const agentTestRows = decodeRows(AgentTestRow)
 const testRunRows = decodeRows(TestRunRow)
@@ -1051,15 +1055,22 @@ export class PostgresStore implements Store {
       .pipe(Effect.flatMap(approvalRows), Effect.map((rows) => rows.map(approvalFrom)))
   listUntoldApprovals = (tenant: TenantId) =>
     this.q(
-      `SELECT ${APPROVAL_COLS} FROM approvals WHERE tenant = $1 AND status = 'pending' AND told_at IS NULL
-        AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.id = approvals.run_id
-          AND runs.status IN ('succeeded', 'failed', 'cancelled'))
+      `SELECT ${APPROVAL_COLS} FROM approvals WHERE tenant = $1 AND ${UNTOLD}
        ORDER BY ${SOONEST_FIRST} LIMIT $2`,
       [tenant, MAX_APPROVALS]
     )
       .pipe(Effect.flatMap(approvalRows), Effect.map((rows) => rows.map(approvalFrom)))
   approvalsTold = (ids: ReadonlyArray<ApprovalId>) =>
     this.q("UPDATE approvals SET told_at = now() WHERE id = ANY($1) AND told_at IS NULL", [ids]).pipe(Effect.asVoid)
+  countUntoldApprovals = (tenants: ReadonlyArray<TenantId>, ms: number) =>
+    this.q(
+      `SELECT tenant, count(*)::int AS n, min(asked_at) AS since FROM approvals WHERE tenant = ANY($1) AND ${UNTOLD}
+        AND asked_at <= now() - $2::float8 * interval '1 millisecond' GROUP BY tenant`,
+      [tenants, ms]
+    ).pipe(
+      Effect.flatMap(untoldRows),
+      Effect.map((rows) => rows.map((r) => ({ tenant: r.tenant, untold: r.n, since: iso(r.since) })))
+    )
   listRunApprovals = (runId: RunId) =>
     this.q(`SELECT ${APPROVAL_COLS} FROM approvals WHERE run_id = $1 ORDER BY id`, [runId])
       .pipe(Effect.flatMap(approvalRows), Effect.map((rows) => rows.map(approvalFrom)))

@@ -37,6 +37,7 @@ import type {
   RoleSchema,
   ScopeLevelSchema,
   ScopeViewSchema,
+  SettingsViewSchema,
   SlotViewSchema,
   TenantSettingsSchema,
   ToolInfoSchema,
@@ -52,6 +53,7 @@ export type AgentSpecData = typeof AgentSpecDataSchema.Type
 export type VersionInfo = typeof VersionInfoSchema.Type
 export type DefinitionsView = typeof DefinitionsViewSchema.Type
 export type TenantSettings = typeof TenantSettingsSchema.Type
+export type SettingsView = typeof SettingsViewSchema.Type
 export type Me = typeof MeSchema.Type
 /** Which roles may do what with an admitted job. */
 export type JobGrants = typeof JobGrantsSchema.Type

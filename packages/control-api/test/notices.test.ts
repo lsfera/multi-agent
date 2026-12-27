@@ -1,5 +1,6 @@
 import { staticSecrets } from "@agent-platform/arc-config"
-import { Effect } from "effect"
+import { SettingsViewSchema } from "@agent-platform/contracts"
+import { Effect, Schema } from "effect"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
@@ -83,7 +84,7 @@ afterEach(() => {
 })
 
 const setup = async () => {
-  const { store } = await freshStore()
+  const { pool, store } = await freshStore()
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const app = createApp({
     store,
@@ -105,7 +106,14 @@ const setup = async () => {
   })
   const ask = (a: Approval) => Effect.runPromise(store.insertApprovalIfAbsent(a))
   const texts = (to: string) => said.filter((s) => s.to === to).map((s) => s.text)
-  return { app, store, ask, texts }
+  /** What the page of a tenant's settings says of its channel. */
+  const channelOf = async (who: string) => {
+    const answer = await app.request("/api/settings", {
+      headers: { authorization: `Bearer ${devAuth.issue(who, Date.now())}` }
+    })
+    return (Schema.decodeUnknownSync(SettingsViewSchema)(await answer.json())).channel
+  }
+  return { app, store, ask, texts, pool, channelOf }
 }
 
 describe("telling a tenant's channel", () => {
@@ -179,6 +187,19 @@ describe("telling a tenant's channel", () => {
     expect(await round(34)).toBe(3)
     expect(texts("/acme").at(-1)).toMatch(/^2 approvals wait/)
     expect(await round(60)).toBe(3)
+  })
+
+  it("says in the tenant's settings whether it has one, and that it takes no message", async () => {
+    const { app, ask, channelOf, pool } = await setup()
+    expect(await channelOf("carol")).toEqual({ untold: 0 })
+    answers.set("/acme", (response) => response.writeHead(500).end())
+    await ask(approval(1))
+    await app.tellOfApprovals()
+    expect(await channelOf("carol")).toEqual({ untold: 0 }) // it may go through in a moment
+    await pool.query("UPDATE approvals SET asked_at = now() - interval '2 minutes'")
+    const late = await channelOf("carol")
+    expect(late).toEqual({ untold: 1, since: expect.any(String) })
+    expect(Date.now() - Date.parse(late!.since!)).toBeGreaterThan(100_000)
   })
 
   it("does not let a channel that hangs hold up another's", async () => {
