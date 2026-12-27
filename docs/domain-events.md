@@ -31,8 +31,10 @@ Kept in an **outbox** with the write that made them, delivered at least once.
   (`Store.withLockIfFree`), and the others leave it to the one that has it. When that one stops, another has the lock at
   its next try, and an event may then reach a handler again.
 - **Cons.** There are two handlers: the log, and the one that tells a run its turn has come. A turn that could not be
-  told is not lost: the run asks by itself. An approval first reported already decided makes both events. The first
-  real consumer is expected to be a notifier for a chat channel. Events of other writes (jobs admitted, agents
+  told is not lost: the run asks by itself. An approval first reported already decided makes both events. The chat
+  channel that is told of an approval (`service/notices.ts`) is not a third: handlers take events one after another, so a
+  channel that hangs would hold up what tells a run of its turn. It reads what waits from the approvals themselves
+  (`told_at`), which also leaves out one that was answered meanwhile. Events of other writes (jobs admitted, agents
   registered) are not made yet: add them where a consumer needs them, in the same transaction.
 
 ## Reliability, the outbox and the options

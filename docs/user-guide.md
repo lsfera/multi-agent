@@ -48,7 +48,8 @@ Carol is the tenant admin and Mia the manager. Olga runs the platform and has no
 ## Approving
 
 An agent that wants to change something stops, and its question appears under **Approvals**. The number in the menu says
-how many wait for you. The one whose time is up first stands at the top.
+how many wait for you. The one whose time is up first stands at the top. If your organization has a chat channel for it, a
+message there says what waits, and leads here.
 
 1. Read the card from the top: what it would do, and how much it would move.
 2. Read who asked, how long there still is to answer, and the details below. **See what the run did so far** shows what the

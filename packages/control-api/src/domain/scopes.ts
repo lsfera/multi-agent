@@ -83,7 +83,12 @@ export const ScopesSchema = Schema.Struct({
        * Who may call this tenant's jobs over A2A: client id to the secret that holds its bearer token. Which jobs each
        * may call is the job's `a2a.clients`.
        */
-      a2aClients: Schema.optional(Schema.Record(Schema.NonEmptyString, TenantSecret))
+      a2aClients: Schema.optional(Schema.Record(Schema.NonEmptyString, TenantSecret)),
+      /**
+       * The chat channel that is told when an approval waits: the secret that is its address, as whoever has that can
+       * write there. Absent: nobody is told, and approvers look at the console.
+       */
+      approvalsChannel: Schema.optional(TenantSecret)
     })
   )
 })

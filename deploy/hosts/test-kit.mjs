@@ -63,20 +63,20 @@ export const nameOf = async (release) => /^RELEASE=(.+)$/m.exec(await readFile(j
 
 /**
  * The model and the API of one agent: it reads the stock, then orders if its input says for whom, which a person must
- * approve, then ends. An agent with the tool `due-date` asks that one instead. GET /orders tells the orders, and GET /alerts
- * what the alarm of the copies said.
+ * approve, then ends. An agent with the tool `due-date` asks that one instead. GET /orders tells the orders, GET /alerts
+ * what the alarm of the copies said, and GET /channel what the chat channel of approvals was told.
  */
 export const stub = `
 const http = require("node:http")
 const orders = []
-const alerts = []
+const said = { "/alerts": [], "/channel": [] }
 http.createServer((request, response) => {
   let body = ""
   request.on("data", (d) => (body += d))
   request.on("end", () => {
     response.setHeader("content-type", "application/json")
-    if (request.url === "/alerts" && request.method === "POST") alerts.push(JSON.parse(body).text)
-    if (request.url === "/alerts") return response.end(JSON.stringify(alerts))
+    if (said[request.url] && request.method === "POST") said[request.url].push(JSON.parse(body).text)
+    if (said[request.url]) return response.end(JSON.stringify(said[request.url]))
     if (request.url.startsWith("/orders") && request.method === "POST") orders.push(JSON.parse(body))
     if (request.url.startsWith("/orders")) return response.end(JSON.stringify(orders))
     if (request.method === "GET") return response.end(JSON.stringify([{ id: "I-1", count: 0 }]))

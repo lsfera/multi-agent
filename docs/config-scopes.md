@@ -47,6 +47,14 @@ it protects the other tenants; without it there is no limit. The runs over it wa
 "tenants": { "acme": { "concurrentRuns": 20 } }
 ```
 
+A chat channel of the tenant can be told when an approval waits, as `approvalsChannel`: the name of the secret that is
+the channel's address ([hosts.md](hosts.md#telling-a-channel-that-an-approval-waits)). A secret, as whoever has the address
+can write there, and the operator's to set, as it says where the platform sends something:
+
+```json
+"tenants": { "acme": { "approvalsChannel": "acme-approvals" } }
+```
+
 Which worker machines do a tenant's work is said by its `pool`, a name that the machines have too
 ([hosts.md](hosts.md#pools-of-worker-machines)). A tenant without one is in the pool `shared`:
 

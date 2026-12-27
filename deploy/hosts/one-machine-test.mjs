@@ -49,7 +49,9 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
   // ---- The operator's folder ----
 
   const folder = join(around, "installation")
-  for (const part of ["platform", "tenants/acme", "gateway"]) await mkdir(join(folder, part), { recursive: true })
+  for (const part of ["platform/secrets", "tenants/acme", "gateway"]) {
+    await mkdir(join(folder, part), { recursive: true })
+  }
   const put = (path, text) => writeFile(join(folder, path), text)
   const machineIs = (more = {}) =>
     put("machine.env", env({ DOCKER_HOST: machine.docker, ALERT_URL: `http://${upstream}:9000/alerts`, ...more }))
@@ -64,10 +66,15 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
       JSON.stringify({
         levels: ["organization", "tenant"],
         organization: {},
-        tenants: Object.fromEntries(tenants.map((t) => [t, { teams: [], secrets: [] }]))
+        tenants: Object.fromEntries(
+          tenants.map((
+            t
+          ) => [t, { teams: [], secrets: [], ...(t === "acme" ? { approvalsChannel: "acme-chat" } : {}) }])
+        )
       })
     )
   await tenantsAre("acme", "globex")
+  await put("platform/secrets/acme-chat", `http://${upstream}:9000/channel\n`)
   const directory = JSON.parse(await readFile(new URL("../compose/dev-directory.json", import.meta.url), "utf8"))
   directory.carol.groups = ["platform-team"]
   await put("platform/directory.json", JSON.stringify(directory))
@@ -78,7 +85,8 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
       OIDC_CLIENT_ID: "console",
       OIDC_USER_CLAIM: "name",
       OIDC_DIRECTORY_FILE: "/settings/directory.json",
-      INSTALLATION_GROUP: "platform-team"
+      INSTALLATION_GROUP: "platform-team",
+      CONSOLE_URL: "https://agents.example.com"
     })
   )
   const model = env({ OLLAMA_URL: `http://${upstream}:9000`, REST_INTERNAL_HOSTS: upstream })
@@ -138,6 +146,15 @@ await test(async ({ named, folder: around, check, on, beside, ...kit }) => {
   check(
     upgrade.said.includes("a copy of the database first"),
     `release.sh made a copy, then replaced everything, in ${upgrade.seconds} s`
+  )
+  // Asked for in the release before, which may not have told anybody.
+  const told = await until("the channel is told of the approval", 60, async () => {
+    const all = await (await fetch(`http://${upstream}:9000/channel`)).json()
+    return all.find((text) => text.includes("job order-one"))
+  })
+  check(
+    told.includes("stock.orderItem") && told.endsWith("https://agents.example.com/#/approvals"),
+    `the tenant's channel is told what waits (${told.split("\n")[1]})`
   )
   await approve(one, "one")
   const everyone = await ok("carol", "GET", "/api/installation/now")

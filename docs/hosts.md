@@ -478,6 +478,33 @@ On machines of your own a person adds one: a file in `workers/` and a release. U
 free. A cloud's group of machines can follow the number; how is not written yet (D5 of [deployment-plan.md](deployment-plan.md)). Keep two machines
 at least, so that one can be lost, and look at their memory and processor too: the number knows neither.
 
+## Telling a channel that an approval waits
+
+An approval that nobody answers in time is not done, and its run ends. Approvers see what waits in the console, if they
+look. To tell them, give a tenant a chat channel:
+
+```
+platform/scopes.json              "acme": {"teams": [], "secrets": [], "approvalsChannel": "acme-approvals"}
+platform/secrets/acme-approvals   https://hooks.slack.com/services/…
+platform/settings.env             CONSOLE_URL=https://<name>
+```
+
+```
+An approval waits for an answer:
+• `stripe.createInvoice`, amount 120, job refund-requests, answer by 14:50 UTC
+https://<name>/#/approvals
+```
+
+- **A message holds the tool, the amount, the job and the time**, and no more: whoever reads the channel may not be allowed to
+  read the run. The answer is given in the console, by who may give it.
+- It comes within some 10 seconds, and what comes together is one message. Each approval is told of once; twice only if the API
+  stopped just then.
+- Slack, Mattermost and Google Chat take it as it is (`POST` with `{"text": "…"}`). Teams wants a card, so it needs something in
+  between.
+- **A channel that takes no message** is tried again after 10 seconds, then a little less often each time, up to every 10
+  minutes. The API's log says why, without the address. Nobody else hears of it: a run does not wait for the channel.
+- Another address holds from the next message on, without a restart. Without `CONSOLE_URL` the message has no link.
+
 ## Seeing the whole installation
 
 The console has a page for whoever runs the platform, **Installation**: what every tenant has going now, how many runs

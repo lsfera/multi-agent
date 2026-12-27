@@ -617,6 +617,35 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       expect(await run(store.getApproval(soon.id))).toMatchObject({ waitMs: hour, askedAt: listed[1]!.askedAt })
     })
 
+    it("lists what a tenant's channel was not told of, while it can still be answered", async () => {
+      const { store } = await make()
+      const [t, other] = [tenantOf(), tenantOf()]
+      const [later, soon, answered] = [
+        mkApproval(t, { waitMs: 7_200_000 }),
+        mkApproval(t, { waitMs: 60_000 }),
+        mkApproval(t)
+      ]
+      for (const a of [later, soon, answered, mkApproval(other)]) await run(store.insertApprovalIfAbsent(a))
+      const untold = async () => (await run(store.listUntoldApprovals(t))).map((a) => a.id)
+      await run(
+        store.decideApproval({
+          ...answered,
+          status: "rejected",
+          decidedBy: "alice",
+          decidedAt: "2026-12-12T10:05:00.000Z"
+        })
+      )
+      expect(await untold()).toEqual([soon.id, later.id])
+      await run(store.approvalsTold([soon.id]))
+      await run(store.approvalsTold([]))
+      expect(await untold()).toEqual([later.id])
+      // Told of is not answered.
+      expect((await run(store.listApprovals(t, "pending"))).map((a) => a.id)).toEqual([soon.id, later.id])
+      await run(store.approvalsTold([later.id, soon.id]))
+      expect(await untold()).toEqual([])
+      expect(await run(store.listUntoldApprovals(other))).toHaveLength(1)
+    })
+
     it("lists the approvals of one run", async () => {
       const { store } = await make()
       const t = tenantOf(), runId = runOf()

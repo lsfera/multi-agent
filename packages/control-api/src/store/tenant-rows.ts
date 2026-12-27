@@ -80,7 +80,8 @@ export const MOVED: readonly MovedTable[] = [
     "reason",
     "to_deliver",
     "asked_at",
-    "wait_ms"
+    "wait_ms",
+    "told_at"
   ], { record: ["id"] }), // one of a run that has ended may still be decided
   table("release_tests", ["run_id", "tenant", "job_id", "release", "tested_by", "tested_at"], { kept: true }),
   table("test_runs", [
