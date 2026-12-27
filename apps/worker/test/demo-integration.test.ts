@@ -74,6 +74,7 @@ describe("demo setup of an integration", () => {
 
     expect(await setUpIntegration(admin, paid)).toBe("replaced, the saved one was outdated")
     expect(await tools()).toContain("travel.confirmBooking")
+    expect(calls).toEqual(["POST", "PUT"]) // in place, so that an agent that uses it goes on
 
     calls.length = 0
     expect(await setUpIntegration(admin, paid)).toBe("there")

@@ -31,9 +31,11 @@ export const setUpIntegration = async (admin: Call, wanted: Wanted) => {
   const saved = integrations.find((i) => i.id === wanted.id)
   if (saved) {
     if (await serves(saved, wanted)) return "there"
-    // There is no edit: it is removed and saved again. The jobs that read it are admitted anew by their demo's setup.
-    await admin(`/api/integrations/${wanted.id}`, undefined, "DELETE")
+    // Refused when it would take from another agent an operation that this demo does not want. The jobs that read it are
+    // admitted anew by their demo's setup.
+    await admin(`/api/integrations/${wanted.id}`, wanted, "PUT")
+    return "replaced, the saved one was outdated"
   }
   await admin("/api/integrations", wanted)
-  return saved ? "replaced, the saved one was outdated" : "added"
+  return "added"
 }

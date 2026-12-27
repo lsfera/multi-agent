@@ -16,7 +16,16 @@ import {
 import type { ApiIntegration, ApiPreview, IntegrationsView, User } from "../domain/types"
 import { integrationVersion } from "../domain/versions"
 import type { AuditStore, DefinitionStore } from "../store/store"
-import { holdings, newlyBroken, offeredElsewhere, partOfPack, requireNotOfPack, reviewedId, worldOf } from "./checks"
+import {
+  holdings,
+  newlyBroken,
+  offeredElsewhere,
+  partOfPack,
+  requireNotOfPack,
+  reviewedId,
+  usersOf,
+  worldOf
+} from "./checks"
 import {
   allowed,
   DataSourcesTag,
@@ -49,12 +58,13 @@ export const permitted = (keys: IntegrationsView["keys"], secret: string, host: 
 export const listIntegrations = Effect.fn("api.listIntegrations")(function*(user: User) {
   yield* require_(user, "integrations/read", ref(user, "-"))
   const keys = yield* keysOf(user.tenant)
-  const saved = yield* store((s: DefinitionStore) => s.listIntegrations(user.tenant))
+  const held = yield* holdings(user.tenant)
   const ofPack = yield* partOfPack(user.tenant)
   return {
-    integrations: saved.map((i) => ({
+    integrations: held.inputs.integrations.map((i) => ({
       ...i,
       ...ofPack("integration", i.id),
+      usedBy: usersOf(held, (a) => i.tools.some((t) => a.tools.includes(t.name))),
       version: integrationVersion(i).hash,
       keyPermitted: !i.subscription || permitted(keys, i.subscription.secret, new URL(i.baseUrl).hostname)
     })),

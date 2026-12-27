@@ -417,6 +417,22 @@ describe("a saved API integration", () => {
     const without = await t.change(reworded({ operations: [list] }))
     expect(without.status).toBe(409)
     expect(await t.reason(without)).toMatch(/^agent clerk would no longer work: .*parcels\.getParcel/)
+    // Before one is deleted, which is not held back, it says who uses it.
+    await t.create({ id: "unrelated" })
+    const usedBy = async () => (await t.view("mia")).integrations.map((i) => [i.id, i.usedBy])
+    expect(await usedBy()).toEqual([["parcels", ["clerk"]], ["unrelated", []]])
+    // Served by a worker as it is now. What is saved counts from then on, not what the worker said before it.
+    await Effect.runPromise(seedDemoInto(t.store, Date.now()))
+    const [some] = await Effect.runPromise(t.store.listAgents(tenantId("acme")))
+    const tools = [{ ...some!.tools[0]!, name: "parcels.getParcel" }]
+    await Effect.runPromise(t.store.upsertAgent({ ...some!, id: "clerk", source: "console", tools }))
+    expect(await usedBy()).toEqual([["parcels", ["clerk"]], ["unrelated", []]])
+    expect(
+      (await t.call("PUT", "/api/definitions/agents/clerk", "carol", { ...spec, tools: ["unrelated.getParcel"] }))
+        .status
+    ).toBe(200)
+    expect(await usedBy()).toEqual([["parcels", []], ["unrelated", ["clerk"]]])
+    await t.call("PUT", "/api/definitions/agents/clerk", "carol", spec)
     expect((await t.view()).integrations[0]!.tools).toHaveLength(2)
     expect((await t.change(reworded({ operations: [said] }))).status).toBe(200) // nobody uses the other
   })
@@ -482,6 +498,7 @@ describe("a job whose agent reads an API", () => {
 
   it("leaves the catalog when the integration is changed in place, and comes back once admitted", async () => {
     const t = await admitted()
+    expect((await t.view()).integrations[0]!.usedBy).toEqual(["refund-agent"])
     // Temporal's list names a schedule only some time after it is made, more on a busy machine.
     const listed = () => expect.poll(t.scheduled, { timeout: 5000 }).toEqual(["parcels-daily"])
     await listed()
