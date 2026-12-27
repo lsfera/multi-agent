@@ -80,7 +80,7 @@ export const send = (
   headers: Record<string, string>,
   internalHosts: ReadonlySet<string>,
   out: Outgoing
-): Promise<{ body: string } | { failure: OutboundFailure }> => {
+): Promise<{ body: string } | { failure: OutboundFailure; status?: number }> => {
   const { body } = out
   const host = url.hostname.replace(/^\[|\]$/g, "")
   const trusted = internalHosts.has(host)
@@ -110,7 +110,7 @@ export const send = (
       const status = response.statusCode ?? 0
       if (status < 200 || status >= 300) {
         response.resume()
-        return resolve({ failure: "refused" })
+        return resolve({ failure: "refused", status })
       }
       const chunks: Buffer[] = []
       let size = 0

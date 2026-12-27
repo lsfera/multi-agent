@@ -13,7 +13,8 @@ import {
   type Recording,
   type RunId,
   RunIdSchema,
-  type TenantId
+  type TenantId,
+  TriedOperationSchema
 } from "@agent-platform/contracts"
 import {
   Client,
@@ -21,10 +22,12 @@ import {
   ScheduleNotFoundError,
   ScheduleOverlapPolicy,
   WorkflowExecutionAlreadyStartedError,
+  WorkflowFailedError,
   WorkflowIdReusePolicy,
   WorkflowNotFoundError
 } from "@temporalio/client"
-import { Data, Effect, type Scope } from "effect"
+import { Data, Effect, Schema, type Scope } from "effect"
+import { randomUUID } from "node:crypto"
 import type { RunController, RunRelease, ScheduledJob, ScheduleState } from "../domain/controller"
 import { SchedulesNotSet, Unavailable } from "../domain/errors"
 import { everyMs, type Job, jobHash } from "../domain/jobs"
@@ -39,6 +42,13 @@ const attempt = (f: () => Promise<unknown>) => Effect.asVoid(call(f))
 class NoSchedule extends Data.TaggedError("NoSchedule")<{}> {}
 /** A start with an id that was used before: not run again. */
 class AlreadyStarted extends Data.TaggedError("AlreadyStarted")<{}> {}
+/** Asked of the tenant's workers, and nothing came of it. */
+class NoAnswer extends Data.TaggedError("NoAnswer")<{}> {}
+
+/** The workflow of a run. A tenant's queue also has its people's test calls (`tryOperation`), which are no runs. */
+const RUN = "agentRun"
+/** How long a test call may take: a worker that sleeps is started for it, and the gateway waits a minute. */
+const TRY_FOR = "40 seconds"
 
 /** Schedule calls run this many at a time, in each namespace; and as many namespaces are looked at together. */
 const SCHEDULE_CONCURRENCY = 4
@@ -77,7 +87,7 @@ const scheduleDefinition = (
     spec,
     action: {
       type: "startWorkflow" as const,
-      workflowType: "agentRun",
+      workflowType: RUN,
       taskQueue: tenantQueue(queueBase, job.tenant),
       workflowId: `${prefix}${job.id}`,
       args: [{
@@ -267,12 +277,13 @@ const overSpaces = (
     // Only what is known to be over is not open: a paused one, or a status this client does not know, is still going.
     isOpen: (runId, tenant) => Effect.map(found(runId, tenant), (w) => w !== undefined && !CLOSED.has(w.status.name)),
     isRunOf: (runId, tenant) =>
-      Effect.map(found(runId, tenant), (w) => w?.taskQueue === tenantQueue(queueBase, tenant)),
+      Effect.map(found(runId, tenant), (w) => w?.type === RUN && w.taskQueue === tenantQueue(queueBase, tenant)),
     openRuns: (tenant) =>
       Effect.flatMap(clientOf(tenant), (client) =>
         call(async () => {
           const ids: RunId[] = []
-          const query = `ExecutionStatus = 'Running' AND TaskQueue = '${tenantQueue(queueBase, tenant)}'`
+          const queue = tenantQueue(queueBase, tenant)
+          const query = `WorkflowType = '${RUN}' AND ExecutionStatus = 'Running' AND TaskQueue = '${queue}'`
           for await (const w of client.workflow.list({ query })) ids.push(RunIdSchema.make(w.workflowId))
           return ids
         })),
@@ -291,11 +302,29 @@ const overSpaces = (
             return Number(stats.approximateBacklogCount ?? 0) > 0
           })
         })),
+    tryOperation: (asked) =>
+      Effect.flatMap(clientOf(asked.tenant), (client) =>
+        Effect.tryPromise({
+          try: () =>
+            client.workflow.execute("tryOperation", {
+              taskQueue: tenantQueue(queueBase, asked.tenant),
+              workflowId: `try-${randomUUID()}`,
+              workflowExecutionTimeout: TRY_FOR,
+              args: [asked]
+            }),
+          catch: (cause) => cause instanceof WorkflowFailedError ? new NoAnswer() : new Unavailable({ cause })
+        })).pipe(
+          Effect.flatMap(Schema.decodeUnknownEffect(TriedOperationSchema)),
+          Effect.catchTags({
+            NoAnswer: () => Effect.succeed({ ok: false as const, reason: "unanswered" as const }),
+            SchemaError: (cause) => Effect.fail(new Unavailable({ cause, lasting: true }))
+          })
+        ),
     // REJECT_DUPLICATE: a second start with the same id is not run again, even after the first finished (retention permitting).
     start: (runId, input) =>
       Effect.flatMap(clientOf(input.tenant), (client) => Effect.tryPromise({
         try: () =>
-          client.workflow.start("agentRun", {
+          client.workflow.start(RUN, {
             taskQueue: tenantQueue(queueBase, input.tenant),
             workflowId: runId,
             args: [input],
@@ -468,6 +497,8 @@ export class RecordingController implements RunController {
   /** Tenants with something waiting for their worker. */
   waiting = new Set<TenantId>()
   hasWaitingWork: RunController["hasWaitingWork"] = (tenant) => Effect.sync(() => this.waiting.has(tenant))
+  /** No worker is behind it, so none answers. */
+  tryOperation: RunController["tryOperation"] = () => Effect.succeed({ ok: false, reason: "unanswered" })
   messages: Array<{ runId: RunId; step: number; text: string; by: string }> = []
   started: Array<
     {

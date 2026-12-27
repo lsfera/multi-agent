@@ -1,3 +1,4 @@
+import type { TriedOperation, TryOperation } from "@agent-platform/contracts"
 import { NativeConnection, Worker } from "@temporalio/worker"
 import { Config, Data, Duration, Effect, type Layer, type Scope } from "effect"
 import { readFileSync } from "node:fs"
@@ -36,6 +37,8 @@ export interface WorkerOptions<E> {
   readonly drainTime?: Duration.Input
   /** How many steps (model and tool calls, reports) it carries out at once; 100, Temporal's default, when absent. */
   readonly steps?: number
+  /** Makes a person's test call of a saved API (`tryOperation`, workflow.ts). Without it the worker makes none. */
+  readonly tryOperation?: (call: TryOperation) => Effect.Effect<TriedOperation>
   /** Told when the worker starts polling its queue (true) and when it stops (false): what a readiness probe reports. */
   readonly onPolling?: (polling: boolean) => void
   /**
@@ -145,7 +148,7 @@ export const runWorker = <E>(
 ): Effect.Effect<never, WorkerStartFailed | WorkerCrashed, Scope.Scope> =>
   Effect.gen(function*() {
     const rt = yield* Effect.acquireRelease(
-      Effect.sync(() => createRuntimeActivities(o.layer)),
+      Effect.sync(() => createRuntimeActivities(o.layer, o.tryOperation)),
       (r) => Effect.promise(() => r.dispose().catch(() => {}))
     )
     yield* start("services", () => rt.ready) // bad policy or config fails here, before we poll for work

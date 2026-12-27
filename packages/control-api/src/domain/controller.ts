@@ -1,5 +1,13 @@
 import { type RunInput } from "@agent-platform/arc-runtime"
-import type { ApprovalId, JobId, Recording, RunId, TenantId } from "@agent-platform/contracts"
+import type {
+  ApprovalId,
+  JobId,
+  Recording,
+  RunId,
+  TenantId,
+  TriedOperation,
+  TryOperation
+} from "@agent-platform/contracts"
 import type { Effect } from "effect"
 import type { SchedulesNotSet, Unavailable } from "./errors"
 import type { Job } from "./jobs"
@@ -54,6 +62,11 @@ export interface RunController {
       replay?: { test: string; recording: Recording }
     }
   ): Effect.Effect<{ started: boolean }, Unavailable>
+  /**
+   * Has a worker of the tenant make a person's test call of a saved API, and waits for what comes of it, less than a
+   * minute. No worker that takes it up in time is an answer too: `unanswered`.
+   */
+  tryOperation(call: TryOperation): Effect.Effect<TriedOperation, Unavailable>
   /** Whether the run's workflow is still going. One Temporal does not know is not. */
   isOpen(runId: RunId, tenant: TenantId): Effect.Effect<boolean, Unavailable>
   /** Whether the run is this tenant's: its workflow is on that tenant's queue. One Temporal does not know is nobody's. */

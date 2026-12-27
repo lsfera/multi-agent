@@ -762,6 +762,36 @@ export const ApiIntegrationSchema = Schema.Struct({
   updatedBy: Schema.optional(Schema.String),
   updatedAt: Schema.optional(Schema.String)
 })
+/** A person's test call of one read of a saved API, as the control API asks a worker of the tenant to make it. */
+export const TryOperationSchema = Schema.Struct({
+  tenant: TenantIdSchema,
+  integration: Schema.String,
+  /** The version the person sees: one that changed meanwhile is not called. */
+  version: Schema.String,
+  tool: Schema.String,
+  args: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Finite, Schema.Boolean]))
+})
+/** Why such a call gave no answer. */
+export const TryFailureSchema = Schema.Literals([
+  // The API's part.
+  "refused", // it answered with a status that is no success
+  "timeout",
+  "unreachable",
+  "too_large",
+  "unreadable_answer", // not JSON, where only some of its fields are kept
+  // Ours.
+  "blocked_address", // inside the network, and not listed for the worker
+  "no_key",
+  "bad_arguments",
+  "changed",
+  "unanswered", // no worker took it up in time
+  "failed"
+])
+/** What came of it: what an agent would have been given, or why there is nothing. */
+export const TriedOperationSchema = Schema.Union([
+  Schema.Struct({ ok: Schema.Literal(true), answer: Schema.String }),
+  Schema.Struct({ ok: Schema.Literal(false), reason: TryFailureSchema, status: Schema.optional(Schema.Finite) })
+])
 /** A saved integration as the console shows it. `keyPermitted` is false when the key may no longer be sent to this host. */
 export const ApiIntegrationViewSchema = Schema.Struct({
   ...ApiIntegrationSchema.fields,

@@ -339,7 +339,16 @@ operation that an agent uses, in git or made in the console, cannot be taken awa
 whole integration is not held back so, as it is the way to stop an API at once: the card names the agents that use it
 (`usedBy`), and the button says how many of them will stop working before it deletes anything.
 
-Not built yet: a test call, and installing its server apart from the worker (the `rest-server` command above serves one
+**Try it**, beside each `GET` of a saved integration, calls it once with typed values (`POST /api/integrations/<id>/try`, Cedar
+`integrations/try`: tenant administrators). The control API does not call the system itself: it may not reach it, has none of its keys,
+and would be fetching an address a tenant chose from where the platform's own services are. It asks a worker of the tenant
+through Temporal (the workflow `tryOperation`, one step, no run), which makes the call as it makes an agent's. A worker that
+sleeps is started for it. The answer, or why there is none (`TryFailureSchema`: the status the system refused it with, a missing key, a
+blocked address), is shown and not kept by the platform; it stays in the workflow's history in Temporal, like what a run
+reads, until the namespace's retention ends. The audit names who asked which operation, never the values. A write cannot be tried,
+as nobody would approve it. With no worker within 40 s it says so; a worker of before this is one that does not answer.
+
+Not built yet: installing its server apart from the worker (the `rest-server` command above serves one
 integration from a file; nothing yet feeds it the saved ones). Whether jobs
 get their own key is undecided.
 

@@ -35,7 +35,7 @@ import { TelemetryLive } from "@agent-platform/telemetry"
 import { Config, Data, Effect, Layer, Option, Redacted, Ref } from "effect"
 import { randomUUID } from "node:crypto"
 import { serveHealth, WorkerHealth } from "./health"
-import type { ControlApi } from "./integrations"
+import { type ControlApi, tryOperation } from "./integrations"
 import { a2aPeers } from "./peers"
 import {
   type LocalCatalogs,
@@ -352,6 +352,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
           layer: Layer.merge(services, TelemetryLive("agent-worker")),
           ...work,
           steps,
+          tryOperation: tryOperation({ ...api, secrets, internalHosts }),
           onPolling: health.isPolling,
           onAccess: health.isAnswered,
           ...(Option.isSome(workflowBundle) ? { workflowBundle: workflowBundle.value } : {}),

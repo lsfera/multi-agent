@@ -68,6 +68,7 @@ describe("whoever runs the platform", () => {
     "plugins/try": true,
     "integrations/read": true,
     "integrations/write": true,
+    "integrations/try": true,
     "definitions/read": true,
     "definitions/write": true
   }

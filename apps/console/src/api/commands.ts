@@ -13,6 +13,7 @@ import {
   StartedRunSchema,
   StartedRunsSchema,
   TenantSettingsSchema,
+  TriedOperationSchema,
   TriedToolSchema
 } from "@agent-platform/contracts"
 import { Effect, Layer, Schema } from "effect"
@@ -290,6 +291,24 @@ export class TryPluginTool extends Command.Service<TryPluginTool>()("console/Try
         readonly tool: string
         readonly args: Readonly<Record<string, string | number | boolean>>
       }) => api.call("POST", `/api/plugins/${seg(pluginId)}/try`, TriedToolSchema, { tool, args })
+    )
+  )
+}
+
+/** One read of a saved API, asked by a worker with what is typed. */
+export class TryIntegration extends Command.Service<TryIntegration>()("console/TryIntegration", {
+  args: { id: Schema.String, tool: Schema.String, args: Schema.Record(Schema.String, Scalar) },
+  success: TriedOperationSchema,
+  error: ApiFailure
+}) {
+  static readonly layer = this.toLayer(
+    writes(
+      [],
+      (api, { args, id, tool }: {
+        readonly id: string
+        readonly tool: string
+        readonly args: Readonly<Record<string, string | number | boolean>>
+      }) => api.call("POST", `/api/integrations/${seg(id)}/try`, TriedOperationSchema, { tool, args })
     )
   )
 }
@@ -698,6 +717,7 @@ export const commandsLayer = Layer.mergeAll(
   UploadPack.layer,
   RemovePackFile.layer,
   PreviewIntegration.layer,
+  TryIntegration.layer,
   SaveIntegration.layer,
   DeleteIntegration.layer,
   SaveAgent.layer,

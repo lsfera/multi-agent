@@ -443,6 +443,10 @@ export function createApp(rawDeps: Deps) {
     const body = await json(c)
     return withUser(c, (u) => integrations.updateIntegration(u, c.req.param("id"), body))
   })
+  api.post("/integrations/:id/try", async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => integrations.tryIntegration(u, c.req.param("id"), body))
+  })
   api.delete("/integrations/:id", (c) => withUser(c, (u) => integrations.deleteIntegration(u, c.req.param("id"))))
   api.get("/definitions", (c) => withUser(c, definitions.listDefinitions))
   api.get(

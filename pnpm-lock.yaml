@@ -493,6 +493,9 @@ importers:
       '@agent-platform/arc-runtime':
         specifier: workspace:*
         version: link:../../packages/arc-runtime
+      '@agent-platform/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@agent-platform/control-api':
         specifier: workspace:*
         version: link:../../packages/control-api

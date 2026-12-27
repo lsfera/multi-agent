@@ -55,6 +55,7 @@ export const ALLOWED: Record<string, readonly string[]> = {
     "arc-llm",
     "arc-mcp",
     "arc-runtime",
+    "contracts",
     "control-api",
     "control-client",
     "telemetry"

@@ -1,5 +1,5 @@
-import { readOpenApi } from "@agent-platform/arc-mcp"
-import type { TenantId } from "@agent-platform/contracts"
+import { isWrite, readOpenApi } from "@agent-platform/arc-mcp"
+import { type TenantId, TryOperationSchema } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
 import type { ResourceRef } from "../domain/authz"
 import { nowIso } from "../domain/clock"
@@ -13,7 +13,7 @@ import {
   requestAddress,
   rewordedRequest
 } from "../domain/integration-request"
-import type { ApiIntegration, ApiPreview, IntegrationsView, User } from "../domain/types"
+import type { ApiIntegration, ApiPreview, ApiTool, IntegrationsView, User } from "../domain/types"
 import { integrationVersion } from "../domain/versions"
 import type { AuditStore, DefinitionStore } from "../store/store"
 import {
@@ -28,6 +28,7 @@ import {
 } from "./checks"
 import {
   allowed,
+  ControllerTag,
   DataSourcesTag,
   keepVersion,
   oneAtATime,
@@ -191,6 +192,53 @@ export const updateIntegration = Effect.fn("api.updateIntegration")(
   oneAtATime,
   thenSchedules
 )
+
+const TryBody = Schema.Struct({ tool: Schema.String, args: TryOperationSchema.fields.args })
+type TryArgs = typeof TryBody.Type["args"]
+
+/** Why an operation cannot be asked with these values, for whoever typed them; nothing when it can. */
+const valueProblem = ({ name, parameters }: ApiTool, args: TryArgs) => {
+  const stranger = Object.keys(args).find((a) => !parameters.some((p) => p.name === a))
+  if (stranger !== undefined) return `${name} takes no ${stranger}`
+  for (const p of parameters) {
+    const value = Object.hasOwn(args, p.name) ? args[p.name] : undefined
+    if (value === undefined || value === "") {
+      if (p.required) return `${p.name} is needed`
+      continue
+    }
+    if (p.type === "integer" ? !Number.isInteger(value) : typeof value !== p.type) {
+      return `${p.name} must be ${p.type === "integer" ? "a whole number" : `a ${p.type}`}`
+    }
+    if (p.enum && !p.enum.includes(String(value))) return `${p.name} must be one of ${p.enum.join(", ")}`
+  }
+}
+
+/**
+ * One call of a saved API by hand, as an agent would make it: a worker of the tenant makes it, as only a worker reaches
+ * the tenant's systems and has its keys. There is no policy check and no approval, so it is for reads only.
+ */
+export const tryIntegration = Effect.fn("api.tryIntegration")(function*(user: User, id: string, body: unknown) {
+  yield* require_(user, "integrations/try", ref(user, id))
+  const { args, tool: name } = yield* parse(TryBody, body)
+  const saved = (yield* store((s: DefinitionStore) => s.listIntegrations(user.tenant))).find((i) => i.id === id)
+  const tool = saved?.tools.find((t) => t.name === name)
+  if (!saved || !tool) return yield* Effect.fail(new NotFound())
+  if (isWrite(tool.method)) {
+    return yield* Effect.fail(new Conflict({ reason: "an operation that changes something cannot be tried by hand" }))
+  }
+  const wrong = valueProblem(tool, args)
+  if (wrong) return yield* Effect.fail(new BadRequest({ reason: wrong }))
+  // Said before it is made: the call uses the organization's key. The name only, as the values are payload.
+  yield* audit(user, `${id} tried ${name}`, yield* nowIso)
+  const controller = yield* ControllerTag
+  return yield* controller.tryOperation({
+    tenant: user.tenant,
+    integration: id,
+    version: integrationVersion(saved).hash,
+    tool: name,
+    args: Object.fromEntries(Object.entries(args).filter(([, value]) => value !== ""))
+  })
+})
 
 export const deleteIntegration = Effect.fn("api.deleteIntegration")(
   function*(user: User, id: string) {

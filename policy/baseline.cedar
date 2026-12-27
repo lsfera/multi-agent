@@ -161,7 +161,7 @@ when { principal.tenant == resource.tenant &&
        (principal.roles.contains("tenant_admin") || principal.roles.contains("operator") ||
         principal.roles.contains("manager")) };
 
-permit (principal is User, action == Action::"integrations/write", resource is Integration)
+permit (principal is User, action in [Action::"integrations/write", Action::"integrations/try"], resource is Integration)
 when { principal.tenant == resource.tenant && principal.roles.contains("tenant_admin") };
 
 // ---- Agents and jobs made in the console ----

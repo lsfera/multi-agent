@@ -3,12 +3,15 @@ import {
   decodeIntegration,
   guarded,
   type Integration,
+  isWrite,
   manifestOf,
   mcpCatalog,
+  type RawAnswer,
   serveRest
 } from "@agent-platform/arc-mcp"
+import { type TriedOperation, TryFailureSchema, type TryOperation } from "@agent-platform/contracts"
 import { fetchIntegrations } from "@agent-platform/control-client"
-import { Data, Effect, Redacted } from "effect"
+import { Data, Effect, Redacted, Result, Schema } from "effect"
 import { randomBytes } from "node:crypto"
 
 // The API integrations saved in the console, as tools. An agent spec names a tool `<integration>.<operation>`; each
@@ -59,13 +62,15 @@ export const definitionOf = (i: Saved) => ({
 
 const TOKEN_NAME = "rest-server-token"
 
+export type ServeOptions = ControlApi & { secrets: SecretStore; internalHosts: ReadonlySet<string> }
+
 /**
  * One integration's tools, served for as long as the scope lives. The set is fixed here; every call first checks that
  * the saved integration is still the same one, so deleting or replacing it stops its use at once.
  */
 export const serveIntegration = (
   saved: Saved,
-  o: ControlApi & { secrets: SecretStore; internalHosts: ReadonlySet<string> }
+  o: ServeOptions & { readonly onAnswer?: (answer: RawAnswer) => void }
 ) =>
   Effect.gen(function*() {
     const definition: Integration = yield* decodeIntegration(definitionOf(saved))
@@ -95,7 +100,8 @@ export const serveIntegration = (
       manifest: manifestOf(definition),
       connections: { [o.tenant]: { transport: "http", url: server.url, tokenSecret: TOKEN_NAME } },
       secrets: staticSecrets({ [TOKEN_NAME]: [token] }),
-      ...(saved.subscription ? { callKey: () => key } : {})
+      ...(saved.subscription ? { callKey: () => key } : {}),
+      ...(o.onAnswer ? { onAnswer: o.onAnswer } : {})
     })
 
     return guarded(
@@ -107,3 +113,40 @@ export const serveIntegration = (
         )
     )
   })
+
+const isFailure = Schema.is(TryFailureSchema)
+
+/** Why a call failed, in the words of whoever made it: the reason, and the status when the API refused it. */
+const failure = (why: string): TriedOperation => {
+  const [reason, status] = why.split(" ")
+  return {
+    ok: false,
+    reason: isFailure(reason) ? reason : "failed",
+    ...(status !== undefined && /^\d{3}$/.test(status) ? { status: Number(status) } : {})
+  }
+}
+const textOf = (answer: RawAnswer | undefined) => answer?.content?.map((c) => c.text ?? "").join("\n") ?? ""
+
+/**
+ * A person's test call of one read of a saved API, made as an agent's is: through the integration's own server, with the
+ * key it is given, to where this worker may go. Nothing asks policy or a person first, so it makes no other call.
+ */
+export const tryOperation = (o: ServeOptions) => (call: TryOperation): Effect.Effect<TriedOperation> =>
+  Effect.gen(function*() {
+    const saved = (yield* savedIntegrations(o)).get(call.integration)
+    if (!saved || call.tenant !== o.tenant || saved.version !== call.version) return failure("changed")
+    const { tools } = yield* decodeIntegration(definitionOf(saved))
+    const tool = tools.find((t) => t.name === call.tool)
+    if (!tool || isWrite(tool.method)) return failure("failed")
+    let said: RawAnswer | undefined
+    const catalog = yield* serveIntegration(saved, { ...o, onAnswer: (answer) => (said = answer) })
+    const id = `try:${call.tool}`
+    const made = yield* Effect.result(
+      catalog[tool.name]!.impl(call.args, { runId: id, tenant: o.tenant, idempotencyKey: id })
+    )
+    if (Result.isSuccess(made)) return { ok: true as const, answer: textOf(said) }
+    return failure(said?.isError ? textOf(said) : String(made.failure.cause))
+  }).pipe(
+    Effect.scoped,
+    Effect.catch((e) => Effect.as(Effect.logWarning(`${call.tool} could not be tried: ${e._tag}`), failure("failed")))
+  )
