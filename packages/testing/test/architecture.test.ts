@@ -136,6 +136,17 @@ describe("the layering of the packages", () => {
     ])
   })
 
+  it("gives 30 s to each test of a package that starts real services", async () => {
+    const services = workspace().dirs.filter((dir) =>
+      /"@agent-platform\/testing"/.test(readFileSync(join(dir, "package.json"), "utf8"))
+    )
+    expect(services.length).toBeGreaterThan(10)
+    for (const dir of services) {
+      const { default: config } = await import(join(dir, "vitest.config.ts")).catch(() => ({ default: undefined }))
+      expect(config?.test?.testTimeout, `${dir.replace(root, "")}/vitest.config.ts`).toBe(30_000)
+    }
+  })
+
   it("has no package reaching into another's files by path", () => {
     const bad: string[] = []
     const walk = (dir: string) => {
