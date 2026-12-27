@@ -84,10 +84,12 @@ const setup = async (jobs: Job[] = [], poolSize?: number) => {
     })
   const create = (over: Record<string, unknown> = {}, user = "carol") =>
     call("POST", "/api/integrations", user, body(over))
+  const change = (over: Record<string, unknown> = {}, user = "carol", id = "parcels") =>
+    call("PUT", `/api/integrations/${id}`, user, body(over))
   const view = async (user = "carol") =>
     (await (await call("GET", "/api/integrations", user)).json()) as IntegrationsView
   const reason = async (r: Response) => ((await r.json()) as { error: string }).error
-  return { store, scopes, controller, probe, call, create, view, reason }
+  return { store, scopes, controller, probe, call, create, change, view, reason }
 }
 
 describe("API integrations", () => {
@@ -285,6 +287,141 @@ describe("API integrations", () => {
   })
 })
 
+describe("a saved API integration", () => {
+  const said = { id: "getParcel", description: "Where one parcel is", classification: "internal" }
+  /** What the console sends when nobody gave the document again. */
+  const reworded = (over: Record<string, unknown> = {}) => ({ document: undefined, operations: [said], ...over })
+  const outcomes = async (t: Awaited<ReturnType<typeof setup>>) =>
+    (await Effect.runPromise(t.store.listAudit(runId("-")))).map((e) => e.outcome)
+
+  it("is changed in its words, its key and its address without its document, by a tenant admin", async () => {
+    const t = await setup()
+    ;(t.scopes.tenants.acme.apiKeys as Record<string, string[]>)["api-acme-new"] = ["new.parcels.example"]
+    await t.create()
+    const [was] = (await t.view()).integrations
+    for (const user of ["alice", "bob", "mia"]) expect((await t.change(reworded(), user)).status).toBe(403)
+    const res = await t.change(reworded({
+      baseUrl: "https://new.parcels.example/v2",
+      operations: [{ ...said, description: "Where it is now", classification: "public", keep: ["status"] }],
+      subscription: { header: "Authorization", scheme: "bearer", secret: "api-acme-new" }
+    }))
+    expect(res.status).toBe(200)
+    const [now] = (await t.view()).integrations
+    expect(now).toMatchObject({
+      title: "Parcels",
+      baseUrl: "https://new.parcels.example/v2",
+      subscription: { header: "Authorization", scheme: "bearer", secret: "api-acme-new" },
+      createdBy: "carol",
+      createdAt: was!.createdAt,
+      updatedBy: "carol",
+      updatedAt: expect.any(String)
+    })
+    // What was read of the document is as it was.
+    expect(now!.tools).toEqual([
+      { ...was!.tools[0], description: "Where it is now", classification: "public", keep: ["status"] }
+    ])
+    expect(now!.version).not.toBe(was!.version)
+    expect((await outcomes(t)).at(-1)).toBe(
+      "acme parcels changed (1 operations of new.parcels.example, key api-acme-new) by carol"
+    )
+    // Both versions stay to be read.
+    for (const { version } of [was!, now!]) {
+      expect((await t.call("GET", `/api/definitions/versions/integration/${version}`, "carol")).status).toBe(200)
+    }
+    // A key that is left out is gone, and so are kept fields.
+    expect((await t.change(reworded({ subscription: undefined }))).status).toBe(200)
+    const [bare] = (await t.view()).integrations
+    expect(bare).not.toHaveProperty("subscription")
+    expect(bare!.tools[0]).not.toHaveProperty("keep")
+  })
+
+  it("keeps what each value of a body is until its document says otherwise", async () => {
+    const t = await setup()
+    const pay = {
+      id: "payParcel",
+      description: "Pay",
+      classification: "internal",
+      amountParam: "money",
+      arguments: [{ field: "price", name: "money", scale: 100, description: "In euros" }],
+      fixed: [{ field: "parcelId", value: "p-1" }]
+    }
+    expect((await t.create({ document: paying, operations: [said, pay] })).status).toBe(200)
+    const tools = async () => (await t.view()).integrations[0]!.tools
+    const was = await tools()
+    const { arguments: _, fixed: __, ...words } = pay
+    expect((await t.change(reworded({ operations: [{ ...words, description: "Pay for one" }] }))).status).toBe(200)
+    expect(await tools()).toEqual([{ ...was[1], description: "Pay for one" }]) // and the other is offered no more
+    expect((await t.change(reworded({ operations: [{ ...words, amountParam: "parcelId" }] }))).status).toBe(400)
+    expect(await t.reason(await t.change(reworded({ operations: [pay] })))).toBe(
+      "to change which values payParcel is given: give the API's document again"
+    )
+    expect(await t.reason(await t.change(reworded({ operations: [said] })))).toBe(
+      "to add getParcel: give the API's document again"
+    )
+    // With the document it is read again, whole.
+    const again = {
+      document: paying,
+      operations: [said, { ...pay, fixed: [], arguments: undefined, amountParam: "price" }]
+    }
+    expect((await t.change(again)).status).toBe(200)
+    expect((await tools()).map((x) => [x.name, x.parameters.map((p) => p.name)])).toEqual([
+      ["parcels.getParcel", ["parcelId"]],
+      ["parcels.payParcel", ["parcelId", "price", "note"]]
+    ])
+  })
+
+  it("is what it was when nothing changed, whether its document is given or not", async () => {
+    const t = await setup()
+    await t.create()
+    const was = await t.view()
+    const written = (await outcomes(t)).length
+    expect((await t.change(reworded())).status).toBe(200)
+    expect((await t.change()).status).toBe(200)
+    expect(await t.view()).toEqual(was)
+    expect(await outcomes(t)).toHaveLength(written)
+  })
+
+  it("is held to the rules a new one is held to, and is nobody else's", async () => {
+    const t = await setup()
+    expect((await t.change()).status).toBe(404)
+    await t.create()
+    const was = await t.view()
+    expect(await t.reason(await t.change({ id: "other" }))).toBe(
+      "the id cannot change: make a new integration instead"
+    )
+    expect((await t.change(reworded({ operations: [] }))).status).toBe(400)
+    expect((await t.change(reworded({ baseUrl: "https://evil.example" }))).status).toBe(400)
+    expect((await t.change(reworded({ subscription: { header: "x-key", secret: "llm-acme" } }))).status).toBe(400)
+    expect((await t.change({ operations: [{ ...said, id: "search" }] })).status).toBe(400)
+    expect((await t.change(reworded(), "zed")).status).toBe(404) // another tenant's admin
+    expect(await t.view()).toEqual(was)
+  })
+
+  it("does not lose what an agent uses", async () => {
+    const t = await setup()
+    const list = { id: "listParcels", description: "All parcels", classification: "internal" }
+    await t.create({ operations: [said, list] })
+    const spec = {
+      id: "clerk",
+      name: "Clerk",
+      description: "Finds parcels",
+      riskTier: "standard",
+      model: { provider: "anthropic", id: "claude-sonnet-5-6" },
+      instructions: "Say where the parcel is.",
+      tools: ["parcels.getParcel"],
+      limits: { maxSteps: 5, approvalTimeoutMs: 60_000 },
+      output: { found: { type: "boolean", description: "Whether it was found" } }
+    }
+    const made = await t.call("POST", "/api/definitions/agents", "carol", spec)
+    expect(made.status, await made.clone().text()).toBe(200)
+    const without = await t.change(reworded({ operations: [list] }))
+    expect(without.status).toBe(409)
+    expect(await t.reason(without)).toMatch(/^agent clerk would no longer work: .*parcels\.getParcel/)
+    expect((await t.view()).integrations[0]!.tools).toHaveLength(2)
+    expect((await t.change(reworded({ operations: [said] }))).status).toBe(200) // nobody uses the other
+  })
+})
+
 describe("a job whose agent reads an API", () => {
   const admitted = async () => {
     const job = await Effect.runPromise(decodeJob({
@@ -341,6 +478,25 @@ describe("a job whose agent reads an API", () => {
     expect([await t.status(), await t.scheduled()]).toEqual(["stale", []])
     await t.admit()
     expect([await t.status(), await t.scheduled(), await t.run()]).toEqual(["admitted", ["parcels-daily"], 200])
+  })
+
+  it("leaves the catalog when the integration is changed in place, and comes back once admitted", async () => {
+    const t = await admitted()
+    // Temporal's list names a schedule only some time after it is made, more on a busy machine.
+    const listed = () => expect.poll(t.scheduled, { timeout: 5000 }).toEqual(["parcels-daily"])
+    await listed()
+    const words = [{ id: "getParcel", description: "Other", classification: "internal" }]
+    expect((await t.change({ document: undefined, operations: words })).status).toBe(200)
+    expect([await t.status(), await t.scheduled(), await t.run()]).toEqual(["stale", [], 403])
+    await t.admit()
+    await listed()
+    expect([await t.status(), await t.run()]).toEqual(["admitted", 200])
+    // Its agent is in git, and names the tool that would go.
+    const gone = await t.change({ operations: [{ ...words[0], id: "listParcels" }] })
+    expect(await t.reason(gone)).toBe(
+      "agent refund-agent, in git, would no longer work: tool parcels.getParcel is not in the catalog"
+    )
+    expect(await t.status()).toBe("admitted")
   })
 
   it.each([

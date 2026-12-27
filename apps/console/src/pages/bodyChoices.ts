@@ -17,6 +17,8 @@ export interface FieldChoice {
   scale?: Scale
   /** The fixed value as typed. */
   value: string
+  /** What the agent is told of it instead of the document's words. */
+  description?: string
 }
 
 const NAME = /^[A-Za-z0-9_.-]{1,60}$/
@@ -48,7 +50,7 @@ export const fixedValue = (f: BodyField, text: string): Scalar | undefined => {
 }
 
 export interface BodyPayload {
-  arguments: Array<{ field: string; name: string; required?: true; scale?: Scale }>
+  arguments: Array<{ field: string; name: string; required?: true; scale?: Scale; description?: string }>
   fixed: Array<{ field: string; value: Scalar }>
 }
 
@@ -74,7 +76,8 @@ export const payloadOf = (
       field: f.field,
       name: c.name,
       ...(c.required ? { required: true as const } : {}),
-      ...(c.scale ? { scale: c.scale } : {})
+      ...(c.scale ? { scale: c.scale } : {}),
+      ...(c.description ? { description: c.description } : {})
     })
   }
   const names = out.arguments.map((a) => a.name)

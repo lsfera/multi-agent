@@ -1432,7 +1432,13 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       expect(await run(store.insertIntegration({ ...saved, baseUrl: "https://elsewhere.example" }))).toBe(false)
       expect(await run(store.insertIntegration({ ...saved, tenant: other }))).toBe(true)
       expect(await run(store.listIntegrations(tenant))).toEqual([saved])
+      const changed = { ...saved, title: "Parcels 2", updatedBy: "zed", updatedAt: "2026-12-14T10:00:00.000Z" }
+      expect(await run(store.updateIntegration(changed))).toBe(true)
+      expect(await run(store.updateIntegration({ ...changed, id: "unknown" }))).toBe(false)
+      expect(await run(store.listIntegrations(tenant))).toEqual([changed])
+      expect(await run(store.listIntegrations(other))).toEqual([{ ...saved, tenant: other }])
       await run(store.deleteIntegration(tenant, "parcels"))
+      expect(await run(store.updateIntegration(changed))).toBe(false)
       expect(await run(store.listIntegrations(tenant))).toEqual([])
       expect(await run(store.listIntegrations(other))).toHaveLength(1)
     })

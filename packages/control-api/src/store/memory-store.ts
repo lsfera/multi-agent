@@ -330,6 +330,13 @@ export class MemoryStore implements Store {
       this.integrations.set(key, i)
       return true
     })
+  updateIntegration = (i: ApiIntegration) =>
+    Effect.sync(() => {
+      const key = JSON.stringify([i.tenant, i.id])
+      if (!this.integrations.has(key)) return false
+      this.integrations.set(key, i)
+      return true
+    })
   deleteIntegration = (tenant: TenantId, id: string) =>
     Effect.sync(() => {
       this.integrations.delete(JSON.stringify([tenant, id]))

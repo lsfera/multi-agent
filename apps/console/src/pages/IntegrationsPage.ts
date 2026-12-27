@@ -11,7 +11,7 @@ import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, UiSchema, View } from "effect/ui"
 import { Html, HtmlFiles } from "effect/ui/html"
-import { CreateIntegration, DeleteIntegration, PreviewIntegration } from "../api/commands"
+import { DeleteIntegration, PreviewIntegration, SaveIntegration } from "../api/commands"
 import { GetIntegrations } from "../api/queries"
 import { freeId, slug } from "../forms"
 import { matches, paginate } from "../list"
@@ -31,12 +31,15 @@ import {
   SearchBox
 } from "../ui"
 import { type BodyField, defaultChoices, type FieldChoice, keepOf, payloadOf } from "./bodyChoices"
+import { fixedInAddress, goneFrom, savedChoices, savedOperations } from "./savedChoices"
 
 // ---- A saved integration ----
 
 type Integration = typeof ApiIntegrationViewSchema.Type
 
 const IntegrationCardMessage = UiSchema.TaggedEnum({
+  ClickedEdit: {},
+  ClosedEditor: {},
   ConfirmedDelete: {},
   SucceededDelete: {},
   Failed: { reason: Schema.String }
@@ -47,15 +50,19 @@ const IntegrationCard = Html.component({
   name: "IntegrationCard",
   props: Schema.Struct({
     integration: ApiIntegrationViewSchema,
-    canDelete: Schema.Boolean,
+    /** The keys an integration may send, for the form that changes this one. */
+    keys: IntegrationsViewSchema.fields.keys,
+    canChange: Schema.Boolean,
     /** Whether the reader has the Keys page, so the key this sends is a link to it. */
     canOpenKeys: Schema.Boolean
   }),
-  model: Schema.Struct({ error: Schema.NullOr(Schema.String) }),
+  model: Schema.Struct({ editing: Schema.Boolean, error: Schema.NullOr(Schema.String) }),
   message: IntegrationCardMessage
 }).make({
-  init: () => ({ error: null }),
+  init: () => ({ editing: false, error: null }),
   update: {
+    ClickedEdit: ($) => $.evolve({ editing: true, error: null }),
+    ClosedEditor: ($) => $.evolve({ editing: false }),
     ConfirmedDelete: ($) =>
       $.evolve({ error: null }).run(
         DeleteIntegration.make({ id: $.props.integration.id }).pipe(Command.match({
@@ -68,9 +75,20 @@ const IntegrationCard = Html.component({
   },
   view: (h, m) => {
     const i: Integration = h.props.integration
+    if (m.editing) {
+      return h.div(IntegrationWizard(h, {
+        key: `edit:${i.id}`,
+        props: { keys: h.props.keys, taken: [], initial: i },
+        onEmit: { Closed: () => IntegrationCardMessage.ClosedEditor() }
+      }))
+    }
     return h.div.class("card").attr("aria-label", `integration ${i.id}`).children(
       h.div(h.strong(i.id), " ", h.span.class("muted").children(i.title)),
-      h.div.class("muted").children(`${i.baseUrl} · created by ${i.createdBy} · version ${short(i.version)}`),
+      h.div.class("muted").children(
+        `${i.baseUrl} · created by ${i.createdBy}${i.updatedBy ? ` · changed by ${i.updatedBy}` : ""} · version ${
+          short(i.version)
+        }`
+      ),
       h.div.class("muted").children(
         !i.subscription
           ? "No key"
@@ -119,7 +137,8 @@ const IntegrationCard = Html.component({
         ))
       ),
       i.pack !== undefined && PartOfPack(h, i.pack),
-      h.props.canDelete && i.pack === undefined && h.div.class("row").children(
+      h.props.canChange && i.pack === undefined && h.div.class("row").children(
+        h.button.attr("type", "button").on("click", IntegrationCardMessage.ClickedEdit()).children("Edit"),
         ConfirmButton(h, {
           key: "delete",
           props: {
@@ -135,7 +154,7 @@ const IntegrationCard = Html.component({
   }
 })
 
-// ---- Making one ----
+// ---- Making one, or changing one ----
 
 const STEPS = ["Import", "Operations", "Describe", "Authentication", "Review"] as const
 const LEVELS: ReadonlyArray<Classification> = ["public", "internal", "confidential", "restricted"]
@@ -149,7 +168,8 @@ const FieldChoiceSchema = Schema.Struct({
   name: Schema.String,
   required: Schema.Boolean,
   scale: Schema.optionalKey(Scale),
-  value: Schema.String
+  value: Schema.String,
+  description: Schema.optionalKey(Schema.String)
 })
 
 /** What the administrator says about one operation. */
@@ -172,6 +192,8 @@ const WizardModel = Schema.Struct({
   step: Schema.Number,
   text: Schema.String,
   read: Schema.NullOr(Schema.Struct({ document: Schema.Unknown, preview: ApiPreviewSchema })),
+  /** The operations of the one that is changed, for as long as no document is read. None for a new one. */
+  saved: Schema.Array(ApiOperationSchema),
   id: Schema.String,
   /** A person wrote the name, so it no longer follows the document. */
   ownId: Schema.Boolean,
@@ -190,10 +212,52 @@ type WizardModel = typeof WizardModel.Type
 type Operation = typeof ApiOperationSchema.Type
 type Keys = typeof IntegrationsViewSchema.Type["keys"]
 
+const emptyWizard: WizardModel = {
+  step: 0,
+  text: "",
+  read: null,
+  saved: [],
+  id: "",
+  ownId: false,
+  baseUrl: "",
+  chosen: [],
+  said: {},
+  expanded: [],
+  needsKey: false,
+  header: DEFAULT_HEADER,
+  scheme: "",
+  secret: "",
+  error: null
+}
+/** The form filled in with what is saved. */
+const wizardOf = ({ baseUrl, id, subscription, tools }: Integration): WizardModel => ({
+  ...emptyWizard,
+  saved: savedOperations(tools),
+  id,
+  ownId: true,
+  baseUrl,
+  chosen: tools.map((t) => t.operationId),
+  said: Object.fromEntries(tools.map((t) => [t.operationId, {
+    description: t.description,
+    classification: t.classification,
+    ...(t.amountParam ? { amountParam: t.amountParam } : {}),
+    body: {},
+    keep: (t.keep ?? []).join(", ")
+  }])),
+  ...(subscription
+    ? {
+      needsKey: true,
+      header: subscription.scheme ? DEFAULT_HEADER : subscription.header,
+      scheme: subscription.scheme ?? "",
+      secret: subscription.secret
+    }
+    : {})
+})
+
 const isWrite = (o: Pick<Operation, "method">) => o.method !== "GET"
 const hostOf = (url: string) => URL.canParse(url) ? new URL(url).hostname : ""
 
-const offeredOf = (m: WizardModel) => m.read?.preview.operations ?? []
+const offeredOf = (m: WizardModel) => m.read?.preview.operations ?? m.saved
 const pickedOf = (m: WizardModel) => offeredOf(m).filter((o) => m.chosen.includes(o.id))
 const wordsFor = (m: WizardModel, o: Operation): Said =>
   m.said[o.id] ?? {
@@ -203,6 +267,8 @@ const wordsFor = (m: WizardModel, o: Operation): Said =>
     keep: ""
   }
 const bodyOf = (m: WizardModel, o: Operation) => o.fields ? payloadOf(o.fields, wordsFor(m, o).body) : undefined
+/** What the agent gives apart from a body that is chosen value by value. */
+const plainOf = (o: Operation) => o.parameters.filter((p) => p.in !== "body" || o.fields === undefined)
 /** The numbers the agent must give: what policy can read as the money at stake. */
 const amountsOf = (m: WizardModel, o: Operation) => {
   const body = bodyOf(m, o)
@@ -212,16 +278,19 @@ const amountsOf = (m: WizardModel, o: Operation) => {
       return f && (f.type === "number" || f.type === "integer") && (a.required || f.required)
     }).map((a) => a.name)
     : []
-  const others = o.parameters.filter((p) =>
-    p.in !== "body" && p.required && (p.type === "number" || p.type === "integer")
+  const others = plainOf(o).filter((p) => p.required && (p.type === "number" || p.type === "integer")).map((p) =>
+    p.name
   )
-    .map((p) => p.name)
   return [...others, ...offered]
 }
 const problemsOf = (m: WizardModel) =>
   pickedOf(m).flatMap((o) => {
     const body = bodyOf(m, o)
-    return body && "problem" in body ? [`${o.id}: ${body.problem}`] : []
+    if (body && "problem" in body) return [`${o.id}: ${body.problem}`]
+    const { amountParam } = wordsFor(m, o)
+    return amountParam && !amountsOf(m, o).includes(amountParam)
+      ? [`${o.id}: ${amountParam} is not a number the agent must give, so it cannot be the money at stake`]
+      : []
   })
 /** The secrets that may be sent to the base URL's host. */
 const usableOf = (m: WizardModel, keys: Keys) => keys.filter((k) => k.hosts.includes(hostOf(m.baseUrl)))
@@ -229,7 +298,8 @@ const usableOf = (m: WizardModel, keys: Keys) => keys.filter((k) => k.hosts.incl
 const keyOf = (m: WizardModel, keys: Keys) => usableOf(m, keys).some((k) => k.secret === m.secret) ? m.secret : ""
 const readyOf = (m: WizardModel, keys: Keys) =>
   [
-    m.read !== null && ID.test(m.id) && hostOf(m.baseUrl) !== "",
+    // One that is changed goes on without a document, but not past one that is given and not read yet.
+    (m.read !== null || (m.saved.length > 0 && m.text.trim() === "")) && ID.test(m.id) && hostOf(m.baseUrl) !== "",
     pickedOf(m).length > 0,
     pickedOf(m).every((o) => wordsFor(m, o).description.trim() !== "") && problemsOf(m).length === 0,
     !m.needsKey || ((m.scheme !== "" || m.header.trim() !== "") && keyOf(m, keys) !== ""),
@@ -271,6 +341,7 @@ const WizardMessage = UiSchema.TaggedEnum({
   UpdatedArgumentName: { ...OpField, name: Schema.String },
   ToggledArgumentRequired: { ...OpField, on: Schema.Boolean },
   ChoseScale: { ...OpField, scale: Schema.NullOr(Scale) },
+  UpdatedArgumentWords: { ...OpField, value: Schema.String },
   UpdatedFixedValue: { ...OpField, value: Schema.String },
   ClickedShowAll: Op,
   ClickedOnlyNeeded: Op,
@@ -281,7 +352,7 @@ const WizardMessage = UiSchema.TaggedEnum({
   ClickedBack: {},
   ClickedNext: {},
   ClickedSave: {},
-  SucceededCreate: {},
+  SucceededSave: {},
   Failed: { reason: Schema.String }
 })
 type WizardMessage = typeof WizardMessage.Type
@@ -363,7 +434,16 @@ const BodyChoices = (
             numeric &&
             h.select.attr("aria-label", `scale of ${f.field}`).value(c.scale === undefined ? "" : String(c.scale))
               .on("change", ({ value }) => WizardMessage.ChoseScale({ op, field, scale: scaleOf(value) }))
-              .children(SCALES.map(([v, text]) => h.option.key(text).attr("value", v).children(text)))
+              .children(SCALES.map(([v, text]) => h.option.key(text).attr("value", v).children(text))),
+            // Only where somebody said it before, in a pack or through the API.
+            c.description !== undefined &&
+            h.input.attrs({
+              "aria-label": `what the agent is told of ${f.field}`,
+              size: "40",
+              maxlength: "500",
+              placeholder: f.description ?? "the document says nothing"
+            }).value(c.description)
+              .on("input", ({ value }) => WizardMessage.UpdatedArgumentWords({ op, field, value }))
           ]
           : []),
         c.use === "fixed" && (
@@ -394,28 +474,18 @@ const BodyChoices = (
 /** From an OpenAPI document to the operations agents may call, step by step. */
 const IntegrationWizard = Html.component({
   name: "IntegrationWizard",
-  /** `taken`: the names integrations have. */
-  props: Schema.Struct({ keys: IntegrationsViewSchema.fields.keys, taken: Schema.Array(Schema.String) }),
+  props: Schema.Struct({
+    keys: IntegrationsViewSchema.fields.keys,
+    /** The names integrations have. */
+    taken: Schema.Array(Schema.String),
+    /** The one that is changed. `null`: a new one. */
+    initial: Schema.NullOr(ApiIntegrationViewSchema)
+  }),
   model: WizardModel,
   message: WizardMessage,
   events: WizardEvents
 }).make({
-  init: () => ({
-    step: 0,
-    text: "",
-    read: null,
-    id: "",
-    ownId: false,
-    baseUrl: "",
-    chosen: [],
-    said: {},
-    expanded: [],
-    needsKey: false,
-    header: DEFAULT_HEADER,
-    scheme: "",
-    secret: "",
-    error: null
-  }),
+  init: ($) => $.props.initial === null ? emptyWizard : wizardOf($.props.initial),
   update: {
     ChoseFiles: ($, { files: [file] }) =>
       file === undefined ? $.model : $.evolve({ read: null }).run(ReadOpenApiFile.make({ file })),
@@ -435,15 +505,33 @@ const IntegrationWizard = Html.component({
         }))
       )
     },
-    SucceededPreview: ($, { document, preview }) =>
-      $.evolve({
+    SucceededPreview: ($, { document, preview }) => {
+      const { initial } = $.props
+      if (initial !== null) {
+        const { chosen, said } = $.model
+        const there = preview.operations.filter((o) => !o.unsupported)
+        return $.evolve({
+          read: { document, preview },
+          chosen: there.map((o) => o.id).filter((id) => chosen.includes(id)),
+          said: {
+            ...said,
+            ...Object.fromEntries(there.flatMap((o) => {
+              const tool = initial.tools.find((t) => t.operationId === o.id)
+              const words = said[o.id]
+              return tool && words ? [[o.id, { ...words, body: savedChoices(tool, o.fields ?? []) }]] : []
+            }))
+          }
+        })
+      }
+      return $.evolve({
         read: { document, preview },
         // Short, since it begins the name of every tool; until a person writes it, it follows the document.
         id: $.model.ownId ? $.model.id : freeId(slug(preview.title).slice(0, 24).replace(/-+$/, ""), $.props.taken),
         baseUrl: preview.suggestedBaseUrl ?? "",
         chosen: [],
         said: {}
-      }),
+      })
+    },
     UpdatedId: ($, { value }) => $.evolve({ id: value, ownId: true }),
     UpdatedBaseUrl: ($, { value }) => $.evolve({ baseUrl: value }),
     ToggledOperation: ($, { on, op }) =>
@@ -468,6 +556,8 @@ const IntegrationWizard = Html.component({
       $.evolve({
         said: choose($.model, op, field, ({ scale: _, ...rest }) => scale === null ? rest : { ...rest, scale })
       }),
+    UpdatedArgumentWords: ($, { field, op, value }) =>
+      $.evolve({ said: choose($.model, op, field, (c) => ({ ...c, description: value })) }),
     UpdatedFixedValue: ($, { field, op, value }) =>
       $.evolve({ said: choose($.model, op, field, (c) => ({ ...c, value })) }),
     ClickedShowAll: ($, { op }) => $.evolve({ expanded: (e) => [...e.filter((x) => x !== op), op] }),
@@ -492,44 +582,55 @@ const IntegrationWizard = Html.component({
       readyOf($.model, $.props.keys) ? $.evolve({ step: (s) => Math.min(s + 1, STEPS.length - 1) }) : $.model,
     ClickedSave: ($) => {
       const m = $.model
-      if (m.read === null) return m
+      const { initial } = $.props
+      if (m.read === null && initial === null) return m
       const key = keyOf(m, $.props.keys)
+      const integration = {
+        id: m.id,
+        baseUrl: m.baseUrl,
+        ...(m.read === null ? {} : { document: m.read.document }),
+        operations: pickedOf(m).map((o) => {
+          const { amountParam, classification, description, keep } = wordsFor(m, o)
+          const chosen = bodyOf(m, o)
+          const always = m.read === null ? [] : fixedInAddress(initial?.tools.find((t) => t.operationId === o.id), o)
+          const body = chosen && "arguments" in chosen
+            ? { ...chosen, fixed: [...always, ...chosen.fixed] }
+            : always.length > 0
+            ? { fixed: always }
+            : {}
+          const kept = keepOf(keep)
+          return {
+            id: o.id,
+            description,
+            classification,
+            ...(amountParam ? { amountParam } : {}),
+            ...body,
+            ...(kept.length > 0 ? { keep: kept } : {})
+          }
+        }),
+        ...(m.needsKey
+          ? {
+            subscription: {
+              header: m.scheme ? "Authorization" : m.header,
+              secret: key,
+              ...(m.scheme ? { scheme: m.scheme } : {})
+            }
+          }
+          : {})
+      }
       return $.evolve({ error: null }).run(
-        CreateIntegration.make({
-          id: m.id,
-          baseUrl: m.baseUrl,
-          document: m.read.document,
-          operations: pickedOf(m).map((o) => {
-            const { amountParam, classification, description, keep } = wordsFor(m, o)
-            const body = bodyOf(m, o)
-            const kept = keepOf(keep)
-            return {
-              id: o.id,
-              description,
-              classification,
-              ...(amountParam ? { amountParam } : {}),
-              ...(body && "arguments" in body ? body : {}),
-              ...(kept.length > 0 ? { keep: kept } : {})
-            }
-          }),
-          ...(m.needsKey
-            ? {
-              subscription: {
-                header: m.scheme ? "Authorization" : m.header,
-                secret: key,
-                ...(m.scheme ? { scheme: m.scheme } : {})
-              }
-            }
-            : {})
-        }).pipe(Command.match({ onSuccess: () => WizardMessage.SucceededCreate(), onFailure: wizardFailed }))
+        SaveIntegration.make({ integration, existing: initial !== null }).pipe(
+          Command.match({ onSuccess: () => WizardMessage.SucceededSave(), onFailure: wizardFailed })
+        )
       )
     },
-    SucceededCreate: ($) => $.emit(WizardEvents.Closed()),
+    SucceededSave: ($) => $.emit(WizardEvents.Closed()),
     Failed: ($, { reason }) => $.evolve({ error: reason })
   },
   view: (h, m) => {
-    const { keys } = h.props
+    const { initial, keys } = h.props
     const offered = offeredOf(m)
+    const gone = initial !== null && m.read !== null ? goneFrom(initial.tools, offered) : []
     const picked = pickedOf(m)
     const usable = usableOf(m, keys)
     const key = keyOf(m, keys)
@@ -537,176 +638,204 @@ const IntegrationWizard = Html.component({
     const problems = problemsOf(m)
     const entry = (term: string, ...detail: View.Children<WizardMessage, never>) =>
       h.div.key(term).children(h.dt(term), h.dd(...detail))
-    return h.div.class("card").attr("aria-label", "new integration").children(
-      h.ol.class("steps").children(
-        STEPS.map((name, i) => h.li.key(name).attr("aria-current", i === m.step ? "step" : "false").children(name))
-      ),
-      m.step === 0 && h.div(
-        h.p.class("muted").children("An OpenAPI 3 document in JSON, up to 1 MiB."),
-        h.input.attrs({ type: "file", "aria-label": "OpenAPI file", accept: ".json,application/json" }).value("")
-          .on("change", ({ files }) => WizardMessage.ChoseFiles({ files })),
-        h.textarea.attrs({ "aria-label": "OpenAPI document", rows: "8" }).value(m.text)
-          .on("input", ({ value }) => WizardMessage.UpdatedText({ text: value })),
-        h.div.class("row").children(
-          h.button.attr("type", "button").disabled(m.text.trim() === "" || h.isRunning(PreviewIntegration))
-            .on("click", WizardMessage.ClickedRead()).children("Read document")
+    return h.div.class("card").attr("aria-label", initial ? `edit integration ${initial.id}` : "new integration")
+      .children(
+        initial !== null && h.p.class("muted").children(
+          "Saving makes a new version. A job whose agent uses this API leaves the catalog until a manager admits it again."
         ),
-        m.read !== null && h.p.class("muted").children(`${m.read.preview.title}: ${offered.length} operations.`),
-        m.read !== null && h.label(
-          "Name ",
-          h.input.attr("placeholder", "parcels").value(m.id)
-            .on("input", ({ value }) => WizardMessage.UpdatedId({ value })),
-          " ",
-          h.span.class("muted").children("lower-case letters, digits and dashes; tools are named after it")
+        h.ol.class("steps").children(
+          STEPS.map((name, i) => h.li.key(name).attr("aria-current", i === m.step ? "step" : "false").children(name))
         ),
-        m.read !== null && h.label(
-          "Base URL ",
-          h.input.attr("size", "50").value(m.baseUrl)
-            .on("input", ({ value }) => WizardMessage.UpdatedBaseUrl({ value }))
-        )
-      ),
-      m.step === 1 && h.div(
-        h.p.class("muted").children(
-          "Only the operations ticked here become tools. One added to the API later is not offered until you add it."
-        ),
-        h.div.class("row").children(
-          h.button.attr("type", "button").on("click", WizardMessage.ClickedSelectAll()).children("Select all"),
-          h.button.attr("type", "button").on("click", WizardMessage.ClickedSelectNone()).children("Select none")
-        ),
-        ...offered.map((o, i) =>
-          h.label.key(`${o.id} ${i}`).children(
-            h.input.attr("type", "checkbox").disabled(o.unsupported !== undefined).checked(m.chosen.includes(o.id))
-              .on("change", ({ checked }) => WizardMessage.ToggledOperation({ op: o.id, on: checked })),
+        m.step === 0 && h.div(
+          h.p.class("muted").children(
+            initial === null
+              ? "An OpenAPI 3 document in JSON, up to 1 MiB."
+              : "Without its document you can change the words, the sensitivity, the address and the key, and take operations "
+                + "away. To add one, or to take over what changed in the API, give its OpenAPI 3 document again: JSON, up to 1 MiB."
+          ),
+          h.input.attrs({ type: "file", "aria-label": "OpenAPI file", accept: ".json,application/json" }).value("")
+            .on("change", ({ files }) => WizardMessage.ChoseFiles({ files })),
+          h.textarea.attrs({ "aria-label": "OpenAPI document", rows: "8" }).value(m.text)
+            .on("input", ({ value }) => WizardMessage.UpdatedText({ text: value })),
+          h.div.class("row").children(
+            h.button.attr("type", "button").disabled(m.text.trim() === "" || h.isRunning(PreviewIntegration))
+              .on("click", WizardMessage.ClickedRead()).children("Read document")
+          ),
+          m.read !== null && h.p.class("muted").children(`${m.read.preview.title}: ${offered.length} operations.`),
+          (m.read !== null || initial !== null) && h.label(
+            "Name ",
+            h.input.attr("placeholder", "parcels").value(m.id).disabled(initial !== null)
+              .on("input", ({ value }) => WizardMessage.UpdatedId({ value })),
             " ",
-            h.strong(o.id),
-            " ",
-            h.span.class("muted").children(`${o.method} ${o.path}`),
-            " ",
-            o.unsupported !== undefined ? h.span.class("muted").children(`(${o.unsupported})`) : o.summary
+            initial === null &&
+              h.span.class("muted").children("lower-case letters, digits and dashes; tools are named after it")
+          ),
+          (m.read !== null || initial !== null) && h.label(
+            "Base URL ",
+            h.input.attr("size", "50").value(m.baseUrl)
+              .on("input", ({ value }) => WizardMessage.UpdatedBaseUrl({ value }))
           )
-        )
-      ),
-      m.step === 2 && h.div(
-        h.p.class("muted").children(
-          "A model reads these descriptions, and the parameter texts below them, which come from the document. Say "
-            + "how sensitive each answer is."
         ),
-        ...picked.map((o) => {
-          const words = wordsFor(m, o)
-          const op = o.id
-          return h.fieldset.key(o.id).attr("aria-label", o.id).children(
-            h.legend(o.id),
-            h.label(
-              "Description ",
-              h.input.attrs({ size: "60", maxlength: "500" }).value(words.description)
-                .on("input", ({ value }) => WizardMessage.UpdatedDescription({ op, value }))
-            ),
-            " ",
-            h.label(
-              "Sensitivity ",
-              h.select.value(words.classification)
-                .on("change", ({ value }) => {
-                  const classification = levelOf(value)
-                  return classification === undefined
-                    ? undefined
-                    : WizardMessage.ChoseClassification({ op, classification })
-                })
-                .children(LEVELS.map((l) => h.option.key(l).attr("value", l).children(l)))
-            ),
-            isWrite(o) && h.div(
-              h.p.class("muted").children(
-                `This one changes something (${o.method}): a person approves every call, and the tenant's cap on `
-                  + "what one call may move still holds."
-              ),
-              h.label(
-                "Money at stake ",
-                h.select.attr("aria-label", `money at stake in ${o.id}`).value(words.amountParam ?? "")
-                  .on("change", ({ value }) => WizardMessage.ChoseAmount({ op, param: value }))
-                  .children(
-                    h.option.key("").attr("value", "").children("none"),
-                    ...amountsOf(m, o).map((name) => h.option.key(name).attr("value", name).children(name))
-                  )
-              )
-            ),
-            ...o.parameters.filter((p) => p.in !== "body").map((p) =>
-              h.div.key(`param:${p.name}`).class("muted").children(
-                `${p.name} (${p.in}, ${p.type}${p.required ? ", required" : ""})${
-                  p.description ? `: ${p.description}` : ""
-                }`
-              )
-            ),
-            o.fields !== undefined &&
-              BodyChoices(h, o, o.fields, words.body, o.fields.length <= 20 || m.expanded.includes(o.id)),
-            h.label(
-              "Keep only these fields of the answer ",
-              h.input.attrs({
-                "aria-label": `answer fields kept by ${o.id}`,
-                size: "40",
-                placeholder: "all of it (or, say: id, url, status)"
-              }).value(words.keep).on("input", ({ value }) => WizardMessage.UpdatedKeep({ op, value }))
+        m.step === 1 && h.div(
+          h.p.class("muted").children(
+            initial !== null && m.read === null
+              ? "Untick what agents may no longer call. To add one, go back and give the API's document again."
+              : "Only the operations ticked here become tools. One added to the API later is not offered until you add it."
+          ),
+          gone.length > 0 && h.p.class("notice").children(
+            `The document no longer has ${gone.join(", ")} in a form that can be offered: saving takes ${
+              gone.length === 1 ? "it" : "them"
+            } away.`
+          ),
+          h.div.class("row").children(
+            h.button.attr("type", "button").on("click", WizardMessage.ClickedSelectAll()).children("Select all"),
+            h.button.attr("type", "button").on("click", WizardMessage.ClickedSelectNone()).children("Select none")
+          ),
+          ...offered.map((o, i) =>
+            h.label.class("line").key(`${o.id} ${i}`).children(
+              h.input.attr("type", "checkbox").disabled(o.unsupported !== undefined).checked(m.chosen.includes(o.id))
+                .on("change", ({ checked }) => WizardMessage.ToggledOperation({ op: o.id, on: checked })),
+              " ",
+              h.strong(o.id),
+              " ",
+              h.span.class("muted").children(`${o.method} ${o.path}`),
+              " ",
+              o.unsupported !== undefined ? h.span.class("muted").children(`(${o.unsupported})`) : o.summary
             )
           )
-        })
-      ),
-      m.step === 3 && h.div(
-        h.label(
-          h.input.attr("type", "checkbox").checked(m.needsKey)
-            .on("change", ({ checked }) => WizardMessage.ToggledNeedsKey({ on: checked })),
-          " This API needs a subscription key"
         ),
-        m.needsKey && h.label(
-          "Sent as ",
-          h.select.attr("aria-label", "how the key is sent").value(m.scheme)
-            .on("change", ({ value }) => WizardMessage.ChoseScheme({ scheme: schemeOf(value) }))
-            .children(
-              h.option.key("").attr("value", "").children("a header of its own"),
-              h.option.key("bearer").attr("value", "bearer").children("Authorization: Bearer (Stripe and most others)"),
-              h.option.key("basic").attr("value", "basic").children("Authorization: Basic, the key as user")
-            )
-        ),
-        m.needsKey && m.scheme === "" && h.label(
-          "Header ",
-          h.input.value(m.header).on("input", ({ value }) => WizardMessage.UpdatedHeader({ value }))
-        ),
-        m.needsKey && h.label(
-          "Secret ",
-          h.select.value(key).on("change", ({ value }) => WizardMessage.ChoseSecret({ value })).children(
-            h.option.key("").attr("value", "").disabled(true).children("choose a secret"),
-            ...usable.map((k) => h.option.key(k.secret).attr("value", k.secret).children(k.secret))
-          )
-        ),
-        m.needsKey && usable.length === 0 && h.p.class("muted").children(
-          `No secret may be sent to ${host}. The platform owner adds one under apiKeys in scopes.json.`
-        )
-      ),
-      m.step === 4 && h.dl(
-        entry("Name", m.id),
-        entry("Base URL", m.baseUrl),
-        entry("Key", m.needsKey ? `${key} ${m.scheme ? `as Authorization: ${m.scheme}` : `in ${m.header}`}` : "none"),
-        entry(
-          "Tools",
+        m.step === 2 && h.div(
+          h.p.class("muted").children(
+            "A model reads these descriptions, and the parameter texts below them, which come from the document. Say "
+              + "how sensitive each answer is."
+          ),
+          initial !== null && m.read === null && initial.tools.some((t) => t.method !== undefined) &&
+            h.p.class("muted").children(
+              "Which values of a body the agent gives, and which are fixed, stay as they are: to change that, go back and give the document again."
+            ),
           ...picked.map((o) => {
             const words = wordsFor(m, o)
-            return h.div.key(o.id).children(
-              `${o.method} ${o.path}: ${words.description} (${words.classification}${
-                isWrite(o) ? ", approval on every call" : ""
-              }${words.amountParam ? `, amount in ${words.amountParam}` : ""}${summaryOf(bodyOf(m, o))})`
+            const op = o.id
+            const tool = initial?.tools.find((t) => t.operationId === o.id)
+            const always = m.read === null ? tool?.fixed ?? [] : fixedInAddress(tool, o)
+            return h.fieldset.key(o.id).attr("aria-label", o.id).children(
+              h.legend(o.id),
+              h.label(
+                "Description ",
+                h.input.attrs({ size: "60", maxlength: "500" }).value(words.description)
+                  .on("input", ({ value }) => WizardMessage.UpdatedDescription({ op, value }))
+              ),
+              " ",
+              h.label(
+                "Sensitivity ",
+                h.select.value(words.classification)
+                  .on("change", ({ value }) => {
+                    const classification = levelOf(value)
+                    return classification === undefined
+                      ? undefined
+                      : WizardMessage.ChoseClassification({ op, classification })
+                  })
+                  .children(LEVELS.map((l) => h.option.key(l).attr("value", l).children(l)))
+              ),
+              isWrite(o) && h.div(
+                h.p.class("muted").children(
+                  `This one changes something (${o.method}): a person approves every call, and the tenant's cap on `
+                    + "what one call may move still holds."
+                ),
+                h.label(
+                  "Money at stake ",
+                  h.select.attr("aria-label", `money at stake in ${o.id}`).value(words.amountParam ?? "")
+                    .on("change", ({ value }) => WizardMessage.ChoseAmount({ op, param: value }))
+                    .children(
+                      h.option.key("").attr("value", "").children("none"),
+                      ...amountsOf(m, o).map((name) => h.option.key(name).attr("value", name).children(name))
+                    )
+                )
+              ),
+              always.length > 0 && h.div.class("muted").children(
+                `Fixed: ${always.map((x) => `${x.field} = ${String(x.value)}`).join(", ")}`
+              ),
+              ...plainOf(o).filter((p) => !always.some((x) => x.field === p.name)).map((p) =>
+                h.div.key(`param:${p.name}`).class("muted").children(
+                  `${p.name} (${p.in}, ${p.type}${p.required ? ", required" : ""})${
+                    p.description ? `: ${p.description}` : ""
+                  }`
+                )
+              ),
+              o.fields !== undefined &&
+                BodyChoices(h, o, o.fields, words.body, o.fields.length <= 20 || m.expanded.includes(o.id)),
+              h.label(
+                "Keep only these fields of the answer ",
+                h.input.attrs({
+                  "aria-label": `answer fields kept by ${o.id}`,
+                  size: "40",
+                  placeholder: "all of it (or, say: id, url, status)"
+                }).value(words.keep).on("input", ({ value }) => WizardMessage.UpdatedKeep({ op, value }))
+              )
             )
           })
+        ),
+        m.step === 3 && h.div(
+          h.label(
+            h.input.attr("type", "checkbox").checked(m.needsKey)
+              .on("change", ({ checked }) => WizardMessage.ToggledNeedsKey({ on: checked })),
+            " This API needs a subscription key"
+          ),
+          m.needsKey && h.label(
+            "Sent as ",
+            h.select.attr("aria-label", "how the key is sent").value(m.scheme)
+              .on("change", ({ value }) => WizardMessage.ChoseScheme({ scheme: schemeOf(value) }))
+              .children(
+                h.option.key("").attr("value", "").children("a header of its own"),
+                h.option.key("bearer").attr("value", "bearer").children(
+                  "Authorization: Bearer (Stripe and most others)"
+                ),
+                h.option.key("basic").attr("value", "basic").children("Authorization: Basic, the key as user")
+              )
+          ),
+          m.needsKey && m.scheme === "" && h.label(
+            "Header ",
+            h.input.value(m.header).on("input", ({ value }) => WizardMessage.UpdatedHeader({ value }))
+          ),
+          m.needsKey && h.label(
+            "Secret ",
+            h.select.value(key).on("change", ({ value }) => WizardMessage.ChoseSecret({ value })).children(
+              h.option.key("").attr("value", "").disabled(true).children("choose a secret"),
+              ...usable.map((k) => h.option.key(k.secret).attr("value", k.secret).children(k.secret))
+            )
+          ),
+          m.needsKey && usable.length === 0 && h.p.class("muted").children(
+            `No secret may be sent to ${host}. The platform owner adds one under apiKeys in scopes.json.`
+          )
+        ),
+        m.step === 4 && h.dl(
+          entry("Name", m.id),
+          entry("Base URL", m.baseUrl),
+          entry("Key", m.needsKey ? `${key} ${m.scheme ? `as Authorization: ${m.scheme}` : `in ${m.header}`}` : "none"),
+          entry(
+            "Tools",
+            ...picked.map((o) => {
+              const words = wordsFor(m, o)
+              return h.div.key(o.id).children(
+                `${o.method} ${o.path}: ${words.description} (${words.classification}${
+                  isWrite(o) ? ", approval on every call" : ""
+                }${words.amountParam ? `, amount in ${words.amountParam}` : ""}${summaryOf(bodyOf(m, o))})`
+              )
+            })
+          )
+        ),
+        ...(m.step === 2 ? problems.map((p) => h.p.key(p).class("error").children(p)) : []),
+        m.error !== null && h.p.class("error").attr("role", "alert").children(m.error),
+        h.div.class("row").children(
+          h.button.attr("type", "button").on("click", WizardMessage.ClickedBack())
+            .children(m.step === 0 ? "Cancel" : "Back"),
+          m.step < STEPS.length - 1
+            ? h.button.class("primary").attr("type", "button").disabled(!readyOf(m, keys))
+              .on("click", WizardMessage.ClickedNext()).children("Next")
+            : h.button.class("primary").attr("type", "button").disabled(h.isRunning(SaveIntegration))
+              .on("click", WizardMessage.ClickedSave()).children("Save integration")
         )
-      ),
-      ...(m.step === 2 ? problems.map((p) => h.p.key(p).class("error").children(p)) : []),
-      m.error !== null && h.p.class("error").attr("role", "alert").children(m.error),
-      h.div.class("row").children(
-        h.button.attr("type", "button").on("click", WizardMessage.ClickedBack())
-          .children(m.step === 0 ? "Cancel" : "Back"),
-        m.step < STEPS.length - 1
-          ? h.button.class("primary").attr("type", "button").disabled(!readyOf(m, keys))
-            .on("click", WizardMessage.ClickedNext()).children("Next")
-          : h.button.class("primary").attr("type", "button").disabled(h.isRunning(CreateIntegration))
-            .on("click", WizardMessage.ClickedSave()).children("Save integration")
       )
-    )
   }
 })
 
@@ -771,7 +900,7 @@ export const IntegrationsPage = Html.component({
             ),
             m.adding && IntegrationWizard(h, {
               key: "form:wizard",
-              props: { keys: view.keys, taken: view.integrations.map((i) => i.id) },
+              props: { keys: view.keys, taken: view.integrations.map((i) => i.id), initial: null },
               onEmit: { Closed: () => IntegrationsPageMessage.ClosedWizard() }
             }),
             view.integrations.length > 0 && h.div.key("find").class("row", "wrapping", "filters").children(
@@ -794,7 +923,12 @@ export const IntegrationsPage = Html.component({
             ...paged.items.map((integration) =>
               IntegrationCard(h, {
                 key: integration.id,
-                props: { integration, canDelete: view.canCreate, canOpenKeys: canOpen(h.props.user, "Keys") }
+                props: {
+                  integration,
+                  keys: view.keys,
+                  canChange: view.canCreate,
+                  canOpenKeys: canOpen(h.props.user, "Keys")
+                }
               })
             )
           )

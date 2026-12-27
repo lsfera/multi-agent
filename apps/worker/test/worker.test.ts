@@ -815,8 +815,14 @@ describe("the worker", () => {
         args: [{ agentId: "stock-assistant", tenant: "acme", requester: "dave", input: { question: "take your time" } }]
       })
       await expect.poll(() => prompts.length, { timeout: 20_000 }).toBe(1)
-      expect((await asCarol("/api/integrations/stock", "DELETE")).status).toBe(200)
-      await addStock("Items, described differently")
+      // Changed in place, as the console does, without the API's document.
+      const changed = await asCarol("/api/integrations/stock", "PUT", {
+        id: "stock",
+        baseUrl: upstreamUrl,
+        operations: [{ id: "listItems", description: "Items, described differently", classification: "internal" }],
+        subscription: { header: "x-stock-key", secret: "api-acme-stock" }
+      })
+      expect(changed.status).toBe(200)
 
       expect(await run).toMatchObject({ status: "parked" })
       expect(received).toEqual([])

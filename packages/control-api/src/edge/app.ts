@@ -45,6 +45,10 @@ const LARGE_ROUTES: ReadonlyMap<string, ReturnType<typeof limit>> = new Map([
   ["/api/integrations/preview", documentLimit],
   ["/api/packs", limit(1024 * 1024, "the file is larger than 1 MiB")]
 ])
+/** The limit for one request: an integration changed under its name brings its document too, or none. */
+const bodyLimitOf = (method: string, path: string) =>
+  LARGE_ROUTES.get(path) ??
+    (method === "PUT" && /^\/api\/integrations\/[^/]+$/.test(path) ? documentLimit : formLimit)
 /** What a run under way may still need of a person while its tenant is being moved elsewhere. Anything else is a read. */
 const WHILE_PAUSED: ReadonlySet<string> = new Set([
   "/api/approvals/:id/decision",
@@ -281,7 +285,7 @@ export function createApp(rawDeps: Deps) {
   // Everything below needs a user; every program asks Cedar. Deny by default.
   const api = new Hono()
   // A body is read before the person is known, so every route has a limit, a new one included.
-  api.use("*", (c, next) => (LARGE_ROUTES.get(c.req.path) ?? formLimit)(c, next))
+  api.use("*", (c, next) => bodyLimitOf(c.req.method, c.req.path)(c, next))
   // Whatever is not a read is refused for a tenant that does not work here, a new route included.
   const withUser = <A>(c: Context, f: (u: User) => Effect.Effect<A, ApiError, svc.ApiServices>) =>
     respond(
@@ -434,6 +438,10 @@ export function createApp(rawDeps: Deps) {
   api.post("/integrations", async (c) => {
     const body = await json(c)
     return withUser(c, (u) => integrations.createIntegration(u, body))
+  })
+  api.put("/integrations/:id", async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => integrations.updateIntegration(u, c.req.param("id"), body))
   })
   api.delete("/integrations/:id", (c) => withUser(c, (u) => integrations.deleteIntegration(u, c.req.param("id"))))
   api.get("/definitions", (c) => withUser(c, definitions.listDefinitions))

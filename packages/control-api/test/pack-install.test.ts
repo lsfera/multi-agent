@@ -390,6 +390,18 @@ describe("the parts of an installed pack", () => {
       const [late] = await Effect.runPromise(t.store.listJobDefinitions(acme))
       return { ...late!.job, name: "Mine" }
     }],
+    ["integration", "PUT", "/api/integrations/parcels", async (t) => {
+      const [saved] = await Effect.runPromise(t.store.listIntegrations(acme))
+      const { baseUrl, id, subscription, tools } = saved!
+      const operations = tools.map(({ amountParam, classification, keep, operationId }) => ({
+        id: operationId,
+        description: "Mine",
+        classification,
+        ...(amountParam ? { amountParam } : {}),
+        ...(keep ? { keep } : {})
+      }))
+      return { id, baseUrl, subscription, operations }
+    }],
     // In an order in which each can be deleted once it is nobody's part.
     ["job", "DELETE", "/api/definitions/jobs/acme-late-parcels"],
     ["job", "DELETE", "/api/definitions/jobs/acme-parcel-lost"],
