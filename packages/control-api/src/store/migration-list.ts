@@ -381,5 +381,15 @@ export const migrations: readonly Migration[] = [
       // From when it was asked. None for the approvals of before, and for those that a worker of before asks for.
       `ALTER TABLE approvals ADD COLUMN IF NOT EXISTS wait_ms bigint`
     ]
+  },
+  {
+    version: 31,
+    name: "which approvals a channel was told of",
+    statements: [
+      `ALTER TABLE approvals ADD COLUMN IF NOT EXISTS told_at timestamptz`,
+      // The runner's transaction rules out CONCURRENTLY, and only what waits for an answer is in it.
+      `-- squawk-ignore require-concurrent-index-creation
+       CREATE INDEX IF NOT EXISTS approvals_untold ON approvals (tenant) WHERE status = 'pending' AND told_at IS NULL`
+    ]
   }
 ]

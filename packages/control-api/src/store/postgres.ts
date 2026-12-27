@@ -336,6 +336,8 @@ const versionMeta = (r: typeof VersionMetaRow.Type): VersionMeta => ({
 
 const APPROVAL_COLS =
   "id, run_id, tenant, requester, amount::float8 AS amount, status, tool, tool_description, summary, asked_at, wait_ms::float8 AS wait_ms, decided_by, decided_at, reason"
+/** `soonestFirst` (store-rules.ts), as PostgreSQL says it. */
+const SOONEST_FIRST = "asked_at + wait_ms * interval '1 millisecond' NULLS FIRST, asked_at NULLS FIRST, id"
 
 /**
  * How runs are grouped for a dashboard: `by` is what `grouping(slot, job, agent)` says of a row, 0 for each column that it
@@ -1043,11 +1045,21 @@ export class PostgresStore implements Store {
       `SELECT ${APPROVAL_COLS} FROM approvals WHERE tenant = $1 AND ($2::text IS NULL OR status = $2)
         AND (status <> 'pending' OR NOT EXISTS (SELECT 1 FROM runs WHERE runs.id = approvals.run_id
           AND runs.status IN ('succeeded', 'failed', 'cancelled')))
-       ORDER BY status = 'pending' DESC, decided_at DESC NULLS LAST,
-         asked_at + wait_ms * interval '1 millisecond' NULLS FIRST, asked_at NULLS FIRST, id LIMIT $3`,
+       ORDER BY status = 'pending' DESC, decided_at DESC NULLS LAST, ${SOONEST_FIRST} LIMIT $3`,
       [tenant, status ?? null, MAX_APPROVALS]
     )
       .pipe(Effect.flatMap(approvalRows), Effect.map((rows) => rows.map(approvalFrom)))
+  listUntoldApprovals = (tenant: TenantId) =>
+    this.q(
+      `SELECT ${APPROVAL_COLS} FROM approvals WHERE tenant = $1 AND status = 'pending' AND told_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.id = approvals.run_id
+          AND runs.status IN ('succeeded', 'failed', 'cancelled'))
+       ORDER BY ${SOONEST_FIRST} LIMIT $2`,
+      [tenant, MAX_APPROVALS]
+    )
+      .pipe(Effect.flatMap(approvalRows), Effect.map((rows) => rows.map(approvalFrom)))
+  approvalsTold = (ids: ReadonlyArray<ApprovalId>) =>
+    this.q("UPDATE approvals SET told_at = now() WHERE id = ANY($1) AND told_at IS NULL", [ids]).pipe(Effect.asVoid)
   listRunApprovals = (runId: RunId) =>
     this.q(`SELECT ${APPROVAL_COLS} FROM approvals WHERE run_id = $1 ORDER BY id`, [runId])
       .pipe(Effect.flatMap(approvalRows), Effect.map((rows) => rows.map(approvalFrom)))

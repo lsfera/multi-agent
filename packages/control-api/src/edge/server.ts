@@ -11,6 +11,7 @@ import { poolQueryable } from "../store/migrations"
 import { PostgresStore } from "../store/postgres"
 import { MemoryStore, seedDemo, type Store } from "../store/store"
 import { createApp, type Deps } from "./app"
+import { chatChannels } from "./channel"
 import { RecordingController, requireGuarded, type RunController, temporalControllerScoped } from "./controller"
 import type { ChangeBus } from "./events"
 import { createHookApp } from "./hooks"
@@ -78,6 +79,8 @@ const main = Effect.scoped(Effect.gen(function*() {
   const namespaces = yield* Config.String("TEMPORAL_NAMESPACE").pipe(Config.withDefault("default"))
   // Where the console sends a reader for a run's trace, for example http://localhost:16686 (Jaeger).
   const traceUi = yield* Config.option(Config.URL("TRACE_UI_URL"))
+  // Where people open the console: a message in a chat channel leads there (scopes.json, `approvalsChannel`).
+  const consoleUrl = yield* Config.option(Config.URL("CONSOLE_URL"))
 
   // DATABASE_URL selects Postgres (schema created at startup); otherwise the in-memory store, empty unless
   // SAMPLE_DATA=on asks for the sample runs and approval the browser tests read. They have no workflow behind them.
@@ -169,6 +172,11 @@ const main = Effect.scoped(Effect.gen(function*() {
   const { jobs, scopes, ...catalogs } = yield* deployedContent(secrets)
   // Where each tenant has a Temporal namespace (TEMPORAL_NAMESPACE with {tenant}), those of scopes.json do.
   const tenants = Object.keys(scopes.tenants).map(tenantId)
+  // Found out here, and not when the first approval waits.
+  for (const [tenant, { approvalsChannel }] of Object.entries(scopes.tenants)) {
+    if (approvalsChannel === undefined || (yield* secrets.get(approvalsChannel)).length > 0) continue
+    yield* Effect.logWarning(`nobody is told of the approvals of ${tenant}: the secret ${approvalsChannel} is not set`)
+  }
   const controller: RunController = yield* Option.match(temporal, {
     onNone: () => Effect.succeed<RunController>(new RecordingController()),
     onSome: () =>
@@ -202,6 +210,8 @@ const main = Effect.scoped(Effect.gen(function*() {
         ...(Option.isSome(traceUi) && ["http:", "https:"].includes(traceUi.value.protocol)
           ? { traceUiUrl: traceUi.value.href }
           : {}),
+        channels: chatChannels(secrets),
+        ...(Option.isSome(consoleUrl) ? { consoleUrl: consoleUrl.value.href } : {}),
         telemetry: TelemetryLive("agent-control-api")
       })
     ),
@@ -265,6 +275,9 @@ const main = Effect.scoped(Effect.gen(function*() {
       Effect.tryPromise({ try: () => app.deliverEvents(), catch: (cause) => new Unavailable({ cause }) })
     )
   ).pipe(Effect.forkScoped)
+  // On a round of its own, as a channel may take its time, and not on a nudge: what a team of agents asks for within a few
+  // seconds is one message.
+  yield* again("telling of approvals", () => app.tellOfApprovals(), "10 seconds")
   // Which tenants are owed a check is known to each instance alone, so each tries its own (the check itself is locked).
   yield* Effect.tryPromise({ try: () => app.retrySchedules(), catch: (cause) => new Unavailable({ cause }) }).pipe(
     Effect.catch((e) => Effect.logWarning("checking schedules again failed", e)),

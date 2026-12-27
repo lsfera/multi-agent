@@ -269,6 +269,12 @@ export interface ApprovalStore {
    * whose run has ended (its time was up, the run was killed) is neither.
    */
   listApprovals(tenant: TenantId, status?: Approval["status"]): Effect.Effect<ReadonlyArray<Approval>, Unavailable>
+  /**
+   * Those a person can still decide that the tenant's channel was not told of, in the same order and as many at most
+   * (`service/notices.ts`).
+   */
+  listUntoldApprovals(tenant: TenantId): Effect.Effect<ReadonlyArray<Approval>, Unavailable>
+  approvalsTold(ids: ReadonlyArray<ApprovalId>): Effect.Effect<void, Unavailable>
   /** The approvals one run asked for. */
   listRunApprovals(runId: RunId): Effect.Effect<ReadonlyArray<Approval>, Unavailable>
   getApproval(id: ApprovalId): Effect.Effect<Approval | undefined, Unavailable>

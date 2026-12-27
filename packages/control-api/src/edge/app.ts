@@ -90,6 +90,10 @@ export interface Deps {
   ingestToken?: string
   /** A credential per tenant, for that tenant's workers: what one reports or reads is that tenant's, nothing else. */
   ingestTokens?: Readonly<Record<string, string>>
+  /** Where a tenant's chat channel is told that approvals wait. Absent: nobody is told. */
+  channels?: svc.Channels
+  /** Where people open the console, for a message that leads there. */
+  consoleUrl?: string
   /** Where a person opens a trace (a Jaeger address). Absent: the run view shows the trace id only. */
   traceUiUrl?: string
   /** Cedar evaluation. Defaults to the repo policies (POLICY_DIR overrides); tests may supply another. */
@@ -500,6 +504,9 @@ export function createApp(rawDeps: Deps) {
   })
 
   app.route("/api", api)
+  const tellOfApprovals = deps.channels === undefined
+    ? Effect.void
+    : svc.approvalNotices(deps.channels, deps.consoleUrl)
   // `ready` builds the layers now (bad policy or config fails at startup, not on the first request); `dispose` releases them.
   return Object.assign(app, {
     store: deps.store,
@@ -522,6 +529,8 @@ export function createApp(rawDeps: Deps) {
       runtime.runPromise(
         svc.deliverEvents([...(rawDeps.eventHandlers ?? [svc.logHandler]), svc.turnHandler(deps.controller)])
       ).then(() => undefined),
+    /** Tells each tenant's chat channel of the approvals that wait and that it was not told of. */
+    tellOfApprovals: () => runtime.runPromise(tellOfApprovals),
     /** Gives the places that came free with nobody to say so to the runs that wait for their turn. */
     giveTurns: () => runtime.runPromise(svc.sweepTurns),
     /** Measures what the groups of worker machines follow, and what waits for a person to look at it. */

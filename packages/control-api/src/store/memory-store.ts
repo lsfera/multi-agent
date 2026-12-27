@@ -673,6 +673,10 @@ export class MemoryStore implements Store {
         )
       ].slice(0, MAX_APPROVALS)
     })
+  private readonly told = new Set<ApprovalId>()
+  listUntoldApprovals = (tenant: TenantId) =>
+    Effect.map(this.listApprovals(tenant, "pending"), (waiting) => waiting.filter((a) => !this.told.has(a.id)))
+  approvalsTold = (ids: ReadonlyArray<ApprovalId>) => Effect.sync(() => ids.forEach((id) => this.told.add(id)))
   listRunApprovals = (runId: RunId) => Effect.sync(() => [...this.approvals.values()].filter((a) => a.runId === runId))
   getApproval = (id: ApprovalId) => Effect.sync(() => this.approvals.get(id))
   insertApprovalIfAbsent = (a: Approval) => Effect.sync(() => {
