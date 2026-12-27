@@ -19,7 +19,7 @@ import {
   PluginsSchema,
   RunDetailSchema,
   RunSchema,
-  TenantSettingsSchema
+  SettingsViewSchema
 } from "@agent-platform/contracts"
 import { Effect, Layer, Schema } from "effect"
 import { Query } from "effect/ui"
@@ -291,13 +291,13 @@ export class GetAgents extends Query.Service<GetAgents>()("console/GetAgents", {
 }
 
 export class GetSettings extends Query.Service<GetSettings>()("console/GetSettings", {
-  success: TenantSettingsSchema,
+  success: SettingsViewSchema,
   error: ApiFailure,
   staleTime: 0,
   refetchInterval: SAFETY_NET,
   reactivityKeys: () => ["settings"]
 }) {
-  static readonly layer = this.toLayer(Effect.map(get("/api/settings", TenantSettingsSchema), (f) => () => f))
+  static readonly layer = this.toLayer(Effect.map(get("/api/settings", SettingsViewSchema), (f) => () => f))
 }
 
 /** Who is signed in, and whether their organization works here: read again, as it may be moved while they are at work. */

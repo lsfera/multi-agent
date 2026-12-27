@@ -502,14 +502,16 @@ https://<name>/#/approvals
 - Slack, Mattermost and Google Chat take it as it is (`POST` with `{"text": "…"}`). Teams wants a card, so it needs something in
   between.
 - **A channel that takes no message** is tried again after 10 seconds, then a little less often each time, up to every 10
-  minutes. The API's log says why, without the address. Nobody else hears of it: a run does not wait for the channel.
+  minutes. The API's log says why, without the address. A run does not wait for the channel. When an approval still waits
+  and its channel was not told within a minute, the page **Installation** names the tenant, and the tenant's own settings say
+  so too. A channel that fails with no approval waiting shows nowhere.
 - Another address holds from the next message on, without a restart. Without `CONSOLE_URL` the message has no link.
 
 ## Seeing the whole installation
 
 The console has a page for whoever runs the platform, **Installation**: what every tenant has going now, how many runs
 each had and how they ended over a day up to a year, the pools with their busiest tenant, the machines with tool servers and when each
-was last heard, tenants being moved, and events that could not be delivered. Nobody has it until you name a group of your sign-in
+was last heard, tenants being moved, chat channels that take no message, and events that could not be delivered. Nobody has it until you name a group of your sign-in
 provider:
 
 ```

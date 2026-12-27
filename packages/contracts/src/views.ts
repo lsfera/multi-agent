@@ -23,6 +23,7 @@ export const UserSchema = Schema.Struct({
   /** One of those who run the platform: may see the installation's dashboard. It gives nothing else, in no tenant. */
   installation: Schema.optional(Schema.Boolean)
 })
+const Whole = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))
 /**
  * The most one tool call may move, in whole units of the tool's currency. No approval lifts it. A tenant admin sets it,
  * or turns it off (`amountCapped: false`, the number kept); a tenant that never did is capped at this default.
@@ -38,6 +39,15 @@ export const TenantSettingsSchema = Schema.Struct({
   separationOfDuties: Schema.Boolean,
   amountCapped: Schema.Boolean,
   amountCap: AmountCapSchema
+})
+/** What the console's page of a tenant's settings shows. */
+export const SettingsViewSchema = Schema.Struct({
+  ...TenantSettingsSchema.fields,
+  /**
+   * The tenant has a chat channel that is told when an approval waits. `untold`: how many wait that it should have been
+   * told of by now and was not, `since` when the first was asked for. Absent: it has none.
+   */
+  channel: Schema.optional(Schema.Struct({ untold: Whole, since: Schema.optional(Schema.String) }))
 })
 /**
  * A tenant that is being moved to another installation (`paused` where it leaves, `arriving` where it goes), or that
@@ -57,7 +67,6 @@ export const MeSchema = Schema.Struct({
 
 // ---- Dashboards ----
 
-const Whole = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))
 /** The last 24 hours by the hour; 7, 30 or 90 days by the day; 12 months by the month. */
 export const DashboardPeriodSchema = Schema.Literals(["24h", "7d", "30d", "90d", "12m"])
 /** What some runs add up to. */
@@ -161,7 +170,12 @@ export const InstallationNowSchema = Schema.Struct({
     since: Schema.String
   })),
   /** Events that could not be delivered, tried again now and then. */
-  undelivered: Whole
+  undelivered: Whole,
+  /**
+   * Tenants whose chat channel was not told of approvals that wait, as it should have been by now: how many, and since
+   * when the first waits. Absent: none.
+   */
+  channels: Schema.optional(list(Schema.Struct({ id: Schema.String, untold: Whole, since: Schema.String })))
 })
 export type DashboardPeriod = typeof DashboardPeriodSchema.Type
 export type Tally = typeof TallySchema.Type

@@ -261,6 +261,13 @@ export interface AuditStore {
   appendAuditOnce(entry: AuditEntry): Effect.Effect<boolean, Unavailable>
 }
 
+export interface UntoldApprovals {
+  readonly tenant: TenantId
+  readonly untold: number
+  /** An ISO time. */
+  readonly since: string
+}
+
 /** Approvals and their delivery to the run. */
 export interface ApprovalStore {
   /**
@@ -275,6 +282,14 @@ export interface ApprovalStore {
    */
   listUntoldApprovals(tenant: TenantId): Effect.Effect<ReadonlyArray<Approval>, Unavailable>
   approvalsTold(ids: ReadonlyArray<ApprovalId>): Effect.Effect<void, Unavailable>
+  /**
+   * Which of these tenants have approvals that their channel was not told of although they were asked for `ms` ago or
+   * longer, by the store's clock: how many, and when the first was asked for.
+   */
+  countUntoldApprovals(
+    tenants: ReadonlyArray<TenantId>,
+    ms: number
+  ): Effect.Effect<ReadonlyArray<UntoldApprovals>, Unavailable>
   /** The approvals one run asked for. */
   listRunApprovals(runId: RunId): Effect.Effect<ReadonlyArray<Approval>, Unavailable>
   getApproval(id: ApprovalId): Effect.Effect<Approval | undefined, Unavailable>

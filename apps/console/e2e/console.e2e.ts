@@ -236,6 +236,7 @@ test("tenant admin changes separation of duties and the amount cap", async ({ pa
   await expect(page.getByLabel("build an agent")).toContainText("next")
   await page.getByRole("navigation").getByRole("link", { name: "Tenant settings" }).click()
   await expect(page.getByRole("heading", { name: "Tenant settings" })).toBeVisible()
+  await expect(page.getByText("Nobody: approvers find it in the console, when they look.")).toBeVisible()
   const box = page.getByRole("checkbox", { name: "Separation of duties: nobody can approve their own request" })
   await expect(box).toBeChecked()
   await box.uncheck()

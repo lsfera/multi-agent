@@ -106,6 +106,24 @@ const moves = (h: H, { moves: all }: InstallationNow) =>
     )
   )
 
+const channels = (h: H, all: NonNullable<InstallationNow["channels"]>) =>
+  h.section.key("channels").children(
+    h.h2("Chat channels that take no message"),
+    h.p.class("muted").children(
+      "These tenants have approvals that wait, and their chat channel could not be told. It is tried again, at least every 10 minutes. The API's log says why."
+    ),
+    h.table.class("stack", "numbers").children(
+      head(h, ["Tenant", "Approvals not told of", "The first asked for"]),
+      h.tbody(all.map((c) =>
+        h.tr.key(c.id).children(
+          Cell(h, "Tenant").children(c.id),
+          Cell(h, "Approvals not told of").children(c.untold.toLocaleString()),
+          Cell(h, "The first asked for").children(when(h, c.since, `channel ${c.id} `))
+        )
+      ))
+    )
+  )
+
 /** What all tenants have going and what it came to, for whoever runs the platform: their names, and numbers. */
 export const InstallationPage = Html.component({
   name: "InstallationPage",
@@ -146,6 +164,7 @@ export const InstallationPage = Html.component({
               )
             ),
             tenants(h, n),
+            n.channels !== undefined && n.channels.length > 0 && channels(h, n.channels),
             pools(h, n),
             n.machines.length > 0 && machines(h, n),
             n.moves.length > 0 && moves(h, n)
