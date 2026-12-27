@@ -186,6 +186,13 @@ export interface LedgerStore {
   completeWrite(tenant: string, key: string, result: Record<string, unknown>): Effect.Effect<void, Unavailable>
 }
 
+type RunInputEvent = Extract<RunEvent, { kind: "input" }>
+/** In characters, as the entry is kept. A person's message is 4000 at most (`MAX_MESSAGE`). */
+export const MAX_LISTED_INPUT = 10_000
+/** Of the first entries of runs, what each was started with. */
+export const inputsOf = (first: ReadonlyArray<RunEvent>): ReadonlyMap<RunId, RunInputEvent["input"]> =>
+  new Map(first.flatMap((e) => e.kind === "input" ? [[e.runId as RunId, e.input] as const] : []))
+
 /** Runs and their record. */
 export interface RunStore {
   /** One page of the tenant's runs, newest first; `before` is the last run of the page before. */
@@ -225,6 +232,11 @@ export interface RunStore {
   countQueuedRuns(tenant: TenantId): Effect.Effect<number, Unavailable>
   /** The run record, in the order it was written. */
   listRunEvents(runId: RunId): Effect.Effect<ReadonlyArray<RunEvent>, Unavailable>
+  /**
+   * What each of these runs was started with: the first entry of its record. Left out: a run that has none yet, and one
+   * whose entry is longer than `MAX_LISTED_INPUT`, since a list of runs is no place to read it.
+   */
+  listRunInputs(runIds: ReadonlyArray<RunId>): Effect.Effect<ReadonlyMap<RunId, RunInputEvent["input"]>, Unavailable>
   /** Stores an entry once: the same id again changes nothing. */
   appendRunEvent(e: RunEvent): Effect.Effect<void, Unavailable>
 }

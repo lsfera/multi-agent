@@ -96,7 +96,8 @@ again. **Restore layout** puts everything back as it first was, the menu too. Yo
 
 ## Reading a run
 
-**Runs** lists every run you may read, newest first. **Waiting for a person** and **Failed or stopped** narrow the list,
+**Runs** lists every run you may read, newest first: the name of its job, the first signs of its id, and under them what
+it was started with, such as the first message of a chat. **Waiting for a person** and **Failed or stopped** narrow the list,
 and you can search by run, agent, person or subject. The page of a run follows it live:
 
 - **Input** and **Result**: what it was given and what it answered;

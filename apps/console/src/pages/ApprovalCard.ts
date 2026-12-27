@@ -1,4 +1,4 @@
-import { ApprovalSchema } from "@agent-platform/contracts"
+import { ApprovalSchema, readRunId } from "@agent-platform/contracts"
 import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, UiSchema } from "effect/ui"
@@ -111,7 +111,7 @@ export const ApprovalCard = Html.component({
       ),
       h.props.onRun !== true && h.div.children(
         RunLink(h, approval.runId, "See what the run did so far"),
-        h.span.class("muted").children(` ${approval.runId}`)
+        h.span.class("muted").children(` ${readRunId(approval.runId).short}`)
       ),
       h.props.own === true
         ? h.p.class("notice").children(

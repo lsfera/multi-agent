@@ -12,6 +12,7 @@ import {
   machineText,
   partlyInstalled,
   reachText,
+  runName,
   scheduleText,
   shareText,
   slotText,
@@ -60,7 +61,7 @@ describe("words", () => {
     expect(valueText("year", 2026)).toBe("2026")
     expect(valueText("orderNumber", 1234567)).toBe("1234567")
     expect(valueText("item", "I-1")).toBe("I-1")
-    expect(aboutRun(run({ summary: { year: 2026, amount: 0 } }))).toBe("2026 · 0")
+    expect(aboutRun({ ...run(), about: { year: 2026, amount: 0 } })).toBe("Year: 2026 · Amount: 0")
   })
   it("says a status, and why a run ended when the status does not", () => {
     expect(statusText("waiting_input")).toBe("waiting for an answer")
@@ -71,8 +72,22 @@ describe("words", () => {
     expect(whyEnded(run({ status: "failed", outcome: "step_limit" }))).toBe("step limit")
   })
   it("tells runs apart by what they were started with", () => {
-    expect(aboutRun(run())).toBe("")
-    expect(aboutRun(run({ summary: { orderId: "order-1", amount: 12, outcome: "x", test: "t" } }))).toBe("order-1 · 12")
+    // The versions it is held to say nothing to a person.
+    expect(aboutRun(run({ summary: { spec: "sha256:97e6", job: "sha256:3023" } }))).toBe("")
+    expect(aboutRun({ ...run(), about: { message: "how can you help me?" } })).toBe("how can you help me?")
+    expect(aboutRun({ ...run(), about: { orderId: "order-1", amount: 12, urgent: true } }))
+      .toBe("Order id: order-1 · Amount: 12 · Urgent: yes")
+  })
+  it("calls a run by its job, a member and a trial by the agent, and an id it does not know as it is", () => {
+    const jobs = [{ id: "trip-chat", name: "Plan a trip" }]
+    const unique = "83b306b1-6aa7-489b-8a3f-e4eecb1c3f30"
+    const named = (id: string, over: Partial<Run> = {}) => runName(run({ id: RunIdSchema.make(id), ...over }), jobs)
+    expect(named(`run-trip-chat-${unique}`)).toEqual({ name: "Plan a trip", mark: "83b306b1" })
+    expect(named(`run-other-${unique}`)).toEqual({ name: "other", mark: "83b306b1" }) // a job that is gone
+    expect(named(`run-trip-chat-${unique}.2.0`, { parent: RunIdSchema.make(`run-trip-chat-${unique}`) }))
+      .toEqual({ name: "refund-agent", mark: "83b306b1.2.0" })
+    expect(named(`trial-refund-agent-${unique}`)).toEqual({ name: "refund-agent", mark: "83b306b1" })
+    expect(named("run-1")).toEqual({ name: "run-1" })
   })
   it("names what a key is for, and leaves a name it does not know", () => {
     expect(slotText("llm.anthropic.apiKey")).toBe("Model key: Anthropic")

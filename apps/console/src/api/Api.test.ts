@@ -1,10 +1,9 @@
-import { JobsSchema, RunDetailSchema } from "@agent-platform/contracts"
+import { JobsSchema, RunDetailSchema, RunsSchema } from "@agent-platform/contracts"
 import { Effect, Exit, Fiber, Layer, Schema, Stream } from "effect"
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { TestClock } from "effect/testing"
 import { describe, expect, it } from "vitest"
 import { Api, ApiFailure, Token } from "./Api"
-import { RunsSchema } from "./queries"
 
 const run = {
   id: "r1",

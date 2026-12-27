@@ -5,8 +5,7 @@ import { Html } from "effect/ui/html"
 import { GetAgentTests, GetDefinitions, GetJobs, GetRuns } from "../api/queries"
 import { pageHref } from "../nav"
 import { AppRoute } from "../routes"
-import { Badge, Cell, failureText, Loading, PageHeader, Problem, RunLink, when } from "../ui"
-import { aboutRun } from "../words"
+import { Badge, Cell, failureText, Loading, PageHeader, Problem, RunCell, when } from "../ui"
 import { type BuildFacts, buildSteps, needsManager } from "./home"
 
 type H = Html.H<never>
@@ -133,17 +132,13 @@ export const HomePage = Html.component({
       admin && h.h2("Latest runs"),
       admin && (recent.length === 0
         ? h.p.class("muted").children("No runs yet. A trial of an agent is the first.")
-        : h.table.class("stack").children(
+        : h.table.class("clickable", "stack").children(
           h.thead(h.tr(
-            ["Run", "About", "Agent", "Status", "Started"].map((c) => h.th.key(c).attr("scope", "col").children(c))
+            ["Run", "Agent", "Status", "Started"].map((c) => h.th.key(c).attr("scope", "col").children(c))
           )),
           h.tbody(recent.map((r) =>
             h.tr.key(r.id).children(
-              Cell(h, "Run").children(
-                RunLink(h, r.id),
-                r.trial === true && [" ", Badge(h, r.summary.test === undefined ? "trial" : "test")]
-              ),
-              Cell(h, "About").children(aboutRun(r)),
+              RunCell(h, r, jobs.value),
               Cell(h, "Agent").children(r.agentId),
               Cell(h, "Status").children(Badge(h, r.status)),
               Cell(h, "Started").children(when(h, r.startedAt))

@@ -112,6 +112,7 @@ export function withChangeEvents(inner: Store, hub: ChangeBus): Store {
     claimWrite: (w) => inner.claimWrite(w), // nothing the console shows
     completeWrite: (t, k, r) => inner.completeWrite(t, k, r),
     listRunEvents: (id) => inner.listRunEvents(id),
+    listRunInputs: (ids) => inner.listRunInputs(ids),
     appendRunEvent: (e) =>
       inner.appendRunEvent(e).pipe(
         Effect.tap(() =>

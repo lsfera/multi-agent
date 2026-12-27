@@ -52,6 +52,7 @@ import type {
   TestRun,
   VersionMeta
 } from "./store"
+import { inputsOf, MAX_LISTED_INPUT } from "./store"
 import { MAX_APPROVALS } from "./store-rules"
 
 import { AgentSpecSchema, SkillSchema } from "@agent-platform/arc-llm"
@@ -887,6 +888,16 @@ export class PostgresStore implements Store {
     this.q("SELECT doc FROM run_events WHERE run_id = $1 ORDER BY seq", [runId]).pipe(
       Effect.flatMap(decodeRows(Schema.Struct({ doc: StoredRunEvent }))),
       Effect.map((rows) => rows.map((r) => r.doc))
+    )
+  listRunInputs = (runIds: ReadonlyArray<RunId>) =>
+    this.q(
+      `SELECT doc FROM unnest($1::text[]) AS asked(id) CROSS JOIN LATERAL
+         (SELECT doc FROM run_events WHERE run_id = asked.id ORDER BY seq LIMIT 1) AS first
+       WHERE length(doc) <= $2`,
+      [runIds, MAX_LISTED_INPUT]
+    ).pipe(
+      Effect.flatMap(decodeRows(Schema.Struct({ doc: StoredRunEvent }))),
+      Effect.map((rows) => inputsOf(rows.map((r) => r.doc)))
     )
   appendRunEvent = (e: typeof RunEventSchema.Type) =>
     this.q("INSERT INTO run_events (id, run_id, ts, doc) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING", [

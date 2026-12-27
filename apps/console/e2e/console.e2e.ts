@@ -237,6 +237,61 @@ test("operator inspects a run and kills it with two clicks", async ({ page }) =>
   await expect(page.getByText("Kill requested.")).toBeVisible()
 })
 
+test("runs: a job's run goes by the job's name and what it was started with, on two lines", async ({ page, request }) => {
+  const unique = "83b306b1-6aa7-489b-8a3f-e4eecb1c3f30"
+  const runId = `run-refund-check-${unique}`
+  const version = (n: number) => `sha256:${String(n).repeat(64)}`
+  const report = async (path: string, data: unknown) =>
+    expect(
+      (await request.post(`http://localhost:8787/internal/${path}`, {
+        headers: { "x-ingest-token": "dev-ingest" },
+        data
+      }))
+        .status()
+    ).toBe(200)
+  const startedAt = new Date(Date.now() - 1000).toISOString()
+  // As a worker reports it: its summary has the versions it is held to, and what it was given is in its record.
+  await report("runs", {
+    id: runId,
+    tenant: "acme",
+    agentId: "refund-agent",
+    requester: "dave",
+    status: "cancelled",
+    outcome: "input_timeout",
+    startedAt,
+    summary: { spec: version(1), release: version(2), job: version(3), outcome: "input_timeout" }
+  })
+  await report("events", {
+    id: `${runId}:in`,
+    runId,
+    ts: startedAt,
+    attempt: 1,
+    kind: "input",
+    agentId: "refund-agent",
+    requester: "dave",
+    input: { message: `Is order-77 paid back? ${"It was damaged. ".repeat(30)}` }
+  })
+  await signIn(page, "Bob (operator)")
+  const row = page.getByRole("row", { name: /order-77/ })
+  // An operator who may not see the job yet is told its id only.
+  await expect(row.getByRole("link", { name: "refund-check 83b306b1" })).toHaveAttribute("title", runId)
+  await expect(row).toContainText("input timeout")
+  await expect(page.getByRole("row", { name: /order-123/ })).toContainText("Order id: order-123 · Amount: 120")
+  await expect(page.getByRole("main")).not.toContainText("sha256")
+  expect((await row.boundingBox())!.height).toBeLessThan(70)
+  // Found by what it is about, and by its whole id.
+  for (const words of ["order-77", unique]) {
+    await page.getByLabel("Find a run").fill(words)
+    await expect(page.locator("tbody tr")).toHaveCount(1)
+  }
+  await row.click()
+  await expect(page.getByRole("heading", { name: runId })).toBeVisible()
+  await expect(page.getByRole("main")).toContainText(`Versionsagent ${"1".repeat(12)} · release ${"2".repeat(12)}`)
+  await page.getByRole("button", { name: "Sign out" }).click()
+  await signIn(page, "Carol (tenant admin)")
+  await expect(page.getByRole("link", { name: "Nightly refund check 83b306b1" })).toBeVisible()
+})
+
 test("tenant admin changes separation of duties and the amount cap", async ({ page }) => {
   await signIn(page, "Carol (tenant admin)")
   // A tenant administrator starts on the way to an agent, each step checked from what the platform holds.

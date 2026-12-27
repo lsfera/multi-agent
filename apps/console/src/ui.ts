@@ -1,3 +1,4 @@
+import { type ListedRun, readRunId } from "@agent-platform/contracts"
 import { Clock, Effect, Option, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Component, Subscription, UiSchema, type View } from "effect/ui"
@@ -5,16 +6,16 @@ import { Html } from "effect/ui/html"
 import { type Paged } from "./list"
 import { AppRoute, runHref } from "./routes"
 import { ago, exact, within } from "./time"
-import { count, statusText } from "./words"
+import { aboutRun, count, runName, statusText } from "./words"
 
 // Pieces every page uses: plain view functions for what holds no state, components for what does.
 
 /** A boolean as an ARIA state. */
 export const aria = (on: boolean): "true" | "false" => on ? "true" : "false"
 
-/** A link to a run's page. */
+/** A link to a run's page. Without words of its own it shows the id, shortened; the whole of it is on the page, and on hover. */
 export const RunLink = <M>(h: Html.H<M>, id: string, text?: string) =>
-  h.a.attr("href", runHref(id)).children(text ?? id)
+  h.a.attrs({ href: runHref(id), title: id }).children(text ?? readRunId(id).short)
 
 /** Shown until the first answer arrives, so an empty page is never mistaken for "nothing there". */
 export const Loading = <M>(h: Html.H<M>) => h.p.class("muted").attr("role", "status").children("Loading…")
@@ -141,6 +142,29 @@ export const Badge = <M>(h: Html.H<M>, text: string) =>
  * before the value, since the heading row is out of sight.
  */
 export const Cell = <M>(h: Html.H<M>, column: string) => h.td.key(column).attr("data-column", column)
+
+/** Which run a row of a table is: what it is called, a link to its page, and under it what it was started with. */
+export const RunCell = <M>(
+  h: Html.H<M>,
+  run: ListedRun,
+  jobs: ReadonlyArray<{ readonly id: string; readonly name: string }>,
+  member = false
+) => {
+  const { mark, name } = runName(run, jobs)
+  const about = aboutRun(run)
+  return Cell(h, "Run").class("run-cell").children(
+    h.div(
+      member && h.span.class("muted").attr("aria-label", "member of the run above").children("↳ "),
+      // In a table whose rows open (`table.clickable`) it covers its row.
+      h.a.class("row-link").attrs({ href: runHref(run.id), title: run.id }).children(
+        name,
+        mark !== undefined && h.span.class("mark").children(` ${mark}`)
+      ),
+      run.trial === true && [" ", Badge(h, run.summary.test === undefined ? "trial" : "test")]
+    ),
+    about !== "" && h.div.class("muted", "run-about").children(about)
+  )
+}
 
 /** That a definition came with a pack, which is why it has no way to change it here. */
 export const PartOfPack = <M>(h: Html.H<M>, pack: { readonly title: string; readonly origin: "git" | "file" }) =>

@@ -50,6 +50,7 @@ export type {
   ApprovalStatus,
   AuditEntry,
   JobId,
+  ListedRun,
   ModelCall,
   Run,
   RunDetail,

@@ -2,7 +2,7 @@ import type { Effect } from "effect"
 import { Effect as E } from "effect"
 import type { Unavailable } from "../domain/errors"
 import { approvalId, runId, tenantId } from "../domain/ids"
-import type { Agent, Approval, AuditEntry, Run } from "../domain/types"
+import type { Agent, Approval, AuditEntry, Run, RunEvent } from "../domain/types"
 import type { MemoryStore } from "./memory-store"
 import type { Store } from "./store"
 
@@ -88,7 +88,17 @@ export function demoData(now: number) {
     askedAt: iso(118_000),
     waitMs: 3_600_000
   }]
-  return { agents, runs, audit, approvals }
+  const events = runs.map((r): RunEvent => ({
+    id: `${r.id}:input`,
+    runId: r.id,
+    ts: r.startedAt,
+    attempt: 1,
+    kind: "input",
+    agentId: r.agentId,
+    requester: r.requester,
+    input: r.summary
+  }))
+  return { agents, runs, audit, approvals, events }
 }
 
 /** The sample data in the memory store, at once (the dev default with SAMPLE_DATA=on). */
@@ -98,6 +108,7 @@ export function seedDemo(store: MemoryStore, now: number): void {
   for (const r of d.runs) store.runs.set(r.id, r)
   store.audit.push(...d.audit)
   for (const a of d.approvals) store.approvals.set(a.id, a)
+  for (const e of d.events) store.events.set(e.id, e)
 }
 
 /** The sample data in any store, through its port (a test on a real database). */
@@ -108,4 +119,5 @@ export const seedDemoInto = (store: Store, now: number): Effect.Effect<void, Una
     for (const r of d.runs) yield* store.insertRunIfAbsent(r)
     for (const e of d.audit) yield* store.appendAudit(e)
     for (const a of d.approvals) yield* store.insertApprovalIfAbsent(a)
+    for (const e of d.events) yield* store.appendRunEvent(e)
   })

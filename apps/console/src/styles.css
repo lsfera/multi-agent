@@ -295,7 +295,12 @@ input:disabled, select:disabled, textarea:disabled { opacity: .45; cursor: defau
 .decide input { max-width: 40rem; }
 /* A button in a card is as wide as its words; the sign-in card's are as wide as the card. */
 .card:not(.login) > button { justify-self: start; }
-.why { margin-left: .4rem; }
+.why { margin-top: .15rem; font-size: .85rem; }
+/* Which run a row is, on two lines at most: its name with the signs of its id, and what it was started with. */
+.run-cell { width: 55%; max-width: 0; }
+.run-cell .mark { display: inline-block; margin-left: .35rem; font-size: .82rem; color: var(--muted); }
+.run-about { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .87rem; }
+table.clickable th, td[data-column="Started"] { white-space: nowrap; }
 /* A long id may break anywhere; the words of a badge or a short value may not, so the columns share the width by them. */
 td { overflow-wrap: break-word; }
 td code, td a { overflow-wrap: anywhere; }
@@ -318,6 +323,8 @@ td .badge { white-space: nowrap; }
   /* Beside the value, and part of the cell's height: a long name takes two lines. */
   table.stack td::before { content: attr(data-column); float: left; width: 6.5rem; margin: 0 .5rem 0 -7rem; color: var(--muted); font-size: .85rem; }
   table.stack td:empty { display: none; }
+  table.stack .run-cell { width: auto; max-width: none; }
+  table.stack .run-about { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
   table.stack tr.member { margin-left: 1rem; }
   table.stack tr.member td:first-child { padding-left: 7rem; }
   .ask-head { flex-wrap: wrap; }

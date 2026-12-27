@@ -5,8 +5,8 @@ import type { ResourceRef } from "../domain/authz"
 import { nowIso } from "../domain/clock"
 import type { RunController } from "../domain/controller"
 import { BadRequest, Conflict, NotFound, type Unavailable } from "../domain/errors"
-import { isEnded } from "../domain/run"
-import type { AuditEntry, Run, RunDetail, RunEvent, User } from "../domain/types"
+import { aboutOf, isEnded } from "../domain/run"
+import type { AuditEntry, ListedRun, Run, RunDetail, RunEvent, User } from "../domain/types"
 import {
   type ApprovalStore,
   type AuditStore,
@@ -79,7 +79,12 @@ export const listRuns = Effect.fn("api.listRuns")(function*(user: User, page: Ru
     if (last === undefined || batch.length < batchSize) break
     before = { startedAt: last.startedAt, id: last.id }
   }
-  return found
+  // From the record, which whoever may read the run may read.
+  const inputs = yield* store((s: RunStore) => s.listRunInputs(found.map((r) => r.id)))
+  return found.map((run): ListedRun => {
+    const about = aboutOf(inputs.get(run.id) ?? {})
+    return about === undefined ? run : { ...run, about }
+  })
 })
 
 /**
