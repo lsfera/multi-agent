@@ -1,18 +1,32 @@
 import type { RunDetail, User } from "@agent-platform/contracts"
 import { JobViewSchema, UserSchema } from "@agent-platform/contracts"
-import { Effect, Schema, Stream } from "effect"
+import { Effect, Option, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { Html, HtmlCommand } from "effect/ui/html"
 import { Decide, EndChat, RunJob, SayInChat } from "../api/commands"
 import { GetJobs, GetRun, GetRuns } from "../api/queries"
+import { Divider } from "../divider"
 import { FIRST_MESSAGE } from "../forms"
+import {
+  ChatLayout,
+  DEFAULT_LAYOUT,
+  isDefault,
+  KeepLayout,
+  keptLayout,
+  maximised,
+  Panel,
+  SHARE,
+  shownIn,
+  toggled,
+  withShare
+} from "../layout"
 import { AppRoute, openRun, runHref } from "../routes"
 import { isActive, type Item, linked, transcriptOf } from "../run/model"
 import { RunRecord } from "../run/RunRecord"
 import { notFoundYet } from "../run/RunView"
 import { after } from "../time"
-import { Badge, EmptyState, failureText, Loading, PageHeader, Problem, when, Within } from "../ui"
+import { aria, Badge, EmptyState, failureText, Loading, PageHeader, Problem, when, Within } from "../ui"
 
 // ---- Starting a chat ----
 
@@ -131,6 +145,7 @@ const ChatStart = Html.component({
 // ---- A chat ----
 
 const SaidRow = Html.ref("SaidRow", "li")
+const Split = Html.ref("Split", "div")
 
 const ChatRunMessage = UiSchema.TaggedEnum({
   WaitedForRun: {},
@@ -141,7 +156,15 @@ const ChatRunMessage = UiSchema.TaggedEnum({
   SucceededSay: {},
   ClickedEnd: {},
   Decided: { approvalId: Schema.String, approved: Schema.Boolean },
-  Failed: { reason: Schema.String }
+  Failed: { reason: Schema.String },
+  ToggledPanel: { panel: Panel },
+  ClickedMaximise: { panel: Schema.Literals(["chat", "run"]) },
+  ClickedRestore: {},
+  TookDivider: { x: Schema.Number },
+  MeasuredSplit: { x: Schema.Number, left: Schema.Number, width: Schema.Number },
+  MovedDivider: { x: Schema.Number },
+  DroppedDivider: {},
+  ChoseShare: { share: Schema.Number }
 })
 type ChatRunMessage = typeof ChatRunMessage.Type
 
@@ -216,21 +239,66 @@ const said = (h: Html.H<ChatRunMessage>, item: Item, runActive: boolean, decidin
   }
 }
 
+const PANELS: ReadonlyArray<readonly [panel: Panel, name: string, what: string]> = [
+  ["menu", "Menu", "the menu, on the left"],
+  ["chat", "Chat", "the chat"],
+  ["run", "Run", "what the run does, on the right"]
+]
+
+/** The way back, and what is on the page. */
+const layoutBar = (h: Html.H<ChatRunMessage>, layout: ChatLayout, asFirst: boolean) => {
+  const shown = shownIn(layout)
+  return h.div.class("row", "chat-bar").children(
+    h.a.class("button").attr("href", AppRoute.Chat.href()).children("← Chats"),
+    h.div.class("row").attrs({ role: "group", "aria-label": "Layout" }).children(
+      PANELS.map(([panel, name, what]) =>
+        h.button.key(panel).class("tab", shown[panel] && "active", panel === "menu" && "wide-only")
+          .attrs({
+            type: "button",
+            "aria-pressed": aria(shown[panel]),
+            title: `${shown[panel] ? "Hide" : "Show"} ${what}`
+          })
+          .on("click", ChatRunMessage.ToggledPanel({ panel })).children(name)
+      ),
+      (["chat", "run"] as const).map((panel) =>
+        h.button.key(`maximise ${panel}`).class("tab", layout.alone === panel && "active", "wide-only")
+          .attrs({ type: "button", "aria-pressed": aria(layout.alone === panel) })
+          .on("click", ChatRunMessage.ClickedMaximise({ panel }))
+          .children(panel === "chat" ? "Maximise chat" : "Maximise run")
+      ),
+      h.button.key("restore").attr("type", "button").disabled(asFirst)
+        .on("click", ChatRunMessage.ClickedRestore()).children("Restore layout")
+    )
+  )
+}
+
+/** How wide it is, in pixels (styles.css: 1.2rem). */
+const DIVIDER = 19
+
+const ChatEvents = UiSchema.TaggedEnum({
+  /** The layout is as it first was. The menu's own is not this page's: whoever holds it puts it back. */
+  RestoredLayout: {}
+})
+
 /** Talking with an agent on the left, what the run is doing on the right. */
 const ChatRun = Html.component({
   name: "ChatRun",
-  props: Schema.Struct({ id: Schema.String }),
+  props: Schema.Struct({ id: Schema.String, menuChanged: Schema.Boolean }),
   model: Schema.Struct({
     late: Schema.Boolean,
     text: Schema.String,
     /** The question just answered: nothing more can be said to it, even before the run says so. */
     sent: Schema.NullOr(Schema.Number),
-    error: Schema.NullOr(Schema.String)
+    error: Schema.NullOr(Schema.String),
+    layout: ChatLayout,
+    /** The divider is held: from where on the page the chat's width counts, and what is all of it (0: not known yet). */
+    held: Schema.NullOr(Schema.Struct({ from: Schema.Number, width: Schema.Number }))
   }),
   message: ChatRunMessage,
+  events: ChatEvents,
   queries: { run: { query: GetRun, args: ({ props }) => ({ id: props.id }) } }
 }).make({
-  init: () => ({ late: false, text: "", sent: null, error: null }),
+  init: () => ({ late: false, text: "", sent: null, error: null, layout: keptLayout(), held: null }),
   update: {
     WaitedForRun: ($) => $.evolve({ late: true }),
     // The newest is at the end of the list: a card waiting to be confirmed must not be hidden below it.
@@ -266,7 +334,43 @@ const ChatRun = Html.component({
             ChatRunMessage.Failed({ reason: e.status === 403 ? "You may not decide this request." : e.message })
         }))
       ),
-    Failed: ($, { reason }) => $.evolve({ error: reason, sent: null })
+    Failed: ($, { reason }) => $.evolve({ error: reason, sent: null }),
+    ToggledPanel: ($, { panel }) => {
+      const layout = toggled($.model.layout, panel)
+      return $.evolve({ layout }).run(KeepLayout.make({ layout }))
+    },
+    ClickedMaximise: ($, { panel }) => {
+      const layout = maximised($.model.layout, panel)
+      return $.evolve({ layout }).run(KeepLayout.make({ layout }))
+    },
+    ClickedRestore: ($) =>
+      $.evolve({ layout: DEFAULT_LAYOUT }).run(KeepLayout.make({ layout: DEFAULT_LAYOUT }))
+        .emit(ChatEvents.RestoredLayout()),
+    TookDivider: ($, { x }) =>
+      $.evolve({ held: { from: 0, width: 0 } }).run(
+        HtmlCommand.measure(Split, (rect) =>
+          Option.match(rect, {
+            onNone: () => ChatRunMessage.DroppedDivider(),
+            onSome: ({ left, width }) => ChatRunMessage.MeasuredSplit({ x, left, width })
+          }))
+      ),
+    // Let go before it was measured: it is not held any more.
+    MeasuredSplit: ($, { left, width, x }) => {
+      if ($.model.held === null) return $.model
+      // Where on the divider it was taken stays under the pointer, so nothing jumps at the first move.
+      const taken = x - left - width * $.model.layout.share / 100
+      return $.evolve({ held: { from: left + (taken >= 0 && taken <= DIVIDER ? taken : DIVIDER / 2), width } })
+    },
+    MovedDivider: ($, { x }) => {
+      const { held, layout } = $.model
+      if (held === null || held.width === 0) return $.model
+      return $.evolve({ layout: withShare(layout, (x - held.from) / held.width * 100) })
+    },
+    DroppedDivider: ($) => $.evolve({ held: null }).run(KeepLayout.make({ layout: $.model.layout })),
+    ChoseShare: ($, { share }) => {
+      const layout = withShare($.model.layout, share)
+      return $.evolve({ layout }).run(KeepLayout.make({ layout }))
+    }
   },
   subscriptions: ({ model, queries }) => {
     const run = queries.run
@@ -279,7 +383,8 @@ const ChatRun = Html.component({
       ),
       last !== undefined && AsyncResult.isSuccess(run) && Subscription.make(
         "follow",
-        `${items.length}:${run.value.run.status}`,
+        // Also when the chat is shown again: it comes back at its top.
+        `${items.length}:${run.value.run.status}:${shownIn(model.layout).chat}`,
         () => Stream.make(ChatRunMessage.Grew({ last }))
       )
     ]
@@ -287,19 +392,41 @@ const ChatRun = Html.component({
   view: (h, m) => {
     const result = h.queries.run
     const detail: RunDetail | undefined = AsyncResult.isSuccess(result) ? result.value : undefined
-    return h.section.class("chat-split").children(
-      h.div.class("chat").children(
-        h.a.class("button").attr("href", AppRoute.Chat.href()).children("← Chats"),
-        detail === undefined
-          ? h.p.class("muted").attr("role", "status").children(
-            "Starting the chat…",
-            AsyncResult.isFailure(result) && (m.late || !notFoundYet(result)) ? ` ${failureText(result)}` : ""
+    const shown = shownIn(m.layout)
+    return h.section.class("chat-page", !shown.menu && "no-menu").children(
+      layoutBar(h, m.layout, isDefault(m.layout) && !h.props.menuChanged),
+      h.div.ref(Split)
+        .class("chat-split", !shown.chat && "no-chat", !shown.run && "no-run")
+        .style({ "--chat": `${m.layout.share}%` })
+        .children(
+          h.div.class("chat").children(
+            detail === undefined
+              ? h.p.class("muted").attr("role", "status").children(
+                "Starting the chat…",
+                AsyncResult.isFailure(result) && (m.late || !notFoundYet(result)) ? ` ${failureText(result)}` : ""
+              )
+              : conversation(h, detail, m, h.isRunning(SayInChat) || h.isRunning(Decide) || h.isRunning(EndChat))
+          ),
+          Divider(h, {
+            key: "divider",
+            props: {
+              label: "Width of the chat",
+              value: m.layout.share,
+              ...SHARE,
+              step: 2
+            },
+            onEmit: {
+              Taken: ({ at }) => ChatRunMessage.TookDivider({ x: at }),
+              Moved: ({ at }) => ChatRunMessage.MovedDivider({ x: at }),
+              Dropped: () => ChatRunMessage.DroppedDivider(),
+              Chosen: ({ value }) => ChatRunMessage.ChoseShare({ share: value }),
+              Restored: () => ChatRunMessage.ChoseShare({ share: DEFAULT_LAYOUT.share })
+            }
+          }),
+          h.div.class("chat-run").children(
+            detail !== undefined && RunRecord(h, { key: detail.run.id, props: { detail } })
           )
-          : conversation(h, detail, m, h.isRunning(SayInChat) || h.isRunning(Decide) || h.isRunning(EndChat))
-      ),
-      h.div.class("chat-run").children(
-        detail !== undefined && RunRecord(h, { key: detail.run.id, props: { detail } })
-      )
+        )
     )
   }
 })
@@ -353,19 +480,32 @@ const conversation = (
 
 // ---- The page ----
 
+const ChatPageMessage = UiSchema.TaggedEnum({ RestoredLayout: {} })
+
 /** Chat: the jobs this person may talk to, or one chat beside its run. */
 export const ChatPage = Html.component({
   name: "ChatPage",
-  props: Schema.Struct({ user: UserSchema, job: Schema.NullOr(Schema.String), run: Schema.NullOr(Schema.String) }),
+  props: Schema.Struct({
+    user: UserSchema,
+    job: Schema.NullOr(Schema.String),
+    run: Schema.NullOr(Schema.String),
+    /** The menu is not as it first was, so there is a layout to restore. */
+    menuChanged: Schema.Boolean
+  }),
   model: Schema.Null,
-  message: Schema.Never
+  message: ChatPageMessage,
+  events: ChatEvents
 }).make({
   init: () => null,
-  update: ($) => $.model,
+  update: { RestoredLayout: ($) => $.emit(ChatEvents.RestoredLayout()) },
   view: (h) => {
-    const { job, run, user } = h.props
+    const { job, menuChanged, run, user } = h.props
     return run === null
       ? ChatStart(h, { key: "start", props: { user, job } })
-      : ChatRun(h, { key: `run:${run}`, props: { id: run } })
+      : ChatRun(h, {
+        key: `run:${run}`,
+        props: { id: run, menuChanged },
+        onEmit: { RestoredLayout: () => ChatPageMessage.RestoredLayout() }
+      })
   }
 })

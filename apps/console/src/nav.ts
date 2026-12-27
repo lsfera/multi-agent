@@ -1,4 +1,5 @@
 import type { Role, User } from "@agent-platform/contracts"
+import { Schema } from "effect"
 import { AppRoute } from "./routes"
 
 /** The console's pages, by the tag of their route. */
@@ -18,8 +19,19 @@ export type PageId =
   | "Settings"
   | "Installation"
 
-/** Pages are grouped in the menu: the work that comes in, building agents and jobs, and governing the tenant. */
-export type NavGroup = "work" | "build" | "govern"
+/**
+ * The menu's sections, in their order: the work that comes in, how it goes, the systems that agents reach, the agents and
+ * their jobs, and what governs the tenant. Each folds by itself.
+ */
+export const NavGroup = Schema.Literals(["work", "overview", "connect", "build", "govern"])
+export type NavGroup = typeof NavGroup.Type
+export const groupTitle: Readonly<Record<NavGroup, string>> = {
+  work: "Work",
+  overview: "Overview",
+  connect: "Connect",
+  build: "Build",
+  govern: "Govern"
+}
 
 export interface Page {
   readonly id: PageId
@@ -30,27 +42,27 @@ export interface Page {
   readonly installation?: boolean
 }
 
+/** In the order of the menu: the first that a person has is where they start. */
 export const pages: ReadonlyArray<Page> = [
   { id: "Home", label: "Start", group: "work", roles: ["tenant_admin", "manager"] },
   { id: "Approvals", label: "Approvals", group: "work", roles: ["approver"] },
   { id: "Runs", label: "Runs", group: "work", roles: ["operator", "approver", "tenant_admin"] },
   { id: "Chat", label: "Chat", group: "work", roles: ["operator", "tenant_admin", "manager", "approver"] },
-  // After what each person came to do, so that nobody's first page changes.
   {
     id: "Dashboard",
     label: "Dashboard",
-    group: "work",
+    group: "overview",
     roles: ["operator", "tenant_admin", "manager", "approver"]
   },
+  { id: "Installation", label: "Installation", group: "overview", roles: [], installation: true },
+  { id: "Apis", label: "APIs", group: "connect", roles: ["tenant_admin", "operator", "manager"] },
+  { id: "Catalog", label: "Catalog", group: "connect", roles: ["tenant_admin", "operator", "manager"] },
   { id: "Packs", label: "Packs", group: "build", roles: ["tenant_admin", "operator", "manager"] },
-  { id: "Apis", label: "APIs", group: "build", roles: ["tenant_admin", "operator", "manager"] },
-  { id: "Catalog", label: "Catalog", group: "build", roles: ["tenant_admin", "operator", "manager"] },
   { id: "Agents", label: "Agents", group: "build", roles: ["tenant_admin", "operator", "manager"] },
   { id: "Skills", label: "Skills", group: "build", roles: ["tenant_admin", "operator", "manager"] },
   { id: "Jobs", label: "Jobs", group: "build", roles: ["operator", "tenant_admin", "manager", "approver"] },
   { id: "Keys", label: "Keys", group: "govern", roles: ["tenant_admin", "manager"] },
-  { id: "Settings", label: "Tenant settings", group: "govern", roles: ["tenant_admin"] },
-  { id: "Installation", label: "Installation", group: "govern", roles: [], installation: true }
+  { id: "Settings", label: "Tenant settings", group: "govern", roles: ["tenant_admin"] }
 ]
 
 /** Which pages a user sees. The API still authorizes every call with Cedar; this only shapes the menu. */

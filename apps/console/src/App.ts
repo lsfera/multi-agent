@@ -6,7 +6,21 @@ import { Command, Component, Head, Query, Router, UiSchema } from "effect/ui"
 import { Html, HtmlCommand, HtmlHead } from "effect/ui/html"
 import { GetApprovals, GetAuthConfig, GetAway, GetDevUsers, GetMe } from "./api/queries"
 import { ResumeSession, SignInAsDevUser, SignOut, StartOidcSignIn } from "./api/session"
-import { type NavGroup, pageFor, pageHref, pageOf, titleOf, visiblePages } from "./nav"
+import { Divider } from "./divider"
+import {
+  ACCOUNT,
+  DEFAULT_MENU,
+  foldedOrNot,
+  isDefaultMenu,
+  KeepMenu,
+  keptMenu,
+  MENU,
+  MenuLayout,
+  Section,
+  withAccount,
+  withWidth
+} from "./layout"
+import { groupTitle, NavGroup, pageFor, pageHref, pageOf, titleOf, visiblePages } from "./nav"
 import { AgentsPage } from "./pages/AgentsPage"
 import { ApprovalsPage } from "./pages/ApprovalsPage"
 import { CatalogPage } from "./pages/CatalogPage"
@@ -151,9 +165,21 @@ const ShellMessage = UiSchema.TaggedEnum({
   ClickedMenu: {},
   WentToPage: {},
   ClickedSkip: {},
-  FocusedMain: {}
+  FocusedMain: {},
+  TookEdge: { x: Schema.Number },
+  MovedEdge: { x: Schema.Number },
+  TookAccount: { y: Schema.Number },
+  MovedAccount: { y: Schema.Number },
+  MeasuredPanel: { from: Schema.Number },
+  DroppedPanel: {},
+  ChoseWidth: { width: Schema.NullOr(Schema.Number) },
+  ChoseHeight: { height: Schema.NullOr(Schema.Number) },
+  ClickedSection: { section: Section },
+  RestoredMenu: {}
 })
 const Main = Html.ref("Main", "main")
+const Sidebar = Html.ref("Sidebar", "aside")
+const Account = Html.ref("Account", "div")
 const ShellEvents = UiSchema.TaggedEnum({ SignedOut: {} })
 
 const canApprove = (user: User) => visiblePages(user).some((p) => p.id === "Approvals")
@@ -162,8 +188,14 @@ const canApprove = (user: User) => visiblePages(user).some((p) => p.id === "Appr
 const Shell = Html.component({
   name: "Shell",
   props: Schema.Struct({ me: MeSchema, route: AppRoute }),
-  /** Whether the menu is open on a narrow screen; a wide one always shows it. */
-  model: Schema.Struct({ menu: Schema.Boolean }),
+  model: Schema.Struct({
+    /** Whether the menu is open on a narrow screen; a wide one always shows it. */
+    menu: Schema.Boolean,
+    /** How wide it is on a wide one, how high the account in it, and which of its sections are folded. */
+    layout: MenuLayout,
+    /** A line is held: from where on the page the panel's size counts. */
+    from: Schema.NullOr(Schema.Number)
+  }),
   message: ShellMessage,
   events: ShellEvents,
   queries: {
@@ -175,13 +207,53 @@ const Shell = Html.component({
     }
   }
 }).make({
-  init: () => ({ menu: false }),
+  init: () => ({ menu: false, layout: keptMenu(), from: null }),
   update: {
     ClickedSignOut: ($) => $.emit(ShellEvents.SignedOut()),
     ClickedMenu: ($) => $.evolve({ menu: (open) => !open }),
     WentToPage: ($) => $.evolve({ menu: false }),
     ClickedSkip: ($) => $.run(HtmlCommand.focus(Main, () => ShellMessage.FocusedMain())),
-    FocusedMain: ($) => $.model
+    FocusedMain: ($) => $.model,
+    TookEdge: ($, { x }) =>
+      $.evolve({ from: null }).run(
+        HtmlCommand.measure(
+          Sidebar,
+          (rect) =>
+            ShellMessage.MeasuredPanel({
+              from: x - Option.match(rect, { onNone: () => MENU.first, onSome: (r) => r.width })
+            })
+        )
+      ),
+    // The account's lower end stays where it is, so it grows as the line goes up.
+    TookAccount: ($, { y }) =>
+      $.evolve({ from: null }).run(
+        HtmlCommand.measure(
+          Account,
+          (rect) =>
+            ShellMessage.MeasuredPanel({
+              from: y + Option.match(rect, { onNone: () => ACCOUNT.first, onSome: (r) => r.height })
+            })
+        )
+      ),
+    MovedAccount: ($, { y }) =>
+      $.model.from === null ? $.model : $.evolve({ layout: withAccount($.model.layout, $.model.from - y) }),
+    MeasuredPanel: ($, { from }) => $.evolve({ from }),
+    MovedEdge: ($, { x }) =>
+      $.model.from === null ? $.model : $.evolve({ layout: withWidth($.model.layout, x - $.model.from) }),
+    DroppedPanel: ($) => $.evolve({ from: null }).run(KeepMenu.make({ layout: $.model.layout })),
+    ChoseWidth: ($, { width }) => {
+      const layout = withWidth($.model.layout, width)
+      return $.evolve({ layout }).run(KeepMenu.make({ layout }))
+    },
+    ChoseHeight: ($, { height }) => {
+      const layout = withAccount($.model.layout, height)
+      return $.evolve({ layout }).run(KeepMenu.make({ layout }))
+    },
+    ClickedSection: ($, { section }) => {
+      const layout = foldedOrNot($.model.layout, section)
+      return $.evolve({ layout }).run(KeepMenu.make({ layout }))
+    },
+    RestoredMenu: ($) => $.evolve({ layout: DEFAULT_MENU }).run(KeepMenu.make({ layout: DEFAULT_MENU }))
   },
   head: ({ props }) => [Head.title(titleOf(pageFor(props.me.user, props.route)))],
   view: (h, model) => {
@@ -192,14 +264,23 @@ const Shell = Html.component({
     const waiting = AsyncResult.isSuccess(h.queries.pending) ? h.queries.pending.value.length : 0
     const wide = route?._tag === "ChatRun"
     const { move } = Option.getOrElse(AsyncResult.value(h.queries.me), () => h.props.me)
-    const groupTitle: Record<NavGroup, string> = { work: "Work", build: "Build", govern: "Govern" }
-    const groups = (["work", "build", "govern"] as const)
-      .map((g) => ({ group: g, items: tabs.filter((t) => t.group === g) }))
+    const { account, folded, width } = model.layout
+    const groups = NavGroup.literals
+      .map((g) => ({ group: g, items: tabs.filter((t) => t.group === g), open: !folded.includes(g) }))
       .filter((g) => g.items.length > 0)
-    return h.div.class("shell").children(
+    /** A section's title, which folds what is under it and opens it again. */
+    const title = (section: Section) =>
+      h.button.class("nav-title").attrs({
+        type: "button",
+        "aria-expanded": aria(!folded.includes(section)),
+        title: folded.includes(section) ? "Open this section" : "Fold this section"
+      }).on("click", ShellMessage.ClickedSection({ section }))
+    const count = (what: string) =>
+      h.span.class("count").children(String(waiting), h.span.class("sr-only").children(` ${what}`))
+    return h.div.class("shell").style(width === null ? {} : { "--menu": `${width}px` }).children(
       // For a keyboard: past the menu, straight to the page. A button, since a link to an anchor would be a route here.
       h.button.class("skip").attr("type", "button").on("click", ShellMessage.ClickedSkip()).children("Skip the menu"),
-      h.aside.class("sidebar", model.menu && "open").children(
+      h.aside.ref(Sidebar).class("sidebar", model.menu && "open").children(
         h.div.class("brand-row").children(
           h.strong.class("brand").children("Agent platform"),
           h.button.class("menu-button").attrs({
@@ -208,17 +289,20 @@ const Shell = Html.component({
             "aria-controls": "menu"
           }).on("click", ShellMessage.ClickedMenu()).children(
             "Menu",
-            waiting > 0 && h.span.class("count").children(
-              String(waiting),
-              h.span.class("sr-only").children(waiting === 1 ? " approval waiting" : " approvals waiting")
-            )
+            waiting > 0 && count(waiting === 1 ? "approval waiting" : "approvals waiting")
           )
         ),
         h.nav.attrs({ id: "menu", "aria-label": "Pages" }).children(
           groups.map((g) =>
             h.div.key(g.group).class("nav-group").children(
-              h.span.class("nav-title").children(groupTitle[g.group]),
-              g.items.map((t) =>
+              title(g.group).children(
+                groupTitle[g.group],
+                // What waits is still told when its page is folded away.
+                !g.open && waiting > 0 && current !== "Approvals" && g.items.some((t) => t.id === "Approvals") &&
+                  count("waiting")
+              ),
+              // Folded, it still shows the page one is on.
+              g.items.filter((t) => g.open || t.id === current).map((t) =>
                 h.a.key(t.id)
                   .attr("href", pageHref(t.id))
                   .class("tab", t.id === current && "active")
@@ -226,21 +310,51 @@ const Shell = Html.component({
                   .on("click", ShellMessage.WentToPage())
                   .children(
                     t.label,
-                    t.id === "Approvals" && waiting > 0 &&
-                      h.span.class("count").children(String(waiting), h.span.class("sr-only").children(" waiting"))
+                    t.id === "Approvals" && waiting > 0 && count("waiting")
                   )
               )
             )
           )
         ),
-        h.div.class("account").children(
-          h.span.class("muted").children(`${user.displayName} · ${user.tenant}`),
-          h.div.class("row").children(
+        !folded.includes("account") && Divider(h, {
+          key: "account",
+          props: {
+            label: "Height of the account",
+            stacked: true,
+            value: account ?? ACCOUNT.first,
+            ...ACCOUNT,
+            step: 16
+          },
+          onEmit: {
+            Taken: ({ at }) => ShellMessage.TookAccount({ y: at }),
+            Moved: ({ at }) => ShellMessage.MovedAccount({ y: at }),
+            Dropped: () => ShellMessage.DroppedPanel(),
+            Chosen: ({ value }) => ShellMessage.ChoseHeight({ height: value }),
+            Restored: () => ShellMessage.ChoseHeight({ height: null })
+          }
+        }),
+        h.div.ref(Account).class("account").style(
+          account === null || folded.includes("account") ? {} : { "--account": `${account}px` }
+        ).children(
+          // Folded, it still says who is signed in.
+          title("account").children(`${user.displayName} · ${user.tenant}`),
+          !folded.includes("account") && h.div.class("row").children(
             ThemePicker(h, { key: "theme" }),
             h.button.on("click", ShellMessage.ClickedSignOut()).children("Sign out")
           )
         )
       ),
+      Divider(h, {
+        key: "edge",
+        props: { label: "Width of the menu", value: width ?? MENU.first, ...MENU, step: 16 },
+        onEmit: {
+          Taken: ({ at }) => ShellMessage.TookEdge({ x: at }),
+          Moved: ({ at }) => ShellMessage.MovedEdge({ x: at }),
+          Dropped: () => ShellMessage.DroppedPanel(),
+          Chosen: ({ value }) => ShellMessage.ChoseWidth({ width: value }),
+          Restored: () => ShellMessage.ChoseWidth({ width: null })
+        }
+      }),
       h.main.ref(Main).attr("tabindex", "-1").class(wide && "wide").children(
         Away(h, { key: "away" }),
         move !== undefined && h.p.class("notice").attr("role", "status").children(
@@ -258,8 +372,16 @@ const Shell = Html.component({
           Installation: (r) => InstallationPage(h, { key: "installation", props: { asked: r.search } }),
           Run: (r) => RunView(h, { key: `run:${r.params.id}`, props: { id: r.params.id } }),
           Chat: (r) =>
-            ChatPage(h, { key: `chat?${r.search.job ?? ""}`, props: { user, job: r.search.job ?? null, run: null } }),
-          ChatRun: (r) => ChatPage(h, { key: `chat:${r.params.id}`, props: { user, job: null, run: r.params.id } }),
+            ChatPage(h, {
+              key: `chat?${r.search.job ?? ""}`,
+              props: { user, job: r.search.job ?? null, run: null, menuChanged: false }
+            }),
+          ChatRun: (r) =>
+            ChatPage(h, {
+              key: `chat:${r.params.id}`,
+              props: { user, job: null, run: r.params.id, menuChanged: !isDefaultMenu(model.layout) },
+              onEmit: { RestoredLayout: () => ShellMessage.RestoredMenu() }
+            }),
           Apis: (r) =>
             IntegrationsPage(h, { key: `apis?${r.search.find ?? ""}`, props: { user, find: r.search.find ?? "" } }),
           Packs: () => PacksPage(h, { key: "packs", props: { user } }),
