@@ -38,7 +38,7 @@ const tenants = (h: H, { tenants: all }: InstallationNow) => {
           Cell(h, "Waiting for their turn").children(
             t.queued.toLocaleString(),
             t.queuedSince !== undefined &&
-              h.span.class("muted").children(", first asked ", when(h, t.queuedSince, `turn ${t.id} `))
+              h.span.class("muted").children(", first asked ", when(h, t.queuedSince, `turn ${t.id}`))
           ),
           Cell(h, "Waiting for approval").children(t.waitingApproval.toLocaleString()),
           Cell(h, "Waiting for an answer").children(t.waitingInput.toLocaleString()),
@@ -83,7 +83,7 @@ const machines = (h: H, { machines: all }: InstallationNow) =>
           Cell(h, "Machine").children(m.id),
           Cell(h, "Tenants").children(m.tenants.toLocaleString()),
           Cell(h, "Last heard").children(
-            when(h, m.heardAt, `machine ${m.id} `),
+            when(h, m.heardAt, `machine ${m.id}`),
             m.away && [" ", h.span.key("away").class("badge", "badge-failed").children("away")]
           )
         )
@@ -100,7 +100,7 @@ const moves = (h: H, { moves: all }: InstallationNow) =>
         h.tr.key(m.id).children(
           Cell(h, "Tenant").children(m.id),
           Cell(h, "Where it stands").children(moveStateText(m.state)),
-          Cell(h, "Since").children(when(h, m.since, `move ${m.id} `))
+          Cell(h, "Since").children(when(h, m.since, `move ${m.id}`))
         )
       ))
     )
@@ -118,7 +118,7 @@ const channels = (h: H, all: NonNullable<InstallationNow["channels"]>) =>
         h.tr.key(c.id).children(
           Cell(h, "Tenant").children(c.id),
           Cell(h, "Approvals not told of").children(c.untold.toLocaleString()),
-          Cell(h, "The first asked for").children(when(h, c.since, `channel ${c.id} `))
+          Cell(h, "The first asked for").children(when(h, c.since, `channel ${c.id}`))
         )
       ))
     )

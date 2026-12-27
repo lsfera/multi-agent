@@ -132,7 +132,7 @@ const ChatStart = Html.component({
         h.tbody(mine.map((r) =>
           h.tr.key(r.id).children(
             // The chat's link covers its row, so the whole row opens it.
-            h.td(h.a.class("row-link").attr("href", runHref(r.id, true)).children(when(h, r.startedAt))),
+            h.td(h.a.class("row-link").attr("href", runHref(r.id, true)).children(when(h, r.startedAt, r.id))),
             h.td(r.agentId),
             h.td(Badge(h, r.status))
           )
