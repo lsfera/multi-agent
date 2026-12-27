@@ -60,6 +60,8 @@ export const RunUpdateSchema = Schema.Struct({
   parent: Schema.optional(Schema.String)
 })
 export const AuditRecordSchema = Schema.Struct({ runId: Schema.String, step: Schema.String, outcome: Schema.String })
+/** How long a run waits for a person's answer, from when it asked. After that it ends, and does nothing more. */
+const WaitMsSchema = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
 export const ApprovalRecordSchema = Schema.Struct({
   id: Schema.String,
   runId: Schema.String,
@@ -69,7 +71,8 @@ export const ApprovalRecordSchema = Schema.Struct({
   tool: Schema.String,
   toolDescription: Schema.String,
   amount: Schema.Number,
-  summary: SummarySchema
+  summary: SummarySchema,
+  waitMs: Schema.optional(WaitMsSchema)
 })
 
 // Stored by the control API (and the body of its internal ingest endpoints).
@@ -106,6 +109,8 @@ export const ApprovalSchema = Schema.Struct({
   status: ApprovalStatusSchema,
   /** Said by the platform when it keeps the approval. */
   askedAt: Schema.optional(Schema.String),
+  /** Said by the run's worker; none of an approval asked for by a worker of before. */
+  waitMs: Schema.optional(WaitMsSchema),
   decidedBy: Schema.optional(Schema.String),
   decidedAt: Schema.optional(Schema.String),
   reason: Schema.optional(Schema.String)
@@ -339,7 +344,9 @@ export const RunEventSchema = Schema.Union([
     kind: Schema.Literal("message"),
     from: Schema.Literals(["user", "agent"]),
     text: Schema.String,
-    by: Schema.optional(Schema.String)
+    by: Schema.optional(Schema.String),
+    /** Of a question to the person. */
+    waitMs: Schema.optional(WaitMsSchema)
   })
 ])
 

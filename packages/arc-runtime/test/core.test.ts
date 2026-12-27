@@ -405,11 +405,12 @@ describe("core programs with test layers", () => {
         requester: "u",
         agentId: "a",
         tool: "t.put",
-        args: { id: "1", amount: 42 }
+        args: { id: "1", amount: 42 },
+        waitMs: 3_600_000
       }).pipe(Effect.provide(h.layer))
     )
     expect(h.approvals).toHaveLength(1)
-    expect(h.approvals[0]).toMatchObject({ id: "ap1", amount: 42, summary: { id: "1", amount: 42 } })
+    expect(h.approvals[0]).toMatchObject({ id: "ap1", amount: 42, summary: { id: "1", amount: 42 }, waitMs: 3_600_000 })
     expect(h.notified).toHaveLength(1)
   })
 

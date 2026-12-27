@@ -373,5 +373,13 @@ export const migrations: readonly Migration[] = [
          calls bigint NOT NULL, input_tokens bigint NOT NULL, output_tokens bigint NOT NULL,
          PRIMARY KEY (run_id, provider, model))`
     ]
+  },
+  {
+    version: 30,
+    name: "how long an approval can wait",
+    statements: [
+      // From when it was asked. None for the approvals of before, and for those that a worker of before asks for.
+      `ALTER TABLE approvals ADD COLUMN IF NOT EXISTS wait_ms bigint`
+    ]
   }
 ]

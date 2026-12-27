@@ -595,6 +595,28 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       expect((await run(store.listApprovals(t, "pending"))).map((a) => a.id)).not.toContain(late.id)
     })
 
+    it("lists first the approval whose time is up first, whatever was asked before", async () => {
+      const { store } = await make()
+      const t = tenantOf()
+      const hour = 3_600_000
+      const [week, unknown, soon, day] = [
+        mkApproval(t, { waitMs: 7 * 24 * hour }),
+        mkApproval(t),
+        mkApproval(t, { waitMs: hour }),
+        mkApproval(t, { waitMs: 24 * hour })
+      ]
+      for (const a of [week, unknown, soon, day]) await run(store.insertApprovalIfAbsent(a))
+      const listed = await run(store.listApprovals(t, "pending"))
+      // One of a worker of before, which does not say: it may be up at any moment.
+      expect(listed.map((a) => a.id)).toEqual([unknown.id, soon.id, day.id, week.id])
+      expect(listed.map((a) => a.waitMs)).toEqual([undefined, hour, 24 * hour, 7 * 24 * hour])
+      // An answer keeps both, for how long it took.
+      await run(
+        store.decideApproval({ ...soon, status: "approved", decidedBy: "alice", decidedAt: "2026-12-12T10:05:00.000Z" })
+      )
+      expect(await run(store.getApproval(soon.id))).toMatchObject({ waitMs: hour, askedAt: listed[1]!.askedAt })
+    })
+
     it("lists the approvals of one run", async () => {
       const { store } = await make()
       const t = tenantOf(), runId = runOf()

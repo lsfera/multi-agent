@@ -491,6 +491,9 @@ export const peerEnded = Effect.fn("arc.peerEnded")(
   }
 )
 
+/** Whole, as a declaration in code may say any number: never one that the control API would refuse. */
+const waits = (waitMs: number | undefined) => optional("waitMs", waitMs === undefined ? undefined : Math.ceil(waitMs))
+
 export const requestApproval = Effect.fn("arc.requestApproval")(
   function*(r: {
     approvalId: string
@@ -501,6 +504,7 @@ export const requestApproval = Effect.fn("arc.requestApproval")(
     tool: string
     args: Args
     step?: number
+    waitMs?: number
     pinned?: Pinned | undefined
   }) {
     yield* Effect.annotateCurrentSpan({
@@ -527,7 +531,8 @@ export const requestApproval = Effect.fn("arc.requestApproval")(
       tool: r.tool,
       toolDescription: descriptor.description,
       amount,
-      summary: summaryOf(r.args, descriptor.summaryFields)
+      summary: summaryOf(r.args, descriptor.summaryFields),
+      ...waits(r.waitMs)
     }
     // Recorded before anyone is asked, so what they approve can be read.
     yield* record({
@@ -725,14 +730,15 @@ export const notRecorded = Effect.fn("arc.notRecorded")(
 
 /** One thing said in a conversation, as the workflow sends or receives it. */
 export const say = Effect.fn("arc.say")(
-  function*(r: { step: number; from: "user" | "agent"; text: string; by?: string }) {
+  function*(r: { step: number; from: "user" | "agent"; text: string; by?: string; waitMs?: number }) {
     yield* captureContent({ "arc.content.message": r.text })
     yield* record({
       kind: "message",
       step: r.step,
       from: r.from,
       text: r.text,
-      ...optional("by", r.by)
+      ...optional("by", r.by),
+      ...waits(r.waitMs)
     })
   }
 )

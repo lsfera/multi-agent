@@ -5,7 +5,8 @@ import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Decide } from "../api/commands"
 import { GetRuns } from "../api/queries"
-import { RunLink, when } from "../ui"
+import { after } from "../time"
+import { RunLink, when, Within } from "../ui"
 import { amountText, fieldText, valueText } from "../words"
 
 const ApprovalCardMessage = UiSchema.TaggedEnum({
@@ -15,6 +16,17 @@ const ApprovalCardMessage = UiSchema.TaggedEnum({
   FailedDecide: { status: Schema.Number, reason: Schema.String }
 })
 export const ApprovalCardEvents = UiSchema.TaggedEnum({ Decided: { approved: Schema.Boolean } })
+
+/** What becomes of a question nobody answers, and when. Nothing for one that does not say how long it waits. */
+export const timeToAnswer = <M>(h: Html.H<M>, { askedAt, waitMs }: typeof ApprovalSchema.Type) =>
+  askedAt === undefined || waitMs === undefined ? [] : [
+    "If nobody answers ",
+    Within(h, {
+      key: "time to answer",
+      props: { iso: after(askedAt, waitMs) }
+    }),
+    ", it is not done and the run ends."
+  ]
 
 /** A request waiting for a decision: what it would do, who asked, and the reason given with the decision. */
 export const ApprovalCard = Html.component({
@@ -87,6 +99,12 @@ export const ApprovalCard = Html.component({
         "'s team, run ",
         RunLink(h, lead.id),
         "."
+      ),
+      approval.askedAt !== undefined && h.p.class("muted").children(
+        "Asked ",
+        when(h, approval.askedAt),
+        ". ",
+        ...timeToAnswer(h, approval)
       ),
       facts.length > 0 && h.dl(
         facts.map(([k, v]) => h.div.key(k).children(h.dt(fieldText(k)), h.dd(valueText(k, v))))

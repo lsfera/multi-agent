@@ -4,7 +4,7 @@ import { Component, Subscription, UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { type Paged } from "./list"
 import { AppRoute, runHref } from "./routes"
-import { ago, exact } from "./time"
+import { ago, exact, within } from "./time"
 import { count, statusText } from "./words"
 
 // Pieces every page uses: plain view functions for what holds no state, components for what does.
@@ -206,6 +206,22 @@ export const When = Html.component({
 
 /** `When` keyed by the moment, for a list. `of`: whose moment it is, on a page where two things may have the same. */
 export const when = <M>(h: Html.H<M>, iso: string, of = "") => When(h, { key: `${of}${iso}`, props: { iso } })
+
+/** The time there is until a moment, as "in the next 40 min", with the exact time on hover. */
+export const Within = Html.component({
+  name: "Within",
+  props: Schema.Struct({ iso: Schema.String }),
+  model: Schema.Null,
+  message: Schema.Never,
+  reads: { now: Now }
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) =>
+    h.time.attrs({ datetime: h.props.iso, title: exact(h.props.iso) }).children(
+      h.reads.now === 0 ? `by ${exact(h.props.iso)}` : within(h.props.iso, h.reads.now)
+    )
+})
 
 // ---- A button for what cannot be undone ----
 

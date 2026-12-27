@@ -185,6 +185,8 @@ test("while the platform does not answer, a page keeps what it shows, says so, a
 test("approver approves a pending request and it moves to history", async ({ page }) => {
   await signIn(page, "Alice (approver)")
   await expect(page.getByText("order-123")).toBeVisible()
+  await expect(page.getByText(/Asked .* If nobody answers in the next \d+ min, it is not done and the run ends\./))
+    .toBeVisible()
   // How many wait is on the menu, seen from any page.
   await expect(page.getByRole("navigation").getByRole("link", { name: "Approvals 1 waiting" })).toBeVisible()
   await page.getByPlaceholder("Reason (optional)").fill("checked with customer")
@@ -402,6 +404,9 @@ test("live updates: a new approval appears without waiting for the poll", async 
   })
   expect(res.status()).toBe(200)
   await expect(page.getByText("order-live")).toBeVisible({ timeout: 5000 })
+  // A worker of before does not say how long the run waits: no time is made up for it.
+  await expect(page.getByText(/^Asked just now/)).toBeVisible()
+  await expect(page.getByText(/If nobody answers/)).toHaveCount(0)
 })
 
 test("tenant admin reviews, connects and grants a catalog server, and can remove it", async ({ page, request }) => {
@@ -832,7 +837,8 @@ test("chat: whoever started a chat sees it beside its run and answers the agent'
     step: 1,
     kind: "message",
     from: "agent",
-    text: "Which dates suit you?"
+    text: "Which dates suit you?",
+    waitMs: 1_800_000
   })
   await signIn(page, "Bob (operator)")
   await page.goto(`/#/chat/${runId}`)
@@ -841,11 +847,14 @@ test("chat: whoever started a chat sees it beside its run and answers the agent'
   await expect(page.getByRole("link", { name: "https://example.com/rome" })).toBeVisible()
   await expect(page.locator(".transcript strong", { hasText: "Rome" })).toBeVisible()
   await expect(page.getByRole("heading", { name: runId })).toBeVisible() // the run's record, beside the chat
+  const until = page.getByText(/^If you do not answer in the next 2\d min, the chat ends\.$/)
+  await expect(until).toBeVisible()
   const box = page.getByLabel("Your message")
   await box.fill("Next week")
   await page.getByRole("button", { name: "Send" }).click()
-  // Answered: nothing more can be said to that question.
+  // Answered: nothing more can be said to that question, and nothing is waited for.
   await expect(box).toBeDisabled()
+  await expect(until).toHaveCount(0)
   await expect(box).toHaveValue("")
   await page.getByRole("link", { name: "← Chats" }).click()
   await expect(page.getByRole("heading", { name: "Chat" })).toBeVisible()

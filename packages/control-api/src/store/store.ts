@@ -264,8 +264,9 @@ export interface AuditStore {
 /** Approvals and their delivery to the run. */
 export interface ApprovalStore {
   /**
-   * A tenant's approvals: those a person can still decide, then the last ones decided, the newest first, 500 in
-   * all (`MAX_APPROVALS`). One still pending whose run has ended (its time was up, the run was killed) is neither.
+   * A tenant's approvals: those a person can still decide, the one whose time is up first at the top
+   * (`soonestFirst`), then the last ones decided, the newest first, 500 in all (`MAX_APPROVALS`). One still pending
+   * whose run has ended (its time was up, the run was killed) is neither.
    */
   listApprovals(tenant: TenantId, status?: Approval["status"]): Effect.Effect<ReadonlyArray<Approval>, Unavailable>
   /** The approvals one run asked for. */

@@ -84,7 +84,9 @@ export function demoData(now: number) {
     status: "pending",
     tool: "payments.refund",
     toolDescription: "Refund an order payment",
-    summary: { orderId: "order-123", amount: 120, reason: "damaged item" }
+    summary: { orderId: "order-123", amount: 120, reason: "damaged item" },
+    askedAt: iso(118_000),
+    waitMs: 3_600_000
   }]
   return { agents, runs, audit, approvals }
 }

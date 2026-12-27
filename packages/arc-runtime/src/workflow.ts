@@ -519,9 +519,9 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         }
         turn.reply = undefined
         turn.step = step // before it is shown, so an answer can never arrive too early to count
-        await tell.say({ step, from: "agent", text: proposal.message })
-        await update("waiting_input")
         const timeout = input.inputTimeoutMs ?? agent.limits.inputTimeoutMs ?? INPUT_TIMEOUT_MS
+        await tell.say({ step, from: "agent", text: proposal.message, waitMs: timeout })
+        await update("waiting_input")
         await condition(() => answer() !== undefined || killed, timeout)
         const reply = answer()
         turn.step = undefined
@@ -764,6 +764,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         )
         Object.assign(summary, described.summary)
         const approvalId = approvalIdOf(runId, step)
+        const timeout = input.approvalTimeoutMs ?? agent.limits.approvalTimeoutMs
         decision = undefined
         pendingApprovalId = approvalId
         await held((on) =>
@@ -776,12 +777,12 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
             tool: tool.name,
             args: proposal.args,
             step,
+            waitMs: timeout,
             pinned
           })
         )
         await audit("approval.requested", tool.name)
         await update("waiting_approval")
-        const timeout = input.approvalTimeoutMs ?? agent.limits.approvalTimeoutMs
         const answered = await condition(() => decision !== undefined || killed, timeout)
         pendingApprovalId = undefined // from here on, a signal for this request is stale
         if (killed) return await finish("cancelled")
