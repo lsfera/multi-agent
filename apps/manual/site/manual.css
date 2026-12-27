@@ -1,0 +1,84 @@
+/* The user manual, in the console's colours (colours.css): the chapters down the left, the text beside them. */
+:root { font-family: system-ui, sans-serif; color: var(--text); background: var(--bg); scroll-padding-top: 5rem; }
+body { margin: 0; }
+a { color: var(--link); }
+a:focus-visible, input:focus-visible, [tabindex="0"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+main:focus { outline: none; }
+.skip { position: absolute; left: .6rem; top: -4rem; z-index: 3; padding: .4rem .8rem; border-radius: 6px; background: var(--surface); }
+.skip:focus { top: .6rem; }
+
+.manual { display: grid; grid-template: "header header" auto "chapters main" 1fr / 17rem minmax(0, 1fr); min-height: 100vh; }
+header { grid-area: header; position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.2rem; padding: .7rem 1.4rem; background: var(--surface); border-bottom: 1px solid var(--border); }
+.brand { display: flex; align-items: baseline; gap: .6rem; font-size: 1.05rem; font-weight: 700; color: var(--text-strong); text-decoration: none; }
+.brand span { font-size: .92rem; font-weight: 400; color: var(--muted); }
+.to-console { font-size: .9rem; }
+.to-chapters { display: none; font-size: .9rem; }
+
+.search { position: relative; flex: 1; max-width: 30rem; margin: 0 0 0 auto; }
+.search[hidden] { display: none; }
+.search input { box-sizing: border-box; width: 100%; padding: .45rem .7rem; border: 1px solid var(--border-control); border-radius: 6px; font: inherit; font-size: .92rem; background: var(--bg); color: var(--text); }
+#found { position: absolute; inset: calc(100% + .3rem) 0 auto; max-height: 70vh; overflow-y: auto; padding: .3rem; background: var(--surface); border: 1px solid var(--border-control); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
+#found a { display: grid; gap: .15rem; padding: .5rem .6rem; border-radius: 6px; color: var(--text); text-decoration: none; }
+#found a:hover, #found a:focus-visible { background: var(--tint); }
+#found strong { color: var(--text-strong); font-size: .94rem; }
+#found span { color: var(--muted); font-size: .86rem; line-height: 1.4; }
+#found p { margin: 0; padding: .5rem .6rem; color: var(--muted); }
+mark { background: var(--warn); color: inherit; border-radius: 2px; }
+
+.chapters { grid-area: chapters; position: sticky; top: 3.4rem; align-self: start; max-height: calc(100vh - 3.4rem); box-sizing: border-box; overflow-y: auto; padding: 1.2rem .8rem 2rem; display: grid; gap: 1rem; scroll-margin-top: 5rem; }
+.part { margin: 0; font-size: .72rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.chapters .part { padding: 0 .6rem .2rem; }
+.chapters ul { list-style: none; margin: 0; padding: 0; }
+.chapters a { display: block; padding: .35rem .6rem; border-radius: 6px; font-size: .92rem; line-height: 1.35; color: var(--text); text-decoration: none; }
+.chapters a:hover { background: var(--hover); }
+.chapters a[aria-current] { background: var(--tint); color: var(--text-strong); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+
+main { grid-area: main; box-sizing: border-box; width: 100%; max-width: 54rem; padding: 1.8rem 2.2rem 4rem; line-height: 1.6; }
+h1 { margin: .2rem 0 1rem; font-size: 1.8rem; line-height: 1.2; color: var(--text-strong); }
+h2 { margin: 2.2rem 0 .6rem; font-size: 1.25rem; color: var(--text-strong); }
+h3 { margin: 1.4rem 0 .4rem; font-size: 1.05rem; color: var(--text-strong); }
+.here { margin-left: .4rem; color: var(--muted); text-decoration: none; opacity: 0; }
+:is(h2, h3):hover .here, .here:focus-visible { opacity: 1; }
+main li { margin: .3rem 0; }
+main li > p { margin: 0; }
+strong { color: var(--text-strong); }
+code { padding: .1rem .3rem; border-radius: 4px; background: var(--chip); font-family: ui-monospace, monospace; font-size: .88em; overflow-wrap: anywhere; }
+pre { overflow-x: auto; padding: .8rem 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); line-height: 1.45; }
+pre code { padding: 0; background: none; overflow-wrap: normal; }
+.table { margin: 1rem 0; overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: .55rem .8rem; text-align: left; vertical-align: top; font-size: .94rem; line-height: 1.45; }
+th { font-size: .82rem; color: var(--muted); }
+tbody tr { border-top: 1px solid var(--border-soft); }
+td:first-child { color: var(--text-strong); }
+.picture { display: block; margin: 1.2rem 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.picture img { display: block; width: 100%; height: auto; }
+
+.sections { margin: 0 0 1.4rem; padding: .7rem 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.sections ul { margin: 0; padding-left: 1.1rem; columns: 16rem; }
+.cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: .8rem; }
+.cards > li { margin: 0; padding: .9rem 1.1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.cards h3 { margin: 0; }
+.cards p { margin: .2rem 0 .5rem; color: var(--muted); font-size: .94rem; }
+.cards ul { margin: 0; padding-left: 1.1rem; }
+dl { margin: 0; display: grid; gap: .5rem; }
+dd { margin: 0; color: var(--muted); font-size: .94rem; }
+.beside { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .8rem; margin-top: 3rem; padding-top: 1.2rem; border-top: 1px solid var(--border); }
+.beside a { display: grid; gap: .1rem; text-decoration: none; }
+.beside span { font-size: .8rem; color: var(--muted); }
+.beside .next { margin-left: auto; text-align: right; }
+
+/* A narrow screen shows the text first and the chapters below it, where "Chapters" at the top leads. */
+@media (max-width: 800px) {
+  .manual { grid-template: "header" auto "main" 1fr "chapters" auto / minmax(0, 1fr); }
+  header { padding: .6rem 1rem; gap: .5rem 1rem; }
+  .to-chapters { display: inline; }
+  .search { order: 1; flex-basis: 100%; max-width: none; }
+  main { padding: 1.2rem 1rem 2rem; }
+  .chapters { position: static; max-height: none; border-top: 1px solid var(--border); background: var(--surface); scroll-margin-top: 7rem; }
+}
+@media print {
+  header, .chapters, .sections, .beside, .here { display: none; }
+  .manual { display: block; }
+  main { max-width: none; padding: 0; }
+}

@@ -1,5 +1,5 @@
-# What every control host runs (docs/hosts.md): the console's API, the hook port in a copy of its own, the console and the
-# gateway. All control hosts run the same, and what they share is elsewhere: Postgres, Temporal, sign-in.
+# What every control host runs (docs/hosts.md): the console's API, the hook port in a copy of its own, the console, its user
+# manual and the gateway. All control hosts run the same, and what they share is elsewhere: Postgres, Temporal, sign-in.
 # `release.sh` starts it; the names in ${...} come from the files it reads. Settings and secrets are not among them: it
 # puts those on volumes, as files that only their container reads (/settings).
 #
@@ -54,6 +54,12 @@ services:
     labels: {}                   # it reads no settings, so others do not replace it
     image: ${CONSOLE_IMAGE:?}
 
+  # Beside the console, at the same address under /manual/. When it does not run, nothing else is the worse for it.
+  manual:
+    <<: *container
+    labels: {}
+    image: ${MANUAL_IMAGE:?}
+
   gateway:
     <<: *container
     image: ${GATEWAY_IMAGE:?}
@@ -73,6 +79,7 @@ services:
       retries: 40
     depends_on:
       console: { condition: service_started }
+      manual: { condition: service_started }
 
   # The database's migrations, once for each release and before its first host.
   migrate:

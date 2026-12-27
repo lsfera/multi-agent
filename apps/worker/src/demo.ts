@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url"
 import { parseEnv } from "node:util"
 
 // One command per demo, instead of five launch configurations: the control API, the generic worker, the console, the
-// demo's own API when it has one, then the demo's setup (demo-test). Ctrl-C stops them all.
+// user manual, the demo's own API when it has one, then the demo's setup (demo-test). Ctrl-C stops them all.
 //   pnpm demo <holidays|travel|travel-stripe|trip|supply|revenue|patterns> [--fresh] [--memory]
 // Data is kept between restarts in a database of its own (platform_demo) next to the devcontainer's, unless --memory.
 // --fresh empties it first. Temporal is the devcontainer's, so schedules of admitted jobs are kept there too.
@@ -292,6 +292,8 @@ const servers = demo.servers ? await mcpServers() : {}
 const apiOf = (p: Platform) => `http://localhost:${p.apiPort}`
 const label = (part: string, p: Platform) => p.name ? `${part} ${p.name}` : part
 
+// Beside the console, which links to it. It may stop, as when another one has its port: the demo goes on without it.
+void start("manual", ["--filter", "@agent-platform/manual", "dev"], {}, true)
 if (demo.fakeApi) void start("fake api", ["--filter", demo.fakeApi, "api"], {})
 for (const [i, p] of demo.platforms.entries()) {
   void start(label("api", p), ["--filter", "@agent-platform/control-api", "dev"], {

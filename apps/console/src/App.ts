@@ -20,6 +20,7 @@ import {
   withAccount,
   withWidth
 } from "./layout"
+import { chapterOf, manualHref, SIGNING_IN } from "./manual"
 import { groupTitle, NavGroup, pageFor, pageHref, pageOf, titleOf, visiblePages } from "./nav"
 import { AgentsPage } from "./pages/AgentsPage"
 import { ApprovalsPage } from "./pages/ApprovalsPage"
@@ -65,6 +66,10 @@ const Away = Html.component({
       )
     )
 })
+
+/** The user manual, in a tab of its own: what one is doing here stays as it is. */
+const ManualLink = <Msg>(h: Html.H<Msg>, href: string) =>
+  h.a.attrs({ href, target: "_blank", rel: "noopener" }).children("User manual")
 
 // ---- Signing in ----
 
@@ -139,7 +144,8 @@ const Login = Html.component({
               .disabled(h.isRunning(StartOidcSignIn))
               .on("click", LoginMessage.ClickedOrganizationSignIn())
               .children("Sign in with your organization account"),
-            ThemePicker(h, { key: "theme" })
+            ThemePicker(h, { key: "theme" }),
+            ManualLink(h, manualHref(SIGNING_IN))
           )
           : h.main.class("login", "card").children(
             h.h1("Sign in (dev only)"),
@@ -153,7 +159,8 @@ const Login = Html.component({
                   .children(`${u.displayName} · ${u.tenant}`)
               )
               : null,
-            ThemePicker(h, { key: "theme" })
+            ThemePicker(h, { key: "theme" }),
+            ManualLink(h, manualHref(SIGNING_IN))
           )
     })
 })
@@ -316,6 +323,7 @@ const Shell = Html.component({
             )
           )
         ),
+        ManualLink(h, chapterOf(user, route)).class("tab", "to-manual"),
         !folded.includes("account") && Divider(h, {
           key: "account",
           props: {

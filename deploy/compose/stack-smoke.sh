@@ -25,6 +25,10 @@ expect() { # method path wanted
 expect GET /                        200   # the console, through the gateway
 expect GET "/callback?code=x"       200   # where the identity provider sends a person back to: the console again
 expect GET /no-such-page            404
+expect GET /manual                  200   # the user manual: sent on to its first page
+expect GET /manual/approving        200   # a chapter
+expect GET /manual/search.json      200   # what its search reads
+expect GET /manual/no-such-chapter  404
 expect GET /auth/config             200   # the API, through the gateway
 expect GET /api/me                  401   # the API refuses without sign-in
 expect GET /api/events              401   # the stream route is the API's too

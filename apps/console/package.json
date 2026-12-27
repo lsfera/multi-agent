@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "playwright test && E2E_MODE=oidc playwright test",
+    "pictures": "E2E_MODE=pictures playwright test",
     "showcase": "playwright test -c playwright.showcase.config.ts"
   },
   "dependencies": {

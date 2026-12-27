@@ -18,6 +18,10 @@
 !peer-catalog
 !mcp-catalog
 !packs
+!docs/images
+!docs/user-guide.md
+!docs/write-agents-with-ai.md
+!docs/write-tools.md
 **/node_modules
 **/dist
 **/.env*

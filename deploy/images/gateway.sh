@@ -1,7 +1,7 @@
 #!/bin/sh
 # The gateway's routes, written when it starts. The nginx image runs what is in /docker-entrypoint.d before nginx.
 #
-#   8080   people and other systems: the console, its API and sign-in, webhooks, A2A
+#   8080   people and other systems: the console, its API and sign-in, the user manual, webhooks, A2A
 #   8081   the platform's own programs: workers and the installer. Not for the public: a firewall keeps it to their hosts
 #
 #   OWN_API, OWN_HOOKS   this machine's own API and hook port (api:8787, api:8788)
@@ -113,6 +113,15 @@ server {
   }
   location ~ ^/(hooks|a2a)/ {
     proxy_pass http://hooks;
+  }
+  # The user manual, beside the console: without it only its own pages are missing.
+  location ^~ /manual/ {
+    set \$manual http://manual:8080;
+    proxy_pass \$manual;
+  }
+  location = /manual {
+    absolute_redirect off;   # this port is not the caller's
+    return 301 /manual/;
   }
   location / {
     set \$console http://console:8080;   # a variable: looked up again when the container was replaced

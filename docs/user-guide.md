@@ -1,4 +1,4 @@
-# User guide
+# User manual
 
 For everyone who uses the console: people who approve what agents do, start them, build them or are answerable for them.
 You need no code for anything here. Names in bold are what you see on the screen.
@@ -35,6 +35,9 @@ Three rules hold everywhere:
 Choose **Sign in** and use your organization's account. Your organization gives you one or more roles, and the menu shows
 only what they let you do. To get another role, ask whoever manages accounts; it is not set in the console.
 
+**User manual**, below the menu, opens this text in a tab of its own, at the chapter about the page you are on. There you can
+search it.
+
 The menu has up to five sections: **Work** is what comes in, **Overview** how it goes, **Connect** the systems that agents
 reach, **Build** the agents and their jobs, **Govern** keys and limits. Choose a section's name to fold it, and again to open
 it. A folded section still shows the page you are on, and how many approvals wait. Your name, at the bottom, folds the
@@ -55,6 +58,8 @@ Carol is the tenant admin and Mia the manager. Olga runs the platform and has no
 An agent that wants to change something stops, and its question appears under **Approvals**. The number in the menu says
 how many wait for you. The one whose time is up first stands at the top. If your organization has a chat channel for it, a
 message there says what waits, and leads here.
+
+![An approval: what the agent wants to do, for whom, the amount, and the buttons to approve or reject it](images/approving.png)
 
 1. Read the card from the top: what it would do, and how much it would move.
 2. Read who asked, how long there still is to answer, and the details below. **See what the run did so far** shows what the
@@ -89,6 +94,8 @@ you can answer them. It still stops for an approval before it changes something.
 the chat; if not, it waits for an approver. A chat that waits for you says for how long: after that it ends by itself.
 **End chat** stops it at once.
 
+![A chat on the left, with the agent's question; on the right what its run does](images/chat.png)
+
 A chat stands beside what its run does. Drag the line between them to give either more room (or, with the line chosen by the
 Tab key, use the arrow keys). The menu's edge is dragged the same way, on every page. **Menu**, **Chat** and **Run** hide and
 show each part. **Maximise chat** and **Maximise run** leave that one alone on the page until you choose the same button
@@ -103,6 +110,8 @@ and you can search by run, agent, person or subject. The page of a run follows i
 - **Input** and **Result**: what it was given and what it answered;
 - **Timeline**: how long each step took, and how long it waited for a person;
 - **Event history**: every step in order. Open one to see exactly what was sent to the model or a tool and what came back.
+
+![A run's page: how it ended, how long it took, what it was given, its result and its timeline](images/run.png)
 
 A run that says "waiting for its turn" has not begun: its job, or your organization, has as many runs at work as it may.
 It starts by itself when one of them ends or waits for a person. You need not start it again.
@@ -141,6 +150,8 @@ approval or for a person's answer, and since when.
 | Tokens the models used | what models read and wrote, which is what they are paid by. A run's are counted within a minute of its end |
 | Approvals asked for | how they were answered, and those that nobody answered before the run ended |
 
+![The chart of how runs ended, day by day](images/dashboard.png)
+
 Point at a chart, or go through it with the arrow keys, to read the numbers of one day; **As a table** has all of them.
 
 - Below the charts are the same numbers by job, by agent and by model. Choose a job or an agent to see only that one; its
@@ -170,6 +181,8 @@ As the tenant admin:
 4. Choose **Install**. All of it is added, or nothing is. **Still to do** lists what is left, such as a key.
 5. Open **Agents** and choose **Try** on the agent, then **Start trial**. A trial reads for real, and stops before its
    first change to show what it would have sent.
+
+![The preview of a pack: its settings, what it adds, and what is left to do afterwards](images/pack.png)
 
 As the manager: open **Jobs**, find the job and [admit it](#admitting-a-job). As someone you let run it: **Run now**.
 
@@ -218,6 +231,8 @@ those that changed since you last admitted them first.
    time without looking. The tenant's limit still holds.
 5. Choose **Save assignments**.
 
+![A job's card with the table of roles, who may view, edit and run it](images/admitting.png)
+
 The job stops when anything it is made of changes: its agent, a skill, the system it calls or a key. That is on purpose.
 Look at what changed and admit it again. **Remove from catalog** stops it for good.
 
@@ -234,6 +249,8 @@ Under **Tenant settings**, a tenant admin sets two rules for every agent:
 - **Separation of duties**: nobody approves their own request.
 - **How much one call may move**: at most 1000 unless you change it, in the currency of the system it is sent to. No approval
   lifts it. A new limit holds at once, also for runs under way.
+
+![Tenant settings: who may approve, and how much one call may move](images/limits.png)
 
 **Who is told that an approval waits**, on the same page, says whether your organization has a chat channel for it, and whether
 the channel takes the messages. Whoever runs the platform sets it.

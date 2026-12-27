@@ -2,6 +2,7 @@
 import { RunOutcomeSchema } from "@agent-platform/contracts"
 import { globSync, readFileSync } from "node:fs"
 import { expect, it } from "vitest"
+import { CHAPTERS, SIGNING_IN } from "./manual"
 import { statusText } from "./words"
 
 const guide = readFileSync(new URL("../../../docs/user-guide.md", import.meta.url), "utf8")
@@ -25,10 +26,20 @@ it("says of every way a run can end what happened", () => {
   for (const outcome of RunOutcomeSchema.literals) expect(rows).toContain(statusText(outcome))
 })
 
-it("leads to sections and files that exist", () => {
-  const sections = [...guide.matchAll(/^## (.+)$/gm)].map((m) =>
-    `#${m[1]!.toLowerCase().replaceAll(/[^\w -]/g, "").replaceAll(" ", "-")}`
+const sections = [...guide.matchAll(/^## (.+)$/gm)].map((m) =>
+  `#${m[1]!.toLowerCase().replaceAll(/[^\w -]/g, "").replaceAll(" ", "-")}`
+)
+
+it("has a chapter for every page of the console", () => {
+  const roles = [["manager"], ["tenant_admin"], ["operator"], ["approver"], []] as const
+  const chapters = Object.values(CHAPTERS).flatMap((of) =>
+    roles.map((r) => of({ id: "x", displayName: "x", tenant: "acme" as never, roles: [...r] }))
   )
+  // The empty one is the manual's own first page.
+  for (const c of [SIGNING_IN, ...chapters]) if (c !== "") expect(sections).toContain(`#${c}`)
+})
+
+it("leads to sections and files that exist", () => {
   for (const [, target] of guide.matchAll(/\]\(([^)]+)\)/g)) {
     if (target!.startsWith("#")) expect(sections).toContain(target)
     else expect(() => readFileSync(new URL(target!, new URL("../../../docs/", import.meta.url)))).not.toThrow()
