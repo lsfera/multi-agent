@@ -1,5 +1,6 @@
 import os
 import socket
+import time
 
 from mcp.server import MCPServer
 
@@ -59,4 +60,6 @@ def eat(megabytes: int) -> dict:
     return {"eaten": megabytes}
 
 
+# As a server that starts on a machine with much else to do.
+time.sleep(int(os.environ.get("START_AFTER_SECONDS", "0")))
 server.run("streamable-http", host="0.0.0.0", port=8000, stateless_http=True, json_response=True)

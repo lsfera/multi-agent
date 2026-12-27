@@ -27,6 +27,8 @@ const MAX_RESULT_BYTES = 32 * 1024
 export class McpSetupError extends Data.TaggedError("McpSetupError")<{
   readonly server: string
   readonly reason: string
+  /** It gave no answer, which may pass, as with one that has only just begun. What it answered wrong will not. */
+  readonly unanswered?: true
 }> {
   override get message() {
     return `${this.server}: ${this.reason}`
@@ -98,7 +100,7 @@ const connect = (server: string, connection: Connection, secrets: SecretStore) =
     const client = new Client({ name: "agent-platform", version: "0.0.0" })
     yield* Effect.tryPromise({
       try: (signal) => client.connect(transport, { signal, timeout: CONNECT_TIMEOUT_MS }),
-      catch: () => new McpSetupError({ server, reason: "cannot connect" })
+      catch: () => new McpSetupError({ server, reason: "cannot connect", unanswered: true })
     }).pipe(Effect.onError(() => close(client)))
     return client
   })
@@ -106,7 +108,7 @@ const connect = (server: string, connection: Connection, secrets: SecretStore) =
 const listTools = (server: string, client: Client) =>
   Effect.tryPromise({
     try: async (signal) => (await client.listTools(undefined, { signal, timeout: CONNECT_TIMEOUT_MS })).tools,
-    catch: () => new McpSetupError({ server, reason: "cannot list tools" })
+    catch: () => new McpSetupError({ server, reason: "cannot list tools", unanswered: true })
   })
 
 interface InputSchema {

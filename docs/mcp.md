@@ -79,7 +79,8 @@ server runs on every one of them, for the workers beside it. In development ther
 
 - **The grant is a decision, and each machine carries it out by itself.** An installer reads what is granted, looks at what its
   Docker has, and puts right what differs. So a new machine gets every server without anyone granting it again, and one that was
-  removed or stopped by hand comes back within seconds. An install that failed is tried again after 5 minutes.
+  removed or stopped by hand comes back within seconds. A server has a minute to answer after its start. An install that failed is
+  tried again after 15 s, and each time after twice as long, up to 5 minutes.
 - **Each says what it has** every 15 s (`POST /installer/hosts`, table `tool_hosts`). A machine that has said nothing for a minute
   counts as away, and after 10 minutes it is forgotten. The console shows the server as **installed** when it runs on all of them,
   and otherwise on how many, with what is wrong on each.
