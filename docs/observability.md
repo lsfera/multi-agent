@@ -43,8 +43,9 @@ With `OTEL_METRICS_EXPORTER=otlp` the control API also says, every 15 s, how muc
 `agent_platform.pool.runs_at_work`, a gauge with the attribute `pool`
 ([hosts.md](hosts.md#pools-of-worker-machines)). A count and a pool's name, and nothing of any tenant.
 
-And `agent_platform.events.parked`: how many events a handler failed on too often, so that nobody tries again
-([domain-events.md](domain-events.md#looking-at-parked-events)). **It should be 0: set an alarm on anything else.** With
+And `agent_platform.events.parked`: how many events a handler failed on too often
+([domain-events.md](domain-events.md#looking-at-parked-events)). **It should be 0: set an alarm on anything else.** They
+are tried again every 10 minutes, so it goes back to 0 by itself once the cause is mended. With
 several APIs each says the same number.
 
 ## Content is captured by default

@@ -678,7 +678,7 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       expect(events[1]).toMatchObject({ decision: "approved", decidedBy: "alice", tenant })
     })
 
-    it("leaves out what was delivered, counts a failure, and stops offering one that failed too often", async () => {
+    it("leaves out what was delivered, counts a failure, and offers one that failed too often last", async () => {
       const { store, rewind } = await make()
       await run(store.insertRunIfAbsent(mkRun(tenantOf())))
       await run(store.insertRunIfAbsent(mkRun(tenantOf())))
@@ -690,10 +690,16 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
         await run(store.eventFailed(second!.event.id))
         await rewind()
       }
-      expect(await run(store.pendingEvents(100))).toHaveLength(1)
+      expect(await run(store.pendingEvents(100))).toMatchObject([{ parked: false }])
       expect(await run(store.eventFailed(second!.event.id))).toBe(MAX_DELIVERY_ATTEMPTS)
-      await rewind()
       expect(await run(store.pendingEvents(100))).toHaveLength(0)
+      await rewind()
+      const third = mkRun(tenantOf())
+      await run(store.insertRunIfAbsent(third))
+      expect(await run(store.pendingEvents(100))).toMatchObject([
+        { event: { id: `run-started:${third.id}` }, parked: false },
+        { event: { id: second!.event.id }, parked: true }
+      ])
     })
 
     it("does not offer a failed event again until its wait is over", async () => {
@@ -722,8 +728,12 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
         failures = await run(store.eventFailed(`run-started:${r.id}`))
       }
       expect(await run(store.countParkedEvents())).toBe(parked + 1)
+      expect(await kinds(store)).toEqual([])
       await rewind()
-      expect(await kinds(store)).toEqual([]) // RunEnded stays behind it, for a person to decide
+      expect(await kinds(store)).toEqual(["RunStarted"]) // one more try, and RunEnded stays behind it
+      await run(store.eventDelivered(`run-started:${r.id}`))
+      expect(await kinds(store)).toEqual(["RunEnded"])
+      expect(await run(store.countParkedEvents())).toBe(parked)
     })
 
     it("does not hold one run's events behind another's", async () => {
@@ -764,13 +774,21 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       expect(await run(store.pendingEvents(10))).toHaveLength(1)
     })
 
-    it("parks a row that no longer reads and goes on with the others", async () => {
-      const { store, sql } = await make()
+    it("parks a row that does not read, goes on with the others, and offers it once it reads", async () => {
+      const { store, sql, rewind } = await make()
       if (!sql) return
-      await sql("INSERT INTO outbox (id, tenant, doc) VALUES ('old', 't', '{\"_tag\":\"Gone\"}')")
-      await run(store.insertRunIfAbsent(mkRun(tenantOf())))
+      const other = mkRun(tenantOf())
+      await sql("INSERT INTO outbox (id, tenant, doc) VALUES ('new-kind', 't', '{\"_tag\":\"NotKnownYet\"}')")
+      await run(store.insertRunIfAbsent(other))
       expect(await kinds(store)).toEqual(["RunStarted"])
       expect(await run(store.pendingEvents(10))).toHaveLength(1)
+      expect(await run(store.countParkedEvents())).toBe(1)
+      await run(store.eventDelivered(`run-started:${other.id}`))
+      // As when an upgrade is over: the API that asks now knows this kind.
+      await sql("UPDATE outbox SET doc = (SELECT doc FROM outbox WHERE id <> 'new-kind') WHERE id = 'new-kind'")
+      expect(await kinds(store)).toEqual([])
+      await rewind()
+      expect(await kinds(store)).toEqual(["RunStarted"])
     })
 
     it("keeps a write and its events together or not at all", async () => {

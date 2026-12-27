@@ -44,8 +44,8 @@ async function setup(handlers: ReadonlyArray<EventHandler>) {
   // The sample data's own events were delivered long ago: what a test sees is what it did.
   await pool.query("UPDATE outbox SET delivered_at = now()")
   // The wait after a failure passes at once: the last attempt is a day old.
-  const later = () =>
-    pool.query("UPDATE outbox SET last_attempt_at = now() - interval '1 day' WHERE delivered_at IS NULL")
+  const later = (ago = "1 day") =>
+    pool.query("UPDATE outbox SET last_attempt_at = now() - $1::interval WHERE delivered_at IS NULL", [ago])
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const app = createApp({
     store,
@@ -84,15 +84,70 @@ describe("delivering events", () => {
     }])
   })
 
-  it("tries again what a handler failed on, until the limit, then leaves it", async () => {
+  it("tries again what a handler failed on, and at the limit only every ten minutes", async () => {
     let calls = 0
     const { app, decide, later } = await setup([{ name: "flaky", handle: () => (calls++, Effect.fail("down")) }])
     await decide()
-    for (let i = 0; i < MAX_DELIVERY_ATTEMPTS + 3; i++) {
+    for (let i = 0; i < MAX_DELIVERY_ATTEMPTS; i++) {
+      await later()
+      await app.deliverEvents()
+    }
+    expect(calls).toBe(MAX_DELIVERY_ATTEMPTS)
+    await later("9 minutes")
+    await app.deliverEvents()
+    expect(calls).toBe(MAX_DELIVERY_ATTEMPTS)
+    await later("10 minutes")
+    await app.deliverEvents()
+    expect(calls).toBe(MAX_DELIVERY_ATTEMPTS + 1)
+  })
+
+  it("delivers new events before the parked ones, and tries one of those at a time while they fail", async () => {
+    let down = true
+    const tried: string[] = []
+    const { app, store, later } = await setup([{
+      name: "n",
+      handle: (e) => Effect.suspend(() => (tried.push(e.runId), down ? Effect.fail("down") : Effect.void))
+    }])
+    const begin = (id: string) => Effect.runPromise(store.insertRunIfAbsent(run({ id: runId(id) })))
+    await begin("old-1")
+    await begin("old-2")
+    for (let i = 0; i < MAX_DELIVERY_ATTEMPTS; i++) {
       await app.deliverEvents()
       await later()
     }
-    expect(calls).toBe(MAX_DELIVERY_ATTEMPTS)
+    expect(await Effect.runPromise(store.countParkedEvents())).toBe(2)
+    await begin("new")
+    tried.length = 0
+    await app.deliverEvents()
+    expect(tried).toEqual(["new", "old-1"])
+    down = false
+    tried.length = 0
+    await later()
+    await app.deliverEvents()
+    expect(tried).toEqual(["new", "old-1", "old-2"])
+    expect(await Effect.runPromise(store.countParkedEvents())).toBe(0)
+  })
+
+  it("delivers what it had parked once the handler is back, and then the run's later events, in order", async () => {
+    const order: string[] = []
+    let down = true
+    const { app, store, later } = await setup([{
+      name: "n",
+      handle: (e) => down ? Effect.fail("down") : Effect.sync(() => void order.push(e._tag))
+    }])
+    const mine = { id: runId("parked-and-back") }
+    await Effect.runPromise(store.insertRunIfAbsent(run(mine)))
+    await Effect.runPromise(store.upsertRun(run({ ...mine, status: "succeeded", outcome: "done" })))
+    for (let i = 0; i < MAX_DELIVERY_ATTEMPTS; i++) {
+      await app.deliverEvents()
+      await later()
+    }
+    expect(await Effect.runPromise(store.countParkedEvents())).toBe(1)
+    down = false
+    await app.deliverEvents()
+    await app.deliverEvents()
+    expect(order).toEqual(["RunStarted", "RunEnded"])
+    expect(await Effect.runPromise(store.countParkedEvents())).toBe(0)
   })
 
   it("does not call a handler that is down again at once, however often it is nudged", async () => {
