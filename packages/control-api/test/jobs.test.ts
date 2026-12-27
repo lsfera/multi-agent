@@ -345,6 +345,26 @@ describe("catalog admission", () => {
     expect(syncs).toBe(0)
   })
 
+  it("looks once more, later, at what a change left: Temporal's list may not have named a schedule just made", async () => {
+    await t.admit("refund-nightly", grants)
+    const asked: unknown[] = []
+    const real = t.controller.syncSchedules
+    // Withdrawn while the list does not name it yet: nothing is found to delete, and nothing fails.
+    t.controller.syncSchedules = () => Effect.void
+    expect((await t.call("DELETE", "/refund-nightly/admit", "mia")).status).toBe(200)
+    t.controller.syncSchedules = (j, tenant) => (asked.push(tenant), real(j, tenant))
+    expect(await scheduled(t)).toEqual(["refund-nightly"])
+
+    // Not in the first round, which may come at once; in the second, and then no more.
+    await t.app.retrySchedules()
+    expect(asked).toEqual([])
+    await t.app.retrySchedules()
+    expect([asked, await scheduled(t)]).toEqual([["acme"], []])
+    await t.app.retrySchedules()
+    await t.app.retrySchedules()
+    expect(asked).toEqual(["acme"])
+  })
+
   it("never runs two schedule checks at once", async () => {
     let running = 0
     let most = 0

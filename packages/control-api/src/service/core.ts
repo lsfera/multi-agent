@@ -36,12 +36,18 @@ export class PacksTag extends Context.Service<PacksTag, PackCatalog>()("api/Pack
 export class DataSourcesTag extends Context.Service<DataSourcesTag, DataSourceCatalog>()("api/DataSources") {}
 /**
  * One schedule reconcile at a time, so the last to run has read the latest state. `owed` holds the tenants whose
- * schedules may not match what is admitted, until a check has made them. Per process; the reconcile itself is locked
- * across instances (`Store.withLock`).
+ * schedules may not match what is admitted, until a check has made them. `changed` holds those that were made to match
+ * since the last round of `retrySchedules`, and in the round before it: they are looked at once more. Per process; the
+ * reconcile itself is locked across instances (`Store.withLock`).
  */
 export class SchedulesTag extends Context.Service<SchedulesTag, {
   readonly owed: Ref.Ref<ReadonlySet<TenantId>>
+  readonly changed: Ref.Ref<Changed>
 }>()("api/Schedules") {}
+interface Changed {
+  readonly now: ReadonlySet<TenantId>
+  readonly before: ReadonlySet<TenantId>
+}
 /** A dashboard's numbers, each answer kept for some seconds: however many people look, they are counted once. */
 export class StatsTag extends Context.Service<StatsTag, {
   readonly read: (q: StatsQuery) => Effect.Effect<Stats, Unavailable>
@@ -98,7 +104,13 @@ export const apiLayer = <E>(
     Layer.succeed(SkillsTag, d.skills ?? noSkills),
     Layer.succeed(PeersTag, d.peers ?? noPeers),
     Layer.succeed(PacksTag, d.packs ?? noPacks),
-    Layer.effect(SchedulesTag, Effect.all({ owed: Ref.make<ReadonlySet<TenantId>>(new Set()) })),
+    Layer.effect(
+      SchedulesTag,
+      Effect.all({
+        owed: Ref.make<ReadonlySet<TenantId>>(new Set()),
+        changed: Ref.make<Changed>({ now: new Set(), before: new Set() })
+      })
+    ),
     d.cedar
   )
 
