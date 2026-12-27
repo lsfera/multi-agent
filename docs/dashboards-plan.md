@@ -10,7 +10,7 @@ iteration is its own branch from `main`, merged when CI is green.
 |---|---|
 | B1 Keep what a chart needs: when a run ended, its tokens, when an approval was asked for | built; "How" below says what was made simpler |
 | B2 A tenant's dashboard | built: the console's page "Dashboard" ([user-guide.md](user-guide.md#seeing-how-it-goes-the-dashboard)) |
-| B3 The installation's dashboard | |
+| B3 The installation's dashboard | built: the console's page "Installation" ([hosts.md](hosts.md#seeing-the-whole-installation)) |
 | B4 The same numbers for a monitoring system of one's own, with a Grafana dashboard | |
 
 ## What there is today
@@ -46,7 +46,10 @@ And no one may see more than one tenant: a person has one tenant, and every rule
 - What only an installation has: each pool with its busiest tenant, the machines heard from and when last, events that
   could not be delivered, tenants being moved.
 - **Names of tenants and numbers, nothing else**: no run, no requester, no name of a job or an agent. Whoever runs the
-  platform for others does not read their work here.
+  platform for others does not read their work here. As built, models have no names here either: one made for a customer can
+  say who they are.
+- As built, the machines are those that have installed tool servers, as only their installers say anything to the API. A worker
+  machine without any is not listed.
 
 ## How
 
@@ -65,7 +68,7 @@ Totals by the hour, kept in a table of their own, would answer the year in 54 ms
 place for the truth; it is what to do if an installation has millions of runs.
 
 As built, one answer has all of a dashboard: slots, totals, jobs, agents and models. For the tenant with 300,000 runs a year
-it takes 3 ms for 24 hours, 55 ms for 30 days, 0.12 s for 90 days and 0.4 s for the year, on the same machine.
+it takes 3 ms for 24 hours, 55 ms for 30 days, 0.12 s for 90 days and 0.4 s for the year, on the same machine. All tenants together, 600,000 runs a year, take 40 ms, 90 ms, 0.2 s and 0.8 s.
 
 - **What is kept in addition (B1).** `runs.ended_at`, set by the write that ends a run; `approvals.asked_at`; and a table
   `run_usage` with a line for each run and model: calls, tokens in, tokens out. It moves with a tenant and is erased with it.

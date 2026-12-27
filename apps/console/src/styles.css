@@ -142,6 +142,7 @@ table.clickable tbody tr { cursor: pointer; } table.clickable tbody tr:hover { b
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .6rem; margin-top: .6rem; }
 .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: .6rem .8rem; display: grid; align-content: start; }
 .stat strong { font-size: 1.25rem; font-weight: 600; }
+.stats + section { margin-top: .8rem; }
 .boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); gap: .8rem; }
 .boxes h3 { margin-bottom: .3rem; }
 pre.json { font-size: .82rem; max-height: 18rem; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -273,12 +274,14 @@ td .badge { white-space: nowrap; }
 .card.folded > div:first-child .accordion { border-top: 0; }
 /* On a narrow screen each row of these tables is a block of its own, each value after its column's name. */
 @media (max-width: 700px) {
-  table.stack, table.stack tbody, table.stack tr, table.stack td { display: block; }
+  table.stack, table.stack tbody, table.stack tr { display: block; }
+  table.stack td { display: flow-root; }
   table.stack { background: none; border: 0; }
   table.stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   table.stack tr { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: .5rem .8rem; margin-bottom: .6rem; }
-  table.stack td { position: relative; padding: .2rem 0 .2rem 7rem; border: 0; min-height: 1.2rem; }
-  table.stack td::before { content: attr(data-column); position: absolute; left: 0; width: 6.5rem; color: var(--muted); font-size: .85rem; }
+  table.stack td { padding: .2rem 0 .2rem 7rem; border: 0; min-height: 1.2rem; }
+  /* Beside the value, and part of the cell's height: a long name takes two lines. */
+  table.stack td::before { content: attr(data-column); float: left; width: 6.5rem; margin: 0 .5rem 0 -7rem; color: var(--muted); font-size: .85rem; }
   table.stack td:empty { display: none; }
   table.stack tr.member { margin-left: 1rem; }
   table.stack tr.member td:first-child { padding-left: 7rem; }

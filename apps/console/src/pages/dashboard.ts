@@ -1,4 +1,4 @@
-import type { Dashboard, DashboardPeriod } from "@agent-platform/contracts"
+import type { Dashboard, DashboardPeriod, Past } from "@agent-platform/contracts"
 import type { ChartColor, ChartSeries } from "../chart"
 import { statusText } from "../words"
 
@@ -53,7 +53,7 @@ export const outcomesText = (ends: Ends): string =>
 
 const HALF_DAY = 43_200_000
 /** What a slot is called: on the axis, and in full. The last one is not over. */
-export const slotNames = (d: Pick<Dashboard, "step" | "slots">, locale?: string) =>
+export const slotNames = (d: Pick<Past, "step" | "slots">, locale?: string) =>
   d.slots.map(({ at }, i) => {
     const from = new Date(at)
     // The middle of a day or month is in it whatever the clock did at its start.
@@ -84,7 +84,7 @@ const present = (all: ReadonlyArray<ChartSeries>) => {
   return some.length === 0 ? all.slice(0, 1) : some
 }
 
-export const endSeries = (d: Dashboard): ReadonlyArray<ChartSeries> => {
+export const endSeries = (d: Past): ReadonlyArray<ChartSeries> => {
   const by = d.slots.map((s) => endsOf(s.ends))
   return present([
     series("Succeeded", "good", by.map((e) => e.succeeded)),
@@ -93,15 +93,15 @@ export const endSeries = (d: Dashboard): ReadonlyArray<ChartSeries> => {
     series("Not ended", "rest", by.map((e) => e.open))
   ])
 }
-export const timeSeries = (d: Dashboard): ReadonlyArray<ChartSeries> => [
+export const timeSeries = (d: Past): ReadonlyArray<ChartSeries> => [
   series("Half done within", "first", d.slots.map((s) => s.seconds?.median ?? null)),
   series("95 of 100 done within", "first", d.slots.map((s) => s.seconds?.p95 ?? null))
 ]
-export const tokenSeries = (d: Dashboard): ReadonlyArray<ChartSeries> => [
+export const tokenSeries = (d: Past): ReadonlyArray<ChartSeries> => [
   series("Tokens read", "first", d.slots.map((s) => s.inputTokens)),
   series("Tokens written", "second", d.slots.map((s) => s.outputTokens))
 ]
-export const approvalSeries = (d: Dashboard): ReadonlyArray<ChartSeries> => {
+export const approvalSeries = (d: Past): ReadonlyArray<ChartSeries> => {
   const by = d.slots.map((s) => s.approvals)
   return present([
     series("Approved", "good", by.map((a) => a.approved)),

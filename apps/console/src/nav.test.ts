@@ -5,11 +5,29 @@ import { describe, expect, it } from "vitest"
 import { pageFor, titleOf, visiblePages } from "./nav"
 import { AppRoute, runHref } from "./routes"
 
-const user = (roles: Array<Role>) => ({ id: "u", tenant: TenantIdSchema.make("t"), roles, displayName: "U" })
+const user = (roles: Array<Role>, more = {}) => ({
+  id: "u",
+  tenant: TenantIdSchema.make("t"),
+  roles,
+  displayName: "U",
+  ...more
+})
 const ids = (roles: Array<Role>) => visiblePages(user(roles)).map((p) => p.id)
 const parse = (hash: string) => Option.getOrUndefined(AppRoute.parse(hash))
 
 describe("visiblePages", () => {
+  it("has the installation's page for those who run the platform, beside what their roles give, and for no role", () => {
+    const of = (roles: Array<Role>, installation?: boolean) =>
+      visiblePages(user(roles, { installation })).map((p) => p.id)
+    expect(of([], true)).toEqual(["Installation"])
+    expect(of(["approver"], true)).toEqual([...ids(["approver"]), "Installation"])
+    for (const flag of [undefined, false]) {
+      expect(of(["approver", "operator", "manager", "tenant_admin"], flag)).not.toContain("Installation")
+    }
+    const installation = AppRoute.Installation({ search: {} })
+    expect(pageFor(user([], { installation: true }), AppRoute.Root())).toEqual(installation)
+    expect(pageFor(user(["tenant_admin"]), installation)).toEqual(AppRoute.Home())
+  })
   it("shows each role its pages, the work that comes in first", () => {
     expect(ids(["approver"])).toEqual(["Approvals", "Runs", "Chat", "Dashboard", "Jobs"])
     expect(ids(["operator"])).toEqual([

@@ -11,6 +11,7 @@ export type ConsoleAction =
   "runs/kill" |
   "runs/reply"
   | "dashboard/read"
+  | "installation/read"
   | "agents/read" |
   "agents/try" |
   "tests/read" |
@@ -46,6 +47,9 @@ export interface ResourceRef {
   /** Config scopes only: the level, and whether the wider binding (if any) lets this level override it. */
   scope?: { level: string; overrideAllowed: boolean }
 }
+
+/** All tenants together: a resource that is no tenant's. */
+export const theInstallation = { type: "Installation", id: "installation" } as const
 
 /**
  * May this client (another agent's platform) call or follow this job? The client is the principal; a chain too long is
@@ -95,9 +99,24 @@ const ref = (type: string, id: string): CedarValue => ({ __entity: { type, id } 
 export const isAllowed = (
   user: User,
   action: ConsoleAction,
-  resource: ResourceRef,
+  resource: ResourceRef | typeof theInstallation,
   context: Record<string, boolean> = {}
 ): Effect.Effect<boolean, CedarError, Cedar> => {
+  const principal: AuthRequest["entities"][number] = {
+    uid: { type: "User", id: user.id },
+    attrs: { tenant: ref("Tenant", user.tenant), roles: user.roles, installation: user.installation === true },
+    parents: [{ type: "Tenant", id: user.tenant }]
+  }
+  const asked = (entities: AuthRequest["entities"]) =>
+    Effect.flatMap(Cedar, (cedar) =>
+      cedar.isAuthorized({
+        principal: principal.uid,
+        action: { type: "Action", id: action },
+        resource: { type: resource.type, id: resource.id },
+        context: action === "approvals/decide" ? { separation_of_duties: context.separation_of_duties ?? true } : {},
+        entities: [{ uid: { type: "Tenant", id: user.tenant }, attrs: {}, parents: [] }, principal, ...entities]
+      }))
+  if (resource.type === "Installation") return asked([{ uid: resource, attrs: {}, parents: [] }])
   const resourceAttrs: Record<string, CedarValue> = { tenant: ref("Tenant", resource.tenant) }
   if (resource.type === "Approval") {
     resourceAttrs.requester = ref("User", resource.requester ?? "unknown")
@@ -119,31 +138,19 @@ export const isAllowed = (
     resourceAttrs.level = resource.scope?.level ?? "unknown"
     resourceAttrs.override_allowed = resource.scope?.overrideAllowed ?? false
   }
-  return Effect.flatMap(Cedar, (cedar) => cedar.isAuthorized({
-    principal: { type: "User", id: user.id },
-    action: { type: "Action", id: action },
-    resource: { type: resource.type, id: resource.id },
-    context: action === "approvals/decide" ? { separation_of_duties: context.separation_of_duties ?? true } : {},
-    entities: [
-      { uid: { type: "Tenant", id: user.tenant }, attrs: {}, parents: [] },
-      { uid: { type: "Tenant", id: resource.tenant }, attrs: {}, parents: [] },
-      {
-        uid: { type: "User", id: user.id },
-        attrs: { tenant: ref("Tenant", user.tenant), roles: user.roles },
-        parents: [{ type: "Tenant", id: user.tenant }]
-      },
-      ...(resource.type === "Approval" && resource.requester && resource.requester !== user.id // same entity twice would be an error
-        ? [{
-          uid: { type: "User", id: resource.requester },
-          attrs: { tenant: ref("Tenant", resource.tenant), roles: [] },
-          parents: [{ type: "Tenant", id: resource.tenant }]
-        }]
-        : []),
-      {
-        uid: { type: resource.type, id: resource.id },
-        attrs: resourceAttrs,
+  return asked([
+    { uid: { type: "Tenant", id: resource.tenant }, attrs: {}, parents: [] },
+    ...(resource.type === "Approval" && resource.requester && resource.requester !== user.id // same entity twice would be an error
+      ? [{
+        uid: { type: "User", id: resource.requester },
+        attrs: { tenant: ref("Tenant", resource.tenant), roles: [], installation: false },
         parents: [{ type: "Tenant", id: resource.tenant }]
-      }
-    ]
-  }))
+      }]
+      : []),
+    {
+      uid: { type: resource.type, id: resource.id },
+      attrs: resourceAttrs,
+      parents: [{ type: "Tenant", id: resource.tenant }]
+    }
+  ])
 }

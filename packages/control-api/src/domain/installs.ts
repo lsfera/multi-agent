@@ -22,6 +22,15 @@ export const GONE_MS = 600_000
 
 const isAway = (h: ToolHost) => h.unheardMs > AWAY_MS
 
+/** The machines that said something, each once however many tenants it works for, by name. */
+export const machinesOf = (hosts: readonly ToolHost[]) =>
+  [...new Set(hosts.map((h) => h.host))].sort().map((id) => {
+    const its = hosts.filter((h) => h.host === id)
+    // It speaks of its tenants one after another: the last it said is the last that was heard of it.
+    const last = its.reduce((a, b) => b.unheardMs < a.unheardMs ? b : a)
+    return { id, tenants: its.length, unheardMs: last.unheardMs, away: isAway(last) }
+  })
+
 /** What a machine has done about this very decision. What it still has of an earlier one is not it. */
 const stateOn = (g: Grant, h: ToolHost): HostInstall | undefined => {
   const had = h.servers[g.serverId]

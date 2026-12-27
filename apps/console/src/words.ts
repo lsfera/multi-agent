@@ -1,4 +1,4 @@
-import type { HostInstall, JobView, Me, PluginView, Role, Run } from "@agent-platform/contracts"
+import type { HostInstall, InstallationNow, JobView, Me, PluginView, Role, Run } from "@agent-platform/contracts"
 
 // What the platform holds, in the words of the person reading it. Names a program uses stay beside them where someone
 // has to match them with a file or a log.
@@ -63,6 +63,15 @@ const MOVE: Readonly<Record<MoveState, string>> = {
 }
 /** What a person is told while their organization does not work here. The address it works at now follows `moved`. */
 export const moveText = (state: MoveState): string => MOVE[state]
+
+const STANDS: Readonly<Record<InstallationNow["moves"][number]["state"], string>> = {
+  paused: "paused here, to be moved away",
+  arriving: "arriving here, not at work yet",
+  opening: "at work here, its schedules still to be made",
+  moved: "moved away, its data here not erased yet"
+}
+/** Where a tenant that is moved stands, for whoever moves it. */
+export const moveStateText = (state: InstallationNow["moves"][number]["state"]): string => STANDS[state]
 
 /** What a key setting is for. */
 export const slotText = (slot: string): string => {

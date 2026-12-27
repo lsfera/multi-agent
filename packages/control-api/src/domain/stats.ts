@@ -18,6 +18,9 @@ export interface StatsQuery {
   readonly trials: boolean
 }
 
+/** What to count of every tenant together. */
+export type AllStatsQuery = Pick<StatsQuery, "bounds" | "trials">
+
 export interface ApprovalTally {
   readonly asked: number
   readonly approved: number
@@ -52,6 +55,19 @@ export interface Stats {
   /** Runs that started before this may still lack their times and tokens. None: all are counted. */
   readonly completeFrom?: string
 }
+
+/** What a whole installation's runs came to: a line for each tenant, and nothing of its jobs, agents or models. */
+export interface AllStats extends Pick<Stats, "slots" | "total" | "completeFrom"> {
+  /** Those with runs, the busiest first. */
+  readonly tenants: ReadonlyArray<NamedTally>
+}
+/** From a count in which each run and approval has its tenant's name for its job's. */
+export const byTenant = ({ completeFrom, jobs, slots, total }: Stats): AllStats => ({
+  slots,
+  total,
+  tenants: jobs,
+  ...(completeFrom === undefined ? {} : { completeFrom })
+})
 
 /** What a tenant has going now. A team counts once, as its lead's run. */
 export interface Going {
@@ -222,9 +238,9 @@ const tallyOf = (approvals: ReadonlyArray<ApprovalFact>): ApprovalTally => {
   }
 }
 
-/** Counts the tenant's runs and approvals as the query asks. */
+/** Counts the runs and approvals, all of whoever is asked about, as the query asks. */
 export const statsOf = (
-  q: StatsQuery,
+  q: Omit<StatsQuery, "tenant">,
   runs: ReadonlyArray<RunFact>,
   approvals: ReadonlyArray<ApprovalFact>
 ): Stats => {

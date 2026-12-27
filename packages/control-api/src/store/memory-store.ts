@@ -26,7 +26,14 @@ import type { MoveState, TenantMove } from "../domain/moves"
 import { announced, type OnRecord, type Served } from "../domain/registrations"
 import { applyReport, isEnded } from "../domain/run"
 import { jobOfRun } from "../domain/run-ids"
-import { type ApprovalFact, type RunFact, statsOf, type StatsQuery } from "../domain/stats"
+import {
+  type AllStatsQuery,
+  type ApprovalFact,
+  byTenant,
+  type RunFact,
+  statsOf,
+  type StatsQuery
+} from "../domain/stats"
 import type { RunSums } from "../domain/sums"
 import { isAtWork, nextTurns, type TurnLimits } from "../domain/turns"
 import type {
@@ -576,15 +583,21 @@ export class MemoryStore implements Store {
         if (a !== undefined && a.askedAt === undefined) this.approvals.set(a.id, { ...a, askedAt: at })
       }
     })
-  readStats = (q: StatsQuery) =>
+  readStats = (q: StatsQuery) => this.count(q, (r) => r.tenant === q.tenant)
+  readAllStats = (q: AllStatsQuery) =>
+    Effect.map(this.count(q, () => true, (r) => ({ job: r.tenant, agent: "" })), byTenant)
+  private count = (
+    q: Omit<StatsQuery, "tenant">,
+    counts: (r: Run) => boolean,
+    names = (r: Run) => ({ job: jobOfRun(r.id) ?? "", agent: r.agentId })
+  ) =>
     Effect.sync(() => {
       const since = (from: string | undefined, to: string | undefined) =>
         from === undefined || to === undefined ? {} : { seconds: Math.max(0, Date.parse(to) - Date.parse(from)) / 1000 }
-      const runs = [...this.runs.values()].filter((r) => r.tenant === q.tenant)
+      const runs = [...this.runs.values()].filter(counts)
       const facts = runs.map((r): RunFact => ({
+        ...names(r),
         startedAt: r.startedAt,
-        job: jobOfRun(r.id) ?? "",
-        agent: r.agentId,
         member: r.parent !== undefined,
         trial: r.trial === true,
         end: isEnded(r.status) ? r.outcome ?? r.status : "open",
@@ -593,12 +606,11 @@ export class MemoryStore implements Store {
       }))
       const approvals = [...this.approvals.values()].flatMap((a): ApprovalFact[] => {
         const run = this.runs.get(a.runId)
-        if (a.tenant !== q.tenant || run?.tenant !== q.tenant || a.askedAt === undefined) return []
+        if (run === undefined || run.tenant !== a.tenant || !counts(run) || a.askedAt === undefined) return []
         const waiting = a.status === "pending"
         return [{
+          ...names(run),
           askedAt: a.askedAt,
-          job: jobOfRun(a.runId) ?? "",
-          agent: run.agentId,
           trial: run.trial === true,
           state: a.status !== "pending" ? a.status : isEnded(run.status) ? "expired" : "waiting",
           ...(waiting ? {} : since(a.askedAt, a.decidedAt))

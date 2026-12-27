@@ -5,10 +5,13 @@ import {
   AuthConfigSchema,
   ConfigViewSchema,
   DashboardNowSchema,
+  type DashboardPeriod,
   DashboardPeriodSchema,
   DashboardSchema,
   DefinitionsViewSchema,
   DevUsersSchema,
+  InstallationNowSchema,
+  InstallationSchema,
   IntegrationsViewSchema,
   JobsSchema,
   MeSchema,
@@ -138,6 +141,15 @@ export class GetDashboardNow extends Query.Service<GetDashboardNow>()("console/G
   static readonly layer = this.toLayer(Effect.map(get("/api/dashboard/now", DashboardNowSchema), (f) => () => f))
 }
 
+/** A question about a time, whose days and months are those of whoever looks. */
+const searchOf = (asked: Readonly<Record<string, string | undefined>>) => {
+  const search = new URLSearchParams({ zone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+  for (const [name, value] of Object.entries(asked)) if (value !== undefined) search.set(name, value)
+  return search
+}
+/** A long time costs the database more, and changes less. */
+const howOften = (period: DashboardPeriod) => period === "24h" || period === "7d" ? "10 seconds" : "1 minute"
+
 /**
  * What the runs of a time came to. It is read again by the clock and not at each change: the API keeps an answer for
  * some seconds, and a run's tokens come half a minute after its end, which nothing announces.
@@ -152,15 +164,40 @@ export class GetDashboard extends Query.Service<GetDashboard>()("console/GetDash
   success: DashboardSchema,
   error: ApiFailure,
   staleTime: 0,
-  refetchInterval: (_, { period }) => period === "24h" || period === "7d" ? "10 seconds" : "1 minute"
+  refetchInterval: (_, { period }) => howOften(period)
 }) {
   static readonly layer = this.toLayer(
-    Effect.map(Effect.service(Api), (api) => (asked) => {
-      // Days and months are those of whoever looks.
-      const search = new URLSearchParams({ zone: Intl.DateTimeFormat().resolvedOptions().timeZone })
-      for (const [name, value] of Object.entries(asked)) if (value !== undefined) search.set(name, value)
-      return api.read(`/api/dashboard?${search}`, DashboardSchema)
-    })
+    Effect.map(
+      Effect.service(Api),
+      (api) => (asked) => api.read(`/api/dashboard?${searchOf(asked)}`, DashboardSchema)
+    )
+  )
+}
+
+/** What the whole installation has going. The changes announced are a tenant's own, so it is read by the clock. */
+export class GetInstallationNow extends Query.Service<GetInstallationNow>()("console/GetInstallationNow", {
+  success: InstallationNowSchema,
+  error: ApiFailure,
+  staleTime: 0,
+  refetchInterval: "10 seconds"
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(get("/api/installation/now", InstallationNowSchema), (f) => () => f)
+  )
+}
+
+export class GetInstallation extends Query.Service<GetInstallation>()("console/GetInstallation", {
+  args: { period: DashboardPeriodSchema, trials: Schema.optional(Schema.Literal("yes")) },
+  success: InstallationSchema,
+  error: ApiFailure,
+  staleTime: 0,
+  refetchInterval: (_, { period }) => howOften(period)
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Effect.service(Api),
+      (api) => (asked) => api.read(`/api/installation?${searchOf(asked)}`, InstallationSchema)
+    )
   )
 }
 
@@ -292,6 +329,8 @@ export const queriesLayer = Layer.mergeAll(
   GetApprovals.layer,
   GetDashboardNow.layer,
   GetDashboard.layer,
+  GetInstallationNow.layer,
+  GetInstallation.layer,
   GetJobs.layer,
   GetDefinitions.layer,
   GetAgentTests.layer,

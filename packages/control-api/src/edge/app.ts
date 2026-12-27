@@ -368,6 +368,11 @@ export function createApp(rawDeps: Deps) {
     return withUser(c, (u) => svc.getDashboard(u, { agent, job, period, trials, zone }))
   })
   api.get("/dashboard/now", (c) => withUser(c, svc.getDashboardNow))
+  api.get("/installation", (c) => {
+    const { period, trials, zone } = c.req.query()
+    return withUser(c, (u) => svc.getInstallation(u, { period, trials, zone }))
+  })
+  api.get("/installation/now", (c) => withUser(c, svc.getInstallationNow))
   api.get("/jobs", (c) => withUser(c, svc.listJobs))
   api.post("/jobs/:id/run", async (c) => {
     const body = await json(c)
