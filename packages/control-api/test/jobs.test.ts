@@ -365,6 +365,51 @@ describe("catalog admission", () => {
     expect(asked).toEqual(["acme"])
   })
 
+  /**
+   * An API that starts with a job no longer admitted for it, while Temporal's list does not name the job's schedule
+   * yet: the check at start finds nothing to delete, and nothing fails.
+   */
+  const startedBeforeListed = async () => {
+    await t.admit("refund-nightly", grants)
+    const changed = await decoded(job({ input: { orderId: "order-2" } }))
+    const next = await setup([changed, ...jobs.slice(1)], t.store, t)
+    const real = next.controller.syncSchedules
+    next.controller.syncSchedules = () => Effect.void
+    await next.app.ready()
+    const asked: unknown[] = []
+    const counted: typeof real = (j, tenant) => (asked.push(tenant), real(j, tenant))
+    next.controller.syncSchedules = counted
+    expect(await scheduled(next)).toEqual(["refund-nightly"])
+    return { next, asked, counted }
+  }
+
+  it("looks once more at every schedule after it starts, in one pass", async () => {
+    const { next, asked } = await startedBeforeListed()
+    // Not in the first round, which comes at once; in the second, and then no more.
+    await next.app.retrySchedules()
+    expect(asked).toEqual([])
+    await next.app.retrySchedules()
+    expect([asked, await scheduled(next)]).toEqual([[undefined], []])
+    await next.app.retrySchedules()
+    await next.app.retrySchedules()
+    expect(asked).toEqual([undefined])
+  })
+
+  it("makes that look again in the next round when it fails as a whole", async () => {
+    const { next, asked, counted } = await startedBeforeListed()
+    next.controller.syncSchedules = (_, tenant) =>
+      Effect.suspend(() => (asked.push(tenant), Effect.fail(new Unavailable({ cause: "temporal is down" }))))
+    await next.app.retrySchedules()
+    await next.app.retrySchedules()
+    expect([asked, await scheduled(next)]).toEqual([[undefined], ["refund-nightly"]])
+    next.controller.syncSchedules = counted
+    await next.app.retrySchedules()
+    expect([asked, await scheduled(next)]).toEqual([[undefined, undefined], []])
+    await next.app.retrySchedules()
+    await next.app.retrySchedules()
+    expect(asked).toEqual([undefined, undefined])
+  })
+
   it("never runs two schedule checks at once", async () => {
     let running = 0
     let most = 0

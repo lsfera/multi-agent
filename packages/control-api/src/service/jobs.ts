@@ -506,7 +506,8 @@ export const reconcileSchedules = (tenant: TenantId) =>
     () =>
       Effect.flatMap(
         SchedulesTag,
-        ({ changed }) => Ref.update(changed, (c) => ({ ...c, now: new Set(c.now).add(tenant) }))
+        ({ changed }) =>
+          Ref.update(changed, (c) => ({ ...c, now: c.now === "every" ? c.now : new Set(c.now).add(tenant) }))
       )
   )
 
@@ -514,23 +515,34 @@ export const reconcileSchedules = (tenant: TenantId) =>
 export const thenSchedules = <A, E, R>(effect: Effect.Effect<A, E, R>, user: User) =>
   Effect.tap(effect, () => reconcileSchedules(user.tenant))
 
-/** At startup, for every tenant. It fails only when nothing could be checked: one tenant's trouble is not the others'. */
-export const reconcileAllSchedules = syncSchedules().pipe(
+/** Every tenant's in one pass. The tenants it could not do are owed, which is no failure of the pass. */
+const matchAllSchedules = syncSchedules().pipe(
   Effect.catchTag("SchedulesNotSet", (e) => Effect.logWarning(`${e.message}: tried again every minute`))
 )
 
 /**
- * Tries again for the tenants whose schedules are owed, and looks once more at those that changed. Temporal's list, which
- * says what is to be deleted, names a schedule only some time after it was made (half a second on a busy server): one
- * whose job was withdrawn that soon was not found, and would go on starting runs. A change is looked at in the second
- * round after it, never just after it was made.
+ * At startup, for every tenant. It fails only when nothing could be checked: one tenant's trouble is not the others'.
+ * What it did is looked at once more (`retrySchedules`): an API that stopped may have left a schedule just made.
+ */
+export const reconcileAllSchedules = Effect.tap(
+  matchAllSchedules,
+  () => Effect.flatMap(SchedulesTag, ({ changed }) => Ref.update(changed, (c) => ({ ...c, now: "every" as const })))
+)
+
+/**
+ * Tries again for the tenants whose schedules are owed, and looks once more at what was made to match: the tenants that
+ * changed, or every tenant after the check at start. Temporal's list, which says what is to be deleted, names a schedule
+ * only some time after it was made (half a second on a busy server): one whose job was withdrawn that soon was not
+ * found, and would go on starting runs. So the second look is in the second round after, never just after. One at every
+ * tenant that fails as a whole is made again in the next round.
  */
 export const retrySchedules = Effect.gen(function*() {
   const { changed, owed } = yield* SchedulesTag
   const { before: due } = yield* Ref.getAndUpdate(changed, (c) => ({ now: new Set<TenantId>(), before: c.now }))
   const again = yield* Ref.get(owed)
+  // A look at every tenant does those that changed too.
   yield* Effect.forEach(
-    new Set([...again, ...due]),
+    new Set([...again, ...(due === "every" ? [] : due)]),
     (tenant) =>
       Effect.catch(
         again.has(tenant) ? reconcileSchedules(tenant) : matchSchedules(tenant),
@@ -538,6 +550,12 @@ export const retrySchedules = Effect.gen(function*() {
       ),
     { discard: true }
   )
+  if (due !== "every") return
+  yield* Effect.catch(matchAllSchedules, (e) =>
+    Effect.andThen(
+      Ref.update(changed, (c) => ({ ...c, before: "every" as const })),
+      Effect.logWarning("the schedules could not be looked at again", e)
+    ))
 })
 
 const RunBody = Schema.Struct({
