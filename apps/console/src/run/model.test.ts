@@ -69,6 +69,21 @@ const events: RunEvent[] = [
   model("done", 23, 2, { type: "finish", output: { answer: "Bought" } })
 ]
 
+// How a peer's task ended is what this side knows of it: it may have answered nothing at all.
+describe("a peer's task in the run", () => {
+  it("is not said to have been answered", () => {
+    const peer: RunEvent = {
+      ...base("peer", 3, 0),
+      kind: "peer",
+      peer: "billing",
+      call: "r.0.0",
+      taskId: "t",
+      status: "escalated"
+    }
+    expect(entriesOf(detail({}, [peer]))[0]).toMatchObject({ title: "Asked billing: escalated", failed: true })
+  })
+})
+
 const detail = (over: Partial<RunDetail["run"]> = {}, kept = events): RunDetail => ({
   run: {
     id: RunIdSchema.make("r"),
