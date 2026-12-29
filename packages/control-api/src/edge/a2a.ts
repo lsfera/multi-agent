@@ -342,7 +342,7 @@ const send = (
       )
     }
     const nowMs = yield* Clock.currentTimeMillis
-    if (buckets.take(`a2a:${job.id}:${client}`, a2a.ratePerMinute, nowMs) > 0) {
+    if (buckets.take(`a2a:${job.tenant}/${job.id}:${client}`, a2a.ratePerMinute, nowMs) > 0) {
       return yield* busy(RATE_LIMITED)
     }
     // A text is the value of the one string a job takes, when it takes just that.
@@ -412,10 +412,13 @@ class Busy extends Data.TaggedError("Busy")<{ readonly reason: string }> {}
 
 /** One of so many a minute of this kind for the caller of this job, or a refusal. */
 const paced = ({ client, job }: Caller, kind: "list" | "get", perMinute: number, buckets: TokenBuckets) =>
-  Effect.flatMap(Clock.currentTimeMillis, (now) =>
-    buckets.take(`a2a-${kind}:${job.id}:${client}`, perMinute, now) > 0
-      ? Effect.fail(new Busy({ reason: RATE_LIMITED }))
-      : Effect.void)
+  Effect.flatMap(
+    Clock.currentTimeMillis,
+    (now) =>
+      buckets.take(`a2a-${kind}:${job.tenant}/${job.id}:${client}`, perMinute, now) > 0
+        ? Effect.fail(new Busy({ reason: RATE_LIMITED }))
+        : Effect.void
+  )
 
 /** The program's typed refusals, said as the protocol says them. */
 const asRefusal = <A, E, R>(program: Effect.Effect<A, E, R>) =>

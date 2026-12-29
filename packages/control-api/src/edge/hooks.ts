@@ -237,7 +237,7 @@ const handle = (
       return reject(401, "unauthorized")
     }
 
-    const wait = buckets.take(`hook:${job.id}`, push.ratePerMinute, nowMs)
+    const wait = buckets.take(`hook:${job.tenant}/${job.id}`, push.ratePerMinute, nowMs)
     if (wait > 0) return reject(429, "rate limit", wait)
 
     const parsed = yield* Effect.try({ try: () => JSON.parse(body) as unknown, catch: () => undefined }).pipe(

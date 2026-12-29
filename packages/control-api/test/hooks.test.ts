@@ -123,6 +123,41 @@ describe("hook ingress: what was admitted", () => {
 })
 
 describe("hook ingress: accepting", () => {
+  // A console job that was deleted leaves its id free for another tenant, in a process that still counts its calls.
+  it("counts each tenant's events apart, also under a job id another had", async () => {
+    const globex = tenantId("globex")
+    const theirs = await Effect.runPromise(decodeJob({ ...base, tenant: "globex" }))
+    const agent = (await Effect.runPromise(store.listAgents(tenantId("acme")))).find((a) => a.id === "refund-agent")!
+    await Effect.runPromise(store.upsertAgent({ ...agent, tenant: globex }))
+    const agents = await Effect.runPromise(store.listAgents(globex))
+    await Effect.runPromise(store.putAdmission({
+      tenant: globex,
+      jobId: theirs.id,
+      definitionHash: jobHashForTest(theirs),
+      release: releaseOf(theirs, agents.find((a) => a.id === theirs.agentId), [], agents).hash,
+      grants: { view: [], edit: [], run: [] },
+      waivedTools: [],
+      approvedBy: "mia",
+      approvedAt: "2026-12-13T10:00:00.000Z"
+    }))
+    const buckets = new TokenBuckets()
+    const appFor = (of: Job) =>
+      createHookApp({
+        jobs: [of],
+        store,
+        controller,
+        secrets: staticSecrets({ "ticket-hook": [SECRET] }),
+        run: (program) => clock.runPromise(program),
+        buckets
+      })
+    app = appFor(job)
+    expect((await post(event())).status).toBe(202)
+    expect((await post(event({ id: "evt-2" }))).status).toBe(202)
+    expect((await post(event({ id: "evt-3" }))).status).toBe(429)
+    app = appFor(theirs)
+    expect((await post(event({ id: "evt-4" }))).status).toBe(202)
+  })
+
   it("does not take over a run another tenant's job of the same name started and nobody recorded", async () => {
     const id = hookRunId("ticket-hook", "evt-1")
     const theirs = { agentId: "a", tenant: tenantId("globex"), requester: "hook:ticket-hook", input: {} }

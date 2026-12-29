@@ -5,9 +5,10 @@ import { Clock, Effect, ManagedRuntime } from "effect"
 import { TestClock } from "effect/testing"
 import { createHash } from "node:crypto"
 import { afterEach, describe, expect, it } from "vitest"
-import { createApp, createHookApp, decodeJob, demoUsers, DevAuthenticator, type Scopes } from "../src"
+import { createApp, createHookApp, decodeJob, demoUsers, DevAuthenticator, type Scopes, TokenBuckets } from "../src"
 import { runId } from "../src/domain/ids"
 import type { JobView, Run } from "../src/domain/types"
+import { createA2aRoutes } from "../src/edge/a2a"
 import type { Store } from "../src/store/store"
 import { freshStore } from "./support/store"
 import { freshTemporal } from "./support/temporal"
@@ -49,7 +50,9 @@ const stores: Array<() => Promise<unknown>> = []
 afterEach(() => Promise.all(stores.splice(0).map((close) => close())))
 
 const setup = async (
-  { wrap = (s) => s, keys = secrets, clock, ratePerMinute = job.a2a.ratePerMinute, ...a2a }: {
+  { wrap = (s) => s, keys = secrets, clock, ratePerMinute = job.a2a.ratePerMinute, tenant = job.tenant, ...a2a }: {
+    /** Whose the jobs are. */
+    tenant?: string
     waitMs?: number
     listsPerMinute?: number
     getsPerMinute?: number
@@ -68,7 +71,7 @@ const setup = async (
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const { controller, probe } = await freshTemporal()
   const jobs = await Promise.all(
-    [job, other].map((j) => Effect.runPromise(decodeJob({ ...j, a2a: { ...j.a2a, ratePerMinute } })))
+    [job, other].map((j) => Effect.runPromise(decodeJob({ ...j, tenant, a2a: { ...j.a2a, ratePerMinute } })))
   )
   const app = createApp({ store: wrap(store), auth: devAuth, devAuth, controller, jobs, scopes, ingestToken: "ingest" })
   const hooks = createHookApp({
@@ -510,6 +513,26 @@ describe("reading tasks too often", () => {
     expect(await said(rpc(t, "ListTasks", {}, { token: "audit-token" }))).toBe("ok")
     expect(await said(rpc(t, "GetTask", { id }, { token: "audit-token" }))).toBe("no such task")
     expect(await said(rpc(t, "ListTasks", {}, { job: "stock-check" }))).toBe("ok")
+  })
+
+  // A console job that was deleted leaves its id free for another tenant, in a process that still counts its calls.
+  it("counts each tenant's apart, also under a job id and a client name another had", async () => {
+    const limits = { listsPerMinute: 1, getsPerMinute: 1 }
+    const acme = await setup(limits)
+    const globex = await setup({ ...limits, tenant: "globex" })
+    const buckets = new TokenBuckets()
+    const served = [
+      [createA2aRoutes({ ...limits, api: acme.app.runApi, secrets, buckets }), "ordering-token"],
+      [createA2aRoutes({ ...limits, api: globex.app.runApi, secrets, buckets }), "globex-token"]
+    ] as const
+    for (const [routes, token] of served) {
+      const t = { ...acme, hooks: routes }
+      for (const [method, params] of [["ListTasks", {}], ["GetTask", { id: "run-1" }]] as const) {
+        const first = method === "ListTasks" ? "ok" : "no such task"
+        expect(await said(rpc(t, method, params, { token }))).toBe(first)
+        expect(await said(rpc(t, method, params, { token }))).toBe(BUSY)
+      }
+    }
   })
 
   it("lets reads through again as time passes", async () => {
