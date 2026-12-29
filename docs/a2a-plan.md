@@ -70,27 +70,33 @@ Plan 1 is done); `pnpm demo supply` starts two API + worker pairs with separate 
 On 2026-12-29, with the project's test kit ([a2a-tck](https://github.com/a2aproject/a2a-tck), commit `5e6f37c`, for
 specification 1.0.1, JSON-RPC only), questions of our own where the kit asks none, and our client against a server made
 with the protocol's SDK. The API was the real one, with its store in memory and no Temporal. The kit sends no token, so a
-proxy added it, and reported the end of runs in place of a worker: a pass that depends on a task's end says how the end
-is told, not that the server waited for it.
+proxy added it, and reported the end of runs in place of a worker. In the last run it did so while the server held the
+call; a message whose task nothing would have ended was sent with `returnImmediately`, as the kit waits 30 s at most.
 
 | Kit's tests | Passed | Failed | Skipped |
 |---|---|---|---|
 | Before | 51 | 17 | 195 |
-| After the fixes of that day | 53 | 14 | 195, and 1 failed as optional |
+| After the first fixes | 53 | 14 | 195, and 1 failed as optional |
+| With `ListTasks`, the wait and a card that can be cached | 61 | 6 | 195, and 1 failed as optional |
 
 Mended: the error codes for push notifications, an unknown or ended task and a file; a patch number in the version, and
 the version in the address; a caller's `contextId`, which was replaced without a word and is now refused; and, in our
 client, a peer that answers only when the task has ended (its answer was lost after 20 s) or that answers in text (the
 text was dropped).
 
-Of the 14, five come from the job that was tried, which gives none of the answers the kit scripts. `CORE-MULTI-002a` is
-the kit's own: the rule wants a `contextId` that is not taken refused, and the test takes a refusal for a failure.
-`ListTasks` has been built since ([jobs.md](jobs.md), "Called by another agent (A2A)"). Still open:
+Then: `ListTasks`, a `SendMessage` that waits, a card that can be cached ([jobs.md](jobs.md), "Called by another agent
+(A2A)") and, in our client, a peer that answers with a message or with data that is no object, or that asks for input.
+
+Of the 6 left, five come from the job that was tried, which gives none of the answers the kit scripts.
+`CORE-MULTI-002a` is the kit's own: the rule wants a `contextId` that is not taken refused, and the test takes a refusal
+for a failure. Still open:
 
 | Gap | What it means |
 |---|---|
 | `SendMessage` waits 50 s at most, then gives the task as `working`, and not at all for a caller that sends `metadata.hops`; the kit does not notice | the protocol says it must wait for the end, or for a question |
 | A peer that asks for a sign-in | read as working until the peer's time is up, unless it goes on by itself |
+| A worker lost in the seconds after it told a peer that asked for input to stop | the next read finds the task cancelled: the question is lost, and the agent may ask again. The workflow would have to do the telling, behind a patch |
+| `ListTasks` and `GetTask` have no rate limit | each page of a list counts all the client's tasks: 0.2 to 0.4 s with 400,000 of them |
 
 The server waits, but not past 50 s, as a connection that says nothing for 60 s is cut: less than the protocol's must for
 a longer task. A platform that sends `metadata.hops` is answered at once, so platforms older and newer than the wait can
