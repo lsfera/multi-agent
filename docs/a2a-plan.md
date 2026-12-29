@@ -30,8 +30,9 @@ A **peer** is always reached over A2A, on the same platform or another. `team` (
   classification, capability, timeout; all required). Tenants get it in `config/scopes.json`; the secret is limited to
   the peer's host by `apiKeys`. https, loopback or an allowed internal host.
 - Spec gets `peers: [id]`; the `delegate` tool lists members and peers (5 in total).
-- Workflow: send → poll with a growing timer (cap 5 min) → result as untrusted data; kill cancels. No `patched()`:
-  only agents with `peers` reach it. `messageId` = `<run>.<step>.<n>`, so a repeat returns the same task.
+- Workflow: send → poll with a growing timer (cap 5 min) → result as untrusted data; kill cancels. A change to its
+  steps goes behind `patched()`, as runs that ask a peer may be under way. `messageId` = `<run>.<step>.<n>`, so a
+  repeat returns the same task.
 - Fail closed: timeout or unreadable outcome ends the caller `escalated`; a trial stops at a peer call; an agent with
   peers may hold no `restricted` tool.
 
