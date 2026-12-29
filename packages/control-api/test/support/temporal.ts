@@ -39,7 +39,30 @@ export async function freshTemporal() {
   const address = inject("temporalAddress")
   const namespace = `t${randomUUID().replaceAll("-", "").slice(0, 12)}`
   const client = await makeNamespace(await Connection.connect({ address }), namespace)
-  const controller: RunController = await createTemporalController(address, "agent-runs-test", undefined, namespace)
+  const real: RunController = await createTemporalController(address, "agent-runs-test", undefined, namespace)
+
+  // Temporal's list is written some time after a schedule is made, and it is what a reconcile reads to find what to
+  // delete: a job withdrawn before it is named keeps its schedule until the check that follows (`retrySchedules`, which
+  // no test's API runs by itself). So a test's reconcile ends when the list names what it set.
+  const untilNamed = async (wanted: readonly string[]) => {
+    for (let i = 0; i < 400; i++) {
+      const named = new Set<string>()
+      for await (const s of client.schedule.list()) {
+        named.add(s.scheduleId)
+      }
+      if (wanted.every((id) => named.has(id))) return
+      await pause(50)
+    }
+    throw new Error(`Temporal's list does not name the schedules ${wanted.join(", ")}`)
+  }
+  const controller: RunController = {
+    ...real,
+    syncSchedules: (jobs, tenant) =>
+      Effect.tap(real.syncSchedules(jobs, tenant), () => {
+        const set = jobs.filter((j) => j.job.schedule && (tenant === undefined || j.job.tenant === tenant))
+        return Effect.promise(() => untilNamed(set.map((j) => `job-${j.job.id}`)))
+      })
+  }
 
   const startedOnce = async (): Promise<StartedRun[]> => {
     const found: Array<{ workflowId: string; startTime: Date }> = []
