@@ -1,4 +1,5 @@
 import { Effect, Fiber } from "effect"
+import { TestClock } from "effect/testing"
 import { describe, expect, it } from "vitest"
 import { type Run } from "../src"
 import { runId, tenantId } from "../src/domain/ids"
@@ -59,14 +60,25 @@ describe("the dispatcher", () => {
   })
 
   it("keeps rounds apart, so a burst of writes is not a round each", async () => {
-    await dispatching("30 seconds", async ({ wake, rounds }) => {
-      await until(() => rounds() === 1)
-      for (let i = 0; i < 20; i++) {
-        wake.signal()
-        await pause(20)
-      }
-      expect(rounds()).toBeLessThanOrEqual(3) // 400 ms of writes, at most one round per 250 ms
-    })
+    // On a clock the test moves, so that what a busy machine makes of 20 ms does not count.
+    await Effect.runPromise(
+      Effect.gen(function*() {
+        const wake = yield* Wake.make
+        let rounds = 0
+        yield* Effect.forkChild(dispatchOnWake(wake, "30 seconds", Effect.sync(() => void rounds++)))
+        yield* TestClock.adjust(0)
+        expect(rounds).toBe(1) // at start
+        for (let i = 0; i < 20; i++) {
+          wake.signal()
+          yield* TestClock.adjust("20 millis")
+        }
+        expect(rounds).toBe(3) // 400 ms of writes: at once, and 250 ms later
+        yield* TestClock.adjust("100 millis")
+        expect(rounds).toBe(4) // and one for what was written after the last
+        yield* TestClock.adjust("1 second")
+        expect(rounds).toBe(4)
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer()))
+    )
   })
 
   it("finds work by its timer when nothing nudged it", async () => {
