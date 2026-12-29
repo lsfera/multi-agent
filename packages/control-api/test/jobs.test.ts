@@ -345,6 +345,22 @@ describe("catalog admission", () => {
     expect(syncs).toBe(0)
   })
 
+  it("still owes a tenant its check when a look at every schedule then fails as a whole", async () => {
+    await mapAgents(t.store, (a) => (a.id === "refund-agent" ? { ...a, specHash: "sha256:one" } : a))
+    await t.admit("refund-nightly", grants)
+    await t.app.ready()
+    await t.app.retrySchedules()
+    const working = t.controller.syncSchedules
+    t.controller.syncSchedules = () => Effect.fail(new Unavailable({ cause: "temporal is down" }))
+    expect((await t.register({ specHash: "sha256:two" })).status).toBe(503)
+    await t.app.retrySchedules() // the second round after the start: the tenant's own try, then every tenant's
+    expect((await t.register()).status).toBe(503)
+    expect(await scheduled(t)).toEqual(["refund-nightly"])
+    t.controller.syncSchedules = working
+    expect((await t.register()).status).toBe(200)
+    expect(await scheduled(t)).toEqual([])
+  })
+
   it("looks once more, later, at what a change left: Temporal's list may not have named a schedule just made", async () => {
     await t.admit("refund-nightly", grants)
     const asked: unknown[] = []

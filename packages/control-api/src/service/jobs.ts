@@ -473,16 +473,22 @@ const syncSchedules = (tenant?: TenantId) =>
     const { owed } = yield* SchedulesTag
     // One at a time across API instances: two making Temporal match what is admitted would race on create and delete.
     const locks: LockStore = yield* StoreTag
+    // Who was owed when this look began, which one at every tenant clears.
+    let cleared: ReadonlySet<TenantId> = new Set()
     yield* locks.withLock(
       "schedules",
       Effect.gen(function*() {
-        yield* Ref.update(owed, (o) => new Set([...o].filter((t) => tenant !== undefined && t !== tenant)))
+        cleared = yield* Ref.getAndUpdate(
+          owed,
+          (o) => new Set([...o].filter((t) => tenant !== undefined && t !== tenant))
+        )
         yield* controller.syncSchedules(yield* activeJobs, tenant)
       })
     ).pipe(Effect.onError((cause) => {
-      // The tenants it could not do, else the one it was for: also when the lock itself could not be had.
+      // Owed now: the tenants it could not do, else the one it was for (also when the lock itself could not be had),
+      // else, of a look at every tenant that failed as a whole, those it cleared.
       const e = Option.getOrUndefined(Cause.findErrorOption(cause))
-      const still = e instanceof SchedulesNotSet ? e.tenants : tenant === undefined ? [] : [tenant]
+      const still = e instanceof SchedulesNotSet ? e.tenants : tenant === undefined ? cleared : [tenant]
       return Ref.update(owed, (o) => new Set([...o, ...still]))
     }))
   }).pipe(Effect.withSpan("api.reconcileSchedules"))

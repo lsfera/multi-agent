@@ -529,7 +529,10 @@ export function createApp(rawDeps: Deps) {
       for (const end of [...streams]) end()
     },
     ready: () => runtime.runPromise(svc.reconcileAllSchedules),
-    /** Tries again for the tenants whose schedules could not be made to match their jobs. */
+    /**
+     * Tries again for the tenants whose schedules could not be made to match their jobs, and looks a second time at what
+     * was made to match.
+     */
     retrySchedules: () => runtime.runPromise(svc.retrySchedules),
     /** Finishes what an outage left undone: decisions that did not reach their run. */
     sweep: () => runtime.runPromise(svc.deliverDecisions),

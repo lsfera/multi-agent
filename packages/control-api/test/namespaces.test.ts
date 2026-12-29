@@ -314,6 +314,27 @@ describe("the API over a namespace per tenant", () => {
     expect(checks).toHaveBeenCalledTimes(2)
   })
 
+  it("looks once more at the others after it starts, once, while one tenant's namespace is missing", async () => {
+    const t = await setupApi()
+    await t.app.ready()
+    // acme's job is not admitted, and its schedule is one that the check at start did not see.
+    await run(t.controller.syncSchedules([scheduled(await job("acme-digest", acme))], acme))
+    await vi.waitFor(async () => expect(await schedulesOf(t, "acme")).toEqual(["job-acme-digest"]), {
+      timeout: 30_000,
+      interval: 200
+    })
+    const checks = vi.spyOn(t.controller, "syncSchedules")
+    await t.app.retrySchedules()
+    expect(await t.states("acme")).toEqual(["acme-digest"])
+    await t.app.retrySchedules()
+    expect(await t.states("acme")).toEqual([])
+    await t.app.retrySchedules()
+    await t.app.retrySchedules()
+    // initech is owed, and tried each round; every tenant was looked at once.
+    expect(checks.mock.calls.map(([, tenant]) => tenant ?? "every").sort())
+      .toEqual(["every", "initech", "initech", "initech", "initech"])
+  })
+
   it("does not let a tenant take another's next scheduled run by starting its id in its own namespace", async () => {
     const t = await setupApi()
     const id = "job-globex-digest-2026-12-24T08:00:00Z"
