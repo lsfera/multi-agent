@@ -77,6 +77,7 @@ export const failureKind = (e: unknown): string => {
     return `it answered with the error ${name ? `${name} (${code})` : `code ${code}`}`
   }
   if (e instanceof UnusableCard) return `its card ${e.why}`
+  if (e instanceof TaskWithoutId) return "it answered with a task that has no id"
   return unanswered(e) ?? (e instanceof Error ? `the call failed (${e.constructor.name})` : "the call failed")
 }
 
@@ -359,6 +360,14 @@ const answerOf = (parts: JsonParts, text: string): Record<string, unknown> | und
   return text ? { text } : undefined
 }
 
+/** A task that cannot be read or stopped later, and that the record would not take: no answer that can be used. */
+class TaskWithoutId extends Error {
+  constructor() {
+    super("the peer's task has no id")
+    this.name = "TaskWithoutId"
+  }
+}
+
 /** A peer may answer a simple request with a message and no task: that is its answer, and the end. */
 const fromMessage = (message: Message): A2aTask => {
   const json = Message.toJSON(message) as {
@@ -381,12 +390,13 @@ const fromMessage = (message: Message): A2aTask => {
 
 const fromTask = (task: Task): A2aTask => {
   const json = Task.toJSON(task) as {
-    id: string
+    id?: string
     contextId?: string
     status?: { state?: string; timestamp?: string; message?: { parts?: JsonParts } }
     artifacts?: Array<{ parts?: JsonParts }>
     metadata?: Record<string, unknown>
   }
+  if (!json.id) throw new TaskWithoutId()
   const state = (Object.keys(STATE) as A2aState[]).find((s) => STATE[s] === json.status?.state)
   const results = json.artifacts?.flatMap((a) => a.parts ?? []) ?? []
   const said = json.status?.message?.parts ?? []
