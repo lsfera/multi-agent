@@ -242,8 +242,42 @@ const state = (client: Awaited<ReturnType<typeof caller>>, id: string) =>
 // ---- Platform A: agents that ask platform B ----
 
 const QUEUE_A = "a2a-caller"
-/** One peer per way it can go: a patient one, one given up on after 3 s, and one that is not there. */
-const PEERS = [["billing", 120], ["hasty", 3], ["gone", 60]] as const
+/** One peer per way it can go: patient, given up on after 3 s, not there, and one that asks back. */
+const PEERS = [["billing", 120], ["hasty", 3], ["gone", 60], ["asking", 3600]] as const
+
+/** Not one of our platforms, which never ask: its every task wants an answer from its caller first. */
+let askingUrl = ""
+const askingCalls: string[] = []
+const asking = createServer((request, response) => {
+  response.setHeader("content-type", "application/json")
+  if (request.method === "GET") {
+    return response.end(JSON.stringify({
+      name: "Asks back",
+      description: "Asks its caller a question",
+      version: "1",
+      supportedInterfaces: [{ url: askingUrl, protocolBinding: "JSONRPC", protocolVersion: "1.0" }],
+      capabilities: { streaming: false, pushNotifications: false },
+      defaultInputModes: ["application/json"],
+      defaultOutputModes: ["application/json"],
+      skills: [{ id: "invoicing", name: "Invoicing", description: "Invoices", tags: [] }]
+    }))
+  }
+  let body = ""
+  request.on("data", (d) => (body += d))
+  request.on("end", () => {
+    const { id, method } = JSON.parse(body) as { id: unknown; method: string }
+    askingCalls.push(method)
+    const task = {
+      id: "asked-1",
+      contextId: "c-1",
+      status: {
+        state: method === "CancelTask" ? "TASK_STATE_CANCELED" : "TASK_STATE_INPUT_REQUIRED",
+        message: { messageId: "q", role: "ROLE_AGENT", parts: [{ text: "Which traveller?" }] }
+      }
+    }
+    response.end(JSON.stringify({ jsonrpc: "2.0", id, result: method === "SendMessage" ? { task } : task }))
+  })
+})
 
 let callerApp: ReturnType<typeof createApp>
 let callerApi: Awaited<ReturnType<typeof served>>
@@ -262,8 +296,9 @@ const startCaller = async () => {
 
   peerDir = await mkdtemp(join(tmpdir(), "peers-"))
   callerAgents = await mkdtemp(join(tmpdir(), "a2a-caller-"))
+  askingUrl = await listen(asking)
   for (const [id, timeoutSeconds] of PEERS) {
-    const url = id === "gone" ? "http://127.0.0.1:9" : hook.url
+    const url = id === "gone" ? "http://127.0.0.1:9" : id === "asking" ? askingUrl : hook.url
     await mkdir(join(peerDir, id))
     await writeFile(
       join(peerDir, id, "peer.json"),
@@ -386,6 +421,7 @@ describe("an agent asking a peer on another platform", () => {
   afterAll(async () => {
     if (callerWorker) await Effect.runPromise(Fiber.interrupt(callerWorker))
     callerApi?.server.close()
+    asking.close()
     delete process.env.SECRET_A2A_ACME_BILLING
     await callerApp?.dispose()
     await connection?.close()
@@ -473,6 +509,15 @@ describe("an agent asking a peer on another platform", () => {
     const run = await ask("gone", "ask-5")
     expect(await run.result()).toMatchObject({ status: "escalated" })
   }, 180_000)
+
+  it("ends soon for a person to look when the peer asks for input, with its question on record", async () => {
+    const run = await ask("asking", "ask-7")
+    // Its time is an hour: nothing of it is waited.
+    expect(await run.result()).toMatchObject({ status: "escalated" })
+    expect(askingCalls).toEqual(["SendMessage", "CancelTask"])
+    expect((await callerDetail("ask-7")).events.find((e: any) => e.kind === "peer"))
+      .toMatchObject({ peer: "asking", taskId: "asked-1", status: "escalated", output: { text: "Which traveller?" } })
+  }, 60_000)
 
   it("in a trial, asks nobody", async () => {
     const run = await ask("billing", "ask-6", { trial: {} })

@@ -391,5 +391,16 @@ export const migrations: readonly Migration[] = [
       `-- squawk-ignore require-concurrent-index-creation
        CREATE INDEX IF NOT EXISTS approvals_untold ON approvals (tenant) WHERE status = 'pending' AND told_at IS NULL`
     ]
+  },
+  {
+    version: 32,
+    name: "a caller's A2A tasks, by when their status changed",
+    statements: [
+      // The runner's transaction rules out CONCURRENTLY, and only runs that another agent asked for are in it.
+      `-- squawk-ignore require-concurrent-index-creation
+       CREATE INDEX IF NOT EXISTS runs_a2a_tasks ON runs (tenant, requester,
+         (date_trunc('milliseconds', coalesce(ended_at, started_at) AT TIME ZONE 'UTC')) DESC, id COLLATE "C" DESC)
+         WHERE requester LIKE 'a2a:%'`
+    ]
   }
 ]

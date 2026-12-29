@@ -1,9 +1,9 @@
 // The A2A protocol (spec 1.0, JSON-RPC binding), as much of it as the platform speaks: an agent card, SendMessage,
-// GetTask and CancelTask. No streaming and no push. This is the only package that imports @a2a-js/sdk; everything
-// else uses the narrow shapes here, so a change of protocol or library stays in one place. Nothing here decides who
-// may call: the server is given a caller's operations, and the caller has been authenticated already.
+// GetTask, ListTasks and CancelTask. No streaming and no push. This is the only package that imports @a2a-js/sdk;
+// everything else uses the narrow shapes here, so a change of protocol or library stays in one place. Nothing here
+// decides who may call: the server is given a caller's operations, and the caller has been authenticated already.
 
-import { A2A_PROTOCOL_VERSION, AgentCard, Message, Task } from "@a2a-js/sdk"
+import { A2A_PROTOCOL_VERSION, AgentCard, Message, Task, TaskState, taskStateToJSON } from "@a2a-js/sdk"
 import {
   ClientFactory,
   ClientFactoryOptions,
@@ -11,6 +11,8 @@ import {
   JsonRpcTransportFactory
 } from "@a2a-js/sdk/client"
 import {
+  A2A_ERROR_CODE,
+  A2AError,
   ContentTypeNotSupportedError,
   PushNotificationNotSupportedError,
   RequestMalformedError,
@@ -29,7 +31,66 @@ export const isRefusal = (e: unknown): boolean => e instanceof RequestMalformedE
 /** A refusal that is only for now. */
 export const isBusy = (e: unknown): boolean => e instanceof RequestMalformedError && e.message.startsWith(BUSY)
 
-export type A2aState = "working" | "completed" | "canceled" | "rejected" | "failed"
+/** A peer's card that cannot be used. `why` is our own words: nothing the card says is in it. */
+class UnusableCard extends Error {
+  constructor(readonly why: string) {
+    super(`the peer's card ${why}`)
+    this.name = "UnusableCard"
+  }
+}
+
+// The SDK says a status only in a message, which goes on with what the peer sent: read from its start and no further,
+// or, for a card, from its end.
+const CALL_STATUS = /^HTTP error for [A-Za-z]+! Status: (\d{3}) /
+const CARD_STATUS = /^Failed to fetch Agent Card from \S+: (\d{3})$/
+
+/** A request that got no good answer, said without what the peer sent; nothing for any other error. */
+const unanswered = (e: unknown): string | undefined => {
+  if (!(e instanceof Error)) return undefined
+  if (e.name === "TimeoutError" || e.name === "AbortError") return "no answer in time"
+  const call = CALL_STATUS.exec(e.message)?.[1]
+  if (call) return `it answered HTTP ${call}`
+  const card = CARD_STATUS.exec(e.message)?.[1]
+  if (card) return `it answered HTTP ${card} for its card`
+  // How Node's fetch fails: the reason is its cause.
+  if (!(e instanceof TypeError) || (e.message !== "fetch failed" && e.message !== "terminated")) return undefined
+  const cause = e.cause as { code?: unknown; message?: unknown } | undefined
+  if (cause?.message === "unexpected redirect") return "it answered with a redirect, which is not followed"
+  // The code only: a message may hold the address, with its query.
+  const code = typeof cause?.code === "string" && /^[A-Z][A-Z0-9_]*$/.test(cause.code) ? ` (${cause.code})` : ""
+  return `the connection failed${code}`
+}
+
+/**
+ * Why a call to a peer failed, for a log: the kind of failure, in our words and the protocol's. Never a message, data
+ * or name that came from the peer, so an error not known here is named by its class only.
+ */
+export const failureKind = (e: unknown): string => {
+  if (isBusy(e)) return "it is busy, and takes no more calls just now"
+  if (e instanceof A2AError && "envelopeCode" in e) {
+    // The code is as the peer sent it: anything but a short whole number is not repeated.
+    const code = e.envelopeCode
+    if (typeof code !== "number" || !/^-?\d{1,6}$/.test(String(code))) {
+      return "it answered with an error whose code is not one"
+    }
+    const name = Object.entries(A2A_ERROR_CODE).find(([, c]) => c === code)?.[0]
+    return `it answered with the error ${name ? `${name} (${code})` : `code ${code}`}`
+  }
+  if (e instanceof UnusableCard) return `its card ${e.why}`
+  return unanswered(e) ?? (e instanceof Error ? `the call failed (${e.constructor.name})` : "the call failed")
+}
+
+/** Why a card that was answered for could not be made into a client. */
+const unusable = (e: unknown): UnusableCard => {
+  if (e instanceof SyntaxError) return new UnusableCard("is not JSON")
+  if (e instanceof Error && e.message.startsWith("No compatible transport found")) {
+    return new UnusableCard("offers no interface that is spoken here")
+  }
+  return new UnusableCard(`cannot be read (${e instanceof Error ? e.constructor.name : typeof e})`)
+}
+
+/** `input_required`: it waits for its caller to answer a question. No end. */
+export type A2aState = "working" | "input_required" | "completed" | "canceled" | "rejected" | "failed"
 
 export const ENDED: ReadonlySet<A2aState> = new Set(["completed", "canceled", "rejected", "failed"])
 
@@ -51,6 +112,30 @@ export interface A2aSend {
   readonly data?: Record<string, unknown> | undefined
   readonly text?: string | undefined
   readonly metadata: Record<string, unknown>
+  /** Does the caller wait for the task's end? The protocol's way, unless it asks for an answer at once. */
+  readonly waits: boolean
+}
+
+/** Which of the caller's tasks to give, already checked. `pageToken` is as the caller sent it: the server's to read. */
+export interface A2aList {
+  readonly contextId?: string | undefined
+  /** `other`: a state of the protocol's that no task here is ever in. */
+  readonly state?: A2aState | "other" | undefined
+  /** An ISO time in milliseconds: only tasks whose status is this new or newer. */
+  readonly since?: string | undefined
+  readonly pageSize: number
+  readonly pageToken?: string | undefined
+  /** With their answers. */
+  readonly artifacts: boolean
+}
+
+export interface A2aPage {
+  readonly tasks: ReadonlyArray<A2aTask>
+  /** Empty on the last page. */
+  readonly nextPageToken: string
+  /** The size used, which may be under the one asked for. */
+  readonly pageSize: number
+  readonly totalSize: number
 }
 
 export type RefusalKind = "invalid" | "busy" | "not_found" | "not_cancelable"
@@ -69,11 +154,13 @@ export class A2aRefusal extends Error {
 export interface A2aOps {
   send(request: A2aSend): Promise<A2aTask>
   get(id: string): Promise<A2aTask>
+  list(request: A2aList): Promise<A2aPage>
   cancel(id: string): Promise<A2aTask>
 }
 
 const STATE = {
   working: "TASK_STATE_WORKING",
+  input_required: "TASK_STATE_INPUT_REQUIRED",
   completed: "TASK_STATE_COMPLETED",
   canceled: "TASK_STATE_CANCELED",
   rejected: "TASK_STATE_REJECTED",
@@ -90,6 +177,42 @@ const toTask = (t: A2aTask) =>
   })
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
+
+const PAGE_SIZE = { absent: 50, max: 100 } as const
+const RFC_3339 = /^(\d{4}-\d\d-\d\d)T\d\d:\d\d:\d\d(?:\.(\d{1,9}))?(?:Z|[+-]\d\d:\d\d)$/
+
+const stateNamed = (state: TaskState): A2aList["state"] => {
+  if (state === TaskState.TASK_STATE_UNSPECIFIED) return undefined
+  if (state === TaskState.UNRECOGNIZED) throw new A2aRefusal("invalid", "the status is not a task state")
+  return (Object.keys(STATE) as A2aState[]).find((s) => STATE[s] === taskStateToJSON(state)) ?? "other"
+}
+
+/** The first millisecond that is not before the time given: status times are said in whole milliseconds. */
+const sinceOf = (given: string): string => {
+  const [, day, fraction = ""] = RFC_3339.exec(given) ?? []
+  const ms = Date.parse(given) + (/[1-9]/.test(fraction.slice(3)) ? 1 : 0)
+  // A date takes the 30th of February for a day in March, and a year 0 is none to a database.
+  const real = day !== undefined && !Number.isNaN(ms) && new Date(day).toISOString().startsWith(day)
+  const at = real ? new Date(ms).toISOString() : ""
+  if (!/^(?!0000)\d{4}-/.test(at)) throw new A2aRefusal("invalid", "statusTimestampAfter is not a time (RFC 3339)")
+  return at
+}
+
+const listRequest = (params: Parameters<A2ARequestHandler["listTasks"]>[0]): A2aList => {
+  const pageSize = params.pageSize ?? PAGE_SIZE.absent
+  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > PAGE_SIZE.max) {
+    throw new A2aRefusal("invalid", `pageSize is a whole number from 1 to ${PAGE_SIZE.max}`)
+  }
+  const state = stateNamed(params.status)
+  return {
+    ...(params.contextId ? { contextId: params.contextId } : {}),
+    ...(state ? { state } : {}),
+    ...(params.statusTimestampAfter === undefined ? {} : { since: sinceOf(params.statusTimestampAfter) }),
+    pageSize,
+    ...(params.pageToken ? { pageToken: params.pageToken } : {}),
+    artifacts: params.includeArtifacts === true
+  }
+}
 
 const refused = async <A>(run: () => Promise<A>): Promise<A> => {
   try {
@@ -129,7 +252,8 @@ const handlerFor = (ops: A2aOps): A2ARequestHandler =>
         const task = await ops.send({
           messageId: message.messageId,
           ...(part.$case === "data" ? { data: part.value as Record<string, unknown> } : { text: part.value }),
-          metadata: { ...params.metadata, ...message.metadata }
+          metadata: { ...params.metadata, ...message.metadata },
+          waits: params.configuration?.returnImmediately !== true
         })
         return toTask(task)
       }),
@@ -145,7 +269,14 @@ const handlerFor = (ops: A2aOps): A2ARequestHandler =>
     resubscribe: async function*() {
       throw new UnsupportedOperationError("this server does not stream")
     },
-    listTasks: unsupported,
+    listTasks: (params: Parameters<A2ARequestHandler["listTasks"]>[0]) =>
+      refused(async () => {
+        const request = listRequest(params)
+        const page = await ops.list(request)
+        // The library writes an empty token and a total of 0 all the same, and leaves an empty list of answers out.
+        const tasks = page.tasks.map(({ output, ...t }) => toTask(request.artifacts ? { ...t, output } : t))
+        return { ...page, tasks }
+      }),
     createTaskPushNotificationConfig: noPush,
     getTaskPushNotificationConfig: noPush,
     listTaskPushNotificationConfigs: noPush,
@@ -219,6 +350,35 @@ type JsonParts = ReadonlyArray<{ readonly data?: unknown; readonly text?: unknow
 const textOf = (parts: JsonParts): string =>
   parts.flatMap((p) => typeof p.text === "string" && p.text !== "" ? [p.text] : []).join("\n")
 
+/** What parts say: the first data object, else data of another shape as `{ data }`, else the text. */
+const answerOf = (parts: JsonParts, text: string): Record<string, unknown> | undefined => {
+  const data = parts.map((p) => p.data).filter((d) => d !== undefined && d !== null)
+  const object = data.find(isObject)
+  if (object) return object
+  if (data.length > 0) return { data: data[0] }
+  return text ? { text } : undefined
+}
+
+/** A peer may answer a simple request with a message and no task: that is its answer, and the end. */
+const fromMessage = (message: Message): A2aTask => {
+  const json = Message.toJSON(message) as {
+    messageId?: string
+    taskId?: string
+    contextId?: string
+    parts?: JsonParts
+  }
+  const parts = json.parts ?? []
+  const output = answerOf(parts, textOf(parts))
+  return {
+    // For the record only: a task that has ended is neither read nor stopped.
+    id: json.taskId || json.messageId || crypto.randomUUID(),
+    contextId: json.contextId ?? "",
+    state: "completed",
+    status: "message",
+    ...(output ? { output } : {})
+  }
+}
+
 const fromTask = (task: Task): A2aTask => {
   const json = Task.toJSON(task) as {
     id: string
@@ -229,13 +389,19 @@ const fromTask = (task: Task): A2aTask => {
   }
   const state = (Object.keys(STATE) as A2aState[]).find((s) => STATE[s] === json.status?.state)
   const results = json.artifacts?.flatMap((a) => a.parts ?? []) ?? []
-  // Without data its answer is its text, which some agents say in their last status and not as a result.
-  const text = state === "completed" ? textOf(results) || textOf(json.status?.message?.parts ?? []) : ""
-  const output = results.map((p) => p.data).find(isObject) ?? (text ? { text } : undefined)
+  const said = json.status?.message?.parts ?? []
+  // Without data its answer is its text, which some agents say in their last status and not as a result. A question
+  // is asked there too.
+  const text = state === "completed" ? textOf(results) || textOf(said) : ""
+  const output = state === "input_required"
+    ? answerOf(said, textOf(said)) ?? answerOf(results, textOf(results))
+    : answerOf(results, text)
   return {
     id: json.id,
     contextId: json.contextId ?? "",
-    // A state this side does not know (submitted, input required) is not an end.
+    // A state not named above is not an end: submitted, and one this side does not know. So is auth required, on
+    // purpose: the peer may get the permission from someone over there and go on by itself, and the protocol (7.6)
+    // has its caller keep asking.
     state: state ?? "working",
     status: typeof json.metadata?.status === "string" ? json.metadata.status : json.status?.state ?? "unknown",
     ...(output ? { output } : {}),
@@ -259,8 +425,10 @@ export const a2aClient = async (
   const { origin } = new URL(cardUrl)
   const authorized = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     // The card says where to call: an address elsewhere would be sent the token.
-    const to = new URL(input instanceof Request ? input.url : input)
-    if (to.origin !== origin) return Promise.reject(new Error("the peer's card points to another host"))
+    const given = input instanceof Request ? input.url : input
+    if (!URL.canParse(given)) return Promise.reject(new UnusableCard("gives an address that is not one"))
+    const to = new URL(given)
+    if (to.origin !== origin) return Promise.reject(new UnusableCard("points to another host"))
     const headers = new Headers(init?.headers)
     headers.set("authorization", `Bearer ${token}`)
     // A redirect would take the token to wherever it points.
@@ -270,9 +438,12 @@ export const a2aClient = async (
     transports: [new JsonRpcTransportFactory({ fetchImpl: authorized })],
     cardResolver: new DefaultAgentCardResolver({ fetchImpl: authorized })
   }))
-  const client = await factory.createFromUrl(cardUrl, "")
+  const client = await factory.createFromUrl(cardUrl, "").catch((e: unknown) => {
+    // A card that could not be fetched is not a card that is wrong.
+    throw unanswered(e) === undefined ? unusable(e) : e
+  })
   if (skill !== undefined && !(await client.getAgentCard()).skills.some((s) => s.id === skill)) {
-    throw new Error(`the peer's card does not offer the skill ${skill}`)
+    throw new UnusableCard(`does not offer the skill ${skill}`)
   }
   return {
     send: async (
@@ -293,8 +464,7 @@ export const a2aClient = async (
         configuration: { acceptedOutputModes: [], taskPushNotificationConfig: undefined, returnImmediately: true },
         metadata: undefined
       })
-      if (!("status" in answer)) throw new Error("the peer answered with a message, not a task")
-      return fromTask(answer)
+      return "messageId" in answer ? fromMessage(answer) : fromTask(answer)
     },
     get: async (id: string): Promise<A2aTask> => fromTask(await client.getTask({ tenant: "", id })),
     cancel: async (id: string): Promise<A2aTask> =>

@@ -16,10 +16,12 @@ const SENT = [
   "x-signature-256",
   "x-timestamp"
 ]
-const ANSWERED = ["a2a-version", "content-type", "retry-after", "www-authenticate"]
+const ANSWERED = ["a2a-version", "cache-control", "content-type", "retry-after", "vary", "www-authenticate"]
 /** Marks a call that was passed on: two installations that each take the other for the new one stop there. */
 const PASSED = "x-passed-on"
 const MAX_ANSWER = 1024 * 1024
+/** How long a call that is to be cut by a stop still has: one that would be answered in a moment is not lost. */
+const STOP_GRACE_MS = 5_000
 
 const away = (c: Context) => {
   c.header("retry-after", "30")
@@ -34,9 +36,33 @@ export interface PassedOn {
   readonly body?: string | undefined
   /** What of a good answer has to be said otherwise here. */
   readonly saying?: ((text: string) => string) | undefined
+  /**
+   * For a call that may be held long, as an A2A one is: it ends when its caller goes away (`gone`), and a few seconds
+   * after this instance is told to stop (`stopping`). The caller is then asked to come back: a repeat of the same
+   * `messageId` is safe, as it is the same task.
+   */
+  readonly cut?: { readonly gone: AbortSignal; readonly stopping?: AbortSignal | undefined } | undefined
 }
 
-export const passOn = async (c: Context, { body, saying, seconds, to }: PassedOn): Promise<Response> => {
+/** The signal of a call that `cut` ends, and `done` to let go of what it listens to once the call is over. */
+const endedBy = ({ gone, stopping }: NonNullable<PassedOn["cut"]>) => {
+  const stopped = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const stop = () => {
+    timer = setTimeout(() => stopped.abort(), STOP_GRACE_MS)
+  }
+  if (stopping?.aborted) stop()
+  else stopping?.addEventListener("abort", stop, { once: true })
+  return {
+    signals: [gone, stopped.signal],
+    done: () => {
+      stopping?.removeEventListener("abort", stop)
+      clearTimeout(timer)
+    }
+  }
+}
+
+export const passOn = async (c: Context, { body, cut, saying, seconds, to }: PassedOn): Promise<Response> => {
   if (c.req.header(PASSED)) return away(c)
   const headers = new Headers({ [PASSED]: "1" })
   for (const name of SENT) {
@@ -44,13 +70,15 @@ export const passOn = async (c: Context, { body, saying, seconds, to }: PassedOn
     if (value !== undefined) headers.set(name, value)
   }
   const { pathname, search } = new URL(c.req.url)
+  const ends = cut && endedBy(cut)
   try {
     const answer = await fetch(`${to.replace(/\/+$/, "")}${pathname}${search}`, {
-      method: c.req.method,
+      // A HEAD is asked as a GET, whose answer says what a HEAD's is to say; its body is left out on the way back.
+      method: c.req.method === "HEAD" ? "GET" : c.req.method,
       headers,
       body: body ?? null,
       redirect: "error",
-      signal: AbortSignal.timeout(seconds * 1000)
+      signal: AbortSignal.any([AbortSignal.timeout(seconds * 1000), ...(ends?.signals ?? [])])
     })
     const text = await readCapped(answer, MAX_ANSWER)
     if (text === "too_large") return away(c)
@@ -62,5 +90,7 @@ export const passOn = async (c: Context, { body, saying, seconds, to }: PassedOn
     return new Response(saying && answer.ok ? saying(text) : text, { status: answer.status, headers: back })
   } catch {
     return away(c)
+  } finally {
+    ends?.done()
   }
 }

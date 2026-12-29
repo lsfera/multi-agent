@@ -1,5 +1,6 @@
 import { decodeSpec } from "@agent-platform/arc-llm"
 import { canonicalHash } from "@agent-platform/arc-runtime"
+import { type RunId, RunStatusSchema } from "@agent-platform/contracts"
 import { startPostgres } from "@agent-platform/testing"
 import { Effect } from "effect"
 import { randomUUID } from "node:crypto"
@@ -17,11 +18,12 @@ import {
   type Store,
   type TenantId
 } from "../src"
+import { taskState } from "../src/domain/a2a-task"
 import { MAX_DELIVERY_ATTEMPTS } from "../src/domain/events"
 import { approvalId, jobId, runId as toRunId, tenantId } from "../src/domain/ids"
 import { GONE_MS } from "../src/domain/installs"
 import type { TenantMove } from "../src/domain/moves"
-import { manualRunId } from "../src/domain/run-ids"
+import { a2aRunId, manualRunId } from "../src/domain/run-ids"
 import {
   agentVersion,
   integrationVersion,
@@ -32,6 +34,8 @@ import {
 } from "../src/domain/versions"
 import { withAuditLog } from "../src/store/audit-log"
 import {
+  type A2aTasks,
+  type A2aTasksQuery,
   type AgentTestRef,
   type DefinitionVersion,
   MAX_LISTED_INPUT,
@@ -59,6 +63,8 @@ const adapters: Array<
       rewind: () => Promise<void>
       /** Makes every run and approval one of before it was kept when they ended and were asked for. */
       asBefore: () => Promise<void>
+      /** Says when a run ended, to the microsecond where the adapter keeps one. */
+      endedAt: (id: RunId, at: string) => Promise<void>
       /** Makes the machine's last word this old. */
       unheardFor: (host: string, ms: number) => Promise<void>
       /** Another API instance on the same database (a store of its own, with a pool of its own, of this size). */
@@ -72,6 +78,7 @@ const adapters: Array<
     return {
       store,
       rewind: async () => void [...store.outbox.values()].forEach((e) => (e.lastAttemptMs = 0)),
+      endedAt: async (id, at) => void store.ended.set(id, at),
       asBefore: async () => {
         store.ended.clear()
         for (const { askedAt: _, ...a } of store.approvals.values()) store.approvals.set(a.id, a)
@@ -103,6 +110,7 @@ const adapters: Array<
         return new PostgresStore(poolQueryable(other))
       },
       rewind: async () => void (await pool.query("UPDATE outbox SET last_attempt_at = now() - interval '1 day'")),
+      endedAt: async (id, at) => void (await pool.query("UPDATE runs SET ended_at = $2 WHERE id = $1", [id, at])),
       asBefore: async () => {
         await pool.query("UPDATE runs SET ended_at = NULL")
         await pool.query("UPDATE approvals SET asked_at = NULL")
@@ -231,6 +239,113 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       expect(seen[4]).toBe(made[0]!.id)
       const together = seen.slice(1, 4)
       expect(together).toEqual([...together].sort().reverse())
+    })
+
+    describe("A2A tasks", () => {
+      const stock = jobId("stock")
+      const taskRun = (tenant: TenantId, over: Partial<Run> = {}, job = stock) =>
+        mkRun(tenant, { id: a2aRunId(job, id()), requester: "a2a:ordering", ...over })
+      const listed = (store: Store, tenant: TenantId, over: Partial<A2aTasksQuery> = {}) =>
+        run(store.listA2aTasks({ tenant, job: stock, requester: "a2a:ordering", limit: 100, ...over }))
+      const idsOf = (found: A2aTasks) => found.tasks.map((t) => t.run.id)
+
+      it("are a caller's own of one job: no other tenant's, caller's or job's, though one job's id begins another's", async () => {
+        const { store } = await make()
+        const [t, other] = [tenantOf(), tenantOf()]
+        const mine = taskRun(t)
+        const theirs = [
+          taskRun(other),
+          taskRun(t, { requester: "a2a:audit" }),
+          taskRun(t, {}, jobId("stock-check")),
+          taskRun(t, {}, jobId("sto")),
+          mkRun(t, { id: manualRunId(stock, id()), requester: "a2a:ordering" }),
+          mkRun(t, { id: toRunId(`a2a-stock-${id()}`), requester: "a2a:ordering" })
+        ]
+        for (const r of [mine, ...theirs]) await run(store.upsertRun(r))
+        expect(await listed(store, t)).toEqual({ tasks: [{ run: mine, at: mine.startedAt }], total: 1 })
+        expect(idsOf(await listed(store, t, { job: jobId("stock-check") }))).toEqual([theirs[2]!.id])
+        // Nor by naming another's run.
+        for (const r of theirs) expect(await listed(store, t, { runId: r.id })).toEqual({ tasks: [], total: 0 })
+      })
+
+      it("stand since they ended, else since they started, the latest first, and page without a gap or a repeat", async () => {
+        const { store, endedAt } = await make()
+        const t = tenantOf()
+        const going = (startedAt: string) => taskRun(t, { startedAt })
+        const ended = () => taskRun(t, { startedAt: "2026-12-12T08:00:00.000Z", status: "succeeded" })
+        const [late, early] = [going("2026-12-12T12:00:00.000Z"), going("2026-12-12T09:00:00.000Z")]
+        // Five within one millisecond, which only their ids tell apart.
+        const together = [ended(), ended(), ended(), ended(), ended()]
+        const last = ended()
+        for (const r of [late, early, ...together, last]) await run(store.upsertRun(r))
+        for (const [i, r] of together.entries()) await endedAt(r.id, `2026-12-12T10:00:00.123${9 - i}00Z`)
+        await endedAt(last.id, "2026-12-12T11:00:00.000Z")
+        const order = [late.id, last.id, ...together.map((r) => r.id).sort().reverse(), early.id]
+
+        const all = await listed(store, t)
+        expect(idsOf(all)).toEqual(order)
+        expect(all.tasks.map((x) => x.at)).toEqual([
+          "2026-12-12T12:00:00.000Z",
+          "2026-12-12T11:00:00.000Z",
+          ...together.map(() => "2026-12-12T10:00:00.123Z"),
+          "2026-12-12T09:00:00.000Z"
+        ])
+        for (const limit of [1, 2, 3]) {
+          const seen: string[] = []
+          let after: A2aTasksQuery["after"]
+          for (;;) {
+            const page = await listed(store, t, { limit, after })
+            expect(page.total).toBe(order.length)
+            const end = page.tasks.at(-1)
+            if (!end) break
+            seen.push(...idsOf(page))
+            after = { at: end.at, id: end.run.id }
+          }
+          expect(seen).toEqual(order)
+        }
+        // From this time on, that time included, as it is said.
+        const since = await listed(store, t, { since: "2026-12-12T10:00:00.123Z" })
+        expect([idsOf(since), since.total]).toEqual([order.slice(0, -1), 7])
+        expect(idsOf(await listed(store, t, { since: "2026-12-12T10:00:00.124Z" }))).toEqual(order.slice(0, 2))
+        expect(await listed(store, t, { runId: last.id, state: "completed" })).toMatchObject({ total: 1 })
+        expect(await listed(store, t, { runId: last.id, state: "working" })).toEqual({ tasks: [], total: 0 })
+        // A filter and a page: the total is of what matches, not of what is left.
+        const completed = await listed(store, t, {
+          state: "completed",
+          limit: 1,
+          after: {
+            at: "2026-12-12T11:00:00.000Z",
+            id: last.id
+          }
+        })
+        expect([completed.tasks.length, completed.total]).toEqual([1, 6])
+      })
+
+      it("are filtered by the state that domain/a2a-task.ts says, whatever the status and outcome", async () => {
+        const { store } = await make()
+        const t = tenantOf()
+        const outcomes = [
+          undefined,
+          "succeeded",
+          "denied",
+          "rejected",
+          "cancelled",
+          "escalated",
+          "parked",
+          "would_write"
+        ]
+        const runs = RunStatusSchema.literals.flatMap((status) =>
+          outcomes.map((outcome) => taskRun(t, { status, outcome }))
+        )
+        for (const r of runs) await run(store.upsertRun(r))
+        for (const state of ["working", "completed", "canceled", "rejected", "failed"] as const) {
+          const expected = runs.filter((r) => taskState(r) === state).map((r) => r.id).sort()
+          expect(expected.length).toBeGreaterThan(0)
+          const found = await listed(store, t, { state })
+          expect(idsOf(found).sort()).toEqual(expected)
+          expect(found.total).toBe(expected.length)
+        }
+      })
     })
 
     it("says what runs were started with, but not of one that says nothing yet or too much", async () => {

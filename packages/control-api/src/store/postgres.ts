@@ -34,6 +34,7 @@ import type {
   TenantSettings
 } from "../domain/types"
 import type {
+  A2aTasksQuery,
   AgentDefinition,
   AgentTestRef,
   DefinitionVersion,
@@ -250,6 +251,15 @@ const TestRunRow = Schema.Struct({
   tested_at: Ts
 })
 
+/**
+ * A task's status time (`statusTime`, domain/a2a-task.ts). Cut to milliseconds, so that a cursor made of one says
+ * exactly where its page ended; in UTC, as an index takes no expression that depends on the session's time zone.
+ */
+const STATUS_AT = "date_trunc('milliseconds', coalesce(ended_at, started_at) AT TIME ZONE 'UTC')"
+/** The rule of domain/a2a-task.ts (`taskState`). */
+const TASK_STATE = `CASE WHEN status = 'cancelled' OR outcome = 'cancelled' THEN 'canceled'
+       WHEN outcome IN ('rejected', 'denied') THEN 'rejected' WHEN status = 'succeeded' THEN 'completed'
+       WHEN status = 'failed' THEN 'failed' ELSE 'working' END`
 const INSERT_RUN = `INSERT INTO runs
      (id, tenant, agent_id, status, outcome, started_at, requester, summary, trial, parent, job_id, ended_at)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,
@@ -390,6 +400,7 @@ const decodeRows = <S extends Schema.Decoder<unknown>>(schema: S) => {
     decode(rows).pipe(Effect.mapError(unreadable))
 }
 const runRows = decodeRows(RunRow)
+const taskRows = decodeRows(Schema.Struct({ ...RunRow.fields, status_at: Ts }))
 const idRows = decodeRows(Schema.Struct({ id: RunIdSchema }))
 const endRows = decodeRows(Schema.Struct({
   ...grouped,
@@ -737,6 +748,37 @@ export class PostgresStore implements Store {
       // An answer without a row is a fault: taken as 0 it would lift the limit it is asked for.
       Effect.flatMap(([row]) => row ? Effect.succeed(row.n) : Effect.fail(new Unavailable({ cause: "no count" })))
     )
+  listA2aTasks = (q: A2aTasksQuery) => {
+    const values: unknown[] = [q.tenant, q.requester, `a2a-${q.job}-`]
+    const param = (v: unknown) => `$${values.push(v)}`
+    const instant = (v: string) => `${param(v)}::timestamptz AT TIME ZONE 'UTC'`
+    // The LIKE is what the partial index is for; the id is one of this job's, as `isA2aRunOf` says.
+    const where = [
+      "tenant = $1 AND requester = $2 AND requester LIKE 'a2a:%'",
+      "left(id, length($3)) = $3 AND substr(id, length($3) + 1) ~ '^[0-9a-f]{32}$'",
+      ...(q.runId === undefined ? [] : [`id = ${param(q.runId)}`]),
+      ...(q.state === undefined ? [] : [`${TASK_STATE} = ${param(q.state)}`]),
+      ...(q.since === undefined ? [] : [`${STATUS_AT} >= ${instant(q.since)}`])
+    ].join(" AND ")
+    const counted = { text: `SELECT count(*)::int AS n FROM runs WHERE ${where}`, values: [...values] }
+    const after = q.after === undefined
+      ? ""
+      : ` AND (${STATUS_AT}, id COLLATE "C") < (${instant(q.after.at)}, ${param(q.after.id)})`
+    return Effect.all({
+      tasks: this.q(
+        `SELECT *, ${STATUS_AT} AT TIME ZONE 'UTC' AS status_at FROM runs WHERE ${where}${after}
+          ORDER BY ${STATUS_AT} DESC, id COLLATE "C" DESC LIMIT ${param(q.limit)}`,
+        values
+      ).pipe(
+        Effect.flatMap(taskRows),
+        Effect.map((rows) => rows.map((r) => ({ run: runFrom(r), at: iso(r.status_at) })))
+      ),
+      total: this.q(counted.text, counted.values).pipe(
+        Effect.flatMap(countRows),
+        Effect.flatMap(([row]) => row ? Effect.succeed(row.n) : Effect.fail(new Unavailable({ cause: "no count" })))
+      )
+    })
+  }
   getRun = (id: RunId) =>
     this.q("SELECT * FROM runs WHERE id = $1", [id]).pipe(
       Effect.flatMap(runRows),

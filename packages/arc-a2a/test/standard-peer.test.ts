@@ -19,10 +19,28 @@ interface Said {
   readonly state: string
   readonly artifacts?: object[]
   readonly message?: string
+  /** What the last status holds, when not a text. */
+  readonly parts?: object[]
 }
 
+/** A peer that answers with a message of these parts, and no task. */
+interface Reply {
+  readonly reply: object[]
+}
+
+const stockCard = AgentCard.fromJSON({
+  name: "Stock",
+  description: "Says what is in stock",
+  version: "1",
+  supportedInterfaces: [{ url: "http://peer.test/", protocolBinding: "JSONRPC", protocolVersion: "1.0" }],
+  capabilities: { streaming: false, pushNotifications: false },
+  defaultInputModes: ["text/plain"],
+  defaultOutputModes: ["text/plain"],
+  skills: [{ id: "stock", name: "Stock", description: "Says what is in stock", tags: [] }]
+})
+
 /** A peer whose task goes through these, each once the one before has resolved. */
-const peerThat = (...steps: Array<Said | Promise<unknown>>) => {
+const peerThat = (...steps: Array<Said | Reply | Promise<unknown>>) => {
   const executor: AgentExecutor = {
     execute: async (context, bus) => {
       for (const step of steps) {
@@ -30,14 +48,17 @@ const peerThat = (...steps: Array<Said | Promise<unknown>>) => {
           await step
           continue
         }
+        if ("reply" in step) {
+          bus.publish(AgentEvent.message(Message.fromJSON({ messageId: "r-1", role: "ROLE_AGENT", parts: step.reply })))
+          continue
+        }
+        const parts = step.parts ?? (step.message ? [{ text: step.message }] : undefined)
         bus.publish(AgentEvent.task(Task.fromJSON({
           id: context.taskId,
           contextId: context.contextId,
           status: {
             state: step.state,
-            ...(step.message
-              ? { message: Message.toJSON(Message.fromJSON(agentSays(step.message))) }
-              : {})
+            ...(parts ? { message: Message.toJSON(Message.fromJSON(agentSays(parts))) } : {})
           },
           artifacts: step.artifacts ?? []
         })))
@@ -46,27 +67,17 @@ const peerThat = (...steps: Array<Said | Promise<unknown>>) => {
     },
     cancelTask: async () => {}
   }
-  const card = AgentCard.fromJSON({
-    name: "Stock",
-    description: "Says what is in stock",
-    version: "1",
-    supportedInterfaces: [{ url: "http://peer.test/", protocolBinding: "JSONRPC", protocolVersion: "1.0" }],
-    capabilities: { streaming: false, pushNotifications: false },
-    defaultInputModes: ["text/plain"],
-    defaultOutputModes: ["text/plain"],
-    skills: [{ id: "stock", name: "Stock", description: "Says what is in stock", tags: [] }]
-  })
-  const rpc = new JsonRpcTransportHandler(new DefaultRequestHandler(card, new InMemoryTaskStore(), executor))
+  const rpc = new JsonRpcTransportHandler(new DefaultRequestHandler(stockCard, new InMemoryTaskStore(), executor))
   const fetchImpl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const request = new Request(input, init)
-    if (request.method === "GET") return Response.json(AgentCard.toJSON(card))
+    if (request.method === "GET") return Response.json(AgentCard.toJSON(stockCard))
     const context = new ServerCallContext({ requestedVersion: request.headers.get("a2a-version") ?? "" })
     return Response.json(await rpc.handle(await request.json() as Record<string, unknown>, context))
   }) as typeof fetch
   return a2aClient({ cardUrl: CARD, token: "t", skill: "stock", fetchImpl })
 }
 
-const agentSays = (text: string) => ({ messageId: "s", role: "ROLE_AGENT", parts: [{ text }] })
+const agentSays = (parts: object[]) => ({ messageId: "s", role: "ROLE_AGENT", parts })
 const result = (...parts: object[]) => [{ artifactId: "a", parts }]
 const ask = { messageId: "m-1", text: "how many?", metadata: {} }
 
@@ -104,11 +115,87 @@ describe("a peer that is not ours", () => {
       { inStock: 3 }
     ],
     ["nothing", { state: "TASK_STATE_COMPLETED" }, undefined],
+    [
+      "a list",
+      { state: "TASK_STATE_COMPLETED", artifacts: result({ text: "two" }, { data: [1, 2] }, { data: [3] }) },
+      { data: [1, 2] }
+    ],
+    ["a word as data", { state: "TASK_STATE_COMPLETED", artifacts: result({ data: "none" }) }, { data: "none" }],
+    ["a number", { state: "TASK_STATE_COMPLETED", artifacts: result({ data: 0 }) }, { data: 0 }],
+    ["a no", { state: "TASK_STATE_COMPLETED", artifacts: result({ data: false }) }, { data: false }],
+    [
+      "an object, before other data",
+      { state: "TASK_STATE_COMPLETED", artifacts: result({ data: [1] }, { data: { inStock: 3 } }) },
+      { inStock: 3 }
+    ],
+    [
+      "null, which is none",
+      { state: "TASK_STATE_COMPLETED", artifacts: result({ data: null }, { text: "3 left" }) },
+      { text: "3 left" }
+    ],
     ["why it failed, which is no answer", { state: "TASK_STATE_FAILED", message: "no such product" }, undefined]
   ])("answers with %s", async (_, said, output) => {
     const client = await peerThat(said)
     const { id } = await client.send(ask)
     await expect.poll(async () => (await client.get(id)).state).not.toBe("working")
     expect((await client.get(id)).output).toEqual(output)
+  })
+
+  it.each<[string, object[], object | undefined]>([
+    ["text", [{ text: "3 left" }, { text: "in Turin" }], { text: "3 left\nin Turin" }],
+    ["data", [{ data: { inStock: 3 } }], { inStock: 3 }],
+    ["data, with text beside it", [{ text: "3 left" }, { data: { inStock: 3 } }], { inStock: 3 }],
+    ["a list", [{ data: [3] }], { data: [3] }],
+    ["nothing", [], undefined]
+  ])("answers at once with a message of %s: a task that is done", async (_, reply, output) => {
+    const task = await (await peerThat({ reply })).send(ask)
+    expect(task).toMatchObject({ state: "completed", status: "message" })
+    expect(task.id).not.toBe("")
+    expect(task.output).toEqual(output)
+  })
+
+  it.each<[string, object, RegExp]>([
+    ["the task it names", { messageId: "r-1", taskId: "t-9" }, /^t-9$/],
+    ["its own id", { messageId: "r-1" }, /^r-1$/],
+    ["one of our own, when it has neither", {}, /^[0-9a-f-]{36}$/]
+  ])("calls a message answer by %s", async (_, ids, expected) => {
+    const fetchImpl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const request = new Request(input, init)
+      if (request.method === "GET") return Response.json(AgentCard.toJSON(stockCard))
+      const { id } = await request.json() as { id: unknown }
+      const message = { ...ids, role: "ROLE_AGENT", parts: [{ text: "3 left" }] }
+      return Response.json({ jsonrpc: "2.0", id, result: { message } })
+    }) as typeof fetch
+    const client = await a2aClient({ cardUrl: CARD, token: "t", fetchImpl })
+    expect((await client.send(ask)).id).toMatch(expected)
+  })
+
+  it.each<[string, Said, object | undefined]>([
+    ["in words", { state: "TASK_STATE_INPUT_REQUIRED", message: "Which warehouse?" }, { text: "Which warehouse?" }],
+    [
+      "as data",
+      { state: "TASK_STATE_INPUT_REQUIRED", parts: [{ data: { missing: "warehouse" } }] },
+      { missing: "warehouse" }
+    ],
+    [
+      "as a result",
+      { state: "TASK_STATE_INPUT_REQUIRED", artifacts: result({ text: "Which warehouse?" }) },
+      { text: "Which warehouse?" }
+    ],
+    ["without saying what", { state: "TASK_STATE_INPUT_REQUIRED" }, undefined]
+  ])("says that it asks for input, %s", async (_, said, output) => {
+    const client = await peerThat(said)
+    const task = await client.send(ask)
+    await expect.poll(async () => (await client.get(task.id)).state).toBe("input_required")
+    expect((await client.get(task.id)).output).toEqual(output)
+  })
+
+  // Auth required: it may go on by itself once someone over there has given the permission.
+  it.each(["TASK_STATE_AUTH_REQUIRED", "TASK_STATE_SUBMITTED"])("is still at work when it says %s", async (state) => {
+    const client = await peerThat({ state, message: "Sign in there" })
+    const task = await client.send(ask)
+    expect(task).toMatchObject({ state: "working", status: state })
+    expect(task.output).toBeUndefined()
+    expect((await client.get(task.id)).state).toBe("working")
   })
 })

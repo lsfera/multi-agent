@@ -61,7 +61,7 @@ export interface HookDeps {
   /** How to run a request's program. The server passes the API app's runner so hooks are traced too. */
   run?: <A>(program: Effect.Effect<A>) => Promise<A>
   /** Calls from other agents (A2A), served here too. Needs the API's services, for its policy. */
-  a2a?: Pick<A2aDeps, "api" | "publicUrl">
+  a2a?: Pick<A2aDeps, "api" | "publicUrl" | "waitMs" | "maxWaiting" | "waitingPerClient">
 }
 
 /** When a sender should try again whose event came while the tenant was being moved to another installation. */
@@ -320,7 +320,9 @@ export function createHookApp(deps: HookDeps) {
   app.get("/healthz", (c) => c.json({ ok: true }))
   // The same probes as the API's, and the same answer: this instance is one process.
   if (deps.health) deps.health.mount(app)
-  if (deps.a2a) app.route("/", createA2aRoutes({ ...deps.a2a, secrets: deps.secrets }))
+  if (deps.a2a) {
+    app.route("/", createA2aRoutes({ ...deps.a2a, secrets: deps.secrets, stopping: deps.health?.stopping }))
+  }
   app.post("/hooks/:jobId", async (c) => {
     // The edge: the only place this app runs an Effect.
     const run: NonNullable<HookDeps["run"]> = deps.run ?? ((program) => Effect.runPromise(program))

@@ -281,14 +281,31 @@ served on the hook port beside the webhooks. The plan and what is not built yet:
   unknown job and a wrong token are both 401. In the console, the job form sets the clients, fields and limits.
 - **Addresses.** Card `GET /a2a/<jobId>/.well-known/agent-card.json` (for the job's clients, admitted or not, so that
   a task can still be followed), calls `POST /a2a/<jobId>`:
-  `SendMessage`, `GetTask`, `CancelTask`. No streaming or push. Set `A2A_PUBLIC_URL` behind a proxy, or the card gives
-  the address the request came to. The version is `1.0`, whatever its patch number, in the header `A2A-Version` or in
-  the address (`?A2A-Version=1.0`).
+  `SendMessage`, `GetTask`, `ListTasks`, `CancelTask`. No streaming or push. Set `A2A_PUBLIC_URL` behind a proxy, or
+  the card gives the address the request came to. The version is `1.0`, whatever its patch number, in the header
+  `A2A-Version` or in the address (`?A2A-Version=1.0`).
 - **A call** starts a run of the admitted release, requested by `a2a:<client>`. A data part gives the declared fields
-  (others are dropped); a job with one string field also takes a text part. `SendMessage` answers at once with the task,
-  whatever the caller asks: it reads it again until it has ended. The same `messageId` from the same client is the same
-  task. A job whose agent talks with a person cannot be called. Refused: a file, a further message for a task
+  (others are dropped); a job with one string field also takes a text part. The same `messageId` from the same client is
+  the same task. A job whose agent talks with a person cannot be called. Refused: a file, a further message for a task
   (`taskId`), and a `contextId` of the caller's own, as each task has its own.
+- **Waiting for the end.** `SendMessage` answers once the task has ended, with its answer, unless the caller asks for an
+  answer at once (`configuration.returnImmediately`). It waits 50 s at most, counted from when the call arrived, as
+  gateways and balancers cut a silent connection at 60 s; then the task is given as it stands (`working`) and the caller
+  reads it again. A caller that sends `metadata.hops` is answered at once: platforms like this one do, and those from
+  before 2026-12-29 give a request up after 20 s. A repeat of a task that is still working waits too. 100 calls at most
+  wait in one API process, 20 of them of one client of a tenant; one more is answered at once, and so are those that
+  wait when the API is told to stop. Before the answer of a wait the caller is looked up again: one that has lost its
+  access meanwhile (taken off the job, or its token withdrawn) is told there is no such task, and if that cannot be
+  checked it is given the task as it knew it, without the answer. A call passed on for a tenant that has moved ends when
+  its caller goes away, and 5 s after the API is told to stop (503, `retry-after`; repeating it is safe).
+- **Listing.** `ListTasks` gives a client its own tasks of that job, the latest status first (a task's status time is
+  when its run ended, else when it started), filtered by `contextId` (the task's id), `status` and
+  `statusTimestampAfter`. 50 a page unless `pageSize` says 1 to 100; answers only with `includeArtifacts`, and then 20
+  a page at most. It says what is on record: a run that ended without reporting it stays `working` here until
+  `GetTask`, the job's limit of runs going, or the sweep that asks about every run still going once a minute finds it.
+  A page of a moved tenant's list over 1 MiB is not passed on: ask for a smaller `pageSize`.
+- **The card** may be kept for a minute (`Cache-Control: private, max-age=60`, with an `ETag`; a moved tenant's
+  comes without one), so a client taken off a job can go on showing the one it has that long.
 - **Writes** wait for approval here, by a person of this platform. A called run gets no approval waivers.
 - **Task states.** Running or waiting for approval is `working`; then `completed` (with the answer), `rejected` (a
   person or policy said no), `canceled` or `failed`. The task's status message is our own word for it, so
@@ -329,14 +346,17 @@ Development and the demos have none of it.
 - **The call.** The task is sent as data when the model wrote a JSON object, else as text, then read until it ends,
   waiting 1 s, 2 s, 4 s and so on up to 5 minutes (a hundredth of its timeout, when that is more; a day is the most).
   A peer is asked to answer at once and not when the task has ended. Its answer is data, as a member's is: the first
-  data object among its results, or else its text, as `{ "text": "..." }`. The record holds what was asked and what
-  came back.
+  data object among its results, or else other data there (a list, a word, a number), as `{ "data": ... }`, or else
+  its text, as `{ "text": "..." }`. A peer may answer with a message and no task: that is its answer, read the same
+  way. The record holds what was asked and what came back.
 - **Sent once.** Not every peer knows a repeat from a new request, so a send whose answer is lost ends the run
   `escalated`. A peer of ours that is at a limit says `busy`, having started nothing, and is asked again until the
   timeout.
 - **Fail closed.** A peer that is not reached, fails in a way it does not explain, or takes longer than its timeout ends
-  the run `escalated`; it is told to stop. Stopping our run stops its task. A trial stops before asking. An agent with
-  peers may hold no `restricted` tool, and neither may any of its team.
+  the run `escalated`; it is told to stop. So does a peer that asks for input, at once: no agent here can answer, so
+  what it asked is put on the record for a person. One that asks for a sign-in (`auth required`) is waited for, as it
+  may get one from someone over there and go on. Stopping our run stops its task. A trial stops before asking. An
+  agent with peers may hold no `restricted` tool, and neither may any of its team.
 - **Policy** decides each peer asked, by its classification and capability. A member of a team cannot have peers.
 - **Versions.** The peer is part of the release, so a change to it makes a job's admission stale, and the admission
   lists where the agent sends tasks. What the other platform does behind its address is not pinned.
