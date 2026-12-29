@@ -356,10 +356,11 @@ Development and the demos have none of it.
   `escalated`. A peer of ours that is at a limit says `busy`, having started nothing, and is asked again until the
   timeout.
 - **Fail closed.** A peer that is not reached, fails in a way it does not explain, or takes longer than its timeout ends
-  the run `escalated`; it is told to stop. So does a peer that asks for input, at once: no agent here can answer, so
-  it is told to stop once its question is in the run's history, and the question is put on the record for a person. One that asks for a sign-in (`auth required`) is waited for, as it
-  may get one from someone over there and go on. Stopping our run stops its task. A trial stops before asking. An
-  agent with peers may hold no `restricted` tool, and neither may any of its team.
+  the run `escalated`; it is told to stop. So does a peer that asks for input, at once: no agent here can answer, so it
+  is told to stop once its question is in the run's history, and the question is put on the record for a person. One
+  that asks for a sign-in (`auth required`) is waited for, as it may get one from someone over there and go on. Stopping
+  our run stops its task. A trial stops before asking. An agent with peers may hold no `restricted` tool, and neither
+  may any of its team.
 - **Policy** decides each peer asked, by its classification and capability. A member of a team cannot have peers.
 - **Versions.** The peer is part of the release, so a change to it makes a job's admission stale, and the admission
   lists where the agent sends tasks. What the other platform does behind its address is not pinned.
