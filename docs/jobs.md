@@ -27,8 +27,10 @@ Another release (the definition, the agent spec or a source of tools the agent r
 binding, integration change, and new or changed agent registration. If the check fails when an agent registers (Temporal
 unreachable), the next registration retries it; workers repeat theirs every 15 s, which changes nothing unless the
 version is newer ([Several workers](#several-workers-of-one-tenant)). Each API instance looks once more, a minute or two
-after a change of its own: Temporal's list of schedules lags a little, so the schedule of a job that is withdrawn within
-a second of its admission may not be found at once. Removing a schedule does not stop a run already under way. [Unverified for several API instances: each checks only after what it received itself.]
+after a change of its own, and after it starts: Temporal's list of schedules lags a little, so the schedule of a job that
+is withdrawn within a second of its admission may not be found at once. Removing a schedule does not stop a run already under
+way. [Unverified for several API instances: apart from the look after its start, each checks only after what it received
+itself.]
 
 A webhook's `maxConcurrent` counts a run from the moment it is started, and holds across API instances (they count and
 start under one lock). It refuses what is over it; the limits of [How many runs at once](#how-many-runs-at-once) make it

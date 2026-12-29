@@ -36,18 +36,21 @@ export class PacksTag extends Context.Service<PacksTag, PackCatalog>()("api/Pack
 export class DataSourcesTag extends Context.Service<DataSourcesTag, DataSourceCatalog>()("api/DataSources") {}
 /**
  * One schedule reconcile at a time, so the last to run has read the latest state. `owed` holds the tenants whose
- * schedules may not match what is admitted, until a check has made them. `changed` holds those that were made to match
- * since the last round of `retrySchedules`, and in the round before it: they are looked at once more. Per process; the
- * reconcile itself is locked across instances (`Store.withLock`).
+ * schedules may not match what is admitted, until a check has made them. `changed` holds what was made to match since
+ * the last round of `retrySchedules`, and in the round before it: it is looked at once more. That is the tenants that
+ * changed, or every tenant after the check at start. Per process; the reconcile itself is locked across instances
+ * (`Store.withLock`).
  */
 export class SchedulesTag extends Context.Service<SchedulesTag, {
   readonly owed: Ref.Ref<ReadonlySet<TenantId>>
   readonly changed: Ref.Ref<Changed>
 }>()("api/Schedules") {}
 interface Changed {
-  readonly now: ReadonlySet<TenantId>
-  readonly before: ReadonlySet<TenantId>
+  readonly now: ToLookAt
+  readonly before: ToLookAt
 }
+/** Some tenants, or every one of them, which one pass does. */
+type ToLookAt = ReadonlySet<TenantId> | "every"
 /** A dashboard's numbers, each answer kept for some seconds: however many people look, they are counted once. */
 export class StatsTag extends Context.Service<StatsTag, {
   readonly read: (q: StatsQuery) => Effect.Effect<Stats, Unavailable>
