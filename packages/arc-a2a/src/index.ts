@@ -11,6 +11,8 @@ import {
   JsonRpcTransportFactory
 } from "@a2a-js/sdk/client"
 import {
+  A2A_ERROR_CODE,
+  A2AError,
   ContentTypeNotSupportedError,
   PushNotificationNotSupportedError,
   RequestMalformedError,
@@ -28,6 +30,64 @@ export const isRefusal = (e: unknown): boolean => e instanceof RequestMalformedE
 
 /** A refusal that is only for now. */
 export const isBusy = (e: unknown): boolean => e instanceof RequestMalformedError && e.message.startsWith(BUSY)
+
+/** A peer's card that cannot be used. `why` is our own words: nothing the card says is in it. */
+class UnusableCard extends Error {
+  constructor(readonly why: string) {
+    super(`the peer's card ${why}`)
+    this.name = "UnusableCard"
+  }
+}
+
+// The SDK says a status only in a message, which goes on with what the peer sent: read from its start and no further,
+// or, for a card, from its end.
+const CALL_STATUS = /^HTTP error for [A-Za-z]+! Status: (\d{3}) /
+const CARD_STATUS = /^Failed to fetch Agent Card from \S+: (\d{3})$/
+
+/** A request that got no good answer, said without what the peer sent; nothing for any other error. */
+const unanswered = (e: unknown): string | undefined => {
+  if (!(e instanceof Error)) return undefined
+  if (e.name === "TimeoutError" || e.name === "AbortError") return "no answer in time"
+  const call = CALL_STATUS.exec(e.message)?.[1]
+  if (call) return `it answered HTTP ${call}`
+  const card = CARD_STATUS.exec(e.message)?.[1]
+  if (card) return `it answered HTTP ${card} for its card`
+  // How Node's fetch fails: the reason is its cause.
+  if (!(e instanceof TypeError) || (e.message !== "fetch failed" && e.message !== "terminated")) return undefined
+  const cause = e.cause as { code?: unknown; message?: unknown } | undefined
+  if (cause?.message === "unexpected redirect") return "it answered with a redirect, which is not followed"
+  // The code only: a message may hold the address, with its query.
+  const code = typeof cause?.code === "string" && /^[A-Z][A-Z0-9_]*$/.test(cause.code) ? ` (${cause.code})` : ""
+  return `the connection failed${code}`
+}
+
+/**
+ * Why a call to a peer failed, for a log: the kind of failure, in our words and the protocol's. Never a message, data
+ * or name that came from the peer, so an error not known here is named by its class only.
+ */
+export const failureKind = (e: unknown): string => {
+  if (isBusy(e)) return "it is busy, and takes no more calls just now"
+  if (e instanceof A2AError && "envelopeCode" in e) {
+    // The code is as the peer sent it: anything but a short whole number is not repeated.
+    const code = e.envelopeCode
+    if (typeof code !== "number" || !/^-?\d{1,6}$/.test(String(code))) {
+      return "it answered with an error whose code is not one"
+    }
+    const name = Object.entries(A2A_ERROR_CODE).find(([, c]) => c === code)?.[0]
+    return `it answered with the error ${name ? `${name} (${code})` : `code ${code}`}`
+  }
+  if (e instanceof UnusableCard) return `its card ${e.why}`
+  return unanswered(e) ?? (e instanceof Error ? `the call failed (${e.constructor.name})` : "the call failed")
+}
+
+/** Why a card that was answered for could not be made into a client. */
+const unusable = (e: unknown): UnusableCard => {
+  if (e instanceof SyntaxError) return new UnusableCard("is not JSON")
+  if (e instanceof Error && e.message.startsWith("No compatible transport found")) {
+    return new UnusableCard("offers no interface that is spoken here")
+  }
+  return new UnusableCard(`cannot be read (${e instanceof Error ? e.constructor.name : typeof e})`)
+}
 
 /** `input_required`: it waits for its caller to answer a question. No end. */
 export type A2aState = "working" | "input_required" | "completed" | "canceled" | "rejected" | "failed"
@@ -365,8 +425,10 @@ export const a2aClient = async (
   const { origin } = new URL(cardUrl)
   const authorized = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     // The card says where to call: an address elsewhere would be sent the token.
-    const to = new URL(input instanceof Request ? input.url : input)
-    if (to.origin !== origin) return Promise.reject(new Error("the peer's card points to another host"))
+    const given = input instanceof Request ? input.url : input
+    if (!URL.canParse(given)) return Promise.reject(new UnusableCard("gives an address that is not one"))
+    const to = new URL(given)
+    if (to.origin !== origin) return Promise.reject(new UnusableCard("points to another host"))
     const headers = new Headers(init?.headers)
     headers.set("authorization", `Bearer ${token}`)
     // A redirect would take the token to wherever it points.
@@ -376,9 +438,12 @@ export const a2aClient = async (
     transports: [new JsonRpcTransportFactory({ fetchImpl: authorized })],
     cardResolver: new DefaultAgentCardResolver({ fetchImpl: authorized })
   }))
-  const client = await factory.createFromUrl(cardUrl, "")
+  const client = await factory.createFromUrl(cardUrl, "").catch((e: unknown) => {
+    // A card that could not be fetched is not a card that is wrong.
+    throw unanswered(e) === undefined ? unusable(e) : e
+  })
   if (skill !== undefined && !(await client.getAgentCard()).skills.some((s) => s.id === skill)) {
-    throw new Error(`the peer's card does not offer the skill ${skill}`)
+    throw new UnusableCard(`does not offer the skill ${skill}`)
   }
   return {
     send: async (
