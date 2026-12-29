@@ -282,11 +282,13 @@ served on the hook port beside the webhooks. The plan and what is not built yet:
 - **Addresses.** Card `GET /a2a/<jobId>/.well-known/agent-card.json` (for the job's clients, admitted or not, so that
   a task can still be followed), calls `POST /a2a/<jobId>`:
   `SendMessage`, `GetTask`, `CancelTask`. No streaming or push. Set `A2A_PUBLIC_URL` behind a proxy, or the card gives
-  the address the request came to.
+  the address the request came to. The version is `1.0`, whatever its patch number, in the header `A2A-Version` or in
+  the address (`?A2A-Version=1.0`).
 - **A call** starts a run of the admitted release, requested by `a2a:<client>`. A data part gives the declared fields
   (others are dropped); a job with one string field also takes a text part. `SendMessage` answers at once with the task,
   whatever the caller asks: it reads it again until it has ended. The same `messageId` from the same client is the same
-  task. A job whose agent talks with a person cannot be called.
+  task. A job whose agent talks with a person cannot be called. Refused: a file, a further message for a task
+  (`taskId`), and a `contextId` of the caller's own, as each task has its own.
 - **Writes** wait for approval here, by a person of this platform. A called run gets no approval waivers.
 - **Task states.** Running or waiting for approval is `working`; then `completed` (with the answer), `rejected` (a
   person or policy said no), `canceled` or `failed`. The task's status message is our own word for it, so
@@ -326,7 +328,9 @@ Development and the demos have none of it.
   token goes to the card's host and no other, over TLS unless the host is this machine or in `REST_INTERNAL_HOSTS`.
 - **The call.** The task is sent as data when the model wrote a JSON object, else as text, then read until it ends,
   waiting 1 s, 2 s, 4 s and so on up to 5 minutes (a hundredth of its timeout, when that is more; a day is the most).
-  Its answer is data, as a member's is. The record holds what was asked and what came back.
+  A peer is asked to answer at once and not when the task has ended. Its answer is data, as a member's is: the first
+  data object among its results, or else its text, as `{ "text": "..." }`. The record holds what was asked and what
+  came back.
 - **Sent once.** Not every peer knows a repeat from a new request, so a send whose answer is lost ends the run
   `escalated`. A peer of ours that is at a limit says `busy`, having started nothing, and is asked again until the
   timeout.

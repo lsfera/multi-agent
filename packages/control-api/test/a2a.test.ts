@@ -173,6 +173,52 @@ describe("a call", () => {
   })
 })
 
+describe("the protocol", () => {
+  const rpc = async (
+    t: Awaited<ReturnType<typeof setup>>,
+    params: object,
+    { method = "SendMessage", query = "", token = "ordering-token", version }: {
+      method?: string
+      query?: string
+      token?: string
+      version?: string
+    } = {}
+  ) => {
+    const res = await t.hooks.request(`/a2a/other-job${query}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, ...(version === undefined ? {} : { "a2a-version": version }) },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })
+    })
+    return await res.json() as { result?: { id?: string }; error?: { code: number } }
+  }
+
+  it("is told its version in the header or in the address, and the header is the one that counts", async () => {
+    const t = await setup()
+    await t.admit("other-job")
+    const { id } = await (await t.client("ordering-token", "other-job")).send(t.send())
+    const get = (over: { query?: string; version?: string }) => rpc(t, { id }, { method: "GetTask", ...over })
+    for (const over of [{ version: "1.0.1" }, { query: "?A2A-Version=1.0" }, { query: "?a2a-version=1.0" }]) {
+      expect((await get(over)).result?.id).toBe(id)
+    }
+    for (const over of [{}, { query: "?A2A-Version=0.3" }, { query: "?A2A-Version=1.0", version: "0.3" }]) {
+      expect((await get(over)).error?.code).toBe(-32009)
+    }
+  })
+
+  it("takes no message for a task, and tells a caller nothing of another's", async () => {
+    const t = await setup()
+    await t.admit("other-job")
+    const { id } = await (await t.client("ordering-token", "other-job")).send(t.send())
+    const more = { message: { messageId: "m-2", role: "ROLE_USER", parts: [{ data: { sku: "A-1" } }], taskId: id } }
+    const version = "1.0"
+    expect((await rpc(t, more, { version })).error?.code).toBe(-32004)
+    expect((await rpc(t, more, { version, token: "audit-token" })).error?.code).toBe(-32001)
+    await t.report(id, { status: "succeeded", outcome: "succeeded" })
+    expect((await rpc(t, more, { version })).error?.code).toBe(-32004)
+    expect(await t.probe.started()).toHaveLength(1)
+  })
+})
+
 describe("a task", () => {
   it("says how the run stands, and gives its answer once it succeeded", async () => {
     const t = await setup()
