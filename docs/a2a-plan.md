@@ -90,8 +90,7 @@ the kit's own: the rule wants a `contextId` that is not taken refused, and the t
 | Gap | What it means |
 |---|---|
 | `SendMessage` waits 50 s at most, then gives the task as `working`, and not at all for a caller that sends `metadata.hops`; the kit does not notice | the protocol says it must wait for the end, or for a question |
-| A peer that answers with a message and not a task, or whose data is not an object | the run that asked is `escalated`, or gets no answer |
-| A peer that asks for input or a sign-in | read as working until the peer's time is up |
+| A peer that asks for a sign-in | read as working until the peer's time is up, unless it goes on by itself |
 
 The server waits, but not past 50 s, as a connection that says nothing for 60 s is cut: less than the protocol's must for
 a longer task. A platform that sends `metadata.hops` is answered at once, so platforms older and newer than the wait can

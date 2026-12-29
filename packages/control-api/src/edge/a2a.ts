@@ -242,8 +242,11 @@ const list = (caller: Caller, request: A2aList) =>
     const after = request.pageToken === undefined ? undefined : yield* cursorOf(caller.job, request.pageToken)
     const pageSize = request.artifacts ? Math.min(request.pageSize, MAX_WITH_ARTIFACTS) : request.pageSize
     const { contextId, state } = request
-    // A task's context is its own id, so another context has no task here.
-    if (state === "other" || (contextId !== undefined && !isA2aRunOf(caller.job.id, contextId))) {
+    // A task here asks its caller for nothing, and its context is its own id, so another context has no task here.
+    if (
+      state === "other" || state === "input_required" ||
+      (contextId !== undefined && !isA2aRunOf(caller.job.id, contextId))
+    ) {
       return { tasks: [], nextPageToken: "", pageSize, totalSize: 0 }
     }
     const found = yield* listOwn(caller, {

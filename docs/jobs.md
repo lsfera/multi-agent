@@ -339,14 +339,17 @@ Development and the demos have none of it.
 - **The call.** The task is sent as data when the model wrote a JSON object, else as text, then read until it ends,
   waiting 1 s, 2 s, 4 s and so on up to 5 minutes (a hundredth of its timeout, when that is more; a day is the most).
   A peer is asked to answer at once and not when the task has ended. Its answer is data, as a member's is: the first
-  data object among its results, or else its text, as `{ "text": "..." }`. The record holds what was asked and what
-  came back.
+  data object among its results, or else other data there (a list, a word, a number), as `{ "data": ... }`, or else
+  its text, as `{ "text": "..." }`. A peer may answer with a message and no task: that is its answer, read the same
+  way. The record holds what was asked and what came back.
 - **Sent once.** Not every peer knows a repeat from a new request, so a send whose answer is lost ends the run
   `escalated`. A peer of ours that is at a limit says `busy`, having started nothing, and is asked again until the
   timeout.
 - **Fail closed.** A peer that is not reached, fails in a way it does not explain, or takes longer than its timeout ends
-  the run `escalated`; it is told to stop. Stopping our run stops its task. A trial stops before asking. An agent with
-  peers may hold no `restricted` tool, and neither may any of its team.
+  the run `escalated`; it is told to stop. So does a peer that asks for input, at once: no agent here can answer, so
+  what it asked is put on the record for a person. One that asks for a sign-in (`auth required`) is waited for, as it
+  may get one from someone over there and go on. Stopping our run stops its task. A trial stops before asking. An
+  agent with peers may hold no `restricted` tool, and neither may any of its team.
 - **Policy** decides each peer asked, by its classification and capability. A member of a team cannot have peers.
 - **Versions.** The peer is part of the release, so a change to it makes a job's admission stale, and the admission
   lists where the agent sends tasks. What the other platform does behind its address is not pinned.

@@ -198,6 +198,7 @@ describe("a list of tasks", () => {
       includeArtifacts: true
     })
     await listing({ status: "TASK_STATE_INPUT_REQUIRED", statusTimestampAfter: "2026-12-29T10:00:00Z" })
+    await listing({ status: "TASK_STATE_AUTH_REQUIRED" })
     await listing({ status: "TASK_STATE_UNSPECIFIED", contextId: "", pageToken: "", pageSize: 1 })
     expect(asked).toStrictEqual([
       { pageSize: 50, artifacts: false },
@@ -209,7 +210,8 @@ describe("a list of tasks", () => {
         pageToken: "t",
         artifacts: true
       },
-      { state: "other", since: "2026-12-29T10:00:00.000Z", pageSize: 50, artifacts: false },
+      { state: "input_required", since: "2026-12-29T10:00:00.000Z", pageSize: 50, artifacts: false },
+      { state: "other", pageSize: 50, artifacts: false },
       { pageSize: 1, artifacts: false }
     ])
   })

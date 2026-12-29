@@ -29,7 +29,8 @@ export const isRefusal = (e: unknown): boolean => e instanceof RequestMalformedE
 /** A refusal that is only for now. */
 export const isBusy = (e: unknown): boolean => e instanceof RequestMalformedError && e.message.startsWith(BUSY)
 
-export type A2aState = "working" | "completed" | "canceled" | "rejected" | "failed"
+/** `input_required`: it waits for its caller to answer a question. No end. */
+export type A2aState = "working" | "input_required" | "completed" | "canceled" | "rejected" | "failed"
 
 export const ENDED: ReadonlySet<A2aState> = new Set(["completed", "canceled", "rejected", "failed"])
 
@@ -99,6 +100,7 @@ export interface A2aOps {
 
 const STATE = {
   working: "TASK_STATE_WORKING",
+  input_required: "TASK_STATE_INPUT_REQUIRED",
   completed: "TASK_STATE_COMPLETED",
   canceled: "TASK_STATE_CANCELED",
   rejected: "TASK_STATE_REJECTED",
@@ -288,6 +290,35 @@ type JsonParts = ReadonlyArray<{ readonly data?: unknown; readonly text?: unknow
 const textOf = (parts: JsonParts): string =>
   parts.flatMap((p) => typeof p.text === "string" && p.text !== "" ? [p.text] : []).join("\n")
 
+/** What parts say: the first data object, else data of another shape as `{ data }`, else the text. */
+const answerOf = (parts: JsonParts, text: string): Record<string, unknown> | undefined => {
+  const data = parts.map((p) => p.data).filter((d) => d !== undefined && d !== null)
+  const object = data.find(isObject)
+  if (object) return object
+  if (data.length > 0) return { data: data[0] }
+  return text ? { text } : undefined
+}
+
+/** A peer may answer a simple request with a message and no task: that is its answer, and the end. */
+const fromMessage = (message: Message): A2aTask => {
+  const json = Message.toJSON(message) as {
+    messageId?: string
+    taskId?: string
+    contextId?: string
+    parts?: JsonParts
+  }
+  const parts = json.parts ?? []
+  const output = answerOf(parts, textOf(parts))
+  return {
+    // For the record only: a task that has ended is neither read nor stopped.
+    id: json.taskId || json.messageId || crypto.randomUUID(),
+    contextId: json.contextId ?? "",
+    state: "completed",
+    status: "message",
+    ...(output ? { output } : {})
+  }
+}
+
 const fromTask = (task: Task): A2aTask => {
   const json = Task.toJSON(task) as {
     id: string
@@ -298,13 +329,19 @@ const fromTask = (task: Task): A2aTask => {
   }
   const state = (Object.keys(STATE) as A2aState[]).find((s) => STATE[s] === json.status?.state)
   const results = json.artifacts?.flatMap((a) => a.parts ?? []) ?? []
-  // Without data its answer is its text, which some agents say in their last status and not as a result.
-  const text = state === "completed" ? textOf(results) || textOf(json.status?.message?.parts ?? []) : ""
-  const output = results.map((p) => p.data).find(isObject) ?? (text ? { text } : undefined)
+  const said = json.status?.message?.parts ?? []
+  // Without data its answer is its text, which some agents say in their last status and not as a result. A question
+  // is asked there too.
+  const text = state === "completed" ? textOf(results) || textOf(said) : ""
+  const output = state === "input_required"
+    ? answerOf(said, textOf(said)) ?? answerOf(results, textOf(results))
+    : answerOf(results, text)
   return {
     id: json.id,
     contextId: json.contextId ?? "",
-    // A state this side does not know (submitted, input required) is not an end.
+    // A state not named above is not an end: submitted, and one this side does not know. So is auth required, on
+    // purpose: the peer may get the permission from someone over there and go on by itself, and the protocol (7.6)
+    // has its caller keep asking.
     state: state ?? "working",
     status: typeof json.metadata?.status === "string" ? json.metadata.status : json.status?.state ?? "unknown",
     ...(output ? { output } : {}),
@@ -362,8 +399,7 @@ export const a2aClient = async (
         configuration: { acceptedOutputModes: [], taskPushNotificationConfig: undefined, returnImmediately: true },
         metadata: undefined
       })
-      if (!("status" in answer)) throw new Error("the peer answered with a message, not a task")
-      return fromTask(answer)
+      return "messageId" in answer ? fromMessage(answer) : fromTask(answer)
     },
     get: async (id: string): Promise<A2aTask> => fromTask(await client.getTask({ tenant: "", id })),
     cancel: async (id: string): Promise<A2aTask> =>
