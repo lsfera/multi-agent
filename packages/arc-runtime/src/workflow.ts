@@ -434,6 +434,9 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
       if (isCancellation(e)) throw e
       return await ended(task.id, "escalated")
     }
+    // No agent here can answer it. It is told to stop only now that its question is in the run's history: told by the
+    // activity that read it, a repeat of that activity would find the task cancelled. Runs under way replay as before.
+    if (state.state === "input_required" && patched("peer-asks-stop")) await stop().catch(() => undefined)
     return await ended(task.id, peerStatus(state.state, state.status), state.output)
   }
 

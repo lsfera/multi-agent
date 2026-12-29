@@ -354,7 +354,7 @@ Development and the demos have none of it.
   timeout.
 - **Fail closed.** A peer that is not reached, fails in a way it does not explain, or takes longer than its timeout ends
   the run `escalated`; it is told to stop. So does a peer that asks for input, at once: no agent here can answer, so
-  what it asked is put on the record for a person. One that asks for a sign-in (`auth required`) is waited for, as it
+  it is told to stop once its question is in the run's history, and the question is put on the record for a person. One that asks for a sign-in (`auth required`) is waited for, as it
   may get one from someone over there and go on. Stopping our run stops its task. A trial stops before asking. An
   agent with peers may hold no `restricted` tool, and neither may any of its team.
 - **Policy** decides each peer asked, by its classification and capability. A member of a team cannot have peers.

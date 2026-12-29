@@ -1,6 +1,7 @@
-// A worker's client of peers against a peer over real HTTP, which asks for input: the worker cannot answer, so it is
-// told to stop and its task has failed. And what its log says of a call that failed: what kind of failure it was, and
-// nothing the peer said. The peer is a small JSON-RPC server written by hand.
+// A worker's client of peers against a peer over real HTTP, which asks for input: the client only says so, with the
+// question, and the workflow tells the peer to stop once it has that (peer-asks.integration.test.ts). And what its log
+// says of a call that failed: what kind of failure it was, and nothing the peer said. The peer is a small JSON-RPC
+// server written by hand.
 import { staticSecrets } from "@agent-platform/arc-config"
 import { type PeerFailed, Peers } from "@agent-platform/arc-runtime"
 import { Effect, Logger } from "effect"
@@ -11,7 +12,7 @@ import { a2aPeers } from "../src/peers"
 const QUESTION = "Which warehouse, the one holding secret-stock-77?"
 
 /** How the peer takes being told to stop. */
-let onCancel: "stops" | "refuses" | "hangs" = "stops"
+let onCancel: "stops" | "refuses" = "stops"
 /** What it was asked to do, in order. */
 let asked: Array<{ method: string; id?: string }> = []
 /** An HTTP answer given in place of the peer's own. `hangs`: none at all. */
@@ -20,16 +21,11 @@ let insteadOfCard: Instead | undefined
 let insteadOfAnswer: Instead | { error: object } | undefined
 /** Changes to the card it gives. */
 let cardSays: object = {}
-/** How long it takes to give its card, and to answer a message or a read. */
-let slow = { card: 0, answer: 0 }
-
 const task = (state: string) => ({
   id: "task-1",
   contextId: "c-1",
   status: { state, message: { messageId: "q", role: "ROLE_AGENT", parts: [{ text: QUESTION }] } }
 })
-
-const after = (ms: number, run: () => void) => ms === 0 ? run() : void setTimeout(run, ms)
 
 const instead = (response: ServerResponse, given: Instead) => {
   if (given === "hangs") return
@@ -40,20 +36,18 @@ let url = ""
 const server = createServer((request, response) => {
   response.setHeader("content-type", "application/json")
   if (request.method === "GET") {
-    return after(slow.card, () => {
-      if (insteadOfCard !== undefined) return instead(response, insteadOfCard)
-      response.end(JSON.stringify({
-        name: "Stock",
-        description: "Says what is in stock",
-        version: "1",
-        supportedInterfaces: [{ url, protocolBinding: "JSONRPC", protocolVersion: "1.0" }],
-        capabilities: { streaming: false, pushNotifications: false },
-        defaultInputModes: ["text/plain"],
-        defaultOutputModes: ["text/plain"],
-        skills: [{ id: "stock", name: "Stock", description: "Says what is in stock", tags: [] }],
-        ...cardSays
-      }))
-    })
+    if (insteadOfCard !== undefined) return instead(response, insteadOfCard)
+    return response.end(JSON.stringify({
+      name: "Stock",
+      description: "Says what is in stock",
+      version: "1",
+      supportedInterfaces: [{ url, protocolBinding: "JSONRPC", protocolVersion: "1.0" }],
+      capabilities: { streaming: false, pushNotifications: false },
+      defaultInputModes: ["text/plain"],
+      defaultOutputModes: ["text/plain"],
+      skills: [{ id: "stock", name: "Stock", description: "Says what is in stock", tags: [] }],
+      ...cardSays
+    }))
   }
   let body = ""
   request.on("data", (d) => (body += d))
@@ -62,17 +56,15 @@ const server = createServer((request, response) => {
     asked.push({ method, ...(params.id === undefined ? {} : { id: params.id }) })
     const answer = (result: object) => response.end(JSON.stringify({ jsonrpc: "2.0", id, ...result }))
     if (method !== "CancelTask") {
-      return after(slow.answer, () => {
-        if (insteadOfAnswer === undefined) {
-          const asks = task("TASK_STATE_INPUT_REQUIRED")
-          return answer({ result: method === "SendMessage" ? { task: asks } : asks })
-        }
-        if (typeof insteadOfAnswer === "object" && "error" in insteadOfAnswer) return answer(insteadOfAnswer)
-        instead(response, insteadOfAnswer)
-      })
+      if (insteadOfAnswer === undefined) {
+        const asks = task("TASK_STATE_INPUT_REQUIRED")
+        return answer({ result: method === "SendMessage" ? { task: asks } : asks })
+      }
+      if (typeof insteadOfAnswer === "object" && "error" in insteadOfAnswer) return answer(insteadOfAnswer)
+      return instead(response, insteadOfAnswer)
     }
     if (onCancel === "stops") return answer({ result: task("TASK_STATE_CANCELED") })
-    if (onCancel === "refuses") return answer({ error: { code: -32002, message: QUESTION } })
+    return answer({ error: { code: -32002, message: QUESTION } })
   })
 })
 
@@ -90,7 +82,6 @@ beforeEach(() => {
   insteadOfCard = undefined
   insteadOfAnswer = undefined
   cardSays = {}
-  slow = { card: 0, answer: 0 }
 })
 
 /** What the worker's peers give for one call, and what they logged on the way. */
@@ -120,29 +111,37 @@ const call = async <A>(
 
 const send = (p: typeof Peers.Service) => p.send({ peer: "stock", messageId: "m-1", task: "how many?", hops: 1 })
 const reading = (p: typeof Peers.Service) => p.get("stock", "task-1")
-const failed = { id: "task-1", state: "failed", status: "input_required", output: { text: QUESTION } }
+const asksBack = { id: "task-1", state: "input_required", status: "input_required", output: { text: QUESTION } }
 
 describe("a peer that asks for input", () => {
-  it.each([["sending", send], ["reading", reading]] as const)(
-    "is told to stop when %s finds it so, and its task has failed with the question",
-    async (_, use) => {
+  it.each([["sending", send, "SendMessage"], ["reading", reading, "GetTask"]] as const)(
+    "is reported as asking, with its question, and told nothing when %s finds it so",
+    async (_, use, method) => {
       const { answer, logged } = await call(use)
-      expect(answer).toEqual(failed)
-      expect(asked.at(-1)).toEqual({ method: "CancelTask", id: "task-1" })
+      expect(answer).toEqual(asksBack)
+      expect(asked.map((a) => a.method)).toEqual([method])
       expect(logged).toEqual([])
     }
   )
 
-  it.each(["refuses", "hangs"] as const)("gives that answer also when the peer %s to stop, and soon", async (how) => {
-    onCancel = how
-    const began = Date.now()
-    const { answer, logged } = await call(send)
-    // A request is given 20 s: telling it to stop, 5.
-    expect(Date.now() - began).toBeLessThan(10_000)
-    expect(answer).toEqual(failed)
-    expect(asked.map((a) => a.method)).toEqual(["SendMessage", "CancelTask"])
-    expect(logged.join()).toContain("peer stock: it asks for input and could not be told to stop")
-    expect(logged.join()).not.toContain("secret-stock-77")
+  // Its own word for how it stands could be one of ours, which would be taken for how the run ended.
+  it("stands as asking whatever its own word for it is", async () => {
+    insteadOfAnswer = {
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        result: { ...task("TASK_STATE_INPUT_REQUIRED"), metadata: { status: "parked" } }
+      })
+    }
+    const { answer } = await call(reading)
+    expect(answer).toMatchObject({ state: "input_required", status: "input_required" })
+  })
+
+  it("that refuses to stop leaves nothing of what it said in the log", async () => {
+    onCancel = "refuses"
+    const { answer, logged } = await call((p) => Effect.flip(p.cancel("stock", "task-1")))
+    expect(answer).toMatchObject({ _tag: "PeerFailed" })
+    expect(logged).toEqual(["peer stock: it answered with the error TASK_NOT_CANCELABLE (-32002)"])
   })
 })
 
@@ -222,25 +221,5 @@ describe("what the log says of a call that failed", () => {
     const { error, logged } = await failing()
     expect(logged).toEqual([`peer stock: ${line}`])
     expect(error.refused).toBe(false)
-  })
-})
-
-// The activity that asks has 1 minute for a send and 30 s for a read: a peer that is slow and then does not answer
-// its being told to stop must not take the question with it. The same here, in seconds.
-describe("the time left for telling a peer to stop", () => {
-  it.each([
-    ["to give its card, when sending", { card: 2000, answer: 0 }, send, { sendLeftMs: 3000, getLeftMs: 60_000 }],
-    ["to give its card, when reading", { card: 2000, answer: 0 }, reading, { sendLeftMs: 60_000, getLeftMs: 3000 }],
-    ["to answer, when sending", { card: 0, answer: 2000 }, send, { sendLeftMs: 3000, getLeftMs: 60_000 }],
-    ["to answer, when reading", { card: 0, answer: 2000 }, reading, { sendLeftMs: 60_000, getLeftMs: 3000 }]
-  ])("is counted from the start of the call: a peer slow %s", async (_, delays, use, left) => {
-    slow = delays
-    onCancel = "hangs"
-    const began = Date.now()
-    const { answer } = await call(use, { limits: { ...left, cancelMs: 8000 } })
-    // 3 s as it is. 10 s with the cancel's own time only, 5 s when counted from after the card was read.
-    expect(Date.now() - began).toBeLessThan(4500)
-    expect(answer).toEqual(failed)
-    expect(asked.at(-1)).toEqual({ method: "CancelTask", id: "task-1" })
   })
 })

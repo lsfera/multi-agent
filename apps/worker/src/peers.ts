@@ -4,18 +4,8 @@ import type { SecretStore } from "@agent-platform/arc-config"
 import { PeerFailed, Peers, type PeerTask } from "@agent-platform/arc-runtime"
 import { Effect, Layer, Redacted } from "effect"
 
-const LIMITS = {
-  /** Each request gives up before the activity that makes it does. */
-  requestMs: 20_000,
-  /**
-   * Telling a peer that asked for input to stop, once its answer is known: given up after `cancelMs`, and never later
-   * than `sendLeftMs` or `getLeftMs` after the work on it began, so that the answer is not lost with the activity
-   * (1 minute for a send, 30 s for a read).
-   */
-  cancelMs: 5_000,
-  sendLeftMs: 50_000,
-  getLeftMs: 25_000
-}
+/** Each request gives up before the activity that makes it does. */
+const REQUEST_MS = 20_000
 
 /** A task as written by a model: an object is sent as data, anything else as text. */
 const asMessage = (task: string): { data: Record<string, unknown> } | { text: string } => {
@@ -30,19 +20,17 @@ const asMessage = (task: string): { data: Record<string, unknown> } | { text: st
   return { text: task }
 }
 
-/** The peers this worker's agents name, called over A2A with the token each gave us. `limits`: for tests. */
+/** The peers this worker's agents name, called over A2A with the token each gave us. `requestMs`: for tests. */
 export const a2aPeers = (
   peers: ReadonlyArray<Peer>,
   secrets: SecretStore,
   internalHosts: ReadonlySet<string>,
-  limits: Partial<typeof LIMITS> = {}
+  { requestMs = REQUEST_MS }: { requestMs?: number } = {}
 ) => {
-  const { cancelMs, getLeftMs, requestMs, sendLeftMs } = { ...LIMITS, ...limits }
   const byId = new Map(peers.map((p) => [p.id, p]))
 
   type Client = Awaited<ReturnType<typeof a2aClient>>
-  /** `within`: what the requests made from then on must end by, besides their own limit. */
-  const call = <A>(id: string, use: (client: Client, within: (limit: AbortSignal) => void) => Promise<A>) =>
+  const call = <A>(id: string, use: (client: Client) => Promise<A>) =>
     Effect.gen(function*() {
       const failed = (refused: boolean) => new PeerFailed({ peer: id, refused })
       const peer = byId.get(id)
@@ -55,16 +43,15 @@ export const a2aPeers = (
       }
       return yield* Effect.tryPromise({
         try: async (signal) => {
-          let limit: AbortSignal | undefined
           const fetchImpl = ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
             fetch(input, {
               ...init,
-              signal: AbortSignal.any([signal, AbortSignal.timeout(requestMs), ...(limit ? [limit] : [])])
+              signal: AbortSignal.any([signal, AbortSignal.timeout(requestMs)])
             })) as typeof fetch
           const connect = () =>
             a2aClient({ cardUrl: peer.card, skill: peer.skill, token: Redacted.value(token), fetchImpl })
           const client = await connect().catch(() => connect()).catch(() => connect())
-          return use(client, (by) => limit = by)
+          return use(client)
         },
         catch: (cause) => cause
       }).pipe(
@@ -75,35 +62,19 @@ export const a2aPeers = (
       )
     })
 
-  const plain = (t: A2aTask, state: PeerTask["state"], status = t.status): PeerTask => ({
+  /**
+   * How a task stands, as the peer says. One that asks a question stands so under our own word: the peer's could be one
+   * the workflow takes for how the run ended.
+   */
+  const plain = (t: A2aTask): PeerTask => ({
     id: t.id,
-    state,
-    status,
+    state: t.state,
+    status: t.state === "input_required" ? t.state : t.status,
     ...(t.output ? { output: t.output } : {})
   })
 
-  /**
-   * A request answered with how a task stands. No agent of ours can answer a peer's question, so a task that asks one
-   * is told to stop, as well as it can be, and has failed, with the question as what it said.
-   */
-  const stands = (id: string, leftMs: number, request: (client: Client) => Promise<A2aTask>) =>
-    Effect.suspend(() => {
-      // From before the peer's card is read, which counts against the activity's time too.
-      const by = Date.now() + leftMs
-      return call(id, async (client, within) => {
-        const t = await request(client)
-        if (t.state !== "input_required") return { task: plain(t, t.state), told: true }
-        within(AbortSignal.timeout(Math.max(0, Math.min(cancelMs, by - Date.now()))))
-        const told = await client.cancel(t.id).then(() => true, () => false)
-        return { task: plain(t, "failed", "input_required"), told }
-      })
-    }).pipe(
-      // Nothing of what the peer said goes to the log.
-      Effect.tap(({ told }) =>
-        told ? Effect.void : Effect.logWarning(`peer ${id}: it asks for input and could not be told to stop`)
-      ),
-      Effect.map(({ task }) => task)
-    )
+  /** A request answered with how a task stands. */
+  const stands = (id: string, request: (client: Client) => Promise<A2aTask>) => Effect.map(call(id, request), plain)
 
   return Layer.succeed(Peers, {
     describe: (id) => {
@@ -115,17 +86,13 @@ export const a2aPeers = (
       }
     },
     send: ({ hops, maxTokens, messageId, peer, task: asked }) =>
-      stands(peer, sendLeftMs, (c) =>
+      stands(peer, (c) =>
         c.send({
           messageId,
           ...asMessage(asked),
           metadata: { hops, ...(maxTokens === undefined ? {} : { maxTokens }) }
         })),
-    get: (peer, id) => stands(peer, getLeftMs, (c) => c.get(id)),
-    // Told to stop already: however it then stands, there is nothing more to do about it.
-    cancel: (peer, id) =>
-      call(peer, (c) => c.cancel(id)).pipe(
-        Effect.map((t) => plain(t, t.state === "input_required" ? "working" : t.state))
-      )
+    get: (peer, id) => stands(peer, (c) => c.get(id)),
+    cancel: (peer, id) => stands(peer, (c) => c.cancel(id))
   })
 }

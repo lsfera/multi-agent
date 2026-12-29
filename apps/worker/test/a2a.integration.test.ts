@@ -515,6 +515,7 @@ describe("an agent asking a peer on another platform", () => {
     // Its time is an hour: nothing of it is waited.
     expect(await run.result()).toMatchObject({ status: "escalated" })
     expect(askingCalls).toEqual(["SendMessage", "CancelTask"])
+    await keepHistory(temporalClient, "ask-7", "peer-asks-for-input")
     expect((await callerDetail("ask-7")).events.find((e: any) => e.kind === "peer"))
       .toMatchObject({ peer: "asking", taskId: "asked-1", status: "escalated", output: { text: "Which traveller?" } })
   }, 60_000)

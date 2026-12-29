@@ -38,7 +38,8 @@ export class Limits extends Context.Service<Limits, {
 /** A task asked of a peer, as it stands. */
 export interface PeerTask {
   readonly id: string
-  readonly state: "working" | "completed" | "failed" | "canceled" | "rejected"
+  /** `input_required`: it asks its caller a question, which is its output. The workflow tells it to stop. */
+  readonly state: "working" | "input_required" | "completed" | "failed" | "canceled" | "rejected"
   /** The other side's own word for how it stands. */
   readonly status: string
   readonly output?: Record<string, unknown> | undefined
