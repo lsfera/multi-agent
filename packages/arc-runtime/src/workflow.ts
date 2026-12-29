@@ -195,11 +195,11 @@ const peerStatus = (state: string, status: string): RunOutcome =>
 
 /**
  * A peer's task, for the audit, which the log and a span repeat. Its id is the peer's own text, and those hold ids and
- * amounts only: it is named when it looks like one. The run's record keeps content: it is written when the task has
- * ended or the run is stopped, with the id whatever it is.
+ * amounts only: it is named when it looks like one, and not like an address (`//`). The run's record keeps content: it
+ * is written when the task has ended or the run is stopped, with the id whatever it is.
  */
 const peerTask = (id: string) =>
-  /^[A-Za-z0-9][A-Za-z0-9._:~/-]{0,127}$/.test(id)
+  /^(?!.*\/\/)[A-Za-z0-9][A-Za-z0-9._:~/-]{0,127}$/.test(id)
     ? `task ${id}`
     : "task with an id that is not named here (the run's record has it once it has ended)"
 
@@ -440,12 +440,20 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
         }
       }
     } catch (e) {
-      await stop().catch(() => undefined)
+      const stopped = await stop().catch(() => undefined)
       if (isCancellation(e)) {
         // The run is being stopped: what it asked of the peer, and what was heard, is still put on record. Runs under
         // way replay as before.
         if (patched("peer-stopped-recorded")) {
-          await CancellationScope.nonCancellable(() => ended(task.id, "cancelled", state.output))
+          // How the task ended is the peer's to say: as already read, or else as it answers the stop. One at work still
+          // has taken the stop. Where it refused or said nothing, what it did is not known.
+          const last = state.state === "working" ? stopped : state
+          const status = !last
+            ? "escalated"
+            : last.state === "working"
+            ? "cancelled"
+            : peerStatus(last.state, last.status)
+          await CancellationScope.nonCancellable(() => ended(task.id, status, last?.output ?? state.output))
         }
         throw e
       }
