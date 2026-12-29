@@ -304,8 +304,8 @@ served on the hook port beside the webhooks. The plan and what is not built yet:
   a page at most. It says what is on record: a run that ended without reporting it stays `working` here until
   `GetTask`, the job's limit of runs going, or the sweep that asks about every run still going once a minute finds it.
   A page of a moved tenant's list over 1 MiB is not passed on: ask for a smaller `pageSize`.
-- **The card** may be kept for a minute (`Cache-Control: private, max-age=60`, with an `ETag`), so a client taken off a
-  job can go on showing the one it has that long.
+- **The card** may be kept for a minute (`Cache-Control: private, max-age=60`, with an `ETag`; a moved tenant's
+  comes without one), so a client taken off a job can go on showing the one it has that long.
 - **Writes** wait for approval here, by a person of this platform. A called run gets no approval waivers.
 - **Task states.** Running or waiting for approval is `working`; then `completed` (with the answer), `rejected` (a
   person or policy said no), `canceled` or `failed`. The task's status message is our own word for it, so

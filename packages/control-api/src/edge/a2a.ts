@@ -573,7 +573,7 @@ export function createA2aRoutes(d: A2aDeps) {
       return c.json({ error: "temporarily unavailable" }, 503)
     }
     if (to === undefined) return next()
-    const body = c.req.method === "GET" ? undefined : await readCapped(c.req.raw, MAX_BODY)
+    const body = c.req.method === "GET" || c.req.method === "HEAD" ? undefined : await readCapped(c.req.raw, MAX_BODY)
     if (body === "too_large") return c.json({ error: "payload too large" }, 413)
     // The card says where to call. A caller that was given this address sends its token to no other, so it stays this one.
     const saying = c.req.path.endsWith(CARD) ? (card: string) => callableAt(card, addressOf(c, jobId)) : undefined

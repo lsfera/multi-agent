@@ -741,9 +741,16 @@ describe("the time a SendMessage waits", () => {
     const answer = sent(t, "m-1")
     await taskIdOf(t, "m-1")
     expect(await waits(answer)).toBe(true)
-    t.controller.isOpen = () => Effect.never
+    // Asked from here on, when the call is waiting: counted, as an answer that never comes is cut by a limit all the same.
+    let asked = 0
+    t.controller.isOpen = () =>
+      Effect.suspend(() => {
+        asked++
+        return Effect.never
+      })
     if (stop) t.app.health.drain()
     expect(await within(8_000, answer)).toMatchObject({ status: { state: WORKING } })
+    expect(asked).toBe(0)
   })
 
   it.each([["getRun"], ["listA2aTasks"]] as const)(

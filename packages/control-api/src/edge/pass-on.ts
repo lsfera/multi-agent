@@ -11,23 +11,12 @@ const SENT = [
   "a2a-version",
   "authorization",
   "content-type",
-  "if-none-match",
   "stripe-signature",
   "user-agent",
   "x-signature-256",
   "x-timestamp"
 ]
-// The `etag` of a card is the other side's, of the card as it said it, and what goes back is said otherwise (`saying`).
-// It still tells apart what the caller gets: at one address the change is the same each time, so the two change together.
-const ANSWERED = [
-  "a2a-version",
-  "cache-control",
-  "content-type",
-  "etag",
-  "retry-after",
-  "vary",
-  "www-authenticate"
-]
+const ANSWERED = ["a2a-version", "cache-control", "content-type", "retry-after", "vary", "www-authenticate"]
 /** Marks a call that was passed on: two installations that each take the other for the new one stop there. */
 const PASSED = "x-passed-on"
 const MAX_ANSWER = 1024 * 1024
@@ -84,7 +73,8 @@ export const passOn = async (c: Context, { body, cut, saying, seconds, to }: Pas
   const ends = cut && endedBy(cut)
   try {
     const answer = await fetch(`${to.replace(/\/+$/, "")}${pathname}${search}`, {
-      method: c.req.method,
+      // A HEAD is asked as a GET, whose answer says what a HEAD's is to say; its body is left out on the way back.
+      method: c.req.method === "HEAD" ? "GET" : c.req.method,
       headers,
       body: body ?? null,
       redirect: "error",
@@ -97,9 +87,7 @@ export const passOn = async (c: Context, { body, cut, saying, seconds, to }: Pas
       const value = answer.headers.get(name)
       if (value !== null) back.set(name, value)
     }
-    // "Not modified" has no body.
-    const said = answer.status === 304 ? null : saying && answer.ok ? saying(text) : text
-    return new Response(said, { status: answer.status, headers: back })
+    return new Response(saying && answer.ok ? saying(text) : text, { status: answer.status, headers: back })
   } catch {
     return away(c)
   } finally {

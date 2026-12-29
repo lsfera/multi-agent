@@ -338,21 +338,34 @@ describe("a tenant that has moved", () => {
     expect((await old.event("evt-2")).status).toBe(503)
   })
 
-  it("keeps the caching of the card of a calling agent", async () => {
+  /** A tenant moved from one installation to another, and its card as the old one gives it. */
+  const movedCard = async () => {
     const [old, now] = await Promise.all([installation(), installation()])
     await old.stands("moved", { to: await now.listen() })
-    const card = (headers: Record<string, string> = {}) =>
-      old.hooks.request("http://old.test/a2a/stock-check/.well-known/agent-card.json", {
-        headers: { authorization: "Bearer ordering-token", ...headers }
-      })
-    const caching = (res: Response) => ["cache-control", "vary", "etag"].map((h) => res.headers.get(h))
-    const first = await card()
-    const etag = first.headers.get("etag")!
-    expect(caching(first)).toEqual(["private, max-age=60", "Authorization", expect.stringMatching(/^"\w+"$/)])
-    expect(await first.text()).toContain("http://old.test/a2a/stock-check")
-    const again = await card({ "if-none-match": etag })
-    expect([again.status, await again.text()]).toEqual([304, ""])
-    expect(caching(again)).toEqual(["private, max-age=60", "Authorization", etag])
+    const path = "/a2a/stock-check/.well-known/agent-card.json"
+    const headers = { authorization: "Bearer ordering-token" }
+    const card = (init: RequestInit = {}) =>
+      old.hooks.request(`http://old.test${path}`, { ...init, headers: { ...headers, ...init.headers } })
+    return { card, there: () => now.hooks.request(path, { headers }) }
+  }
+
+  it("gives the card of a calling agent whole each time, as what it says is this side's to know", async () => {
+    const { card, there } = await movedCard()
+    // The tag of the card as the other side says it: it does not cover the address this side writes into it.
+    const theirs = (await there()).headers.get("etag")!
+    for (const held of [{}, { "if-none-match": theirs }] as Record<string, string>[]) {
+      const res = await card({ headers: held })
+      expect(res.status).toBe(200)
+      expect(["cache-control", "vary", "etag"].map((h) => res.headers.get(h)))
+        .toEqual(["private, max-age=60", "Authorization", null])
+      expect(await res.text()).toContain("http://old.test/a2a/stock-check")
+    }
+  })
+
+  it("answers HEAD on the card of a calling agent", async () => {
+    const { card } = await movedCard()
+    const res = await card({ method: "HEAD" })
+    expect([res.status, await res.text()]).toEqual([200, ""])
   })
 
   /** An installation whose tenant has moved to a server of the test's, which answers each call as `answer` says. */
