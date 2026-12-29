@@ -313,7 +313,10 @@ served on the hook port beside the webhooks. The plan and what is not built yet:
   removing `a2a` from the job, ends that access. A run that ended without reporting it is `failed` (`escalated`).
 - **Bounds.** `metadata.hops` (1 if absent) is refused above 3, and the run starts that deep; `metadata.maxTokens` lowers
   the run's token limit, never raises it. Rate and concurrent runs are limited per job (the rate is counted in
-  each API process, the runs in the store).
+  each API process, the runs in the store). Reading is limited too, for each client of a job in each API process:
+  `ListTasks` 60 a minute, `GetTask` 600, each counted apart from the other and from new messages. A call over a rate
+  is told `busy: rate limit: try again shortly`, and the same call later may be taken. `CancelTask`, a repeated message
+  and the card are not held to a rate.
 
 ## Asking a peer
 
