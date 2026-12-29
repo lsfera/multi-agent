@@ -6,7 +6,7 @@ import { TestClock } from "effect/testing"
 import { createHash } from "node:crypto"
 import { afterEach, describe, expect, it } from "vitest"
 import { createApp, createHookApp, decodeJob, demoUsers, DevAuthenticator, type Scopes, TokenBuckets } from "../src"
-import { runId } from "../src/domain/ids"
+import { runId, tenantId } from "../src/domain/ids"
 import type { JobView, Run } from "../src/domain/types"
 import { createA2aRoutes } from "../src/edge/a2a"
 import type { Store } from "../src/store/store"
@@ -68,7 +68,12 @@ const setup = async (
 ) => {
   const { close, store } = await freshStore({ sample: true })
   stores.push(close)
-  const devAuth = new DevAuthenticator("test-secret", demoUsers)
+  // The demo's users have no manager in globex.
+  const manager = tenant === job.tenant ? "mia" : "gina"
+  const devAuth = new DevAuthenticator("test-secret", [
+    ...demoUsers,
+    { id: "gina", tenant: tenantId("globex"), roles: ["manager"], displayName: "Gina (manager)" }
+  ])
   const { controller, probe } = await freshTemporal()
   const jobs = await Promise.all(
     [job, other].map((j) => Effect.runPromise(decodeJob({ ...j, tenant, a2a: { ...j.a2a, ratePerMinute } })))
@@ -97,7 +102,7 @@ const setup = async (
     method: "POST",
     headers: { "x-ingest-token": "ingest", "content-type": "application/json" },
     body: JSON.stringify({
-      tenant: "acme",
+      tenant,
       id: "stock",
       name: "Stock",
       description: "Stock",
@@ -109,9 +114,9 @@ const setup = async (
   })
   expect(registered.status).toBe(200)
   const admit = async (id = "stock-check") => {
-    const jobs = await (await call("GET", "/api/jobs", "mia")).json() as JobView[]
+    const jobs = await (await call("GET", "/api/jobs", manager)).json() as JobView[]
     const { release } = jobs.find((j) => j.id === id)!
-    const res = await call("POST", `/api/jobs/${id}/admit`, "mia", { release, view: [], edit: [], run: [] })
+    const res = await call("POST", `/api/jobs/${id}/admit`, manager, { release, view: [], edit: [], run: [] })
     expect(res.status).toBe(200)
   }
   const fetchImpl =
@@ -444,7 +449,7 @@ describe("reading tasks too often", () => {
   type Said = { error?: { message: string } }
   const rpc = async (
     t: Setup,
-    method: "GetTask" | "ListTasks",
+    method: "GetTask" | "ListTasks" | "SendMessage",
     params: object = {},
     { job = "other-job", token = "ordering-token" } = {}
   ) =>
@@ -518,8 +523,14 @@ describe("reading tasks too often", () => {
   // A console job that was deleted leaves its id free for another tenant, in a process that still counts its calls.
   it("counts each tenant's apart, also under a job id and a client name another had", async () => {
     const limits = { listsPerMinute: 1, getsPerMinute: 1 }
-    const acme = await setup(limits)
-    const globex = await setup({ ...limits, tenant: "globex" })
+    const acme = await setup({ ...limits, ratePerMinute: 1 })
+    const globex = await setup({ ...limits, ratePerMinute: 1, tenant: "globex" })
+    await acme.admit("other-job")
+    await globex.admit("other-job")
+    const message = (messageId: string) => ({
+      message: { messageId, role: "ROLE_USER", parts: [{ data: { sku: "A-1" } }] },
+      metadata: { hops: 1 }
+    })
     const buckets = new TokenBuckets()
     const served = [
       [createA2aRoutes({ ...limits, api: acme.app.runApi, secrets, buckets }), "ordering-token"],
@@ -527,6 +538,8 @@ describe("reading tasks too often", () => {
     ] as const
     for (const [routes, token] of served) {
       const t = { ...acme, hooks: routes }
+      expect(await said(rpc(t, "SendMessage", message("m-1"), { token }))).toBe("ok")
+      expect(await said(rpc(t, "SendMessage", message("m-2"), { token }))).toBe(BUSY)
       for (const [method, params] of [["ListTasks", {}], ["GetTask", { id: "run-1" }]] as const) {
         const first = method === "ListTasks" ? "ok" : "no such task"
         expect(await said(rpc(t, method, params, { token }))).toBe(first)
