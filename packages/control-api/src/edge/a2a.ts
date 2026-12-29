@@ -1,15 +1,25 @@
-import { type A2aOps, A2aRefusal, type A2aTask, agentCard, callableAt, ENDED, serveRpc } from "@agent-platform/arc-a2a"
+import {
+  type A2aList,
+  type A2aOps,
+  A2aRefusal,
+  type A2aTask,
+  agentCard,
+  callableAt,
+  ENDED,
+  serveRpc
+} from "@agent-platform/arc-a2a"
 import type { SecretStore } from "@agent-platform/arc-config"
 import { Clock, Data, Effect, Redacted, Schema } from "effect"
 import { type Context, Hono } from "hono"
 import { createHash, timingSafeEqual } from "node:crypto"
+import { taskState } from "../domain/a2a-task"
 import { isClientAllowed } from "../domain/authz"
 import { BadRequest, Conflict, NotFound, Unavailable } from "../domain/errors"
 import { runId as makeRunId } from "../domain/ids"
 import { inputFrom, readCapped } from "../domain/input"
 import { isJobId, type Job, type JobA2a, jobHash } from "../domain/jobs"
 import { isAtWork } from "../domain/moves"
-import { a2aRunId } from "../domain/run-ids"
+import { a2aRunId, isA2aRunOf } from "../domain/run-ids"
 import type { Run } from "../domain/types"
 import { type ApiServices, StoreTag } from "../service"
 import {
@@ -29,7 +39,7 @@ import {
   tenantSources
 } from "../service"
 import { answerOf } from "../service/release-test"
-import type { AuditStore, ConfigStore, DefinitionStore, MoveStore, RunStore } from "../store/store"
+import type { A2aTasksQuery, AuditStore, ConfigStore, DefinitionStore, MoveStore, RunStore } from "../store/store"
 import { passOn } from "./pass-on"
 import { TokenBuckets } from "./throttle"
 
@@ -51,6 +61,9 @@ export interface A2aDeps {
 }
 
 const MAX_BODY = 64 * 1024
+/** A page with answers reads the record of each of its runs, which can be large: fewer of them, a few at a time. */
+const MAX_WITH_ARTIFACTS = 20
+const ARTIFACT_READS = 4
 const CARD = "/.well-known/agent-card.json"
 /** How long a call may take that is passed on: a little longer than it may take where it goes. */
 const PASS_ON_SECONDS = 65
@@ -137,30 +150,16 @@ const resource = (job: Job, a2a: JobA2a, isAdmitted: boolean) => ({
 const runIdOf = ({ client, job }: Caller, messageId: string) =>
   a2aRunId(job.id, `${job.tenant}\0${client}\0${messageId}`)
 
-const isRunOf = (jobId: string, id: string) =>
-  id.startsWith(`a2a-${jobId}-`) && /^[0-9a-f]{32}$/.test(id.slice(`a2a-${jobId}-`.length))
-
-const stateOf = (run: Run): A2aTask["state"] =>
-  run.status === "cancelled" || run.outcome === "cancelled"
-    ? "canceled"
-    : run.outcome === "rejected" || run.outcome === "denied"
-    ? "rejected"
-    : run.status === "succeeded"
-    ? "completed"
-    : run.status === "failed"
-    ? "failed"
-    : "working"
-
 /**
  * The run as it stands. Its workflow can end without a report (it could not start, or was ended in Temporal), which
  * would leave the task at work for ever and hold one of the job's places. Such a run is a person's to look at.
  */
 const current = (run: Run) =>
   Effect.gen(function*() {
-    if (ENDED.has(stateOf(run)) || (yield* (yield* ControllerTag).isOpen(run.id, run.tenant))) return run
+    if (ENDED.has(taskState(run)) || (yield* (yield* ControllerTag).isOpen(run.id, run.tenant))) return run
     // It may have reported its end while we asked.
     const read = yield* store((s: RunStore) => s.getRun(run.id))
-    if (!read || ENDED.has(stateOf(read))) return read ?? run
+    if (!read || ENDED.has(taskState(read))) return read ?? run
     const lost: Run = { ...read, status: "failed", outcome: "escalated" }
     yield* store((s: RunStore) => s.upsertRun(lost))
     const ts = new Date(yield* Clock.currentTimeMillis).toISOString()
@@ -170,25 +169,90 @@ const current = (run: Run) =>
     return lost
   })
 
-const taskOf = (stored: Run) =>
+/** The caller's tasks of this job, and no one else's. */
+const listOwn = (
+  { client, job }: Caller,
+  query: Pick<A2aTasksQuery, "state" | "runId" | "since" | "after" | "limit">
+) => store((s: RunStore) => s.listA2aTasks({ tenant: job.tenant, job: job.id, requester: `a2a:${client}`, ...query }))
+
+/** A run as a task that has stood so since `at`, with its answer when that is wanted and it has one. */
+const asTask = (run: Run, at: string, answered: boolean) =>
   Effect.gen(function*() {
-    const run = yield* current(stored)
-    const state = stateOf(run)
-    const output = state === "completed" ? answerOf(yield* store((s: RunStore) => s.listRunEvents(run.id))) : undefined
+    const state = taskState(run)
+    const output = answered && state === "completed"
+      ? answerOf(yield* store((s: RunStore) => s.listRunEvents(run.id)))
+      : undefined
     return {
       id: run.id,
       contextId: run.id,
       state,
       status: run.outcome ?? run.status,
       ...(output ? { output } : {}),
-      at: run.startedAt
+      at
     } satisfies A2aTask
+  })
+
+/** One of the caller's own, as it stands. */
+const taskOf = (caller: Caller, stored: Run) =>
+  Effect.gen(function*() {
+    const { id } = yield* current(stored)
+    // Read as a list reads it, so both say the same time.
+    const [found] = (yield* listOwn(caller, { runId: id, limit: 1 })).tasks
+    return yield* found ? asTask(found.run, found.at, true) : Effect.fail(new NotFound())
+  })
+
+/** Where a page ended, as its token carries it: the status time and id of its last task. */
+const Cursor = Schema.fromJsonString(Schema.Tuple([
+  Schema.String.check(Schema.isPattern(/^(?!0000)\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/u)),
+  Schema.String
+]))
+
+const pageTokenOf = (at: string, id: string) => Buffer.from(JSON.stringify([at, id])).toString("base64url")
+
+/** Not the 30th of February, which a date would quietly take for a day in March. */
+const isTime = (at: string) => !Number.isNaN(Date.parse(at)) && new Date(at).toISOString() === at
+
+/** A token only says where in the caller's own tasks to go on: the query is bound to the caller all the same. */
+const cursorOf = (job: Job, token: string) =>
+  Schema.decodeUnknownEffect(Cursor)(Buffer.from(token, "base64url").toString("utf8")).pipe(
+    Effect.filterOrFail(([at, id]) => isTime(at) && isA2aRunOf(job.id, id)),
+    Effect.map(([at, id]) => ({ at, id })),
+    Effect.mapError(() => new BadRequest({ reason: "the pageToken is not one this server gave" }))
+  )
+
+/** What is on record: unlike `GetTask`, a list does not ask Temporal about each run. */
+const list = (caller: Caller, request: A2aList) =>
+  Effect.gen(function*() {
+    const after = request.pageToken === undefined ? undefined : yield* cursorOf(caller.job, request.pageToken)
+    const pageSize = request.artifacts ? Math.min(request.pageSize, MAX_WITH_ARTIFACTS) : request.pageSize
+    const { contextId, state } = request
+    // A task's context is its own id, so another context has no task here.
+    if (state === "other" || (contextId !== undefined && !isA2aRunOf(caller.job.id, contextId))) {
+      return { tasks: [], nextPageToken: "", pageSize, totalSize: 0 }
+    }
+    const found = yield* listOwn(caller, {
+      state,
+      runId: contextId === undefined ? undefined : makeRunId(contextId),
+      since: request.since,
+      after,
+      limit: pageSize + 1
+    })
+    const page = found.tasks.slice(0, pageSize)
+    const last = page.at(-1)
+    return {
+      tasks: yield* Effect.forEach(page, (t) => asTask(t.run, t.at, request.artifacts), {
+        concurrency: ARTIFACT_READS
+      }),
+      nextPageToken: last && found.tasks.length > pageSize ? pageTokenOf(last.at, last.run.id) : "",
+      pageSize,
+      totalSize: found.total
+    }
   })
 
 /** The caller's own task of this job. Another's looks like one that does not exist. */
 const ownRun = ({ client, job }: Caller, id: string) =>
   Effect.gen(function*() {
-    const run = isRunOf(job.id, id) ? yield* store((s: RunStore) => s.getRun(makeRunId(id))) : undefined
+    const run = isA2aRunOf(job.id, id) ? yield* store((s: RunStore) => s.getRun(makeRunId(id))) : undefined
     return run && run.tenant === job.tenant && run.requester === `a2a:${client}`
       ? run
       : yield* Effect.fail(new NotFound())
@@ -213,7 +277,7 @@ const send = (
     // so it must not be told no whatever became of the admission or the limits since.
     if (yield* store((s: RunStore) => s.getRun(runId))) {
       yield* following(caller)
-      return yield* taskOf(yield* ownRun(caller, runId))
+      return yield* taskOf(caller, yield* ownRun(caller, runId))
     }
     // What is under way can be followed and cancelled; a new task waits until the tenant works again, here or elsewhere.
     if (!isAtWork(yield* store((s: MoveStore) => s.getMove(job.tenant)))) {
@@ -240,10 +304,10 @@ const send = (
       return yield* bad(`send data with ${Object.entries(a2a.input).map(([k, t]) => `${k}: ${t}`).join(", ")}`)
     }
     const unended = (yield* store((s: RunStore) => s.listUnendedRuns(job.tenant, job.id)))
-      .filter((r) => isRunOf(job.id, r.id) && !ENDED.has(stateOf(r)))
+      .filter((r) => isA2aRunOf(job.id, r.id) && !ENDED.has(taskState(r)))
     const going = unended.length < a2a.maxConcurrent
       ? unended
-      : (yield* Effect.forEach(unended, current)).filter((r) => !ENDED.has(stateOf(r)))
+      : (yield* Effect.forEach(unended, current)).filter((r) => !ENDED.has(taskState(r)))
     if (going.length >= a2a.maxConcurrent) return yield* busy("too many calls of this job are in progress")
     const limits = limitsOf(yield* ScopesTag, job.tenant, job)
     if (yield* store((s: RunStore) => isQueueFull(s, job.tenant, limits))) return yield* busy(QUEUE_FULL)
@@ -277,7 +341,7 @@ const send = (
       )
     }
     const run = yield* store((s: RunStore) => s.getRun(runId))
-    return yield* run ? taskOf(run) : Effect.fail(new Unavailable({ cause: "the run was not kept" }))
+    return yield* run ? taskOf(caller, run) : Effect.fail(new Unavailable({ cause: "the run was not kept" }))
   })
 
 /**
@@ -331,18 +395,20 @@ const opsFor = (d: A2aDeps, caller: Caller, buckets: TokenBuckets): A2aOps => {
   return {
     // One at a time for a job, so calls arriving together are counted against its limit.
     send: (request) => run(inTurn(caller.job, send(caller, request, buckets))),
-    get: (id) => run(following(caller).pipe(Effect.andThen(ownRun(caller, id)), Effect.flatMap(taskOf))),
+    get: (id) =>
+      run(following(caller).pipe(Effect.andThen(ownRun(caller, id)), Effect.flatMap((r) => taskOf(caller, r)))),
+    list: (request) => run(following(caller).pipe(Effect.andThen(list(caller, request)))),
     cancel: (id) =>
       run(Effect.gen(function*() {
         yield* following(caller)
         const found = yield* ownRun(caller, id)
-        if (ENDED.has(stateOf(found))) return yield* Effect.fail(new Conflict({ reason: "the task has ended" }))
-        if (ENDED.has(stateOf(yield* current(found)))) {
+        if (ENDED.has(taskState(found))) return yield* Effect.fail(new Conflict({ reason: "the task has ended" }))
+        if (ENDED.has(taskState(yield* current(found)))) {
           return yield* Effect.fail(new Conflict({ reason: "the task has ended" }))
         }
         yield* stopRun(found, `requested by a2a:${caller.client}`)
         // Still working until the worker says it stopped.
-        return yield* taskOf(found)
+        return yield* taskOf(caller, found)
       }))
   }
 }

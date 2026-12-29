@@ -9,6 +9,7 @@ import {
   type TenantId
 } from "@agent-platform/contracts"
 import { Clock, Effect } from "effect"
+import { statusTime, taskState } from "../domain/a2a-task"
 import { Unavailable } from "../domain/errors"
 import {
   approvalDecided,
@@ -25,7 +26,7 @@ import { GONE_MS, type ToolHost } from "../domain/installs"
 import type { MoveState, TenantMove } from "../domain/moves"
 import { announced, type OnRecord, type Served } from "../domain/registrations"
 import { applyReport, isEnded } from "../domain/run"
-import { jobOfRun } from "../domain/run-ids"
+import { isA2aRunOf, jobOfRun } from "../domain/run-ids"
 import {
   type AllStatsQuery,
   type ApprovalFact,
@@ -51,6 +52,7 @@ import type {
 import { intact } from "../domain/versions"
 import { KeyedLocks } from "./locks"
 import type {
+  A2aTasksQuery,
   AgentDefinition,
   AgentTestRef,
   DefinitionVersion,
@@ -483,6 +485,25 @@ export class MemoryStore implements Store {
         .slice(0, page.limit)
     )
   getRun = (id: RunId) => Effect.sync(() => this.runs.get(id))
+  listA2aTasks = (q: A2aTasksQuery) =>
+    Effect.sync(() => {
+      const since = q.since === undefined ? undefined : Date.parse(q.since)
+      const newest = (t: { run: Run; at: string }) => ({ startedAt: t.at, id: t.run.id })
+      const matching = [...this.runs.values()]
+        .filter((r) =>
+          r.tenant === q.tenant && r.requester === q.requester && isA2aRunOf(q.job, r.id) &&
+          (q.runId === undefined || r.id === q.runId) && (q.state === undefined || taskState(r) === q.state)
+        )
+        .map((run) => ({ run, at: statusTime(run.startedAt, this.ended.get(run.id)) }))
+        .filter((t) => since === undefined || Date.parse(t.at) >= since)
+        // The order of `newestFirst`, by the status time.
+        .sort((a, b) => newestFirst(newest(a), newest(b)))
+      const after = q.after && { startedAt: q.after.at, id: q.after.id }
+      return {
+        tasks: matching.filter((t) => after === undefined || newestFirst(newest(t), after) > 0).slice(0, q.limit),
+        total: matching.length
+      }
+    })
   listUnendedRuns = (tenant?: TenantId, job?: JobId) =>
     Effect.sync(() =>
       [...this.runs.values()].filter((r) =>

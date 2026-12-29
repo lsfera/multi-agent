@@ -276,6 +276,137 @@ describe("a task", () => {
   })
 })
 
+describe("listing tasks", () => {
+  type Listed = {
+    tasks: Array<{ id: string; contextId: string; status: { state: string; timestamp: string }; artifacts?: unknown }>
+    nextPageToken: string
+    pageSize: number
+    totalSize: number
+  }
+  const post = (t: Awaited<ReturnType<typeof setup>>, method: string, params: object, job: string, token: string) =>
+    t.hooks.request(`/a2a/${job}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "a2a-version": "1.0" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })
+    })
+  const rpc = async (
+    t: Awaited<ReturnType<typeof setup>>,
+    params: object = {},
+    { job = "other-job", token = "ordering-token", method = "ListTasks" } = {}
+  ) => await (await post(t, method, params, job, token)).json() as { result?: Listed; error?: { code: number } }
+  const list = async (...args: Parameters<typeof rpc>) => (await rpc(...args)).result!
+  const ids = (l: Listed) => l.tasks.map((x) => x.id)
+  const answered = (t: Awaited<ReturnType<typeof setup>>, id: string) =>
+    Effect.runPromise(t.store.appendRunEvent({
+      id: `${id}:1:1:0`,
+      runId: runId(id),
+      ts: "2026-12-17T10:00:00.000Z",
+      attempt: 1,
+      step: 0,
+      kind: "model",
+      calls: [],
+      proposal: { type: "finish", output: { answer: "3 left" } },
+      durationMs: 5
+    }))
+  /** Two of the client's, the first ended with an answer and the second going. */
+  const two = async () => {
+    const t = await setup()
+    await t.admit("other-job")
+    const client = await t.client("ordering-token", "other-job")
+    const first = await client.send(t.send("m-1"))
+    const second = await client.send(t.send("m-2"))
+    await answered(t, first.id)
+    await t.report(first.id, { status: "succeeded", outcome: "succeeded" })
+    return { t, client, first: first.id, second: second.id }
+  }
+
+  it("gives a caller its own tasks of this job, and nothing of anyone else's", async () => {
+    const t = await setup()
+    await t.admit()
+    await t.admit("other-job")
+    expect(await list(t)).toEqual({ tasks: [], nextPageToken: "", pageSize: 50, totalSize: 0 })
+    const mine = await (await t.client("ordering-token", "other-job")).send(t.send())
+    const audits = await (await t.client("audit-token", "other-job")).send(t.send())
+    const otherJob = await (await t.client()).send(t.send())
+    expect(ids(await list(t))).toEqual([mine.id])
+    expect(ids(await list(t, {}, { token: "audit-token" }))).toEqual([audits.id])
+    expect(ids(await list(t, {}, { job: "stock-check" }))).toEqual([otherJob.id])
+    for (const contextId of [audits.id, otherJob.id, "theirs"]) {
+      expect(await list(t, { contextId })).toMatchObject({ tasks: [], totalSize: 0 })
+    }
+    expect(ids(await list(t, { contextId: mine.id }))).toEqual([mine.id])
+  })
+
+  it("says since when each task has stood so, as GetTask does, the latest first, a page at a time", async () => {
+    const { client, first, second, t } = await two()
+    const all = await list(t)
+    // The one that ended last, though it started first.
+    expect(ids(all)).toEqual([first, second])
+    for (const task of all.tasks) {
+      expect(task.status.timestamp).toBe((await client.get(task.id)).at)
+    }
+    const run = (await Effect.runPromise(t.store.getRun(runId(first))))!
+    expect(Date.parse(all.tasks[0]!.status.timestamp)).toBeGreaterThan(Date.parse(run.startedAt))
+    const page = await list(t, { pageSize: 1 })
+    expect(page).toMatchObject({ pageSize: 1, totalSize: 2 })
+    expect(ids(page)).toEqual([first])
+    const next = await list(t, { pageSize: 1, pageToken: page.nextPageToken })
+    expect(next).toMatchObject({ nextPageToken: "", pageSize: 1, totalSize: 2 })
+    expect(ids(next)).toEqual([second])
+  })
+
+  it("filters by state and by time", async () => {
+    const { first, second, t } = await two()
+    expect(ids(await list(t, { status: "TASK_STATE_COMPLETED" }))).toEqual([first])
+    expect(ids(await list(t, { status: "TASK_STATE_WORKING" }))).toEqual([second])
+    expect(await list(t, { status: "TASK_STATE_INPUT_REQUIRED" })).toMatchObject({ tasks: [], totalSize: 0 })
+    expect((await list(t, { status: "TASK_STATE_UNSPECIFIED" })).totalSize).toBe(2)
+    const [newest] = (await list(t)).tasks
+    const since = newest!.status.timestamp
+    expect(ids(await list(t, { statusTimestampAfter: since }))).toEqual([first])
+    const later = new Date(Date.parse(since) + 1).toISOString()
+    expect((await list(t, { statusTimestampAfter: later })).totalSize).toBe(0)
+  })
+
+  it("gives the answers only when they are asked for, and then 20 tasks a page at most", async () => {
+    const { first, t } = await two()
+    for (const task of (await list(t)).tasks) expect(task).not.toHaveProperty("artifacts")
+    const answers = await list(t, { includeArtifacts: true, pageSize: 100 })
+    expect(answers).toMatchObject({ pageSize: 20, totalSize: 2 })
+    expect(answers.tasks).toMatchObject([
+      { id: first, artifacts: [{ parts: [{ data: { answer: "3 left" } }] }] },
+      { artifacts: [] }
+    ])
+    expect((await list(t, { pageSize: 100 })).pageSize).toBe(100)
+  })
+
+  it("refuses a page token it did not give, and whoever may not follow the job's tasks", async () => {
+    const { first, t } = await two()
+    const token = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url")
+    const at = "2026-12-29T10:00:00.000Z"
+    for (
+      const pageToken of [
+        "nonsense",
+        token({ at, id: first }),
+        token([at]),
+        token(["yesterday", first]),
+        token(["2026-02-30T10:00:00.000Z", first]),
+        token(["0000-01-01T00:00:00.000Z", first]),
+        token([at, "run-1"]),
+        token([at, `a2a-stock-check-${"0".repeat(32)}`])
+      ]
+    ) expect((await rpc(t, { pageToken })).error?.code).toBe(-32602)
+    // A token made up for another's tasks still lists only one's own.
+    const made = await list(t, { pageToken: token(["9999-01-01T00:00:00.000Z", first]) }, { token: "audit-token" })
+    expect(made).toMatchObject({ tasks: [], totalSize: 0 })
+    for (const [wrong, status] of [["", 401], ["wrong", 401], ["globex-token", 401]] as const) {
+      expect((await post(t, "ListTasks", {}, "other-job", wrong)).status).toBe(status)
+    }
+    // A client of the tenant that this job does not name.
+    expect((await rpc(t, {}, { job: "stock-check", token: "audit-token" })).error?.code).toBe(-32001)
+  })
+})
+
 describe("a job made in the console", () => {
   const made = {
     id: "stock-made",

@@ -17,3 +17,6 @@ export const testRunId = (job: JobId, unique: string) => runId(`test-${job}-${un
 export const hookRunId = (job: string, eventId: string) => runId(`hook-${job}-${digestOf(eventId)}`)
 /** `call`: whatever tells one call from another, the caller and its message id among them. */
 export const a2aRunId = (job: JobId, call: string) => runId(`a2a-${job}-${digestOf(call)}`)
+/** Whether the id is one of this job's A2A runs: not one of a job whose id begins with this one's. */
+export const isA2aRunOf = (job: JobId, id: string) =>
+  id.startsWith(`a2a-${job}-`) && /^[0-9a-f]{32}$/.test(id.slice(`a2a-${job}-`.length))

@@ -1,9 +1,9 @@
 // The A2A protocol (spec 1.0, JSON-RPC binding), as much of it as the platform speaks: an agent card, SendMessage,
-// GetTask and CancelTask. No streaming and no push. This is the only package that imports @a2a-js/sdk; everything
-// else uses the narrow shapes here, so a change of protocol or library stays in one place. Nothing here decides who
-// may call: the server is given a caller's operations, and the caller has been authenticated already.
+// GetTask, ListTasks and CancelTask. No streaming and no push. This is the only package that imports @a2a-js/sdk;
+// everything else uses the narrow shapes here, so a change of protocol or library stays in one place. Nothing here
+// decides who may call: the server is given a caller's operations, and the caller has been authenticated already.
 
-import { A2A_PROTOCOL_VERSION, AgentCard, Message, Task } from "@a2a-js/sdk"
+import { A2A_PROTOCOL_VERSION, AgentCard, Message, Task, TaskState, taskStateToJSON } from "@a2a-js/sdk"
 import {
   ClientFactory,
   ClientFactoryOptions,
@@ -53,6 +53,28 @@ export interface A2aSend {
   readonly metadata: Record<string, unknown>
 }
 
+/** Which of the caller's tasks to give, already checked. `pageToken` is as the caller sent it: the server's to read. */
+export interface A2aList {
+  readonly contextId?: string | undefined
+  /** `other`: a state of the protocol's that no task here is ever in. */
+  readonly state?: A2aState | "other" | undefined
+  /** An ISO time in milliseconds: only tasks whose status is this new or newer. */
+  readonly since?: string | undefined
+  readonly pageSize: number
+  readonly pageToken?: string | undefined
+  /** With their answers. */
+  readonly artifacts: boolean
+}
+
+export interface A2aPage {
+  readonly tasks: ReadonlyArray<A2aTask>
+  /** Empty on the last page. */
+  readonly nextPageToken: string
+  /** The size used, which may be under the one asked for. */
+  readonly pageSize: number
+  readonly totalSize: number
+}
+
 export type RefusalKind = "invalid" | "busy" | "not_found" | "not_cancelable"
 
 /** How our server begins the message of a refusal that is only for now: the protocol has no error for it. */
@@ -69,6 +91,7 @@ export class A2aRefusal extends Error {
 export interface A2aOps {
   send(request: A2aSend): Promise<A2aTask>
   get(id: string): Promise<A2aTask>
+  list(request: A2aList): Promise<A2aPage>
   cancel(id: string): Promise<A2aTask>
 }
 
@@ -90,6 +113,42 @@ const toTask = (t: A2aTask) =>
   })
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
+
+const PAGE_SIZE = { absent: 50, max: 100 } as const
+const RFC_3339 = /^(\d{4}-\d\d-\d\d)T\d\d:\d\d:\d\d(?:\.(\d{1,9}))?(?:Z|[+-]\d\d:\d\d)$/
+
+const stateNamed = (state: TaskState): A2aList["state"] => {
+  if (state === TaskState.TASK_STATE_UNSPECIFIED) return undefined
+  if (state === TaskState.UNRECOGNIZED) throw new A2aRefusal("invalid", "the status is not a task state")
+  return (Object.keys(STATE) as A2aState[]).find((s) => STATE[s] === taskStateToJSON(state)) ?? "other"
+}
+
+/** The first millisecond that is not before the time given: status times are said in whole milliseconds. */
+const sinceOf = (given: string): string => {
+  const [, day, fraction = ""] = RFC_3339.exec(given) ?? []
+  const ms = Date.parse(given) + (/[1-9]/.test(fraction.slice(3)) ? 1 : 0)
+  // A date takes the 30th of February for a day in March, and a year 0 is none to a database.
+  const real = day !== undefined && !Number.isNaN(ms) && new Date(day).toISOString().startsWith(day)
+  const at = real ? new Date(ms).toISOString() : ""
+  if (!/^(?!0000)\d{4}-/.test(at)) throw new A2aRefusal("invalid", "statusTimestampAfter is not a time (RFC 3339)")
+  return at
+}
+
+const listRequest = (params: Parameters<A2ARequestHandler["listTasks"]>[0]): A2aList => {
+  const pageSize = params.pageSize ?? PAGE_SIZE.absent
+  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > PAGE_SIZE.max) {
+    throw new A2aRefusal("invalid", `pageSize is a whole number from 1 to ${PAGE_SIZE.max}`)
+  }
+  const state = stateNamed(params.status)
+  return {
+    ...(params.contextId ? { contextId: params.contextId } : {}),
+    ...(state ? { state } : {}),
+    ...(params.statusTimestampAfter === undefined ? {} : { since: sinceOf(params.statusTimestampAfter) }),
+    pageSize,
+    ...(params.pageToken ? { pageToken: params.pageToken } : {}),
+    artifacts: params.includeArtifacts === true
+  }
+}
 
 const refused = async <A>(run: () => Promise<A>): Promise<A> => {
   try {
@@ -145,7 +204,14 @@ const handlerFor = (ops: A2aOps): A2ARequestHandler =>
     resubscribe: async function*() {
       throw new UnsupportedOperationError("this server does not stream")
     },
-    listTasks: unsupported,
+    listTasks: (params: Parameters<A2ARequestHandler["listTasks"]>[0]) =>
+      refused(async () => {
+        const request = listRequest(params)
+        const page = await ops.list(request)
+        // The library writes an empty token and a total of 0 all the same, and leaves an empty list of answers out.
+        const tasks = page.tasks.map(({ output, ...t }) => toTask(request.artifacts ? { ...t, output } : t))
+        return { ...page, tasks }
+      }),
     createTaskPushNotificationConfig: noPush,
     getTaskPushNotificationConfig: noPush,
     listTaskPushNotificationConfigs: noPush,

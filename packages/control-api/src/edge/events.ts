@@ -93,6 +93,7 @@ export function withChangeEvents(inner: Store, hub: ChangeBus): Store {
     ...inner,
     listRuns: (t, page) => inner.listRuns(t, page),
     getRun: (id) => inner.getRun(id),
+    listA2aTasks: (q) => inner.listA2aTasks(q),
     insertRunIfAbsent: (r: Run) =>
       after(inner.insertRunIfAbsent(r), (inserted) => inserted && hub.publish(r.tenant, "runs")),
     // A test is a trial, and the jobs show its result: when one ends it is under "jobs" too. Not every run that ends:

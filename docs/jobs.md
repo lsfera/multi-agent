@@ -281,14 +281,19 @@ served on the hook port beside the webhooks. The plan and what is not built yet:
   unknown job and a wrong token are both 401. In the console, the job form sets the clients, fields and limits.
 - **Addresses.** Card `GET /a2a/<jobId>/.well-known/agent-card.json` (for the job's clients, admitted or not, so that
   a task can still be followed), calls `POST /a2a/<jobId>`:
-  `SendMessage`, `GetTask`, `CancelTask`. No streaming or push. Set `A2A_PUBLIC_URL` behind a proxy, or the card gives
-  the address the request came to. The version is `1.0`, whatever its patch number, in the header `A2A-Version` or in
-  the address (`?A2A-Version=1.0`).
+  `SendMessage`, `GetTask`, `ListTasks`, `CancelTask`. No streaming or push. Set `A2A_PUBLIC_URL` behind a proxy, or
+  the card gives the address the request came to. The version is `1.0`, whatever its patch number, in the header
+  `A2A-Version` or in the address (`?A2A-Version=1.0`).
 - **A call** starts a run of the admitted release, requested by `a2a:<client>`. A data part gives the declared fields
   (others are dropped); a job with one string field also takes a text part. `SendMessage` answers at once with the task,
   whatever the caller asks: it reads it again until it has ended. The same `messageId` from the same client is the same
   task. A job whose agent talks with a person cannot be called. Refused: a file, a further message for a task
   (`taskId`), and a `contextId` of the caller's own, as each task has its own.
+- **Listing.** `ListTasks` gives a client its own tasks of that job, the latest status first (a task's status time is
+  when its run ended, else when it started), filtered by `contextId` (the task's id), `status` and
+  `statusTimestampAfter`. 50 a page unless `pageSize` says 1 to 100; answers only with `includeArtifacts`, and then 20
+  a page at most. It says what is on record: a run that ended without reporting it stays `working` here until
+  `GetTask` or the job's limit looks.
 - **Writes** wait for approval here, by a person of this platform. A called run gets no approval waivers.
 - **Task states.** Running or waiting for approval is `working`; then `completed` (with the answer), `rejected` (a
   person or policy said no), `canceled` or `failed`. The task's status message is our own word for it, so

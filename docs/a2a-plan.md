@@ -85,11 +85,10 @@ text was dropped).
 
 Of the 14, five come from the job that was tried, which gives none of the answers the kit scripts. `CORE-MULTI-002a` is
 the kit's own: the rule wants a `contextId` that is not taken refused, and the test takes a refusal for a failure.
-Still open:
+`ListTasks` has been built since ([jobs.md](jobs.md), "Called by another agent (A2A)"). Still open:
 
 | Gap | What it means |
 |---|---|
-| `ListTasks` is not there (5 tests) | the protocol says must |
 | `SendMessage` answers at once, also when it is not asked to; the kit does not notice | the protocol says it must wait for the end, or for a question |
 | The card has no `Cache-Control` and no `ETag` (3 tests) | the protocol says should |
 | A peer that answers with a message and not a task, or whose data is not an object | the run that asked is `escalated`, or gets no answer |

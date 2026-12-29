@@ -8,6 +8,7 @@ import {
   type TenantId
 } from "@agent-platform/contracts"
 import { Effect, type Option } from "effect"
+import type { TaskState } from "../domain/a2a-task"
 import { Unavailable } from "../domain/errors"
 import type { StoredEvent } from "../domain/events"
 import { runId } from "../domain/ids"
@@ -193,6 +194,28 @@ export const MAX_LISTED_INPUT = 10_000
 export const inputsOf = (first: ReadonlyArray<RunEvent>): ReadonlyMap<RunId, RunInputEvent["input"]> =>
   new Map(first.flatMap((e) => e.kind === "input" ? [[e.runId as RunId, e.input] as const] : []))
 
+/** Which of the tasks of one caller of one job to read (`listA2aTasks`). */
+export interface A2aTasksQuery {
+  readonly tenant: TenantId
+  readonly job: JobId
+  /** `a2a:<client>`: who asked for the runs. */
+  readonly requester: string
+  readonly state?: TaskState | undefined
+  readonly runId?: RunId | undefined
+  /** Only those whose status time is this or later. */
+  readonly since?: string | undefined
+  /** The last task of the page before: this page holds what comes after it. */
+  readonly after?: { readonly at: string; readonly id: string } | undefined
+  readonly limit: number
+}
+
+export interface A2aTasks {
+  /** `at`: the status time (`statusTime`, domain/a2a-task.ts). */
+  readonly tasks: ReadonlyArray<{ readonly run: Run; readonly at: string }>
+  /** How many match, over all pages. */
+  readonly total: number
+}
+
 /** Runs and their record. */
 export interface RunStore {
   /** One page of the tenant's runs, newest first; `before` is the last run of the page before. */
@@ -202,6 +225,8 @@ export interface RunStore {
   /** How many of the tenant's runs that `requester` asked for have not ended. A team counts once, as its lead's run. */
   countUnendedRuns(tenant: TenantId, requester: string): Effect.Effect<number, Unavailable>
   getRun(id: RunId): Effect.Effect<Run | undefined, Unavailable>
+  /** One page of a caller's tasks of a job, the latest status time first, then by id. */
+  listA2aTasks(query: A2aTasksQuery): Effect.Effect<A2aTasks, Unavailable>
   /** Keeps a run nothing has reported yet. False, and nothing changes, when there is one under this id. */
   insertRunIfAbsent(run: Run): Effect.Effect<boolean, Unavailable>
   /**
