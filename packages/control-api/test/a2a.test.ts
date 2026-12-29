@@ -1,5 +1,5 @@
 import { a2aClient } from "@agent-platform/arc-a2a"
-import { staticSecrets } from "@agent-platform/arc-config"
+import { type SecretStore, staticSecrets } from "@agent-platform/arc-config"
 import { serve } from "@hono/node-server"
 import { Effect } from "effect"
 import { createHash } from "node:crypto"
@@ -48,7 +48,13 @@ const stores: Array<() => Promise<unknown>> = []
 afterEach(() => Promise.all(stores.splice(0).map((close) => close())))
 
 const setup = async (
-  { wrap = (s) => s, ...a2a }: { waitMs?: number; maxWaiting?: number; wrap?: (s: Store) => Store } = {}
+  { wrap = (s) => s, keys = secrets, ...a2a }: {
+    waitMs?: number
+    maxWaiting?: number
+    waitingPerClient?: number
+    wrap?: (s: Store) => Store
+    keys?: SecretStore
+  } = {}
 ) => {
   const { close, store } = await freshStore({ sample: true })
   stores.push(close)
@@ -60,7 +66,7 @@ const setup = async (
     jobs,
     store: app.store,
     controller,
-    secrets,
+    secrets: keys,
     scopes,
     run: app.run,
     health: app.health,
@@ -517,14 +523,15 @@ interface Answered {
 /** A `SendMessage` as another platform's client sends it: it asks for nothing, so it waits. */
 const message = (
   messageId: string,
-  { metadata, returnImmediately, signal }: {
+  { metadata, returnImmediately, signal, token = "ordering-token" }: {
+    token?: string
     metadata?: Record<string, unknown>
     returnImmediately?: boolean
     signal?: AbortSignal
   } = {}
 ): RequestInit => ({
   method: "POST",
-  headers: { authorization: "Bearer ordering-token", "a2a-version": "1.0" },
+  headers: { authorization: `Bearer ${token}`, "a2a-version": "1.0" },
   ...(signal ? { signal } : {}),
   body: JSON.stringify({
     jsonrpc: "2.0",
@@ -698,6 +705,165 @@ describe("a SendMessage that waits", () => {
     expect(await waits(answer)).toBe(true)
     down = true
     expect(await answer).toMatchObject({ id, status: { state: WORKING } })
+  })
+})
+
+/** The promise, or a failure that says so when it is not settled in time. */
+const within = <A>(ms: number, promise: Promise<A>) =>
+  Promise.race([promise, pause(ms).then(() => Promise.reject(new Error(`no answer in ${ms} ms`)))])
+
+/** Puts an answer on the run's record, as the worker would. */
+const answerWith = (t: Setup, id: string) =>
+  Effect.runPromise(t.store.appendRunEvent({
+    id: `${id}:1:1:0`,
+    runId: runId(id),
+    ts: "2026-12-17T10:00:00.000Z",
+    attempt: 1,
+    step: 0,
+    kind: "model",
+    calls: [],
+    proposal: { type: "finish", output: { answer: "3 left" } },
+    durationMs: 5
+  }))
+
+describe("the time a SendMessage waits", () => {
+  const ready = async (options?: Parameters<typeof setup>[0]) => {
+    const t = await setup({ waitMs: LONG, ...options })
+    await t.admit()
+    return t
+  }
+
+  it.each([
+    ["its time is up", { waitMs: 4_000 }, false],
+    ["the API is told to stop", {}, true]
+  ])("ends the wait without asking Temporal when %s", async (_, options, stop) => {
+    const t = await ready(options)
+    const answer = sent(t, "m-1")
+    await taskIdOf(t, "m-1")
+    expect(await waits(answer)).toBe(true)
+    t.controller.isOpen = () => Effect.never
+    if (stop) t.app.health.drain()
+    expect(await within(8_000, answer)).toMatchObject({ status: { state: WORKING } })
+  })
+
+  it.each([["getRun"], ["listA2aTasks"]] as const)(
+    "ends on time with the task as last read when %s never answers",
+    async (read) => {
+      let down = false
+      const t = await ready({
+        waitMs: 5_000,
+        wrap: (s) => ({ ...s, [read]: (arg: never) => down ? Effect.never : s[read](arg) })
+      })
+      const answer = sent(t, "m-1")
+      const id = await taskIdOf(t, "m-1")
+      await t.report(id, { status: "waiting_approval" })
+      expect(await waits(answer)).toBe(true)
+      down = true
+      const task = await within(12_000, answer)
+      expect(task).toMatchObject({ id, status: { state: WORKING } })
+      // What was read before the store stopped answering is told.
+      if (read === "listA2aTasks") expect(task.metadata.status).toBe("waiting_approval")
+    }
+  )
+
+  it("is counted from when the call arrived, not from when the wait begins", async () => {
+    let slow = false
+    let signedIn = 0
+    const t = await ready({
+      waitMs: 6_000,
+      // Saying who calls, the first thing done with a call, takes as long as the call may wait.
+      keys: {
+        ...secrets,
+        get: (name) => {
+          if (!slow || name !== "a2a-ordering") return secrets.get(name)
+          slow = false
+          return Effect.delay(secrets.get(name), 6_000).pipe(
+            Effect.tap(() => Effect.sync(() => void (signedIn = Date.now())))
+          )
+        }
+      }
+    })
+    slow = true
+    expect(await sent(t, "m-1")).toMatchObject({ status: { state: WORKING } })
+    expect(Date.now() - signedIn).toBeLessThan(3_000)
+  })
+})
+
+describe("a waiting call of a client that loses its access", () => {
+  const made = {
+    id: "stock-made",
+    name: "Stock",
+    agentId: "stock",
+    input: { question: "in stock?" },
+    manual: false,
+    a2a: { clients: ["ordering"], input: { sku: "string" }, ratePerMinute: 10, maxConcurrent: 2 }
+  }
+  const noSuchTask = { error: { code: -32001 } }
+
+  it("is told there is no such task once the client is taken off the job", async () => {
+    const t = await setup({ waitMs: LONG })
+    expect((await t.call("POST", "/api/definitions/jobs", "carol", made)).status).toBe(200)
+    await t.admit("stock-made")
+    const answer = Promise.resolve(t.hooks.request("/a2a/stock-made", message("m-1"))).then((r) => r.json())
+    expect(await waits(answer)).toBe(true)
+    const [run] = await t.probe.started()
+    const replaced = { ...made, a2a: { ...made.a2a, clients: ["audit"] } }
+    expect((await t.call("PUT", "/api/definitions/jobs/stock-made", "carol", replaced)).status).toBe(200)
+    await answerWith(t, run!.runId)
+    await t.report(run!.runId, done)
+    const said = await answer
+    expect(said).toMatchObject(noSuchTask)
+    expect(JSON.stringify(said)).not.toContain("3 left")
+  })
+
+  /** A call waiting with the secrets answering, which then turn into `broken` for the client's token. */
+  const losing = async (broken: Effect.Effect<never[]>) => {
+    let lost = false
+    const t = await setup({
+      waitMs: LONG,
+      keys: { ...secrets, get: (name) => lost && name === "a2a-ordering" ? broken : secrets.get(name) }
+    })
+    await t.admit()
+    const answer = Promise.resolve(t.hooks.request("/a2a/stock-check", message("m-1"))).then((r) => r.json())
+    const id = await taskIdOf(t, "m-1")
+    expect(await waits(answer)).toBe(true)
+    lost = true
+    await answerWith(t, id)
+    await t.report(id, done)
+    const said = await within(10_000, answer)
+    expect(JSON.stringify(said)).not.toContain("3 left")
+    return { id, said }
+  }
+
+  it("is told there is no such task once its token is withdrawn", async () => {
+    expect((await losing(Effect.succeed([]))).said).toMatchObject(noSuchTask)
+  })
+
+  it.each([["fail", Effect.die(new Error("the secrets are down"))], ["never answer", Effect.never]])(
+    "is given the task as it knew it, never the answer, when the secrets %s",
+    async (_, broken) => {
+      const { id, said } = await losing(broken)
+      expect(said).toMatchObject({ result: { task: { id, status: { state: WORKING } } } })
+    }
+  )
+})
+
+describe("the places of the calls that wait", () => {
+  it("are shared out, so that one client cannot take them all", async () => {
+    const t = await setup({ waitMs: LONG, waitingPerClient: 1 })
+    await t.admit("other-job")
+    const call = async (messageId: string, token?: string) =>
+      ((await (await t.hooks.request("/a2a/other-job", message(messageId, token ? { token } : {}))).json()) as Answered)
+        .result.task
+    const first = call("m-1")
+    expect(await waits(first)).toBe(true)
+    // The client's share is taken: one more of its calls is answered at once.
+    expect(await within(5_000, call("m-1"))).toMatchObject({ status: { state: WORKING } })
+    const audits = call("m-2", "audit-token")
+    expect(await waits(audits)).toBe(true)
+    for (const { runId: id } of await t.probe.started()) await t.report(id, done)
+    expect(await first).toMatchObject({ status: { state: COMPLETED } })
+    expect(await audits).toMatchObject({ status: { state: COMPLETED } })
   })
 })
 

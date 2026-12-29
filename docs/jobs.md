@@ -293,12 +293,19 @@ served on the hook port beside the webhooks. The plan and what is not built yet:
   gateways and balancers cut a silent connection at 60 s; then the task is given as it stands (`working`) and the caller
   reads it again. A caller that sends `metadata.hops` is answered at once: platforms like this one do, and those from
   before 2026-12-29 give a request up after 20 s. A repeat of a task that is still working waits too. 100 calls at most
-  wait in one API process, one more is answered at once, and so are those that wait when the API is told to stop.
+  wait in one API process, 20 of them of one client of a tenant; one more is answered at once, and so are those that
+  wait when the API is told to stop. Before the answer of a wait the caller is looked up again: one that has lost its
+  access meanwhile (taken off the job, or its token withdrawn) is told there is no such task, and if that cannot be
+  checked it is given the task as it knew it, without the answer. A call passed on for a tenant that has moved ends when
+  its caller goes away, and 5 s after the API is told to stop (503, `retry-after`; repeating it is safe).
 - **Listing.** `ListTasks` gives a client its own tasks of that job, the latest status first (a task's status time is
   when its run ended, else when it started), filtered by `contextId` (the task's id), `status` and
   `statusTimestampAfter`. 50 a page unless `pageSize` says 1 to 100; answers only with `includeArtifacts`, and then 20
   a page at most. It says what is on record: a run that ended without reporting it stays `working` here until
-  `GetTask` or the job's limit looks.
+  `GetTask`, the job's limit of runs going, or the sweep that asks about every run still going once a minute finds it.
+  A page of a moved tenant's list over 1 MiB is not passed on: ask for a smaller `pageSize`.
+- **The card** may be kept for a minute (`Cache-Control: private, max-age=60`, with an `ETag`), so a client taken off a
+  job can go on showing the one it has that long.
 - **Writes** wait for approval here, by a person of this platform. A called run gets no approval waivers.
 - **Task states.** Running or waiting for approval is `working`; then `completed` (with the answer), `rejected` (a
   person or policy said no), `canceled` or `failed`. The task's status message is our own word for it, so

@@ -3,7 +3,8 @@ import { staticSecrets } from "@agent-platform/arc-config"
 import { serve } from "@hono/node-server"
 import { Effect } from "effect"
 import { createHmac } from "node:crypto"
-import { createServer } from "node:http"
+import { getEventListeners } from "node:events"
+import { createServer, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { afterAll, describe, expect, it } from "vitest"
 import {
@@ -112,6 +113,7 @@ const installation = async () => {
     secrets: staticSecrets({ "stock-hook": [SECRET], "a2a-ordering": ["ordering-token"] }),
     scopes,
     run: app.run,
+    health: app.health,
     a2a: { api: app.runApi }
   })
   const call = (method: string, path: string, user: string, body?: unknown) =>
@@ -334,6 +336,97 @@ describe("a tenant that has moved", () => {
     await old.stands("moved", { to: await now.listen() })
     await now.stands("moved", { to: await old.listen() })
     expect((await old.event("evt-2")).status).toBe(503)
+  })
+
+  it("keeps the caching of the card of a calling agent", async () => {
+    const [old, now] = await Promise.all([installation(), installation()])
+    await old.stands("moved", { to: await now.listen() })
+    const card = (headers: Record<string, string> = {}) =>
+      old.hooks.request("http://old.test/a2a/stock-check/.well-known/agent-card.json", {
+        headers: { authorization: "Bearer ordering-token", ...headers }
+      })
+    const caching = (res: Response) => ["cache-control", "vary", "etag"].map((h) => res.headers.get(h))
+    const first = await card()
+    const etag = first.headers.get("etag")!
+    expect(caching(first)).toEqual(["private, max-age=60", "Authorization", expect.stringMatching(/^"\w+"$/)])
+    expect(await first.text()).toContain("http://old.test/a2a/stock-check")
+    const again = await card({ "if-none-match": etag })
+    expect([again.status, await again.text()]).toEqual([304, ""])
+    expect(caching(again)).toEqual(["private, max-age=60", "Authorization", etag])
+  })
+
+  /** An installation whose tenant has moved to a server of the test's, which answers each call as `answer` says. */
+  const movedTo = async (answer: (path: string, res: ServerResponse) => void) => {
+    const old = await installation()
+    const paths: string[] = []
+    const other = createServer((req, res) => {
+      req.resume()
+      paths.push(req.url!)
+      answer(req.url!, res)
+    })
+    await new Promise<void>((r) => other.listen(0, "127.0.0.1", r))
+    servers.push({
+      close: () => {
+        other.closeAllConnections()
+        other.close()
+      }
+    })
+    await old.stands("moved", { to: `http://127.0.0.1:${(other.address() as AddressInfo).port}` })
+    /** Resolves once that many calls have reached the other side. */
+    const reached = (count: number) => expect.poll(() => paths.length, { timeout: 10_000 }).toBe(count)
+    const listeners = () => getEventListeners(old.app.health.stopping, "abort").length
+    const call = (init: RequestInit = {}) =>
+      Promise.resolve(old.hooks.request("/a2a/stock-check", { method: "POST", body: "{}", ...init }))
+    return { old, reached, listeners, call }
+  }
+  const later = (ms: number) => new Promise<"not in time">((r) => setTimeout(() => r("not in time"), ms))
+
+  it("ends a passed-on A2A call when its caller goes away", async () => {
+    let ended: () => void
+    const closed = new Promise<"closed">((resolve) => (ended = () => resolve("closed")))
+    const { old, reached } = await movedTo((_, res) => res.on("close", ended))
+    const url = await old.listen()
+    const gone = new AbortController()
+    const answer = fetch(`${url}/a2a/stock-check`, { method: "POST", body: "{}", signal: gone.signal })
+      .then(() => "answered", () => "gone")
+    await reached(1)
+    gone.abort()
+    expect(await answer).toBe("gone")
+    expect(await Promise.race([closed, later(10_000)])).toBe("closed")
+  })
+
+  it("gives a passed-on A2A call a few seconds when told to stop, then asks the caller to come back", async () => {
+    // Only a webhook is answered, later than a calling agent would be given.
+    const { old, reached, listeners, call } = await movedTo((path, res) => {
+      if (path.startsWith("/hooks/")) setTimeout(() => res.writeHead(202).end("{}"), 7_000)
+    })
+    const before = listeners()
+    const waiting = call()
+    const event = old.event("evt-1")
+    await reached(2)
+    const stopped = Date.now()
+    old.app.health.drain()
+    const arrivedAfter = call()
+    for (const answer of [waiting, arrivedAfter]) {
+      const res = await Promise.race([answer, later(15_000)])
+      if (res === "not in time") throw new Error(res)
+      expect([res.status, res.headers.get("retry-after")]).toEqual([503, "30"])
+    }
+    expect(Date.now() - stopped).toBeGreaterThanOrEqual(4_500)
+    // A webhook goes on as it did.
+    expect((await event).status).toBe(202)
+    expect(listeners()).toBeLessThanOrEqual(before)
+  })
+
+  it("still brings back a quick answer while stopping, and listens for a stop no longer than the call", async () => {
+    const { old, reached, listeners, call } = await movedTo((_, res) => setTimeout(() => res.end("{}"), 500))
+    const before = listeners()
+    expect((await call()).status).toBe(200)
+    expect(listeners()).toBe(before)
+    const answer = call()
+    await reached(2)
+    old.app.health.drain()
+    expect((await answer).status).toBe(200)
   })
 
   it("says where it is, and changes nothing here", async () => {

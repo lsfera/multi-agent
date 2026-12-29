@@ -62,6 +62,8 @@ export interface A2aDeps {
   waitMs?: number | undefined
   /** How many calls at most wait at once, in place of `MAX_WAITING`. */
   maxWaiting?: number | undefined
+  /** How many of them one client of a tenant may have, in place of `WAITING_PER_CLIENT`. */
+  waitingPerClient?: number | undefined
   /** Aborted when this instance is told to stop: the waiting calls are answered then. */
   stopping?: AbortSignal | undefined
 }
@@ -74,6 +76,10 @@ export interface A2aDeps {
 const WAIT_MS = 50_000
 /** Calls that wait at once in one process; one more is answered at once. */
 const MAX_WAITING = 100
+/** How many of them one client of a tenant may have, so that it cannot take them all. */
+const WAITING_PER_CLIENT = 20
+/** How long what is read when a wait ends may take: with `WAIT_MS` it stays under the 60 s of a gateway. */
+const LAST_READ_MS = 3_000
 /** How often a waiting call reads its run again. */
 const POLL_MS = 1_000
 const MAX_BODY = 64 * 1024
@@ -127,6 +133,14 @@ interface Caller {
   readonly job: Job
   readonly a2a: JobA2a
 }
+
+/** The caller of this job that the header names, as things are now. None: no such job, or not a token of a client. */
+const identify = (jobId: string, authorization: string | undefined, secrets: SecretStore) =>
+  Effect.gen(function*() {
+    const found = yield* findJob(jobId)
+    const client = found && (yield* clientOf(found.job.tenant, authorization, secrets))
+    return found && client !== undefined ? { client, job: found.job, a2a: found.a2a } : undefined
+  })
 
 /** The release in force, and whether the manager's admission is of it. */
 const admitted = (job: Job) =>
@@ -208,14 +222,16 @@ const asTask = (run: Run, at: string, answered: boolean) =>
     } satisfies A2aTask
   })
 
-/** One of the caller's own, as it stands. */
-const taskOf = (caller: Caller, stored: Run) =>
+/** One of the caller's own, as it is on record. */
+const recorded = (caller: Caller, id: Run["id"]) =>
   Effect.gen(function*() {
-    const { id } = yield* current(stored)
     // Read as a list reads it, so both say the same time.
     const [found] = (yield* listOwn(caller, { runId: id, limit: 1 })).tasks
     return yield* found ? asTask(found.run, found.at, true) : Effect.fail(new NotFound())
   })
+
+/** One of the caller's own, as it stands: a run that ended without a report is found out here. */
+const taskOf = (caller: Caller, stored: Run) => Effect.flatMap(current(stored), ({ id }) => recorded(caller, id))
 
 /** Where a page ended, as its token carries it: the status time and id of its last task. */
 const Cursor = Schema.fromJsonString(Schema.Tuple([
@@ -401,46 +417,70 @@ const logFailure = (d: A2aDeps, jobId: string, cause: unknown) =>
 
 /**
  * The task once its run has ended, or as it stands when `cut` comes first or `until` is reached. Reads the store only,
- * and holds no lock or connection in between. The run is started by now, so a read that fails does not lose the caller
- * its task: it gets the one there was.
+ * never Temporal, holds no lock or connection in between, and ends on time whether or not the store answers: the
+ * polling stops at `until`, and what is read after it has `LAST_READ_MS`. Before the answer is given the caller is
+ * looked up again, as a new `GetTask` would: one that may no longer follow the task is told there is none. The run is
+ * started by now, so a read that fails or hangs does not lose the caller its task: it gets it as last read, or as it
+ * knew it from the start while it is not known that it may still follow.
  */
-const awaited = (caller: Caller, task: A2aTask, until: number, cut: Effect.Effect<void>) => {
+const awaited = (caller: Caller, task: A2aTask, { authorization, cut, until }: Patience, secrets: SecretStore) => {
   const id = makeRunId(task.id)
-  return Effect.gen(function*() {
-    let run = yield* store((s: RunStore) => s.getRun(id))
-    if (!run) return task
-    const ended = Effect.gen(function*() {
-      while (run && !ENDED.has(taskState(run))) {
-        const left = until - (yield* Clock.currentTimeMillis)
-        if (left <= 0) return
-        yield* Effect.sleep(Math.min(left, POLL_MS))
-        run = (yield* store((s: RunStore) => s.getRun(id))) ?? run
-      }
-    })
-    yield* Effect.raceFirst(ended, cut)
-    return yield* taskOf(caller, run)
-  }).pipe(
-    Effect.catch((e) => Effect.logWarning("a2a: waiting for a task failed", e).pipe(Effect.as(task))),
-    Effect.catchDefect((e) => Effect.logWarning("a2a: waiting for a task failed", e).pipe(Effect.as(task)))
+  let run: Run | undefined
+  let known = task
+  const polled = Effect.gen(function*() {
+    while (true) {
+      run = (yield* store((s: RunStore) => s.getRun(id))) ?? run
+      const left = until - (yield* Clock.currentTimeMillis)
+      if (!run || ENDED.has(taskState(run)) || left <= 0) return
+      yield* Effect.sleep(Math.min(left, POLL_MS))
+    }
+  })
+  const timeUp = Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sleep(Math.max(0, until - now)))
+  const answer = Effect.gen(function*() {
+    const now = yield* identify(caller.job.id, authorization, secrets)
+    if (!now || now.client !== caller.client || now.job.tenant !== caller.job.tenant) {
+      return yield* Effect.fail(new NotFound())
+    }
+    yield* following(now)
+    // An end is not told from here: a completed task without its answer would lose the caller the answer.
+    if (run && !ENDED.has(taskState(run))) {
+      known = { ...task, state: taskState(run), status: run.outcome ?? run.status }
+    }
+    return yield* recorded(now, id)
+  })
+  const failed = (e: unknown) => Effect.logWarning("a2a: waiting for a task failed", e)
+  return Effect.raceFirst(polled, Effect.raceFirst(cut, timeUp)).pipe(
+    Effect.catch(failed),
+    Effect.catchDefect(failed),
+    Effect.andThen(
+      answer.pipe(
+        Effect.timeout(LAST_READ_MS),
+        Effect.catch((e) => e instanceof NotFound ? Effect.fail(e) : failed(e).pipe(Effect.map(() => known))),
+        Effect.catchDefect((e) => failed(e).pipe(Effect.map(() => known)))
+      )
+    )
   )
 }
 
 /**
- * The places of the calls that wait in this process. What a call gets ends when its wait must: at once when there is
- * no place or the instance is stopping, else when it is told to stop or the caller goes away.
+ * The places of the calls that wait in this process, so many in all and for one client. What a call gets ends when its
+ * wait must: at once when there is no place or the instance is stopping, else when it is told to stop or the caller goes
+ * away.
  */
-const waitingPlaces = (max: number, stopping: AbortSignal | undefined) => {
-  const waiting = new Set<() => void>()
+const waitingPlaces = (max: number, share: number, stopping: AbortSignal | undefined) => {
+  /** Each waiting call's way to end it, and whose it is. */
+  const waiting = new Map<() => void, string>()
   stopping?.addEventListener("abort", () => {
-    for (const end of waiting) end()
+    for (const end of waiting.keys()) end()
   }, { once: true })
-  return (gone: AbortSignal): Effect.Effect<void> =>
+  return (whose: string, gone: AbortSignal): Effect.Effect<void> =>
     Effect.suspend(() => {
       if (stopping?.aborted || gone.aborted || waiting.size >= max) return Effect.void
+      if ([...waiting.values()].filter((other) => other === whose).length >= share) return Effect.void
       let end = () => {}
       return Effect.callback<void>((resume) => {
         end = () => resume(Effect.void)
-        waiting.add(end)
+        waiting.set(end, whose)
         gone.addEventListener("abort", end, { once: true })
       }).pipe(Effect.ensuring(Effect.sync(() => {
         waiting.delete(end)
@@ -449,10 +489,11 @@ const waitingPlaces = (max: number, stopping: AbortSignal | undefined) => {
     })
 }
 
-/** What a call that waits is held to: how long at most, and what ends it sooner. */
+/** What a call that waits is held to: how long at most, what ends it sooner, and the token it came with. */
 interface Patience {
   readonly until: number
   readonly cut: Effect.Effect<void>
+  readonly authorization: string | undefined
 }
 
 const opsFor = (d: A2aDeps, caller: Caller, buckets: TokenBuckets, patience: Patience): A2aOps => {
@@ -476,7 +517,7 @@ const opsFor = (d: A2aDeps, caller: Caller, buckets: TokenBuckets, patience: Pat
       // 20 s, which ends their run `escalated`. So platforms can still be updated in any order.
       if (!request.waits || request.metadata.hops !== undefined || ENDED.has(task.state)) return task
       // Outside the job's turn: the other calls of the job go on meanwhile.
-      return run(awaited(caller, task, patience.until, patience.cut))
+      return run(awaited(caller, task, patience, d.secrets))
     },
     get: (id) =>
       run(following(caller).pipe(Effect.andThen(ownRun(caller, id)), Effect.flatMap((r) => taskOf(caller, r)))),
@@ -512,7 +553,7 @@ const isHeld = (header: string | undefined, etag: string): boolean =>
 export function createA2aRoutes(d: A2aDeps) {
   const buckets = d.buckets ?? new TokenBuckets()
   const app = new Hono()
-  const cutFor = waitingPlaces(d.maxWaiting ?? MAX_WAITING, d.stopping)
+  const cutFor = waitingPlaces(d.maxWaiting ?? MAX_WAITING, d.waitingPerClient ?? WAITING_PER_CLIENT, d.stopping)
 
   const addressOf = (c: Context, jobId: string) =>
     `${(d.publicUrl ?? new URL(c.req.url).origin).replace(/\/$/, "")}/a2a/${jobId}`
@@ -536,17 +577,14 @@ export function createA2aRoutes(d: A2aDeps) {
     if (body === "too_large") return c.json({ error: "payload too large" }, 413)
     // The card says where to call. A caller that was given this address sends its token to no other, so it stays this one.
     const saying = c.req.path.endsWith(CARD) ? (card: string) => callableAt(card, addressOf(c, jobId)) : undefined
-    return passOn(c, { to, seconds: PASS_ON_SECONDS, body, saying })
+    const cut = { gone: c.req.raw.signal, stopping: d.stopping }
+    return passOn(c, { to, seconds: PASS_ON_SECONDS, body, saying, cut })
   })
 
   /** The caller, or the answer that turns it away. An unknown job and a wrong token look the same. */
   const callerOf = async (c: Context, jobId: string): Promise<Caller | Response> => {
     try {
-      const found = await d.api(Effect.gen(function*() {
-        const job = yield* findJob(jobId)
-        const client = job && (yield* clientOf(job.job.tenant, c.req.header("authorization"), d.secrets))
-        return job && client !== undefined ? { client, job: job.job, a2a: job.a2a } : undefined
-      }))
+      const found = await d.api(identify(jobId, c.req.header("authorization"), d.secrets))
       if (found) return found
       c.header("www-authenticate", "Bearer")
       return c.json({ error: "unauthorized" }, 401)
@@ -595,7 +633,11 @@ export function createA2aRoutes(d: A2aDeps) {
     } catch {
       return c.json({ error: "not JSON" }, 400)
     }
-    const patience = { until: arrived + (d.waitMs ?? WAIT_MS), cut: cutFor(c.req.raw.signal) }
+    const patience = {
+      until: arrived + (d.waitMs ?? WAIT_MS),
+      cut: cutFor(`${caller.job.tenant}\0${caller.client}`, c.req.raw.signal),
+      authorization: c.req.header("authorization")
+    }
     return c.json(await serveRpc(opsFor(d, caller, buckets, patience), body, versionOf(c)) as never)
   })
   return app
