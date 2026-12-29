@@ -1,11 +1,13 @@
 import { a2aClient } from "@agent-platform/arc-a2a"
 import { staticSecrets } from "@agent-platform/arc-config"
+import { serve } from "@hono/node-server"
 import { Effect } from "effect"
 import { createHash } from "node:crypto"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 import { createApp, createHookApp, decodeJob, demoUsers, DevAuthenticator, type Scopes } from "../src"
 import { runId } from "../src/domain/ids"
 import type { JobView, Run } from "../src/domain/types"
+import type { Store } from "../src/store/store"
 import { freshStore } from "./support/store"
 import { freshTemporal } from "./support/temporal"
 
@@ -41,12 +43,19 @@ const secrets = staticSecrets({
   "a2a-globex": ["globex-token"]
 })
 
-const setup = async () => {
-  const { store } = await freshStore({ sample: true })
+// Each test's database connections are let go when it ends: the run's Postgres takes a limited number, for all files.
+const stores: Array<() => Promise<unknown>> = []
+afterEach(() => Promise.all(stores.splice(0).map((close) => close())))
+
+const setup = async (
+  { wrap = (s) => s, ...a2a }: { waitMs?: number; maxWaiting?: number; wrap?: (s: Store) => Store } = {}
+) => {
+  const { close, store } = await freshStore({ sample: true })
+  stores.push(close)
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const { controller, probe } = await freshTemporal()
   const jobs = await Promise.all([job, other].map((j) => Effect.runPromise(decodeJob(j))))
-  const app = createApp({ store, auth: devAuth, devAuth, controller, jobs, scopes, ingestToken: "ingest" })
+  const app = createApp({ store: wrap(store), auth: devAuth, devAuth, controller, jobs, scopes, ingestToken: "ingest" })
   const hooks = createHookApp({
     jobs,
     store: app.store,
@@ -54,7 +63,8 @@ const setup = async () => {
     secrets,
     scopes,
     run: app.run,
-    a2a: { api: app.runApi }
+    health: app.health,
+    a2a: { api: app.runApi, ...a2a }
   })
   const call = (method: string, path: string, user: string, body?: unknown) =>
     app.request(path, {
@@ -102,8 +112,9 @@ const setup = async () => {
     Effect.runPromise(
       Effect.flatMap(store.getRun(runId(id)), (r) => store.upsertRun({ ...r!, ...over }))
     )
-  return { store, controller, probe, call, admit, client, cardStatus, send, report, hooks }
+  return { app, store, controller, probe, call, admit, client, cardStatus, send, report, hooks }
 }
+type Setup = Awaited<ReturnType<typeof setup>>
 
 describe("who may call a job over A2A", () => {
   it("is no one until a manager admits it", async () => {
@@ -485,5 +496,248 @@ describe("what a review found", () => {
     await client.cancel(id)
     expect((await Effect.runPromise(t.store.listAudit(runId(id)))).map((a) => `${a.step} ${a.outcome}`))
       .toContain("kill requested by a2a:ordering")
+  })
+})
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
+/** Is it still unanswered after a while? */
+const waits = (answer: Promise<unknown>) => Promise.race([answer.then(() => false), pause(1_500).then(() => true)])
+
+interface Answered {
+  readonly result: {
+    readonly task: {
+      readonly id: string
+      readonly status: { readonly state: string }
+      readonly metadata: { readonly status: string }
+      readonly artifacts?: Array<{ readonly parts: Array<{ readonly data?: unknown }> }>
+    }
+  }
+}
+
+/** A `SendMessage` as another platform's client sends it: it asks for nothing, so it waits. */
+const message = (
+  messageId: string,
+  { metadata, returnImmediately, signal }: {
+    metadata?: Record<string, unknown>
+    returnImmediately?: boolean
+    signal?: AbortSignal
+  } = {}
+): RequestInit => ({
+  method: "POST",
+  headers: { authorization: "Bearer ordering-token", "a2a-version": "1.0" },
+  ...(signal ? { signal } : {}),
+  body: JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "SendMessage",
+    params: {
+      message: { messageId, role: "ROLE_USER", parts: [{ data: { sku: "A-1" } }] },
+      ...(metadata ? { metadata } : {}),
+      ...(returnImmediately === undefined ? {} : { configuration: { returnImmediately } })
+    }
+  })
+})
+
+const sent = async (t: Setup, messageId: string, how?: Parameters<typeof message>[1]) =>
+  ((await (await t.hooks.request("/a2a/stock-check", message(messageId, how))).json()) as Answered).result.task
+
+/** The task a message of `ordering` names, once its run is there. */
+const taskIdOf = async (t: Setup, messageId: string) => {
+  const hash = createHash("sha256").update(`acme\0ordering\0${messageId}`).digest("hex").slice(0, 32)
+  const id = `a2a-stock-check-${hash}`
+  while (!(await Effect.runPromise(t.store.getRun(runId(id))))) await pause(50)
+  return id
+}
+
+const done = { status: "succeeded", outcome: "succeeded" } as const
+const WORKING = "TASK_STATE_WORKING"
+const COMPLETED = "TASK_STATE_COMPLETED"
+/** Far longer than a test may take: a call that is answered was not let go by the limit. */
+const LONG = 120_000
+
+describe("a SendMessage that waits", () => {
+  const ready = async (options?: Parameters<typeof setup>[0]) => {
+    const t = await setup({ waitMs: LONG, ...options })
+    await t.admit()
+    return t
+  }
+
+  it("answers once the run has ended, with the answer, in the one call", async () => {
+    const t = await ready()
+    const answer = sent(t, "m-1")
+    const id = await taskIdOf(t, "m-1")
+    expect(await waits(answer)).toBe(true)
+    await Effect.runPromise(t.store.appendRunEvent({
+      id: `${id}:1:1:0`,
+      runId: runId(id),
+      ts: "2026-12-17T10:00:00.000Z",
+      attempt: 1,
+      step: 0,
+      kind: "model",
+      calls: [],
+      proposal: { type: "finish", output: { answer: "3 left" } },
+      durationMs: 5
+    }))
+    await t.report(id, done)
+    const task = await answer
+    expect(task).toMatchObject({ id, status: { state: COMPLETED } })
+    expect(task.artifacts?.[0]?.parts[0]?.data).toEqual({ answer: "3 left" })
+    // A repeat of an ended one is answered at once.
+    expect(await sent(t, "m-1")).toMatchObject({ id, status: { state: COMPLETED } })
+    expect(await t.probe.started()).toHaveLength(1)
+  })
+
+  it.each([
+    ["failed", "rejected", "TASK_STATE_REJECTED"],
+    ["failed", "escalated", "TASK_STATE_FAILED"],
+    ["cancelled", "cancelled", "TASK_STATE_CANCELED"]
+  ])("ends the wait with a run that ended %s/%s", async (status, outcome, state) => {
+    const t = await ready()
+    const answer = sent(t, "m-1")
+    await t.report(await taskIdOf(t, "m-1"), { status: status as Run["status"], outcome })
+    expect(await answer).toMatchObject({ status: { state }, metadata: { status: outcome } })
+  })
+
+  it.each([
+    ["asks for it", { returnImmediately: true }],
+    ["says how far along it is", { metadata: { hops: 1 } }]
+  ])("is answered at once when the caller %s", async (_, how) => {
+    const t = await ready()
+    expect(await sent(t, "m-1", how)).toMatchObject({ status: { state: WORKING } })
+  })
+
+  it("gives the task as it stands when its time is up", async () => {
+    const t = await ready({ waitMs: 5_000 })
+    const asked = Date.now()
+    const answer = sent(t, "m-1")
+    await t.report(await taskIdOf(t, "m-1"), { status: "waiting_approval" })
+    expect(await answer).toMatchObject({ status: { state: WORKING }, metadata: { status: "waiting_approval" } })
+    expect(Date.now() - asked).toBeGreaterThanOrEqual(4_900)
+  })
+
+  it("holds no turn of the job: others call, read and cancel meanwhile", async () => {
+    const t = await ready()
+    const answer = sent(t, "m-1")
+    const id = await taskIdOf(t, "m-1")
+    expect(await waits(answer)).toBe(true)
+    expect(await sent(t, "m-2", { returnImmediately: true })).toMatchObject({ status: { state: WORKING } })
+    const client = await t.client()
+    expect((await client.get(id)).state).toBe("working")
+    await client.cancel(id)
+    await t.report(id, { status: "cancelled", outcome: "cancelled" })
+    expect(await answer).toMatchObject({ status: { state: "TASK_STATE_CANCELED" } })
+  })
+
+  it("waits for a repeat of a task that is still working", async () => {
+    const t = await ready()
+    const { id } = await sent(t, "m-1", { returnImmediately: true })
+    const answer = sent(t, "m-1")
+    expect(await waits(answer)).toBe(true)
+    await t.report(id, done)
+    expect(await answer).toMatchObject({ id, status: { state: COMPLETED } })
+    expect(await t.probe.started()).toHaveLength(1)
+  })
+
+  it("lets only so many wait at once, and gives a place back", async () => {
+    const t = await ready({ maxWaiting: 1 })
+    const calls = ["m-1", "m-2"].map((messageId) => ({ messageId, answer: sent(t, messageId) }))
+    // One of the two has the place; the other is answered at once.
+    const over = await Promise.race(calls.map(async (c) => ({ ...c, task: await c.answer })))
+    expect(over.task).toMatchObject({ status: { state: WORKING } })
+    const held = calls.find((c) => c.messageId !== over.messageId)!
+    expect(await waits(held.answer)).toBe(true)
+    await t.report(await taskIdOf(t, held.messageId), done)
+    expect(await held.answer).toMatchObject({ status: { state: COMPLETED } })
+    const next = sent(t, over.messageId)
+    expect(await waits(next)).toBe(true)
+    await t.report(over.task.id, done)
+    expect(await next).toMatchObject({ status: { state: COMPLETED } })
+  })
+
+  it("stops waiting for a caller that has gone, and gives its place back", async () => {
+    const t = await ready({ maxWaiting: 1 })
+    // A real server, which is what notices that a connection closed.
+    let listening: (port: number) => void
+    const port = new Promise<number>((resolve) => (listening = resolve))
+    const server = serve({ fetch: t.hooks.fetch, port: 0, hostname: "127.0.0.1" }, (at) => listening(at.port))
+    try {
+      const gone = new AbortController()
+      const first = fetch(`http://127.0.0.1:${await port}/a2a/stock-check`, message("m-1", { signal: gone.signal }))
+        .then(() => "answered", () => "gone")
+      const id = await taskIdOf(t, "m-1")
+      expect(await waits(first)).toBe(true)
+      gone.abort()
+      expect(await first).toBe("gone")
+      // The server hears of it in a moment; then a call that waits has the one place again.
+      let next = sent(t, "m-1")
+      while (!(await waits(next))) next = sent(t, "m-1")
+      await t.report(id, done)
+      expect(await next).toMatchObject({ status: { state: COMPLETED } })
+    } finally {
+      server.close()
+    }
+  })
+
+  it("answers those that wait when the instance is told to stop, and makes no more wait", async () => {
+    const t = await ready()
+    const calls = [sent(t, "m-1"), sent(t, "m-2")]
+    await Promise.all(["m-1", "m-2"].map((m) => taskIdOf(t, m)))
+    expect(await waits(Promise.race(calls))).toBe(true)
+    t.app.drain()
+    for (const task of await Promise.all(calls)) expect(task).toMatchObject({ status: { state: WORKING } })
+    expect(await sent(t, "m-1")).toMatchObject({ status: { state: WORKING } })
+  })
+
+  it("gives the caller its task when the run cannot be read while it waits", async () => {
+    let down = false
+    const t = await ready({
+      wrap: (s) => ({ ...s, getRun: (id) => down ? Effect.die(new Error("the store is down")) : s.getRun(id) })
+    })
+    const answer = sent(t, "m-1")
+    const id = await taskIdOf(t, "m-1")
+    expect(await waits(answer)).toBe(true)
+    down = true
+    expect(await answer).toMatchObject({ id, status: { state: WORKING } })
+  })
+})
+
+describe("the card", () => {
+  const card = (t: Setup, headers: Record<string, string> = {}, token = "ordering-token", origin = "") =>
+    t.hooks.request(`${origin}/a2a/stock-check/.well-known/agent-card.json`, {
+      headers: { authorization: `Bearer ${token}`, ...headers }
+    })
+  const caching = (res: Response) => ["cache-control", "vary", "etag"].map((h) => res.headers.get(h))
+
+  it("may be kept by its caller for a minute, and is not sent again to one that has it", async () => {
+    const t = await setup()
+    const res = await card(t)
+    const etag = res.headers.get("etag")!
+    expect(res.headers.get("content-type")).toBe("application/json")
+    expect(caching(res)).toEqual(["private, max-age=60", "Authorization", etag])
+    expect(etag).toBe(`"${createHash("sha256").update(await res.text()).digest("hex")}"`)
+    for (const held of [etag, `W/${etag}`, `"another", ${etag}`, `"a,b" , W/${etag}`, "*"]) {
+      const same = await card(t, { "if-none-match": held })
+      expect([held, same.status, await same.text()]).toEqual([held, 304, ""])
+      expect(caching(same)).toEqual(["private, max-age=60", "Authorization", etag])
+    }
+    for (const held of [`"another"`, etag.slice(1, -1), ""]) {
+      expect((await card(t, { "if-none-match": held })).status).toBe(200)
+    }
+    // Another address in it is another card.
+    const elsewhere = await card(t, { "if-none-match": etag }, "ordering-token", "http://elsewhere.test")
+    expect(elsewhere.status).toBe(200)
+    expect(elsewhere.headers.get("etag")).not.toBe(etag)
+  })
+
+  it("is refused as before to whoever may not read it, whatever they say they have", async () => {
+    const t = await setup()
+    const etag = (await card(t)).headers.get("etag")!
+    for (const [token, status] of [["wrong", 401], ["audit-token", 403]] as const) {
+      for (const held of [etag, "*"]) {
+        const res = await card(t, { "if-none-match": held }, token)
+        expect(res.status).toBe(status)
+        expect([res.headers.get("etag"), res.headers.get("cache-control")]).toEqual([null, null])
+      }
+    }
   })
 })

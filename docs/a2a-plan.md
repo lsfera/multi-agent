@@ -89,14 +89,14 @@ the kit's own: the rule wants a `contextId` that is not taken refused, and the t
 
 | Gap | What it means |
 |---|---|
-| `SendMessage` answers at once, also when it is not asked to; the kit does not notice | the protocol says it must wait for the end, or for a question |
-| The card has no `Cache-Control` and no `ETag` (3 tests) | the protocol says should |
+| `SendMessage` waits 50 s at most, then gives the task as `working`, and not at all for a caller that sends `metadata.hops`; the kit does not notice | the protocol says it must wait for the end, or for a question |
 | A peer that answers with a message and not a task, or whose data is not an object | the run that asked is `escalated`, or gets no answer |
 | A peer that asks for input or a sign-in | read as working until the peer's time is up |
 
-A server that waits must come after every platform that calls it has a client that asks it not to: an older one gives up
-after 20 s. Left out by choice, as the protocol allows: streaming, push notifications, gRPC and HTTP+JSON, an extended
-card, signed cards.
+The server waits, but not past 50 s, as a connection that says nothing for 60 s is cut: less than the protocol's must for
+a longer task. A platform that sends `metadata.hops` is answered at once, so platforms older and newer than the wait can
+be updated in any order. Left out by choice, as the protocol allows: streaming, push notifications, gRPC and HTTP+JSON,
+an extended card, signed cards.
 
 ## Limits
 The caller pins the peer entry, not the other side's release; peers are added in git; polling can deliver a result up to

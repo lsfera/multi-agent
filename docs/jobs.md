@@ -285,10 +285,15 @@ served on the hook port beside the webhooks. The plan and what is not built yet:
   the card gives the address the request came to. The version is `1.0`, whatever its patch number, in the header
   `A2A-Version` or in the address (`?A2A-Version=1.0`).
 - **A call** starts a run of the admitted release, requested by `a2a:<client>`. A data part gives the declared fields
-  (others are dropped); a job with one string field also takes a text part. `SendMessage` answers at once with the task,
-  whatever the caller asks: it reads it again until it has ended. The same `messageId` from the same client is the same
-  task. A job whose agent talks with a person cannot be called. Refused: a file, a further message for a task
+  (others are dropped); a job with one string field also takes a text part. The same `messageId` from the same client is
+  the same task. A job whose agent talks with a person cannot be called. Refused: a file, a further message for a task
   (`taskId`), and a `contextId` of the caller's own, as each task has its own.
+- **Waiting for the end.** `SendMessage` answers once the task has ended, with its answer, unless the caller asks for an
+  answer at once (`configuration.returnImmediately`). It waits 50 s at most, counted from when the call arrived, as
+  gateways and balancers cut a silent connection at 60 s; then the task is given as it stands (`working`) and the caller
+  reads it again. A caller that sends `metadata.hops` is answered at once: platforms like this one do, and those from
+  before 2026-12-29 give a request up after 20 s. A repeat of a task that is still working waits too. 100 calls at most
+  wait in one API process, one more is answered at once, and so are those that wait when the API is told to stop.
 - **Listing.** `ListTasks` gives a client its own tasks of that job, the latest status first (a task's status time is
   when its run ended, else when it started), filtered by `contextId` (the task's id), `status` and
   `statusTimestampAfter`. 50 a page unless `pageSize` says 1 to 100; answers only with `includeArtifacts`, and then 20

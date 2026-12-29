@@ -58,8 +58,24 @@ export interface A2aDeps {
   /** Where callers reach this server, for the card's address. Unset: taken from the request. */
   publicUrl?: string | undefined
   buckets?: TokenBuckets
+  /** How long at most a `SendMessage` that waits is held, in place of `WAIT_MS`. */
+  waitMs?: number | undefined
+  /** How many calls at most wait at once, in place of `MAX_WAITING`. */
+  maxWaiting?: number | undefined
+  /** Aborted when this instance is told to stop: the waiting calls are answered then. */
+  stopping?: AbortSignal | undefined
 }
 
+/**
+ * How long a `SendMessage` waits for its task's end, counted from when the call arrived; then the task is given as it
+ * stands, and the caller reads it again. The protocol has no such limit, but the gateway and the common balancers cut
+ * a connection that says nothing for 60 s, and an approval by a person can take a day.
+ */
+const WAIT_MS = 50_000
+/** Calls that wait at once in one process; one more is answered at once. */
+const MAX_WAITING = 100
+/** How often a waiting call reads its run again. */
+const POLL_MS = 1_000
 const MAX_BODY = 64 * 1024
 /** A page with answers reads the record of each of its runs, which can be large: fewer of them, a few at a time. */
 const MAX_WITH_ARTIFACTS = 20
@@ -380,7 +396,63 @@ const asRefusal = <A, E, R>(program: Effect.Effect<A, E, R>) =>
 const logFailure = (d: A2aDeps, jobId: string, cause: unknown) =>
   d.api(Effect.logWarning(`a2a ${jobId}: a call failed`, cause)).catch(() => {})
 
-const opsFor = (d: A2aDeps, caller: Caller, buckets: TokenBuckets): A2aOps => {
+/**
+ * The task once its run has ended, or as it stands when `cut` comes first or `until` is reached. Reads the store only,
+ * and holds no lock or connection in between. The run is started by now, so a read that fails does not lose the caller
+ * its task: it gets the one there was.
+ */
+const awaited = (caller: Caller, task: A2aTask, until: number, cut: Effect.Effect<void>) => {
+  const id = makeRunId(task.id)
+  return Effect.gen(function*() {
+    let run = yield* store((s: RunStore) => s.getRun(id))
+    if (!run) return task
+    const ended = Effect.gen(function*() {
+      while (run && !ENDED.has(taskState(run))) {
+        const left = until - (yield* Clock.currentTimeMillis)
+        if (left <= 0) return
+        yield* Effect.sleep(Math.min(left, POLL_MS))
+        run = (yield* store((s: RunStore) => s.getRun(id))) ?? run
+      }
+    })
+    yield* Effect.raceFirst(ended, cut)
+    return yield* taskOf(caller, run)
+  }).pipe(
+    Effect.catch((e) => Effect.logWarning("a2a: waiting for a task failed", e).pipe(Effect.as(task))),
+    Effect.catchDefect((e) => Effect.logWarning("a2a: waiting for a task failed", e).pipe(Effect.as(task)))
+  )
+}
+
+/**
+ * The places of the calls that wait in this process. What a call gets ends when its wait must: at once when there is
+ * no place or the instance is stopping, else when it is told to stop or the caller goes away.
+ */
+const waitingPlaces = (max: number, stopping: AbortSignal | undefined) => {
+  const waiting = new Set<() => void>()
+  stopping?.addEventListener("abort", () => {
+    for (const end of waiting) end()
+  }, { once: true })
+  return (gone: AbortSignal): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      if (stopping?.aborted || gone.aborted || waiting.size >= max) return Effect.void
+      let end = () => {}
+      return Effect.callback<void>((resume) => {
+        end = () => resume(Effect.void)
+        waiting.add(end)
+        gone.addEventListener("abort", end, { once: true })
+      }).pipe(Effect.ensuring(Effect.sync(() => {
+        waiting.delete(end)
+        gone.removeEventListener("abort", end)
+      })))
+    })
+}
+
+/** What a call that waits is held to: how long at most, and what ends it sooner. */
+interface Patience {
+  readonly until: number
+  readonly cut: Effect.Effect<void>
+}
+
+const opsFor = (d: A2aDeps, caller: Caller, buckets: TokenBuckets, patience: Patience): A2aOps => {
   const run = async <A, E>(program: Effect.Effect<A, E, ApiServices>): Promise<A> => {
     let out
     try {
@@ -393,8 +465,16 @@ const opsFor = (d: A2aDeps, caller: Caller, buckets: TokenBuckets): A2aOps => {
     return out.value
   }
   return {
-    // One at a time for a job, so calls arriving together are counted against its limit.
-    send: (request) => run(inTurn(caller.job, send(caller, request, buckets))),
+    send: async (request) => {
+      // One at a time for a job, so calls arriving together are counted against its limit.
+      const task = await run(inTurn(caller.job, send(caller, request, buckets)))
+      // A caller that says how far along it is (`hops`) is answered at once: platforms like this one always say it and
+      // read the task again. Those from before 2026-12-29 do not ask for an answer at once and give a request up after
+      // 20 s, which ends their run `escalated`. So platforms can still be updated in any order.
+      if (!request.waits || request.metadata.hops !== undefined || ENDED.has(task.state)) return task
+      // Outside the job's turn: the other calls of the job go on meanwhile.
+      return run(awaited(caller, task, patience.until, patience.cut))
+    },
     get: (id) =>
       run(following(caller).pipe(Effect.andThen(ownRun(caller, id)), Effect.flatMap((r) => taskOf(caller, r)))),
     list: (request) => run(following(caller).pipe(Effect.andThen(list(caller, request)))),
@@ -422,9 +502,14 @@ const versionOf = (c: Context): string | undefined =>
   c.req.header("a2a-version") ??
     [...new URL(c.req.url).searchParams].find(([name]) => name.toLowerCase() === "a2a-version")?.[1]
 
+/** Does `If-None-Match` name this tag? It may be `*` or a list, and compares weakly (RFC 9110, 13.1.2). */
+const isHeld = (header: string | undefined, etag: string): boolean =>
+  header?.trim() === "*" || (header?.match(/"[^"]*"/g)?.includes(etag) ?? false)
+
 export function createA2aRoutes(d: A2aDeps) {
   const buckets = d.buckets ?? new TokenBuckets()
   const app = new Hono()
+  const cutFor = waitingPlaces(d.maxWaiting ?? MAX_WAITING, d.stopping)
 
   const addressOf = (c: Context, jobId: string) =>
     `${(d.publicUrl ?? new URL(c.req.url).origin).replace(/\/$/, "")}/a2a/${jobId}`
@@ -477,16 +562,26 @@ export function createA2aRoutes(d: A2aDeps) {
       .catch((e) => logFailure(d, job.id, e))
     if (open === undefined) return c.json({ error: "temporarily unavailable" }, 503)
     if (!open) return c.json({ error: "forbidden" }, 403)
-    return c.json(agentCard({
+    const card = JSON.stringify(agentCard({
       name: job.name,
       description: job.description ?? job.name,
       url: addressOf(c, job.id),
       version: jobHash(job),
       skill: { id: job.id, name: job.name, description: job.description ?? job.name }
     }))
+    // Kept by the caller alone, as who may read it is decided for each, and not for long: a client can be taken off the
+    // job. Only a caller that was let in gets this far, so no refusal ever turns into "not modified".
+    const headers = {
+      "cache-control": "private, max-age=60",
+      vary: "Authorization",
+      etag: `"${sha(card).toString("hex")}"`
+    }
+    if (isHeld(c.req.header("if-none-match"), headers.etag)) return c.body(null, 304, headers)
+    return c.body(card, 200, { ...headers, "content-type": "application/json" })
   })
 
   app.post("/a2a/:jobId", async (c) => {
+    const arrived = Date.now()
     const caller = await callerOf(c, c.req.param("jobId"))
     if (caller instanceof Response) return caller
     const text = await readCapped(c.req.raw, MAX_BODY)
@@ -497,7 +592,8 @@ export function createA2aRoutes(d: A2aDeps) {
     } catch {
       return c.json({ error: "not JSON" }, 400)
     }
-    return c.json(await serveRpc(opsFor(d, caller, buckets), body, versionOf(c)) as never)
+    const patience = { until: arrived + (d.waitMs ?? WAIT_MS), cut: cutFor(c.req.raw.signal) }
+    return c.json(await serveRpc(opsFor(d, caller, buckets, patience), body, versionOf(c)) as never)
   })
   return app
 }

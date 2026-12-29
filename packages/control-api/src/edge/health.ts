@@ -18,13 +18,15 @@ export interface Health {
   /** Stops being ready: a stopping instance asks to be sent nothing new, then closes what it holds. */
   drain(): void
   readonly draining: boolean
+  /** Aborted by `drain`: for what waits on behalf of a caller and must not hold up the end. */
+  readonly stopping: AbortSignal
   ready(): Promise<{ ready: boolean; checks: { store: boolean; temporal: boolean; serving: boolean } }>
   /** Mounts /livez and /readyz. */
   mount(app: Hono<any>): void
 }
 
 export const createHealth = (deps: { store: Pick<Store, "ping">; controller: Pick<RunController, "ping"> }): Health => {
-  let draining = false
+  const stopping = new AbortController()
   // A probe is unauthenticated and costs a query and a call: one runs at a time, and its answer serves the next second.
   let last: { at: number; result: Promise<{ store: boolean; temporal: boolean }> } | undefined
   const answers = (check: Effect.Effect<void, unknown>) =>
@@ -47,13 +49,15 @@ export const createHealth = (deps: { store: Pick<Store, "ping">; controller: Pic
   }
   const ready = async () => {
     const { store, temporal } = await checked()
-    return { ready: !draining && store && temporal, checks: { store, temporal, serving: !draining } }
+    const serving = !stopping.signal.aborted
+    return { ready: serving && store && temporal, checks: { store, temporal, serving } }
   }
   return {
-    drain: () => void (draining = true),
+    drain: () => stopping.abort(),
     get draining() {
-      return draining
+      return stopping.signal.aborted
     },
+    stopping: stopping.signal,
     ready,
     mount: (app) => {
       app.get("/livez", (c) => c.json({ ok: true }))

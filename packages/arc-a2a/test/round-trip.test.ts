@@ -53,7 +53,8 @@ describe("a standard client against the server", () => {
     const client = await a2aClient({ cardUrl: CARD, token: "t", fetchImpl: peer })
     const task = await client.send({ messageId: "m-1", data: { sku: "A-1" }, metadata: { hops: 1 } })
     expect(task).toMatchObject({ id: "task-1", state: "working", status: "running" })
-    expect(sent).toEqual([{ messageId: "m-1", data: { sku: "A-1" }, metadata: { hops: 1 } }])
+    // Our own client asks for an answer at once.
+    expect(sent).toEqual([{ messageId: "m-1", data: { sku: "A-1" }, metadata: { hops: 1 }, waits: false }])
     expect(await client.get("task-1")).toMatchObject({ state: "completed", output: { inStock: 3 } })
     expect(seen.every((r) => r.authorization === "Bearer t")).toBe(true)
   })
@@ -101,6 +102,17 @@ describe("the server", () => {
   ])("says that it sends no push notifications (%s)", async (method) => {
     const params = { taskId: "task-1", id: "c", url: "https://caller.test/hook" }
     expect((await rpc(method, params)).error?.code).toBe(-32003)
+  })
+
+  it.each([
+    [undefined, true],
+    [{}, true],
+    [{ returnImmediately: false }, true],
+    [{ returnImmediately: true }, false]
+  ])("hands on whether the caller waits (%j)", async (configuration, waits) => {
+    sent.length = 0
+    await rpc("SendMessage", { message: { messageId: "m", role: "ROLE_USER", parts: [{ text: "a" }] }, configuration })
+    expect(sent).toMatchObject([{ waits }])
   })
 
   it("takes no message for a task there is, and says so when there is none", async () => {

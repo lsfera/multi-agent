@@ -51,6 +51,8 @@ export interface A2aSend {
   readonly data?: Record<string, unknown> | undefined
   readonly text?: string | undefined
   readonly metadata: Record<string, unknown>
+  /** Does the caller wait for the task's end? The protocol's way, unless it asks for an answer at once. */
+  readonly waits: boolean
 }
 
 /** Which of the caller's tasks to give, already checked. `pageToken` is as the caller sent it: the server's to read. */
@@ -188,7 +190,8 @@ const handlerFor = (ops: A2aOps): A2ARequestHandler =>
         const task = await ops.send({
           messageId: message.messageId,
           ...(part.$case === "data" ? { data: part.value as Record<string, unknown> } : { text: part.value }),
-          metadata: { ...params.metadata, ...message.metadata }
+          metadata: { ...params.metadata, ...message.metadata },
+          waits: params.configuration?.returnImmediately !== true
         })
         return toTask(task)
       }),
