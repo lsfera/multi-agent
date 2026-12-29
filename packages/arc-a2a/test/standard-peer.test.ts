@@ -201,7 +201,7 @@ describe("a peer that is not ours", () => {
 })
 
 describe("a task without an id", () => {
-  /** A peer that answers every call with a task at work, with these fields. */
+  /** A peer that answers every call with a task at work, with these fields and no others that name it. */
   const answering = (fields: object) =>
     a2aClient({
       cardUrl: CARD,
@@ -215,13 +215,19 @@ describe("a task without an id", () => {
       }) as typeof fetch
     })
 
-  it.each([["empty", { id: "" }], ["absent", {}]])("is no answer that can be used: %s", async (_, fields) => {
+  const without = [["empty", { id: "" }], ["absent", {}]] as const
+
+  it.each(without)("is no answer to a send, as it cannot be read or stopped: %s", async (_, fields) => {
+    const failure = await (await answering(fields)).send(ask).then(() => undefined, (e: unknown) => e)
+    expect(failureKind(failure)).toBe("it answered with a task that has no id")
+    // Whether it acted is not known.
+    expect([isRefusal(failure), isBusy(failure)]).toEqual([false, false])
+  })
+
+  it.each(without)("is the task asked for when a read or a stop is answered so: %s", async (_, fields) => {
     const client = await answering(fields)
-    for (const call of [() => client.send(ask), () => client.get("t-1"), () => client.cancel("t-1")]) {
-      const failure = await call().then(() => undefined, (e: unknown) => e)
-      expect(failureKind(failure)).toBe("it answered with a task that has no id")
-      // Whether it acted is not known.
-      expect([isRefusal(failure), isBusy(failure)]).toEqual([false, false])
+    for (const call of [() => client.get("t-1"), () => client.cancel("t-1")]) {
+      expect(await call()).toMatchObject({ id: "t-1", state: "working" })
     }
   })
 })

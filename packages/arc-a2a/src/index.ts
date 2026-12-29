@@ -360,7 +360,7 @@ const answerOf = (parts: JsonParts, text: string): Record<string, unknown> | und
   return text ? { text } : undefined
 }
 
-/** A task that cannot be read or stopped later, and that the record would not take: no answer that can be used. */
+/** A task sent that cannot be read or stopped later, and that the record would not take: no answer that can be used. */
 class TaskWithoutId extends Error {
   constructor() {
     super("the peer's task has no id")
@@ -388,7 +388,8 @@ const fromMessage = (message: Message): A2aTask => {
   }
 }
 
-const fromTask = (task: Task): A2aTask => {
+/** `asked`: the id a read or a stop asked for, which is the task's when the answer names none. */
+const fromTask = (task: Task, asked?: string): A2aTask => {
   const json = Task.toJSON(task) as {
     id?: string
     contextId?: string
@@ -396,7 +397,8 @@ const fromTask = (task: Task): A2aTask => {
     artifacts?: Array<{ parts?: JsonParts }>
     metadata?: Record<string, unknown>
   }
-  if (!json.id) throw new TaskWithoutId()
+  const taskId = json.id || asked
+  if (!taskId) throw new TaskWithoutId()
   const state = (Object.keys(STATE) as A2aState[]).find((s) => STATE[s] === json.status?.state)
   const results = json.artifacts?.flatMap((a) => a.parts ?? []) ?? []
   const said = json.status?.message?.parts ?? []
@@ -407,7 +409,7 @@ const fromTask = (task: Task): A2aTask => {
     ? answerOf(said, textOf(said)) ?? answerOf(results, textOf(results))
     : answerOf(results, text)
   return {
-    id: json.id,
+    id: taskId,
     contextId: json.contextId ?? "",
     // A state not named above is not an end: submitted, and one this side does not know. So is auth required, on
     // purpose: the peer may get the permission from someone over there and go on by itself, and the protocol (7.6)
@@ -476,9 +478,9 @@ export const a2aClient = async (
       })
       return "messageId" in answer ? fromMessage(answer) : fromTask(answer)
     },
-    get: async (id: string): Promise<A2aTask> => fromTask(await client.getTask({ tenant: "", id })),
+    get: async (id: string): Promise<A2aTask> => fromTask(await client.getTask({ tenant: "", id }), id),
     cancel: async (id: string): Promise<A2aTask> =>
-      fromTask(await client.cancelTask({ tenant: "", id, metadata: undefined }))
+      fromTask(await client.cancelTask({ tenant: "", id, metadata: undefined }), id)
   }
 }
 export type A2aClient = Awaited<ReturnType<typeof a2aClient>>
