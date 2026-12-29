@@ -47,6 +47,9 @@ const EXPECTED = [
   // stop. Not recordable again.
   "earlier-peer-asked-for-input",
   "peer-stopped-with-its-caller",
+  // The same scenario under the workflow of before "peer-stopped-recorded", which kept no record of the peer's task. Not
+  // recordable again.
+  "earlier-peer-stopped-with-its-caller",
   "peer-gives-up-after-its-time",
   "stopped-while-thinking",
   "stopped-while-waiting-for-its-turn",

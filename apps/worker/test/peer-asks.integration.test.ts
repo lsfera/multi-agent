@@ -1,4 +1,4 @@
-// A run whose peer asks for input, under a real worker on a real Temporal server: the worker's client of peers against a
+// A run whose peer asks for input or is stopped while it works, under a real worker on a real Temporal server: the worker's client of peers against a
 // peer over real HTTP, the run's model scripted and what it reports kept in memory. No agent of ours can answer, so the
 // run tells the peer to stop and ends for a person to look, with the question. And what the audit and the log say of the
 // task: its id is the peer's own text, named only when it looks like an id. Needs Docker.
@@ -17,22 +17,23 @@ import {
 } from "@agent-platform/arc-runtime"
 import type { RunEvent } from "@agent-platform/contracts"
 import { startTemporal, type Temporal } from "@agent-platform/testing"
-import { Client, Connection } from "@temporalio/client"
+import { Client, Connection, type WorkflowHandle } from "@temporalio/client"
+import { ApplicationFailure } from "@temporalio/common"
 import { NativeConnection, Worker } from "@temporalio/worker"
 import { Effect, Layer, Logger } from "effect"
 import { randomUUID } from "node:crypto"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { a2aPeers } from "../src/peers"
 
 const QUESTION = "Which warehouse?"
 
-/** Whether the peer asks at once or only when its task is read, and how it takes being told to stop. */
-let peer: { asks: "at once" | "when read"; stops: boolean }
+/** Whether the peer asks at once, only when its task is read, or never, and how it takes being told to stop. */
+let peer: { asks: "at once" | "when read" | "never"; stops: boolean | "hangs" }
 let stopped = false
 /** The id it gives its task, and its own word for how the task stands. */
-let given: { id: string; word?: string }
+let given: { id?: string; word?: string }
 /** The ids it was told to stop. */
 let cancelled: string[] = []
 /** What it was asked to do, in order. */
@@ -59,6 +60,7 @@ const server = createServer((request, response) => {
     const { id, method, params } = JSON.parse(body) as { id: unknown; method: string; params: { id?: string } }
     asked.push(method)
     const answer = (result: object) => response.end(JSON.stringify({ jsonrpc: "2.0", id, ...result }))
+    if (method === "CancelTask" && peer.stops === "hangs") return
     if (method === "CancelTask" && !peer.stops) return answer({ error: { code: -32002, message: "no" } })
     if (method === "CancelTask") {
       stopped = true
@@ -66,7 +68,7 @@ const server = createServer((request, response) => {
     }
     const state = stopped
       ? "TASK_STATE_CANCELED"
-      : method === "SendMessage" && peer.asks === "when read"
+      : peer.asks === "never" || method === "SendMessage" && peer.asks === "when read"
       ? "TASK_STATE_WORKING"
       : "TASK_STATE_INPUT_REQUIRED"
     const task = {
@@ -108,7 +110,7 @@ beforeEach(() => {
 })
 
 /** The worker's own client of the peer. */
-const overHttp = () =>
+const overHttp = (options?: Parameters<typeof a2aPeers>[3]) =>
   a2aPeers(
     [{
       id: "stock",
@@ -121,11 +123,20 @@ const overHttp = () =>
       timeoutSeconds: 3600
     }],
     staticSecrets({ "a2a-stock": ["token"] }),
-    new Set()
+    new Set(),
+    options
   )
 
 /** A run of an agent that asks the peer once, to its end. */
-const run = async (peers: Layer.Layer<Peers> = overHttp()) => {
+const run = async (
+  peers: Layer.Layer<Peers> = overHttp(),
+  { during, unaudited }: {
+    /** What is done to the run while it is under way. */
+    during?: (handle: WorkflowHandle) => Promise<void>
+    /** The audit of the peer's task cannot be written. */
+    unaudited?: boolean
+  } = {}
+) => {
   const registry = new AgentRegistry().register(
     {
       id: "orders",
@@ -166,15 +177,30 @@ const run = async (peers: Layer.Layer<Peers> = overHttp()) => {
   const { activities, dispose, ready } = createRuntimeActivities(Layer.merge(layer, logger))
   await ready
   const taskQueue = `asks-${randomUUID()}`
-  const worker = await Worker.create({ connection: native, taskQueue, workflowsPath, activities })
+  const worker = await Worker.create({
+    connection: native,
+    taskQueue,
+    workflowsPath,
+    activities: unaudited
+      ? {
+        ...activities,
+        audit: (r: Parameters<typeof activities.audit>[0]) =>
+          r.step === "peer:stock"
+            ? Promise.reject(ApplicationFailure.nonRetryable("no audit"))
+            : activities.audit(r)
+      }
+      : activities
+  })
   try {
-    const result = await worker.runUntil(
-      new Client({ connection }).workflow.execute("agentRun", {
+    const result = await worker.runUntil(async () => {
+      const handle = await new Client({ connection }).workflow.start("agentRun", {
         taskQueue,
         workflowId: `run-${randomUUID()}`,
         args: [{ agentId: "orders", tenant: "acme", requester: "dave", input: {} }]
       })
-    )
+      await during?.(handle)
+      return handle.result()
+    })
     return { result, audit, logged: logged.join("\n"), record: events.find((e) => e.kind === "peer") }
   } finally {
     await dispose()
@@ -231,6 +257,52 @@ describe("a run whose peer asks for input", () => {
   }, 60_000)
 })
 
+const told = (method: string) => vi.waitFor(() => expect(asked).toContain(method), { timeout: 30_000 })
+
+describe("a run stopped while a peer has its task", () => {
+  it("has the task on record when the peer was at work", async () => {
+    peer = { asks: "never", stops: true }
+    const { record, result } = await run(overHttp(), {
+      during: async (handle) => {
+        await told("GetTask")
+        await handle.signal("kill")
+      }
+    })
+    expect(result).toMatchObject({ status: "cancelled" })
+    expect(record).toMatchObject({ taskId: "task-1", status: "cancelled" })
+    expect(cancelled).toEqual(["task-1"])
+  }, 60_000)
+
+  it("has the question on record when the peer was being told to stop", async () => {
+    peer = { asks: "at once", stops: "hangs" }
+    const { record, result } = await run(overHttp({ requestMs: 3000 }), {
+      during: async (handle) => {
+        await told("CancelTask")
+        await new Promise((resolve) => setTimeout(resolve, 1000))
+        await handle.signal("kill")
+      }
+    })
+    expect(result).toMatchObject({ status: "cancelled" })
+    expect(record).toMatchObject({ taskId: "task-1", ...withQuestion })
+  }, 60_000)
+})
+
+describe("an answer a run cannot go on with", () => {
+  it("is on record when the task could not be written into the audit", async () => {
+    peer = { asks: "at once", stops: true }
+    const { record } = await run(overHttp(), { unaudited: true })
+    expect(record).toMatchObject({ taskId: "task-1", ...withQuestion })
+  }, 60_000)
+
+  it.each([["empty", ""], ["absent", undefined]])("leaves it unknown when the task's id is %s", async (_, id) => {
+    given = id === undefined ? {} : { id }
+    const { audit, record } = await run()
+    expect(record).toMatchObject({ taskId: "-", status: "escalated" })
+    expect(noted(audit)).toBeUndefined()
+    expect(asked).toEqual(["SendMessage"])
+  }, 60_000)
+})
+
 const noted = (audit: ReadonlyArray<{ step: string; outcome: string }>) =>
   audit.find((a) => a.step === "peer:stock")?.outcome
 
@@ -238,7 +310,8 @@ describe("the id a peer gives its task", () => {
   it.each([
     ["a UUID", "0b6f3c1e-9f0a-4c55-8d0e-2f1a7b9c4d10"],
     ["a run of ours", `a2a-${"j".repeat(63)}-${"0".repeat(32)}`],
-    ["every sign that is taken", "A.b_c:d~e-9"],
+    ["every sign that is taken", "A.b_c:d~e-9/f"],
+    ["the name of a resource", "projects/7/tasks/42"],
     ["128 characters", "x".repeat(128)]
   ])("is named in the audit when it looks like one: %s", async (_, id) => {
     given = { id }
@@ -250,14 +323,15 @@ describe("the id a peer gives its task", () => {
   it.each([
     ["words", "secret-stock-77 is in warehouse 4"],
     ["a line of its own", "task-1\nsecret-stock-77"],
-    ["an address", "https://secret-stock-77.test/t"],
+    ["an address with a query", "https://secret-stock-77.test/t?k=1"],
+    ["a slash at its start", "/secret-stock-77"],
     ["129 characters", "secret-stock-77".padEnd(129, "x")],
     ["a sign at its start", "-secret-stock-77"]
   ])("is not named otherwise, but kept as it is for the record and the peer: %s", async (_, id) => {
     // Its own word for how it stands is its own text too.
     given = { id, word: "secret-stock-word" }
     const { audit, logged, record } = await run()
-    expect(noted(audit)).toBe("task with an id that is not named here (the run's record holds it)")
+    expect(noted(audit)).toBe("task with an id that is not named here (the run's record has it once it has ended)")
     expect(`${JSON.stringify(audit)} ${logged}`).not.toContain("secret-stock")
     expect(record).toMatchObject({ taskId: id, ...withQuestion })
     expect(cancelled).toEqual([id])
