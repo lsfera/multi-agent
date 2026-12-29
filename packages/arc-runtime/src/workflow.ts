@@ -193,6 +193,15 @@ const peerStatus = (state: string, status: string): RunOutcome =>
     ? "cancelled"
     : STOPPED_SHORT.find((s) => s === status) ?? "escalated"
 
+/**
+ * A peer's task, for the audit, which the log and a span repeat. Its id is the peer's own text, and those hold ids and
+ * amounts only: it is named when it looks like one. The run's record keeps content, and has it whatever it is.
+ */
+const peerTask = (id: string) =>
+  /^[A-Za-z0-9][A-Za-z0-9._:~-]{0,127}$/.test(id)
+    ? `task ${id}`
+    : "task with an id that is not named here (the run's record holds it)"
+
 /** A member's output, or the start of it when it is longer than its share. */
 const fitted = (output: Record<string, unknown>, room: number) => {
   const text = JSON.stringify(output)
@@ -412,7 +421,7 @@ export async function agentRun(input: RunInput): Promise<RunResult> {
     const stop = () => CancellationScope.nonCancellable(() => peers.peerCancel({ ...from, taskId: task.id }))
     let state: { state: string; status: string; output?: Record<string, unknown> | undefined } = task
     try {
-      await audit(`peer:${t.agent}`, `task ${task.id}`)
+      await audit(`peer:${t.agent}`, peerTask(task.id))
       // What it takes to send it does not count: its time starts when it has the task.
       waited = 0
       delay = PEER_POLL_MS

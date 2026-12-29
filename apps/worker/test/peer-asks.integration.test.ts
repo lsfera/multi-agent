@@ -1,6 +1,7 @@
 // A run whose peer asks for input, under a real worker on a real Temporal server: the worker's client of peers against a
 // peer over real HTTP, the run's model scripted and what it reports kept in memory. No agent of ours can answer, so the
-// run tells the peer to stop and ends for a person to look, with the question. Needs Docker.
+// run tells the peer to stop and ends for a person to look, with the question. And what the audit and the log say of the
+// task: its id is the peer's own text, named only when it looks like an id. Needs Docker.
 import { staticSecrets } from "@agent-platform/arc-config"
 import {
   AgentRegistry,
@@ -18,7 +19,7 @@ import type { RunEvent } from "@agent-platform/contracts"
 import { startTemporal, type Temporal } from "@agent-platform/testing"
 import { Client, Connection } from "@temporalio/client"
 import { NativeConnection, Worker } from "@temporalio/worker"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Logger } from "effect"
 import { randomUUID } from "node:crypto"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
@@ -30,6 +31,10 @@ const QUESTION = "Which warehouse?"
 /** Whether the peer asks at once or only when its task is read, and how it takes being told to stop. */
 let peer: { asks: "at once" | "when read"; stops: boolean }
 let stopped = false
+/** The id it gives its task, and its own word for how the task stands. */
+let given: { id: string; word?: string }
+/** The ids it was told to stop. */
+let cancelled: string[] = []
 /** What it was asked to do, in order. */
 let asked: string[] = []
 
@@ -51,19 +56,23 @@ const server = createServer((request, response) => {
   let body = ""
   request.on("data", (d) => (body += d))
   request.on("end", () => {
-    const { id, method } = JSON.parse(body) as { id: unknown; method: string }
+    const { id, method, params } = JSON.parse(body) as { id: unknown; method: string; params: { id?: string } }
     asked.push(method)
     const answer = (result: object) => response.end(JSON.stringify({ jsonrpc: "2.0", id, ...result }))
     if (method === "CancelTask" && !peer.stops) return answer({ error: { code: -32002, message: "no" } })
-    if (method === "CancelTask") stopped = true
+    if (method === "CancelTask") {
+      stopped = true
+      cancelled.push(params.id!)
+    }
     const state = stopped
       ? "TASK_STATE_CANCELED"
       : method === "SendMessage" && peer.asks === "when read"
       ? "TASK_STATE_WORKING"
       : "TASK_STATE_INPUT_REQUIRED"
     const task = {
-      id: "task-1",
+      id: given.id,
       contextId: "c-1",
+      ...(given.word === undefined ? {} : { metadata: { status: given.word } }),
       status: { state, message: { messageId: "q", role: "ROLE_AGENT", parts: [{ text: QUESTION }] } }
     }
     return answer({ result: method === "SendMessage" ? { task } : task })
@@ -94,6 +103,8 @@ beforeEach(() => {
   peer = { asks: "when read", stops: true }
   stopped = false
   asked = []
+  cancelled = []
+  given = { id: "task-1" }
 })
 
 /** The worker's own client of the peer. */
@@ -129,7 +140,8 @@ const run = async (peers: Layer.Layer<Peers> = overHttp()) => {
   )
   const events: RunEvent[] = []
   const audit: Array<{ step: string; outcome: string }> = []
-  const { activities, dispose, ready } = createRuntimeActivities(runtimeLayer({
+  const logged: string[] = []
+  const layer = runtimeLayer({
     tenant: "acme",
     registry,
     policy: CedarPolicyLive,
@@ -149,7 +161,9 @@ const run = async (peers: Layer.Layer<Peers> = overHttp()) => {
       audit: async (e) => void audit.push(e),
       event: async (e) => void events.push(e)
     })
-  }))
+  })
+  const logger = Logger.layer([Logger.map(Logger.formatJson, (line) => void logged.push(line))])
+  const { activities, dispose, ready } = createRuntimeActivities(Layer.merge(layer, logger))
   await ready
   const taskQueue = `asks-${randomUUID()}`
   const worker = await Worker.create({ connection: native, taskQueue, workflowsPath, activities })
@@ -161,7 +175,7 @@ const run = async (peers: Layer.Layer<Peers> = overHttp()) => {
         args: [{ agentId: "orders", tenant: "acme", requester: "dave", input: {} }]
       })
     )
-    return { result, audit, record: events.find((e) => e.kind === "peer") }
+    return { result, audit, logged: logged.join("\n"), record: events.find((e) => e.kind === "peer") }
   } finally {
     await dispose()
   }
@@ -214,5 +228,38 @@ describe("a run whose peer asks for input", () => {
     })))
     expect(record).toMatchObject(withQuestion)
     expect(asked).toEqual(["SendMessage", "GetTask"])
+  }, 60_000)
+})
+
+const noted = (audit: ReadonlyArray<{ step: string; outcome: string }>) =>
+  audit.find((a) => a.step === "peer:stock")?.outcome
+
+describe("the id a peer gives its task", () => {
+  it.each([
+    ["a UUID", "0b6f3c1e-9f0a-4c55-8d0e-2f1a7b9c4d10"],
+    ["a run of ours", `a2a-${"j".repeat(63)}-${"0".repeat(32)}`],
+    ["every sign that is taken", "A.b_c:d~e-9"],
+    ["128 characters", "x".repeat(128)]
+  ])("is named in the audit when it looks like one: %s", async (_, id) => {
+    given = { id }
+    const { audit, record } = await run()
+    expect(noted(audit)).toBe(`task ${id}`)
+    expect(record).toMatchObject({ taskId: id })
+  }, 60_000)
+
+  it.each([
+    ["words", "secret-stock-77 is in warehouse 4"],
+    ["a line of its own", "task-1\nsecret-stock-77"],
+    ["an address", "https://secret-stock-77.test/t"],
+    ["129 characters", "secret-stock-77".padEnd(129, "x")],
+    ["a sign at its start", "-secret-stock-77"]
+  ])("is not named otherwise, but kept as it is for the record and the peer: %s", async (_, id) => {
+    // Its own word for how it stands is its own text too.
+    given = { id, word: "secret-stock-word" }
+    const { audit, logged, record } = await run()
+    expect(noted(audit)).toBe("task with an id that is not named here (the run's record holds it)")
+    expect(`${JSON.stringify(audit)} ${logged}`).not.toContain("secret-stock")
+    expect(record).toMatchObject({ taskId: id, ...withQuestion })
+    expect(cancelled).toEqual([id])
   }, 60_000)
 })
