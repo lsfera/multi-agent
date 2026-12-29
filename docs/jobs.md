@@ -313,7 +313,12 @@ served on the hook port beside the webhooks. The plan and what is not built yet:
   removing `a2a` from the job, ends that access. A run that ended without reporting it is `failed` (`escalated`).
 - **Bounds.** `metadata.hops` (1 if absent) is refused above 3, and the run starts that deep; `metadata.maxTokens` lowers
   the run's token limit, never raises it. Rate and concurrent runs are limited per job (the rate is counted in
-  each API process, the runs in the store).
+  each API process, the runs in the store). Reading is limited too, for each client of a job in each API process:
+  `ListTasks` 60 a minute, `GetTask` 600, each counted apart from the other and from new messages. A call over a rate
+  is told `busy: rate limit: try again shortly`, and the same call later may be taken. A refusal that is only for now, a
+  rate or any other, comes with the protocol's code for invalid parameters (`-32602`): the prefix `busy: ` is what says to
+  try again. A `SendMessage` that names a task (`taskId`) reads it first and counts as a `GetTask`. `CancelTask`, a
+  repeated message and the card are not held to a rate.
 
 ## Asking a peer
 
@@ -353,10 +358,13 @@ Development and the demos have none of it.
   `escalated`. A peer of ours that is at a limit says `busy`, having started nothing, and is asked again until the
   timeout.
 - **Fail closed.** A peer that is not reached, fails in a way it does not explain, or takes longer than its timeout ends
-  the run `escalated`; it is told to stop. So does a peer that asks for input, at once: no agent here can answer, so
-  what it asked is put on the record for a person. One that asks for a sign-in (`auth required`) is waited for, as it
-  may get one from someone over there and go on. Stopping our run stops its task. A trial stops before asking. An
-  agent with peers may hold no `restricted` tool, and neither may any of its team.
+  the run `escalated`; it is told to stop. So does a peer that asks for input, at once: no agent here can answer, so the
+  question is put on the record for a person, and then the peer is told to stop. One that asks for a sign-in
+  (`auth required`) is waited for, as it may get one from someone over there and go on. Stopping our run stops its task,
+  which is then on record too: as the peer says it ended, when that was read or it answers the stop with it,
+  `cancelled` when it is at work still and took the stop, and `escalated` when it refused or did not answer, as what it
+  did is not known. A trial stops before asking. An agent with peers may hold no
+  `restricted` tool, and neither may any of its team.
 - **Policy** decides each peer asked, by its classification and capability. A member of a team cannot have peers.
 - **Versions.** The peer is part of the release, so a change to it makes a job's admission stale, and the admission
   lists where the agent sends tasks. What the other platform does behind its address is not pinned.

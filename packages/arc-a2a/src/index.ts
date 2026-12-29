@@ -77,6 +77,7 @@ export const failureKind = (e: unknown): string => {
     return `it answered with the error ${name ? `${name} (${code})` : `code ${code}`}`
   }
   if (e instanceof UnusableCard) return `its card ${e.why}`
+  if (e instanceof TaskWithoutId) return "it answered with a task that has no id"
   return unanswered(e) ?? (e instanceof Error ? `the call failed (${e.constructor.name})` : "the call failed")
 }
 
@@ -359,6 +360,14 @@ const answerOf = (parts: JsonParts, text: string): Record<string, unknown> | und
   return text ? { text } : undefined
 }
 
+/** A task sent that cannot be read or stopped later, and that the record would not take: no answer that can be used. */
+class TaskWithoutId extends Error {
+  constructor() {
+    super("the peer's task has no id")
+    this.name = "TaskWithoutId"
+  }
+}
+
 /** A peer may answer a simple request with a message and no task: that is its answer, and the end. */
 const fromMessage = (message: Message): A2aTask => {
   const json = Message.toJSON(message) as {
@@ -379,14 +388,17 @@ const fromMessage = (message: Message): A2aTask => {
   }
 }
 
-const fromTask = (task: Task): A2aTask => {
+/** `asked`: the id a read or a stop asked for, which is the task's when the answer names none. */
+const fromTask = (task: Task, asked?: string): A2aTask => {
   const json = Task.toJSON(task) as {
-    id: string
+    id?: string
     contextId?: string
     status?: { state?: string; timestamp?: string; message?: { parts?: JsonParts } }
     artifacts?: Array<{ parts?: JsonParts }>
     metadata?: Record<string, unknown>
   }
+  const taskId = json.id || asked
+  if (!taskId) throw new TaskWithoutId()
   const state = (Object.keys(STATE) as A2aState[]).find((s) => STATE[s] === json.status?.state)
   const results = json.artifacts?.flatMap((a) => a.parts ?? []) ?? []
   const said = json.status?.message?.parts ?? []
@@ -397,7 +409,7 @@ const fromTask = (task: Task): A2aTask => {
     ? answerOf(said, textOf(said)) ?? answerOf(results, textOf(results))
     : answerOf(results, text)
   return {
-    id: json.id,
+    id: taskId,
     contextId: json.contextId ?? "",
     // A state not named above is not an end: submitted, and one this side does not know. So is auth required, on
     // purpose: the peer may get the permission from someone over there and go on by itself, and the protocol (7.6)
@@ -466,9 +478,9 @@ export const a2aClient = async (
       })
       return "messageId" in answer ? fromMessage(answer) : fromTask(answer)
     },
-    get: async (id: string): Promise<A2aTask> => fromTask(await client.getTask({ tenant: "", id })),
+    get: async (id: string): Promise<A2aTask> => fromTask(await client.getTask({ tenant: "", id }), id),
     cancel: async (id: string): Promise<A2aTask> =>
-      fromTask(await client.cancelTask({ tenant: "", id, metadata: undefined }))
+      fromTask(await client.cancelTask({ tenant: "", id, metadata: undefined }), id)
   }
 }
 export type A2aClient = Awaited<ReturnType<typeof a2aClient>>

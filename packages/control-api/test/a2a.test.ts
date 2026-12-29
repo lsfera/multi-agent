@@ -1,12 +1,14 @@
-import { a2aClient } from "@agent-platform/arc-a2a"
+import { a2aClient, isBusy } from "@agent-platform/arc-a2a"
 import { type SecretStore, staticSecrets } from "@agent-platform/arc-config"
 import { serve } from "@hono/node-server"
-import { Effect } from "effect"
+import { Clock, Effect, ManagedRuntime } from "effect"
+import { TestClock } from "effect/testing"
 import { createHash } from "node:crypto"
 import { afterEach, describe, expect, it } from "vitest"
-import { createApp, createHookApp, decodeJob, demoUsers, DevAuthenticator, type Scopes } from "../src"
-import { runId } from "../src/domain/ids"
+import { createApp, createHookApp, decodeJob, demoUsers, DevAuthenticator, type Scopes, TokenBuckets } from "../src"
+import { runId, tenantId } from "../src/domain/ids"
 import type { JobView, Run } from "../src/domain/types"
+import { createA2aRoutes } from "../src/edge/a2a"
 import type { Store } from "../src/store/store"
 import { freshStore } from "./support/store"
 import { freshTemporal } from "./support/temporal"
@@ -48,8 +50,16 @@ const stores: Array<() => Promise<unknown>> = []
 afterEach(() => Promise.all(stores.splice(0).map((close) => close())))
 
 const setup = async (
-  { wrap = (s) => s, keys = secrets, ...a2a }: {
+  { wrap = (s) => s, keys = secrets, clock, ratePerMinute = job.a2a.ratePerMinute, tenant = job.tenant, ...a2a }: {
+    /** Whose the jobs are. */
+    tenant?: string
     waitMs?: number
+    listsPerMinute?: number
+    getsPerMinute?: number
+    /** The jobs' own limit of new calls. */
+    ratePerMinute?: number
+    /** The clock the A2A server reads, in place of the machine's. */
+    clock?: Clock.Clock
     maxWaiting?: number
     waitingPerClient?: number
     wrap?: (s: Store) => Store
@@ -58,9 +68,16 @@ const setup = async (
 ) => {
   const { close, store } = await freshStore({ sample: true })
   stores.push(close)
-  const devAuth = new DevAuthenticator("test-secret", demoUsers)
+  // The demo's users have no manager in globex.
+  const manager = tenant === job.tenant ? "mia" : "gina"
+  const devAuth = new DevAuthenticator("test-secret", [
+    ...demoUsers,
+    { id: "gina", tenant: tenantId("globex"), roles: ["manager"], displayName: "Gina (manager)" }
+  ])
   const { controller, probe } = await freshTemporal()
-  const jobs = await Promise.all([job, other].map((j) => Effect.runPromise(decodeJob(j))))
+  const jobs = await Promise.all(
+    [job, other].map((j) => Effect.runPromise(decodeJob({ ...j, tenant, a2a: { ...j.a2a, ratePerMinute } })))
+  )
   const app = createApp({ store: wrap(store), auth: devAuth, devAuth, controller, jobs, scopes, ingestToken: "ingest" })
   const hooks = createHookApp({
     jobs,
@@ -70,7 +87,10 @@ const setup = async (
     scopes,
     run: app.run,
     health: app.health,
-    a2a: { api: app.runApi, ...a2a }
+    a2a: {
+      api: clock ? (program) => app.runApi(Effect.provideService(program, Clock.Clock, clock)) : app.runApi,
+      ...a2a
+    }
   })
   const call = (method: string, path: string, user: string, body?: unknown) =>
     app.request(path, {
@@ -82,7 +102,7 @@ const setup = async (
     method: "POST",
     headers: { "x-ingest-token": "ingest", "content-type": "application/json" },
     body: JSON.stringify({
-      tenant: "acme",
+      tenant,
       id: "stock",
       name: "Stock",
       description: "Stock",
@@ -94,9 +114,9 @@ const setup = async (
   })
   expect(registered.status).toBe(200)
   const admit = async (id = "stock-check") => {
-    const jobs = await (await call("GET", "/api/jobs", "mia")).json() as JobView[]
+    const jobs = await (await call("GET", "/api/jobs", manager)).json() as JobView[]
     const { release } = jobs.find((j) => j.id === id)!
-    const res = await call("POST", `/api/jobs/${id}/admit`, "mia", { release, view: [], edit: [], run: [] })
+    const res = await call("POST", `/api/jobs/${id}/admit`, manager, { release, view: [], edit: [], run: [] })
     expect(res.status).toBe(200)
   }
   const fetchImpl =
@@ -421,6 +441,156 @@ describe("listing tasks", () => {
     }
     // A client of the tenant that this job does not name.
     expect((await rpc(t, {}, { job: "stock-check", token: "audit-token" })).error?.code).toBe(-32001)
+  })
+})
+
+describe("reading tasks too often", () => {
+  const BUSY = "busy: rate limit: try again shortly"
+  type Said = { error?: { message: string } }
+  const rpc = async (
+    t: Setup,
+    method: "GetTask" | "ListTasks" | "SendMessage",
+    params: object = {},
+    { job = "other-job", token = "ordering-token" } = {}
+  ) =>
+    await (await t.hooks.request(`/a2a/${job}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "a2a-version": "1.0" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })
+    })).json() as Said
+  const said = async (answer: Promise<Said>) => (await answer).error?.message ?? "ok"
+
+  /** An API that reads a clock the test moves, with a note of what is read of tasks from its store. */
+  const limited = async (options: Parameters<typeof setup>[0]) => {
+    const time = ManagedRuntime.make(TestClock.layer())
+    stores.push(() => time.dispose())
+    await time.runPromise(TestClock.setTime(Date.now()))
+    const reads: string[] = []
+    const t = await setup({
+      ...options,
+      clock: await time.runPromise(Clock.Clock),
+      wrap: (s) => ({
+        ...s,
+        getRun: (id) => (reads.push("getRun"), s.getRun(id)),
+        listA2aTasks: (query) => (reads.push("listA2aTasks"), s.listA2aTasks(query)),
+        listRunEvents: (id) => (reads.push("listRunEvents"), s.listRunEvents(id))
+      })
+    })
+    await t.admit("other-job")
+    const client = await t.client("ordering-token", "other-job")
+    const later = (seconds: number) => time.runPromise(TestClock.adjust(`${seconds} seconds`))
+    return { t, client, reads, later }
+  }
+
+  it("is refused past the limit of ListTasks, before anything is read", async () => {
+    const { client, reads, t } = await limited({ listsPerMinute: 2 })
+    await client.send(t.send())
+    for (let i = 0; i < 2; i++) expect(await said(rpc(t, "ListTasks"))).toBe("ok")
+    const before = reads.length
+    expect(before).toBeGreaterThan(0)
+    expect(await said(rpc(t, "ListTasks"))).toBe(BUSY)
+    expect(await said(rpc(t, "ListTasks", { includeArtifacts: true }))).toBe(BUSY)
+    expect(reads.slice(before)).toEqual([])
+  })
+
+  it("is refused past the limit of GetTask, whether or not there is such a task", async () => {
+    const { client, reads, t } = await limited({ getsPerMinute: 2 })
+    const { id } = await client.send(t.send())
+    for (let i = 0; i < 2; i++) expect((await client.get(id)).state).toBe("working")
+    const before = reads.length
+    // As our own client is told it: a refusal that is only for now.
+    expect(isBusy(await client.get(id).catch((e: unknown) => e))).toBe(true)
+    for (const asked of [id, `a2a-other-job-${"0".repeat(32)}`, "run-1"]) {
+      expect(await said(rpc(t, "GetTask", { id: asked }))).toBe(BUSY)
+    }
+    expect(reads.slice(before)).toEqual([])
+  })
+
+  it("counts ListTasks, GetTask, new messages and each client apart", async () => {
+    const { client, t } = await limited({ listsPerMinute: 1, getsPerMinute: 1, ratePerMinute: 1 })
+    const { id } = await client.send(t.send("m-1"))
+    await expect(client.send(t.send("m-2"))).rejects.toThrow(BUSY)
+    expect(await said(rpc(t, "ListTasks"))).toBe("ok")
+    expect(await said(rpc(t, "ListTasks"))).toBe(BUSY)
+    expect(await said(rpc(t, "GetTask", { id }))).toBe("ok")
+    expect(await said(rpc(t, "GetTask", { id }))).toBe(BUSY)
+    // Another client of the job, and the same client of another job, have their own.
+    expect(await said(rpc(t, "ListTasks", {}, { token: "audit-token" }))).toBe("ok")
+    expect(await said(rpc(t, "GetTask", { id }, { token: "audit-token" }))).toBe("no such task")
+    expect(await said(rpc(t, "ListTasks", {}, { job: "stock-check" }))).toBe("ok")
+  })
+
+  // A console job that was deleted leaves its id free for another tenant, in a process that still counts its calls.
+  it("counts each tenant's apart, also under a job id and a client name another had", async () => {
+    const limits = { listsPerMinute: 1, getsPerMinute: 1 }
+    const acme = await setup({ ...limits, ratePerMinute: 1 })
+    const globex = await setup({ ...limits, ratePerMinute: 1, tenant: "globex" })
+    await acme.admit("other-job")
+    await globex.admit("other-job")
+    const message = (messageId: string) => ({
+      message: { messageId, role: "ROLE_USER", parts: [{ data: { sku: "A-1" } }] },
+      metadata: { hops: 1 }
+    })
+    const buckets = new TokenBuckets()
+    const served = [
+      [createA2aRoutes({ ...limits, api: acme.app.runApi, secrets, buckets }), "ordering-token"],
+      [createA2aRoutes({ ...limits, api: globex.app.runApi, secrets, buckets }), "globex-token"]
+    ] as const
+    for (const [routes, token] of served) {
+      const t = { ...acme, hooks: routes }
+      expect(await said(rpc(t, "SendMessage", message("m-1"), { token }))).toBe("ok")
+      expect(await said(rpc(t, "SendMessage", message("m-2"), { token }))).toBe(BUSY)
+      for (const [method, params] of [["ListTasks", {}], ["GetTask", { id: "run-1" }]] as const) {
+        const first = method === "ListTasks" ? "ok" : "no such task"
+        expect(await said(rpc(t, method, params, { token }))).toBe(first)
+        expect(await said(rpc(t, method, params, { token }))).toBe(BUSY)
+      }
+    }
+  })
+
+  it("lets reads through again as time passes", async () => {
+    const { client, later, t } = await limited({ listsPerMinute: 2, getsPerMinute: 2 })
+    const { id } = await client.send(t.send())
+    const reads = [() => said(rpc(t, "ListTasks")), () => said(rpc(t, "GetTask", { id }))]
+    for (const read of reads) expect([await read(), await read(), await read()]).toEqual(["ok", "ok", BUSY])
+    await later(29)
+    for (const read of reads) expect(await read()).toBe(BUSY)
+    await later(1)
+    for (const read of reads) expect([await read(), await read()]).toEqual(["ok", BUSY])
+  })
+
+  it("never keeps a task from being cancelled, or a repeated message from its answer", async () => {
+    const { client, t } = await limited({ listsPerMinute: 1, getsPerMinute: 1, ratePerMinute: 1 })
+    const { id } = await client.send(t.send())
+    await rpc(t, "ListTasks")
+    await client.get(id)
+    expect(await said(rpc(t, "ListTasks"))).toBe(BUSY)
+    expect(await said(rpc(t, "GetTask", { id }))).toBe(BUSY)
+    for (let i = 0; i < 2; i++) expect((await client.send(t.send())).id).toBe(id)
+    for (let i = 0; i < 2; i++) await client.cancel(id)
+    expect((await t.probe.signals(runId(id), "kill")).length).toBeGreaterThan(0)
+    expect(await t.cardStatus("ordering-token", "other-job")).toBe(200)
+  })
+
+  it("tells a client the job does not name what it always did, however often it asks", async () => {
+    const { t } = await limited({ listsPerMinute: 1, getsPerMinute: 1 })
+    const theirs = { job: "stock-check", token: "audit-token" }
+    for (let i = 0; i < 3; i++) {
+      expect(await said(rpc(t, "ListTasks", {}, theirs))).toBe("no such task")
+      expect(await said(rpc(t, "GetTask", { id: "run-1" }, theirs))).toBe("no such task")
+    }
+  })
+
+  it("takes 60 lists and 600 reads of a task a minute unless told otherwise", async () => {
+    const { t } = await limited({})
+    const many = async (most: number, method: "GetTask" | "ListTasks", params: object) => {
+      const answers: string[] = []
+      for (let i = 0; i <= most; i++) answers.push(await said(rpc(t, method, params)))
+      expect(answers.filter((a) => a !== BUSY)).toHaveLength(most)
+      expect(answers.at(-1)).toBe(BUSY)
+    }
+    await many(60, "ListTasks", {})
+    await many(600, "GetTask", { id: "run-1" })
   })
 })
 

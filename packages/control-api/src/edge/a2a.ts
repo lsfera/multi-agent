@@ -58,6 +58,10 @@ export interface A2aDeps {
   /** Where callers reach this server, for the card's address. Unset: taken from the request. */
   publicUrl?: string | undefined
   buckets?: TokenBuckets
+  /** How many `ListTasks` a minute a client of a job has, in place of `LISTS_PER_MINUTE`. */
+  listsPerMinute?: number | undefined
+  /** How many `GetTask` a minute, in place of `GETS_PER_MINUTE`. */
+  getsPerMinute?: number | undefined
   /** How long at most a `SendMessage` that waits is held, in place of `WAIT_MS`. */
   waitMs?: number | undefined
   /** How many calls at most wait at once, in place of `MAX_WAITING`. */
@@ -83,6 +87,17 @@ const LAST_READ_MS = 3_000
 /** How often a waiting call reads its run again. */
 const POLL_MS = 1_000
 const MAX_BODY = 64 * 1024
+/**
+ * Reads of tasks a minute, for each client of a job, in each API process. Each page of a list counts all of the client's
+ * tasks, 0.2 to 0.4 s with 400,000 of them: at one a second on average, one client keeps less than half of one database
+ * connection busy.
+ */
+const LISTS_PER_MINUTE = 60
+/**
+ * Reading one task costs little, and a caller reads each of its tasks until it ends, ours after 1 s, 2 s, 4 s and so on:
+ * ten a second leaves room for many tasks at once.
+ */
+const GETS_PER_MINUTE = 600
 /** A page with answers reads the record of each of its runs, which can be large: fewer of them, a few at a time. */
 const MAX_WITH_ARTIFACTS = 20
 const ARTIFACT_READS = 4
@@ -327,8 +342,8 @@ const send = (
       )
     }
     const nowMs = yield* Clock.currentTimeMillis
-    if (buckets.take(`a2a:${job.id}:${client}`, a2a.ratePerMinute, nowMs) > 0) {
-      return yield* busy("rate limit: try again shortly")
+    if (buckets.take(`a2a:${job.tenant}/${job.id}:${client}`, a2a.ratePerMinute, nowMs) > 0) {
+      return yield* busy(RATE_LIMITED)
     }
     // A text is the value of the one string a job takes, when it takes just that.
     const [only, ...more] = Object.entries(a2a.input)
@@ -390,8 +405,20 @@ const following = ({ a2a, client, job }: Caller) =>
     }
   })
 
+const RATE_LIMITED = "rate limit: try again shortly"
+
 /** A limit reached: the same call later may be taken. */
 class Busy extends Data.TaggedError("Busy")<{ readonly reason: string }> {}
+
+/** One of so many a minute of this kind for the caller of this job, or a refusal. */
+const paced = ({ client, job }: Caller, kind: "list" | "get", perMinute: number, buckets: TokenBuckets) =>
+  Effect.flatMap(
+    Clock.currentTimeMillis,
+    (now) =>
+      buckets.take(`a2a-${kind}:${job.tenant}/${job.id}:${client}`, perMinute, now) > 0
+        ? Effect.fail(new Busy({ reason: RATE_LIMITED }))
+        : Effect.void
+  )
 
 /** The program's typed refusals, said as the protocol says them. */
 const asRefusal = <A, E, R>(program: Effect.Effect<A, E, R>) =>
@@ -519,9 +546,22 @@ const opsFor = (d: A2aDeps, caller: Caller, buckets: TokenBuckets, patience: Pat
       // Outside the job's turn: the other calls of the job go on meanwhile.
       return run(awaited(caller, task, patience, d.secrets))
     },
+    // Who may follow is said first, and the rate before anything of a task is read: a refusal says nothing of any.
     get: (id) =>
-      run(following(caller).pipe(Effect.andThen(ownRun(caller, id)), Effect.flatMap((r) => taskOf(caller, r)))),
-    list: (request) => run(following(caller).pipe(Effect.andThen(list(caller, request)))),
+      run(
+        following(caller).pipe(
+          Effect.andThen(paced(caller, "get", d.getsPerMinute ?? GETS_PER_MINUTE, buckets)),
+          Effect.andThen(ownRun(caller, id)),
+          Effect.flatMap((r) => taskOf(caller, r))
+        )
+      ),
+    list: (request) =>
+      run(
+        following(caller).pipe(
+          Effect.andThen(paced(caller, "list", d.listsPerMinute ?? LISTS_PER_MINUTE, buckets)),
+          Effect.andThen(list(caller, request))
+        )
+      ),
     cancel: (id) =>
       run(Effect.gen(function*() {
         yield* following(caller)

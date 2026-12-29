@@ -8,7 +8,7 @@ import {
   ServerCallContext
 } from "@a2a-js/sdk/server"
 import { describe, expect, it } from "vitest"
-import { a2aClient } from "../src/index"
+import { a2aClient, failureKind, isBusy, isRefusal } from "../src/index"
 
 // Our client against an agent that is not ours: the server of the protocol's own SDK, which does what ours leaves out
 // (it keeps a request until the task has ended, unless asked not to) and answers as agents elsewhere do.
@@ -197,5 +197,37 @@ describe("a peer that is not ours", () => {
     expect(task).toMatchObject({ state: "working", status: state })
     expect(task.output).toBeUndefined()
     expect((await client.get(task.id)).state).toBe("working")
+  })
+})
+
+describe("a task without an id", () => {
+  /** A peer that answers every call with a task at work, with these fields and no others that name it. */
+  const answering = (fields: object) =>
+    a2aClient({
+      cardUrl: CARD,
+      token: "t",
+      fetchImpl: (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const request = new Request(input, init)
+        if (request.method === "GET") return Response.json(AgentCard.toJSON(stockCard))
+        const { id, method } = await request.json() as { id: unknown; method: string }
+        const task = { contextId: "secret-context", status: { state: "TASK_STATE_WORKING" }, ...fields }
+        return Response.json({ jsonrpc: "2.0", id, result: method === "SendMessage" ? { task } : task })
+      }) as typeof fetch
+    })
+
+  const without = [["empty", { id: "" }], ["absent", {}]] as const
+
+  it.each(without)("is no answer to a send, as it cannot be read or stopped: %s", async (_, fields) => {
+    const failure = await (await answering(fields)).send(ask).then(() => undefined, (e: unknown) => e)
+    expect(failureKind(failure)).toBe("it answered with a task that has no id")
+    // Whether it acted is not known.
+    expect([isRefusal(failure), isBusy(failure)]).toEqual([false, false])
+  })
+
+  it.each(without)("is the task asked for when a read or a stop is answered so: %s", async (_, fields) => {
+    const client = await answering(fields)
+    for (const call of [() => client.get("t-1"), () => client.cancel("t-1")]) {
+      expect(await call()).toMatchObject({ id: "t-1", state: "working" })
+    }
   })
 })

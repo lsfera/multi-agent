@@ -42,7 +42,14 @@ const EXPECTED = [
   "member-rejected",
   "member-stopped-while-waiting",
   "peer-approved-by-b",
+  "peer-asks-for-input",
+  // A worker of after "peer-asks-stop" read the question, the workflow of before it went on: the peer was not told to
+  // stop. Not recordable again.
+  "earlier-peer-asked-for-input",
   "peer-stopped-with-its-caller",
+  // The same scenario under the workflow of before "peer-stopped-recorded", which kept no record of the peer's task. Not
+  // recordable again.
+  "earlier-peer-stopped-with-its-caller",
   "peer-gives-up-after-its-time",
   "stopped-while-thinking",
   "stopped-while-waiting-for-its-turn",

@@ -491,6 +491,8 @@ describe("an agent asking a peer on another platform", () => {
     await run.signal("kill")
     expect(await run.result()).toMatchObject({ status: "cancelled" })
     await keepHistory(temporalClient, "ask-3", "peer-stopped-with-its-caller")
+    expect((await callerDetail("ask-3")).events.find((e: any) => e.kind === "peer"))
+      .toMatchObject({ peer: "billing", taskId: task, status: "cancelled" })
     await vi.waitFor(async () => expect(await statusOnB(task)).toBe("cancelled"), { timeout: 60_000 })
     expect(travel.invoices.size).toBe(0)
   }, 180_000)
@@ -515,6 +517,7 @@ describe("an agent asking a peer on another platform", () => {
     // Its time is an hour: nothing of it is waited.
     expect(await run.result()).toMatchObject({ status: "escalated" })
     expect(askingCalls).toEqual(["SendMessage", "CancelTask"])
+    await keepHistory(temporalClient, "ask-7", "peer-asks-for-input")
     expect((await callerDetail("ask-7")).events.find((e: any) => e.kind === "peer"))
       .toMatchObject({ peer: "asking", taskId: "asked-1", status: "escalated", output: { text: "Which traveller?" } })
   }, 60_000)
