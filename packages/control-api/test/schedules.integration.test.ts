@@ -112,6 +112,13 @@ describe("Temporal schedules and manual starts", () => {
     const scheduled = (job: typeof keep) => ({ job, approvalWaivers: [], release: { id: "sha256:r" } })
     await run(controller.syncSchedules([scheduled(keep), scheduled(paused)]))
     expect((await run(controller.scheduleStates([paused.id], acme)))[paused.id]?.paused).toBe(true)
+    // Temporal's list of schedules lags: a reconcile deletes only what it names.
+    const client = new Client({ connection: await Connection.connect({ address }) })
+    await vi.waitFor(async () => {
+      const ids: string[] = []
+      for await (const s of client.schedule.list()) ids.push(s.scheduleId)
+      expect(ids).toContain(`job-${paused.id}`)
+    }, { timeout: 30_000, interval: 200 })
     await run(controller.syncSchedules([scheduled(keep)]))
     expect(await run(controller.scheduleStates([paused.id], acme))).toEqual({})
     expect(Object.keys(await run(controller.scheduleStates([keep.id], acme)))).toEqual([keep.id])

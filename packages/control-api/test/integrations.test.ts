@@ -547,15 +547,14 @@ describe("a job whose agent reads an API", () => {
   it("leaves the catalog when the integration is changed in place, and comes back once admitted", async () => {
     const t = await admitted()
     expect((await t.view()).integrations[0]!.usedBy).toEqual(["refund-agent"])
-    // Temporal's list names a schedule only some time after it is made, more on a busy machine.
-    const listed = () => expect.poll(t.scheduled, { timeout: 5000 }).toEqual(["parcels-daily"])
-    await listed()
+    // In a namespace made just now, Temporal answers about a schedule only seconds later (its own worker for the
+    // namespace takes a while to start), so this is one read that waits, not a poll with a limit of its own.
+    expect(await t.scheduled()).toEqual(["parcels-daily"])
     const words = [{ id: "getParcel", description: "Other", classification: "internal" }]
     expect((await t.change({ document: undefined, operations: words })).status).toBe(200)
     expect([await t.status(), await t.scheduled(), await t.run()]).toEqual(["stale", [], 403])
     await t.admit()
-    await listed()
-    expect([await t.status(), await t.run()]).toEqual(["admitted", 200])
+    expect([await t.status(), await t.scheduled(), await t.run()]).toEqual(["admitted", ["parcels-daily"], 200])
     // Its agent is in git, and names the tool that would go.
     const gone = await t.change({ operations: [{ ...words[0], id: "listParcels" }] })
     expect(await t.reason(gone)).toBe(

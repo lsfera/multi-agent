@@ -49,7 +49,9 @@ describe("telemetry", () => {
   it("removes error messages and causes from failed spans", async () => {
     const c = await collector()
     const env = ConfigProvider.fromUnknown({ OTEL_EXPORTER_OTLP_ENDPOINT: c.url, OTEL_TRACES_EXPORTER: "otlp" })
-    const failing = Effect.fail(new Error("card 4111 refused", { cause: new Error("password=hunter2") })).pipe(
+    // Words no trace id, span id or time can contain: those are digits and the letters a to f.
+    const error = new Error("the-card-number refused", { cause: new Error("password=the-password") })
+    const failing = Effect.fail(error).pipe(
       Effect.withSpan("arc.failing"),
       Effect.ignore
     )
@@ -62,7 +64,7 @@ describe("telemetry", () => {
     const body = c.bodies.find((b) => b.path.endsWith("/v1/traces"))!.body
     expect(body).toContain("arc.failing")
     expect(body).toContain("exception")
-    expect(body).not.toMatch(/4111|hunter2/)
+    expect(body).not.toMatch(/the-card-number|the-password/)
   })
 
   it("gives the run's root span the id the other spans name as their parent", async () => {
