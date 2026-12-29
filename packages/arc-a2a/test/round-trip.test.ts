@@ -68,15 +68,53 @@ describe("the server", () => {
     }
   )
 
-  it("speaks 1.0 only", async () => {
-    expect((await rpc("GetTask", { id: "task-1" }, "0.3")).error?.message).toContain("A2A-Version")
-    expect((await rpc("GetTask", { id: "task-1" }, "")).error).toBeDefined()
+  it.each(["1.0", "1.0.1"])("speaks 1.0, whatever its patch number (%s)", async (version) => {
+    expect((await rpc("GetTask", { id: "task-1" }, version)).error).toBeUndefined()
+  })
+
+  it.each(["0.3", "", "1", "1.1", "10.0", "1.0.x", "1.0, 1.0"])("speaks nothing else (%j)", async (version) => {
+    expect((await rpc("GetTask", { id: "task-1" }, version)).error)
+      .toMatchObject({ code: -32009, message: expect.stringContaining("A2A-Version") })
   })
 
   it("does not stream or list", async () => {
-    expect((await rpc("SendStreamingMessage", { message: { messageId: "m" } })).error).toBeDefined()
-    expect((await rpc("ListTasks", {})).error).toBeDefined()
+    expect((await rpc("SendStreamingMessage", { message: { messageId: "m" } })).error?.code).toBe(-32004)
+    expect((await rpc("ListTasks", {})).error?.code).toBe(-32004)
   })
+
+  it.each([
+    "CreateTaskPushNotificationConfig",
+    "GetTaskPushNotificationConfig",
+    "ListTaskPushNotificationConfigs",
+    "DeleteTaskPushNotificationConfig"
+  ])("says that it sends no push notifications (%s)", async (method) => {
+    const params = { taskId: "task-1", id: "c", url: "https://caller.test/hook" }
+    expect((await rpc(method, params)).error?.code).toBe(-32003)
+  })
+
+  it("takes no message for a task there is, and says so when there is none", async () => {
+    const to = (taskId: string) => ({ message: { messageId: "m", role: "ROLE_USER", parts: [{ text: "a" }], taskId } })
+    sent.length = 0
+    expect((await rpc("SendMessage", to("task-1"))).error?.code).toBe(-32004)
+    expect((await rpc("SendMessage", to("another"))).error?.code).toBe(-32001)
+    expect(sent).toEqual([])
+  })
+
+  it("refuses a context of the caller's own, and does not answer with another", async () => {
+    const message = { messageId: "m", role: "ROLE_USER", parts: [{ text: "a" }], contextId: "theirs" }
+    sent.length = 0
+    expect((await rpc("SendMessage", { message })).error)
+      .toMatchObject({ code: -32602, message: expect.stringContaining("contextId") })
+    expect(sent).toEqual([])
+  })
+
+  it.each([{ raw: "dGNr", mediaType: "image/png" }, { url: "https://caller.test/f", mediaType: "image/png" }])(
+    "takes no files (%j)",
+    async (file) => {
+      const message = { messageId: "m", role: "ROLE_USER", parts: [file] }
+      expect((await rpc("SendMessage", { message })).error?.code).toBe(-32005)
+    }
+  )
 
   it("takes one part, data or text", async () => {
     const two = { message: { messageId: "m", role: "ROLE_USER", parts: [{ text: "a" }, { text: "b" }] } }

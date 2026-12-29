@@ -351,6 +351,11 @@ const opsFor = (d: A2aDeps, caller: Caller, buckets: TokenBuckets): A2aOps => {
 const inTurn = <A, E, R>(job: Job, work: Effect.Effect<A, E, R>) =>
   Effect.flatMap(StoreTag, (s) => s.withLock(`a2a:${job.tenant}/${job.id}`, Effect.timeout(work, "60 seconds")))
 
+/** The protocol's version, as the header says it, or else the address (`?A2A-Version=1.0`): a name in any case. */
+const versionOf = (c: Context): string | undefined =>
+  c.req.header("a2a-version") ??
+    [...new URL(c.req.url).searchParams].find(([name]) => name.toLowerCase() === "a2a-version")?.[1]
+
 export function createA2aRoutes(d: A2aDeps) {
   const buckets = d.buckets ?? new TokenBuckets()
   const app = new Hono()
@@ -426,7 +431,7 @@ export function createA2aRoutes(d: A2aDeps) {
     } catch {
       return c.json({ error: "not JSON" }, 400)
     }
-    return c.json(await serveRpc(opsFor(d, caller, buckets), body, c.req.header("a2a-version")) as never)
+    return c.json(await serveRpc(opsFor(d, caller, buckets), body, versionOf(c)) as never)
   })
   return app
 }

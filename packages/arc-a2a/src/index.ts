@@ -11,6 +11,8 @@ import {
   JsonRpcTransportFactory
 } from "@a2a-js/sdk/client"
 import {
+  ContentTypeNotSupportedError,
+  PushNotificationNotSupportedError,
   RequestMalformedError,
   TaskNotCancelableError,
   TaskNotFoundError,
@@ -101,6 +103,7 @@ const refused = async <A>(run: () => Promise<A>): Promise<A> => {
 }
 
 const unsupported = () => Promise.reject(new UnsupportedOperationError("this server does not do that"))
+const noPush = () => Promise.reject(new PushNotificationNotSupportedError("this server sends no push notifications"))
 
 const handlerFor = (ops: A2aOps): A2ARequestHandler =>
   ({
@@ -108,7 +111,16 @@ const handlerFor = (ops: A2aOps): A2ARequestHandler =>
       refused(async () => {
         const message = params.message
         if (!message?.messageId) throw new A2aRefusal("invalid", "a message with a messageId is needed")
-        if (message.taskId) throw new A2aRefusal("invalid", "a task takes no further messages")
+        if (message.taskId) {
+          // One that is not there, or not the caller's, is said to be so first.
+          await ops.get(message.taskId)
+          throw new UnsupportedOperationError("a task takes no further messages")
+        }
+        // Each task has a context of its own. The protocol wants a caller's refused rather than quietly replaced.
+        if (message.contextId) throw new A2aRefusal("invalid", "a task here has its own context: send no contextId")
+        if (message.parts.some((p) => p.content?.$case === "raw" || p.content?.$case === "url")) {
+          throw new ContentTypeNotSupportedError("send data or text: this server takes no files")
+        }
         const part = message.parts.length === 1 ? message.parts[0]?.content : undefined
         if (part?.$case !== "data" && part?.$case !== "text") {
           throw new A2aRefusal("invalid", "send one part, data or text")
@@ -134,15 +146,19 @@ const handlerFor = (ops: A2aOps): A2ARequestHandler =>
       throw new UnsupportedOperationError("this server does not stream")
     },
     listTasks: unsupported,
-    createTaskPushNotificationConfig: unsupported,
-    getTaskPushNotificationConfig: unsupported,
-    listTaskPushNotificationConfigs: unsupported,
-    deleteTaskPushNotificationConfig: unsupported
+    createTaskPushNotificationConfig: noPush,
+    getTaskPushNotificationConfig: noPush,
+    listTaskPushNotificationConfigs: noPush,
+    deleteTaskPushNotificationConfig: noPush
   }) as unknown as A2ARequestHandler
 
-/** Answers one JSON-RPC request. `version` is the `A2A-Version` header: only 1.0 is spoken. */
+/** Is this the version spoken here? A patch number says nothing of the protocol, so 1.0.1 is 1.0. */
+const isSpoken = (version: string | undefined): boolean =>
+  version?.match(/^(\d+\.\d+)(?:\.\d+)?$/)?.[1] === PROTOCOL_VERSION
+
+/** Answers one JSON-RPC request. `version` is what the caller gave as `A2A-Version`: only 1.0 is spoken. */
 export const serveRpc = async (ops: A2aOps, body: unknown, version: string | undefined): Promise<object> => {
-  if (version !== PROTOCOL_VERSION) {
+  if (!isSpoken(version)) {
     const id = isObject(body) && (typeof body.id === "string" || typeof body.id === "number") ? body.id : null
     return {
       jsonrpc: "2.0",
@@ -156,7 +172,7 @@ export const serveRpc = async (ops: A2aOps, body: unknown, version: string | und
   if (!isObject(body)) return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } }
   const answer = await new JsonRpcTransportHandler(handlerFor(ops)).handle(
     body,
-    new ServerCallContext({ requestedVersion: version })
+    new ServerCallContext({ requestedVersion: PROTOCOL_VERSION })
   )
   if (Symbol.asyncIterator in answer) {
     // A streaming method: ask for its first event, which is the refusal.
@@ -198,23 +214,31 @@ export const callableAt = (card: string, url: string): string => {
   return JSON.stringify({ ...read, supportedInterfaces: read.supportedInterfaces?.map((i) => ({ ...i, url })) })
 }
 
+type JsonParts = ReadonlyArray<{ readonly data?: unknown; readonly text?: unknown }>
+
+const textOf = (parts: JsonParts): string =>
+  parts.flatMap((p) => typeof p.text === "string" && p.text !== "" ? [p.text] : []).join("\n")
+
 const fromTask = (task: Task): A2aTask => {
   const json = Task.toJSON(task) as {
     id: string
     contextId?: string
-    status?: { state?: string; timestamp?: string }
-    artifacts?: Array<{ parts?: Array<{ data?: unknown }> }>
+    status?: { state?: string; timestamp?: string; message?: { parts?: JsonParts } }
+    artifacts?: Array<{ parts?: JsonParts }>
     metadata?: Record<string, unknown>
   }
   const state = (Object.keys(STATE) as A2aState[]).find((s) => STATE[s] === json.status?.state)
-  const data = json.artifacts?.flatMap((a) => a.parts ?? []).map((p) => p.data).find(isObject)
+  const results = json.artifacts?.flatMap((a) => a.parts ?? []) ?? []
+  // Without data its answer is its text, which some agents say in their last status and not as a result.
+  const text = state === "completed" ? textOf(results) || textOf(json.status?.message?.parts ?? []) : ""
+  const output = results.map((p) => p.data).find(isObject) ?? (text ? { text } : undefined)
   return {
     id: json.id,
     contextId: json.contextId ?? "",
     // A state this side does not know (submitted, input required) is not an end.
     state: state ?? "working",
     status: typeof json.metadata?.status === "string" ? json.metadata.status : json.status?.state ?? "unknown",
-    ...(data ? { output: data } : {}),
+    ...(output ? { output } : {}),
     ...(json.status?.timestamp ? { at: json.status.timestamp } : {})
   }
 }
@@ -265,7 +289,8 @@ export const a2aClient = async (
           parts: ["data" in request ? { data: request.data } : { text: request.text }],
           metadata: request.metadata
         }),
-        configuration: undefined,
+        // Unless told otherwise a peer answers once the task has ended, long after this request was given up.
+        configuration: { acceptedOutputModes: [], taskPushNotificationConfig: undefined, returnImmediately: true },
         metadata: undefined
       })
       if (!("status" in answer)) throw new Error("the peer answered with a message, not a task")

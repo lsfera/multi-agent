@@ -4,7 +4,7 @@
 | Iteration | State |
 |---|---|
 | A0 spike | Done: `@a2a-js/sdk` 1.3.0 speaks spec 1.0 and its JSON-RPC handler needs no Express. The SDK is used. |
-| A1 inbound | Built ([jobs.md](jobs.md#called-by-another-agent-a2a)). Client tokens are named in `scopes.json` (`a2aClients`), not in `service-tokens.ts`. The A2A test kit has not been run. |
+| A1 inbound | Built ([jobs.md](jobs.md#called-by-another-agent-a2a)). Client tokens are named in `scopes.json` (`a2aClients`), not in `service-tokens.ts`. The A2A test kit was run on 2026-12-29 ([below](#measured-against-the-protocol)). |
 | A2 outbound | Built ([jobs.md](jobs.md#asking-a-peer)). Two platforms tested end to end on real Temporal and Postgres. |
 | A3 console | Built: peers in the agent form and on the admission page, a job's callers in the job form, tasks asked of peers on the run page. |
 | A4 supply scenario | Built: `pnpm demo supply` ([guide](../agents/examples/supply/README.md)). The demo's files are tested on two platforms. |
@@ -64,7 +64,40 @@ Plan 1 is done); `pnpm demo supply` starts two API + worker pairs with separate 
   order awaits approval; rejection reaches the order agent; a repeated send makes one run; kill on A cancels on B; B down
   past the timeout escalates; wrong client, other tenant, unadmitted job and hop 4 are refused; over-cap order denied.
 - `pnpm -r typecheck`, `pnpm -r test`, `pnpm lint`, `pnpm format:check`, `mise run check`; the A2A test kit on A1
-  [unverified it fits this subset]. By hand: `pnpm demo supply`, approve on platform B.
+  ([below](#measured-against-the-protocol)). By hand: `pnpm demo supply`, approve on platform B.
+
+## Measured against the protocol
+On 2026-12-29, with the project's test kit ([a2a-tck](https://github.com/a2aproject/a2a-tck), commit `5e6f37c`, for
+specification 1.0.1, JSON-RPC only), questions of our own where the kit asks none, and our client against a server made
+with the protocol's SDK. The API was the real one, with its store in memory and no Temporal. The kit sends no token, so a
+proxy added it, and reported the end of runs in place of a worker: a pass that depends on a task's end says how the end
+is told, not that the server waited for it.
+
+| Kit's tests | Passed | Failed | Skipped |
+|---|---|---|---|
+| Before | 51 | 17 | 195 |
+| After the fixes of that day | 53 | 14 | 195, and 1 failed as optional |
+
+Mended: the error codes for push notifications, an unknown or ended task and a file; a patch number in the version, and
+the version in the address; a caller's `contextId`, which was replaced without a word and is now refused; and, in our
+client, a peer that answers only when the task has ended (its answer was lost after 20 s) or that answers in text (the
+text was dropped).
+
+Of the 14, five come from the job that was tried, which gives none of the answers the kit scripts. `CORE-MULTI-002a` is
+the kit's own: the rule wants a `contextId` that is not taken refused, and the test takes a refusal for a failure.
+Still open:
+
+| Gap | What it means |
+|---|---|
+| `ListTasks` is not there (5 tests) | the protocol says must |
+| `SendMessage` answers at once, also when it is not asked to; the kit does not notice | the protocol says it must wait for the end, or for a question |
+| The card has no `Cache-Control` and no `ETag` (3 tests) | the protocol says should |
+| A peer that answers with a message and not a task, or whose data is not an object | the run that asked is `escalated`, or gets no answer |
+| A peer that asks for input or a sign-in | read as working until the peer's time is up |
+
+A server that waits must come after every platform that calls it has a client that asks it not to: an older one gives up
+after 20 s. Left out by choice, as the protocol allows: streaming, push notifications, gRPC and HTTP+JSON, an extended
+card, signed cards.
 
 ## Limits
 The caller pins the peer entry, not the other side's release; peers are added in git; polling can deliver a result up to
