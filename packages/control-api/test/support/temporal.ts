@@ -1,5 +1,5 @@
 import type { JobId, RunId } from "@agent-platform/contracts"
-import { Client, Connection, WorkflowNotFoundError } from "@temporalio/client"
+import { Client, Connection, ScheduleNotFoundError, WorkflowNotFoundError } from "@temporalio/client"
 import { Effect } from "effect"
 import { randomUUID } from "node:crypto"
 import { inject } from "vitest"
@@ -41,27 +41,37 @@ export async function freshTemporal() {
   const client = await makeNamespace(await Connection.connect({ address }), namespace)
   const real: RunController = await createTemporalController(address, "agent-runs-test", undefined, namespace)
 
-  // Temporal's list is written some time after a schedule is made, and it is what a reconcile reads to find what to
-  // delete: a job withdrawn before it is named keeps its schedule until the check that follows (`retrySchedules`, which
-  // no test's API runs by itself). So a test's reconcile ends when the list names what it set.
-  const untilNamed = async (wanted: readonly string[]) => {
+  // Temporal's list is written some time after a schedule is made or deleted, and it is what a reconcile reads to find
+  // what to delete: a job withdrawn before it is named keeps its schedule until the check that follows
+  // (`retrySchedules`, which no test's API runs by itself). So a test's reconcile ends when the list names what it set
+  // and nothing else. The second half is what makes the first true: a job's schedule has the same id each time it is
+  // made, so a deleted one that is still named would pass for the next.
+  const untilListed = async (done: (named: ReadonlySet<string>) => boolean) => {
+    let named = new Set<string>()
     for (let i = 0; i < 400; i++) {
-      const named = new Set<string>()
+      named = new Set()
       for await (const s of client.schedule.list()) {
         named.add(s.scheduleId)
       }
-      if (wanted.every((id) => named.has(id))) return
+      if (done(named)) return
       await pause(50)
     }
-    throw new Error(`Temporal's list does not name the schedules ${wanted.join(", ")}`)
+    throw new Error(`Temporal's list does not catch up: it names ${[...named].join(", ") || "no schedule"}`)
   }
   const controller: RunController = {
     ...real,
-    syncSchedules: (jobs, tenant) =>
-      Effect.tap(real.syncSchedules(jobs, tenant), () => {
-        const set = jobs.filter((j) => j.job.schedule && (tenant === undefined || j.job.tenant === tenant))
-        return Effect.promise(() => untilNamed(set.map((j) => `job-${j.job.id}`)))
-      })
+    syncSchedules: (jobs, tenant) => {
+      // Of every tenant, also when one is named: they share this namespace, and all of theirs are set.
+      const wanted = new Set(jobs.filter((j) => j.job.schedule).map((j) => `job-${j.job.id}`))
+      const nothingElse = (named: ReadonlySet<string>) => [...named].every((id) => wanted.has(id))
+      return real.syncSchedules(jobs, tenant).pipe(
+        Effect.tap(() => Effect.promise(() => untilListed((n) => n.size === wanted.size && nothingElse(n)))),
+        // Where one job's schedule cannot be set, what was to be deleted was deleted all the same.
+        Effect.tapError((e) =>
+          e._tag === "SchedulesNotSet" ? Effect.promise(() => untilListed(nothingElse)) : Effect.void
+        )
+      )
+    }
   }
 
   const startedOnce = async (): Promise<StartedRun[]> => {
@@ -113,8 +123,8 @@ export async function freshTemporal() {
             const d = await client.schedule.getHandle(s.scheduleId).describe()
             const args = (d.action as { args?: unknown[] }).args?.[0] as Record<string, any>
             out.push({ jobId: s.scheduleId.replace(/^job-/, "") as JobId, paused: d.state.paused, args })
-          } catch {
-            // deleted between the list and the describe
+          } catch (e) {
+            if (!(e instanceof ScheduleNotFoundError)) throw e // else: deleted between the list and the describe
           }
         }
         return out.sort((a, b) => a.jobId.localeCompare(b.jobId))
