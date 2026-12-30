@@ -157,9 +157,9 @@ const workflowOf = (client: Client, runId: RunId) =>
   )
 
 /**
- * How long a namespace has to say which schedules it has, or to pause or resume one. Both are asked with the lock
- * `schedules` held, which a person's pause waits for, whoever's it is, and the SDK alone tries for far longer, or waits
- * for ever.
+ * How long a namespace has to say which schedules it has, what state one is in, or to pause or resume one. All three are
+ * asked with the lock `schedules` held, which a person's pause waits for, whoever's it is, and the SDK alone tries for far
+ * longer, or waits for ever.
  */
 const SCHEDULE_TIMEOUT_MS = 10_000
 /** How often a person's pause or resume is told to Temporal before it is said to have failed. */
@@ -396,7 +396,11 @@ const overSpaces = (
       Effect.flatMap(clientOf(tenant), (client) =>
         Effect.forEach(jobIds, (id) =>
           Effect.tryPromise({
-            try: () => client.schedule.getHandle(`${prefix}${id}`).describe(),
+            try: () =>
+              client.connection.withDeadline(
+                Date.now() + SCHEDULE_TIMEOUT_MS,
+                () => client.schedule.getHandle(`${prefix}${id}`).describe()
+              ),
             catch: (cause) => cause instanceof ScheduleNotFoundError ? new NoSchedule() : new Unavailable({ cause })
           }).pipe(
             Effect.map((d): [string, ScheduleState][] => [[id, {

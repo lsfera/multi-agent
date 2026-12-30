@@ -110,13 +110,14 @@ describe("a Temporal that does not answer about its schedules", () => {
       )
       const asked = [
         ...controllers.map((c) => c.syncSchedules([])),
-        // A person's pause, of the one that says nothing.
-        controllers[2]!.setSchedulePaused("j" as JobId, acme, true, "test")
+        // A person's pause, and what a move reads, of the one that says nothing.
+        controllers[2]!.setSchedulePaused("j" as JobId, acme, true, "test"),
+        controllers[2]!.scheduleStates(["j" as JobId], acme)
       ]
       const ended = await Promise.all(
         asked.map((a) => Promise.race([Effect.runPromise(Effect.flip(a)).then((e) => e._tag), late]))
       )
-      expect(ended).toEqual(["Unavailable", "Unavailable", "Unavailable", "Unavailable"])
+      expect(ended).toEqual(Array.from({ length: 5 }, () => "Unavailable"))
     } finally {
       clearTimeout(timer)
       servers.forEach((s) => s.close())

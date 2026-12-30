@@ -304,14 +304,18 @@ describe("a tenant that is being moved away", () => {
     }
     const person = () => Promise.resolve(t.call("POST", "/api/jobs/nightly/pause", "mia", { paused: true }))
     const move = () => t.app.runApi(pauseTenant(acme))
-    let asks = nextAsks()
-    const one = first === "a person" ? person() : move()
-    await asks
-    asks = nextAsks()
-    const two = first === "a person" ? move() : person()
-    // The one that came second is let be when it has asked too, or was answered without asking.
-    await Promise.race([asks, two])
-    letGo()
+    const both = async () => {
+      let asks = nextAsks()
+      const one = first === "a person" ? person() : move()
+      await asks
+      asks = nextAsks()
+      const two = first === "a person" ? move() : person()
+      // The one that came second is let be when it has asked too, or was answered without asking.
+      await Promise.race([asks, two])
+      return [one, two] as const
+    }
+    // Let go also after a failure, which is then seen as one and not as a test that hangs.
+    const [one, two] = await both().finally(letGo)
     const [a, b] = await Promise.all([one, two, holder])
     expect(((first === "a person" ? a : b) as Response).status).toBe(status)
     await t.stands("opening", { schedules: (await Effect.runPromise(t.store.getMove(acme)))!.schedules })

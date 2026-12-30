@@ -269,19 +269,23 @@ export const pauseTenant = Effect.fn("move.pause")(function*(tenant: TenantId) {
   }
   if (move?.state !== "paused") {
     const controller = yield* ControllerTag
-    const scheduled = (yield* tenantJobs(tenant)).filter((j) => j.schedule).map((j) => j.id)
-    const since = yield* nowIso
-    // A person's pause waits for the same lock, so none is made between what is read here and what is kept.
+    // A person's pause waits for the same lock, so none is made between what is read here and what is kept. The time and
+    // the jobs are read once it is our turn: the audit is then in order, and a job admitted during the wait is there.
     const locks: LockStore = yield* StoreTag
-    const kept = yield* locks.withLock(
+    const { kept, since } = yield* locks.withLock(
       "schedules",
       Effect.gen(function*() {
+        const scheduled = (yield* tenantJobs(tenant)).filter((j) => j.schedule).map((j) => j.id)
+        const since = yield* nowIso
         const states = yield* controller.scheduleStates(scheduled, tenant)
         const schedules = {
           ...move?.schedules,
           ...Object.fromEntries(Object.entries(states).map(([id, { paused }]) => [id, paused]))
         }
-        return yield* store((s: MoveStore) => s.setMove(move?.state, { tenant, state: "paused", since, schedules }))
+        const kept = yield* store((s: MoveStore) =>
+          s.setMove(move?.state, { tenant, state: "paused", since, schedules })
+        )
+        return { kept, since }
       })
     )
     if (!kept) return yield* refused("somebody else is moving this tenant")
