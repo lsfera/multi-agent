@@ -1,12 +1,13 @@
 import { fileConfig, staticConfig, tenantsRoot } from "@agent-platform/arc-config"
 import { CedarLive } from "@agent-platform/cedar"
+import { ScheduleClient } from "@temporalio/client"
 import { Effect } from "effect"
 import { execFile, spawn } from "node:child_process"
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
-import { beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { type Agent, createApp, decodeJob, demoUsers, DevAuthenticator, type Job, loadJobs, seedDemoInto } from "../src"
 import { isAllowed as isAllowedEffect } from "../src/domain/authz"
 import { Unavailable } from "../src/domain/errors"
@@ -277,6 +278,52 @@ describe("catalog admission", () => {
     expect((await pause("carol", false)).status).toBe(200)
     expect((await t.call("POST", "/manual-only/pause", "carol", { paused: true })).status).toBe(403) // not admitted
   })
+
+  it.each([["pause", true], ["resume", false]])(
+    "keeps a %s made while the schedules are checked",
+    async (_, paused) => {
+      await t.admit("refund-nightly", grants)
+      expect((await t.call("POST", "/refund-nightly/pause", "carol", { paused: !paused })).status).toBe(200)
+      // Says when the person's change has to wait for the check, if it does: the check is let go then, or once the
+      // change is answered.
+      let waits = () => {}
+      const waiting = new Promise<void>((resolve) => (waits = resolve))
+      let held = false
+      const withLock: Store["withLock"] = (key, effect) => {
+        if (held && key === "schedules") waits()
+        return t.store.withLock(key, effect)
+      }
+      const api = await setup(jobs, { ...t.store, withLock } as Store, t)
+      // The check is held where it has read a schedule's state and not yet written it, inside the client's `update`.
+      let read = () => {}
+      let letGo = () => {}
+      const hasRead = new Promise<void>((resolve) => (read = resolve))
+      const gate = new Promise<void>((resolve) => (letGo = resolve))
+      const client = ScheduleClient.prototype as unknown as {
+        _updateSchedule: (...args: unknown[]) => Promise<unknown>
+      }
+      const write = client._updateSchedule
+      const spy = vi.spyOn(client, "_updateSchedule").mockImplementationOnce(async function(this: unknown, ...args) {
+        held = true
+        read()
+        await gate
+        return write.apply(this, args)
+      })
+      try {
+        const check = api.app.ready()
+        await hasRead
+        const change = Promise.resolve(api.call("POST", "/refund-nightly/pause", "carol", { paused }))
+        await Promise.race([waiting, change])
+        letGo()
+        await check
+        expect((await change).status).toBe(200)
+        expect((await t.probe.schedules()).map((s) => s.paused)).toEqual([paused])
+      } finally {
+        letGo()
+        spy.mockRestore()
+      }
+    }
+  )
 
   it("schedules exist only for admitted jobs; revoking removes them", async () => {
     await t.admit("refund-nightly", grants)
