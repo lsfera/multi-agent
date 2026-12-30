@@ -6,9 +6,17 @@ import { Conflict, Unavailable } from "../domain/errors"
 import { isAtWork, type TenantMove } from "../domain/moves"
 import type { Run } from "../domain/types"
 import type { Queryable } from "../store/migrations"
-import type { ApprovalStore, AuditStore, ConfigStore, DefinitionStore, MoveStore, RunStore } from "../store/store"
+import type {
+  ApprovalStore,
+  AuditStore,
+  ConfigStore,
+  DefinitionStore,
+  LockStore,
+  MoveStore,
+  RunStore
+} from "../store/store"
 import { type Digests, eraseTenant, importTenant, leaveTenant, NotMoved, tenantAt } from "../store/tenant-copy"
-import { ControllerTag, JobsTag, PluginsTag, ScopesTag, store } from "./core"
+import { ControllerTag, JobsTag, PluginsTag, ScopesTag, store, StoreTag } from "./core"
 import { grantsOf } from "./grants"
 import { NEEDS_A_PERSON, reconcileSchedules, startReleaseTest, tenantJobContexts, tenantJobs } from "./jobs"
 import { testResult } from "./release-test"
@@ -262,15 +270,21 @@ export const pauseTenant = Effect.fn("move.pause")(function*(tenant: TenantId) {
   if (move?.state !== "paused") {
     const controller = yield* ControllerTag
     const scheduled = (yield* tenantJobs(tenant)).filter((j) => j.schedule).map((j) => j.id)
-    const states = yield* controller.scheduleStates(scheduled, tenant)
-    const schedules = {
-      ...move?.schedules,
-      ...Object.fromEntries(Object.entries(states).map(([id, { paused }]) => [id, paused]))
-    }
     const since = yield* nowIso
-    if (!(yield* store((s: MoveStore) => s.setMove(move?.state, { tenant, state: "paused", since, schedules })))) {
-      return yield* refused("somebody else is moving this tenant")
-    }
+    // A person's pause waits for the same lock, so none is made between what is read here and what is kept.
+    const locks: LockStore = yield* StoreTag
+    const kept = yield* locks.withLock(
+      "schedules",
+      Effect.gen(function*() {
+        const states = yield* controller.scheduleStates(scheduled, tenant)
+        const schedules = {
+          ...move?.schedules,
+          ...Object.fromEntries(Object.entries(states).map(([id, { paused }]) => [id, paused]))
+        }
+        return yield* store((s: MoveStore) => s.setMove(move?.state, { tenant, state: "paused", since, schedules }))
+      })
+    )
+    if (!kept) return yield* refused("somebody else is moving this tenant")
     yield* store((s: AuditStore) =>
       s.appendTenantAudit(tenant, { ts: since, step: "tenant.paused", outcome: `by ${OPERATOR}` })
     )

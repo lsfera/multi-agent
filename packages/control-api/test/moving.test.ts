@@ -19,6 +19,7 @@ import {
 import { runId, tenantId } from "../src/domain/ids"
 import type { TenantMove } from "../src/domain/moves"
 import type { Grant, JobView, Me } from "../src/domain/types"
+import { pauseTenant } from "../src/service"
 import { freshStore } from "./support/store"
 import { freshTemporal, openSampleRuns } from "./support/temporal"
 
@@ -279,6 +280,43 @@ describe("a tenant that is being moved away", () => {
     // While its schedules are made it is at work to everyone.
     expect((await (await t.call("GET", "/api/me", "mia")).json() as Me).move).toBeUndefined()
     expect((await t.call("POST", "/api/jobs/nightly/run", "bob")).status).toBe(200)
+  })
+
+  it.each([
+    ["a person", 200, true],
+    ["the move", 409, false]
+  ])("loses no pause that waits while the tenant is paused: %s first", async (first, status, paused) => {
+    const t = await installation()
+    await t.admit()
+    // Someone else holds the lock, as a check of the schedules does, and each of the two is waited for until it asks.
+    let asked = () => {}
+    const nextAsks = () => new Promise<void>((resolve) => (asked = resolve))
+    const withLock = t.app.store.withLock
+    let letGo = () => {}
+    const gate = new Promise<void>((resolve) => (letGo = resolve))
+    let held = () => {}
+    const holds = new Promise<void>((resolve) => (held = resolve))
+    const holder = Effect.runPromise(withLock("schedules", Effect.promise(() => (held(), gate))))
+    await holds
+    t.app.store.withLock = (key, effect) => {
+      if (key === "schedules") asked()
+      return withLock(key, effect)
+    }
+    const person = () => Promise.resolve(t.call("POST", "/api/jobs/nightly/pause", "mia", { paused: true }))
+    const move = () => t.app.runApi(pauseTenant(acme))
+    let asks = nextAsks()
+    const one = first === "a person" ? person() : move()
+    await asks
+    asks = nextAsks()
+    const two = first === "a person" ? move() : person()
+    // The one that came second is let be when it has asked too, or was answered without asking.
+    await Promise.race([asks, two])
+    letGo()
+    const [a, b] = await Promise.all([one, two, holder])
+    expect(((first === "a person" ? a : b) as Response).status).toBe(status)
+    await t.stands("opening", { schedules: (await Effect.runPromise(t.store.getMove(acme)))!.schedules })
+    await t.app.ready()
+    expect((await t.probe.schedules()).find((s) => s.jobId === "nightly")?.paused).toBe(paused)
   })
 })
 

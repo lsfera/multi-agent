@@ -43,6 +43,7 @@ import {
   parse,
   PeersTag,
   require_,
+  requireAtWork,
   SchedulesTag,
   ScopesTag,
   store,
@@ -677,11 +678,15 @@ export const setJobPaused = Effect.fn("api.setJobPaused")(function*(user: User, 
   if (!job.schedule) return yield* Effect.fail(new Conflict({ reason: "this job has no schedule" }))
   const { paused } = yield* parse(PauseBody, body)
   const controller = yield* ControllerTag
-  // Not while the schedules are checked: that reads a schedule's state and writes it back, over a change in between.
+  // Not while the schedules are checked or a move reads their states: a change in between would be lost. A move may
+  // have begun while this waited.
   const locks: LockStore = yield* StoreTag
   yield* locks.withLock(
     "schedules",
-    controller.setSchedulePaused(job.id, job.tenant, paused, `${paused ? "paused" : "resumed"} by ${user.id}`)
+    Effect.andThen(
+      requireAtWork(user.tenant),
+      controller.setSchedulePaused(job.id, job.tenant, paused, `${paused ? "paused" : "resumed"} by ${user.id}`)
+    )
   )
   const at = yield* nowIso
   yield* store((s: AuditStore) =>
