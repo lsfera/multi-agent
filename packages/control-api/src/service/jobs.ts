@@ -41,6 +41,7 @@ import {
   keepVersion,
   MAX_MESSAGE,
   parse,
+  PauseLimit,
   PeersTag,
   require_,
   requireAtWork,
@@ -687,6 +688,11 @@ export const setJobPaused = Effect.fn("api.setJobPaused")(function*(user: User, 
       requireAtWork(user.tenant),
       controller.setSchedulePaused(job.id, job.tenant, paused, `${paused ? "paused" : "resumed"} by ${user.id}`)
     )
+  ).pipe(
+    Effect.timeoutOrElse({
+      duration: yield* PauseLimit,
+      orElse: () => Effect.fail(new Unavailable({ cause: "the schedule could not be changed in time" }))
+    })
   )
   const at = yield* nowIso
   yield* store((s: AuditStore) =>

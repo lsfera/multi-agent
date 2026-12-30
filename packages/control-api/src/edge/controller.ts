@@ -156,15 +156,29 @@ const workflowOf = (client: Client, runId: RunId) =>
     })
   )
 
+/**
+ * How long a namespace has to say which schedules it has. A pass waits for it with the lock `schedules` held, which a
+ * person's pause waits for, whoever's it is, and the SDK alone tries for far longer, or waits for ever.
+ */
+const LIST_TIMEOUT_MS = 10_000
+
 /** Makes the schedules of one namespace match `jobs`, all of its tenants'. Returns the jobs whose schedule was not set. */
 const syncSpace = (client: Client, jobs: readonly ScheduledJob[], queueBase: string, prefix: string) =>
   Effect.gen(function*() {
     // Asked first: a namespace that does not answer is said once, not once for each of its jobs.
-    const found = yield* call(async () => {
-      const ids: string[] = []
-      for await (const f of client.schedule.list()) ids.push(f.scheduleId)
-      return ids
-    })
+    const found = yield* call(() =>
+      client.connection.withDeadline(Date.now() + LIST_TIMEOUT_MS, async () => {
+        const ids: string[] = []
+        for await (const f of client.schedule.list()) ids.push(f.scheduleId)
+        return ids
+      })
+    ).pipe(
+      // The gRPC deadline ends a try, not the SDK's waits between its tries, which go on past it.
+      Effect.timeoutOrElse({
+        duration: LIST_TIMEOUT_MS,
+        orElse: () => Effect.fail(new Unavailable({ cause: "Temporal did not say which schedules it has" }))
+      })
+    )
     const wanted = new Map<string, { scheduled: ScheduledJob; schedule: NonNullable<Job["schedule"]> }>(
       jobs.flatMap((j) =>
         j.job.schedule ? [[`${prefix}${j.job.id}`, { scheduled: j, schedule: j.job.schedule }] as const] : []

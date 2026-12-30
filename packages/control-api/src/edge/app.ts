@@ -8,7 +8,7 @@ import {
   type TenantId,
   TenantIdSchema
 } from "@agent-platform/contracts"
-import { Clock, Effect, Layer, ManagedRuntime, Schema } from "effect"
+import { Clock, type Duration, Effect, Layer, ManagedRuntime, Schema } from "effect"
 import type { Context, MiddlewareHandler } from "hono"
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
@@ -102,6 +102,8 @@ export interface Deps {
   traceUiUrl?: string
   /** Cedar evaluation. Defaults to the repo policies (POLICY_DIR overrides); tests may supply another. */
   cedar?: Layer.Layer<Cedar, unknown>
+  /** How long a person's pause or resume of a schedule may take. Absent: 20 s (`PauseLimit`); a test shortens it. */
+  pauseLimit?: Duration.Input
   /** Telemetry export (spans, logs). Built with the app's runtime and flushed on dispose. */
   telemetry?: Layer.Layer<any, unknown> // provides services we never read (the exporter flusher), hence any
 }

@@ -1,7 +1,7 @@
 import { fileConfig, staticConfig, tenantsRoot } from "@agent-platform/arc-config"
 import { CedarLive } from "@agent-platform/cedar"
 import { ScheduleClient } from "@temporalio/client"
-import { Effect } from "effect"
+import { type Duration, Effect } from "effect"
 import { execFile, spawn } from "node:child_process"
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -171,14 +171,19 @@ const removeAgents = async (store: Store) => {
   }
 }
 
-async function setup(jobs: Job[], given?: Store, temporal?: Awaited<ReturnType<typeof freshTemporal>>) {
+async function setup(
+  jobs: Job[],
+  given?: Store,
+  temporal?: Awaited<ReturnType<typeof freshTemporal>>,
+  more: { pauseLimit?: Duration.Input } = {}
+) {
   const store = given ?? (await freshStore()).store
   if ((await Effect.runPromise(store.listAgents(acme))).length === 0) {
     await Effect.runPromise(seedDemoInto(store, Date.now()))
   }
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const { controller, probe } = temporal ?? await freshTemporal()
-  const app = createApp({ store, auth: devAuth, devAuth, controller, jobs, ingestToken: "ingest" })
+  const app = createApp({ store, auth: devAuth, devAuth, controller, jobs, ingestToken: "ingest", ...more })
   const as = (userId: string) => ({
     authorization: `Bearer ${devAuth.issue(userId, Date.now())}`,
     "content-type": "application/json"
@@ -324,6 +329,32 @@ describe("catalog admission", () => {
       }
     }
   )
+
+  it("makes no pause later of one it said had failed, having waited too long for its turn", async () => {
+    await t.admit("refund-nightly", grants)
+    const api = await setup(jobs, t.store, t, { pauseLimit: "200 millis" })
+    let letGo = () => {}
+    const gate = new Promise<void>((resolve) => (letGo = resolve))
+    let held = () => {}
+    const holds = new Promise<void>((resolve) => (held = resolve))
+    const holder = Effect.runPromise(t.store.withLock("schedules", Effect.promise(() => (held(), gate))))
+    await holds
+    let timer: NodeJS.Timeout | undefined
+    try {
+      const change = Promise.resolve(api.call("POST", "/refund-nightly/pause", "carol", { paused: true }))
+      // Without a limit it is not answered while the lock is held.
+      await Promise.race([change, new Promise((resolve) => (timer = setTimeout(resolve, 5_000)))])
+      letGo()
+      expect((await change).status).toBe(503)
+      await holder
+      // A turn of our own, behind any pause that would still be waiting for its.
+      await Effect.runPromise(t.store.withLock("schedules", Effect.void))
+      expect((await t.probe.schedules()).map((s) => s.paused)).toEqual([false])
+    } finally {
+      clearTimeout(timer)
+      letGo()
+    }
+  })
 
   it("schedules exist only for admitted jobs; revoking removes them", async () => {
     await t.admit("refund-nightly", grants)
