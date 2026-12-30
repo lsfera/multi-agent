@@ -156,15 +156,33 @@ const workflowOf = (client: Client, runId: RunId) =>
     })
   )
 
+/**
+ * How long a namespace has to say which schedules it has, what state one is in, or to pause or resume one. All three are
+ * asked with the lock `schedules` held, which a person's pause waits for, whoever's it is, and the SDK alone tries for far
+ * longer, or waits for ever. One that refuses, and is not silent, may take some seconds more: the SDK's last wait between
+ * two tries goes on past the deadline.
+ */
+const SCHEDULE_TIMEOUT_MS = 10_000
+/** How often a person's pause or resume is told to Temporal before it is said to have failed. */
+const PAUSE_TRIES = 3
+
 /** Makes the schedules of one namespace match `jobs`, all of its tenants'. Returns the jobs whose schedule was not set. */
 const syncSpace = (client: Client, jobs: readonly ScheduledJob[], queueBase: string, prefix: string) =>
   Effect.gen(function*() {
     // Asked first: a namespace that does not answer is said once, not once for each of its jobs.
-    const found = yield* call(async () => {
-      const ids: string[] = []
-      for await (const f of client.schedule.list()) ids.push(f.scheduleId)
-      return ids
-    })
+    const found = yield* call(() =>
+      client.connection.withDeadline(Date.now() + SCHEDULE_TIMEOUT_MS, async () => {
+        const ids: string[] = []
+        for await (const f of client.schedule.list()) ids.push(f.scheduleId)
+        return ids
+      })
+    ).pipe(
+      // The gRPC deadline ends a try, not the SDK's waits between its tries, which go on past it.
+      Effect.timeoutOrElse({
+        duration: SCHEDULE_TIMEOUT_MS,
+        orElse: () => Effect.fail(new Unavailable({ cause: "Temporal did not say which schedules it has" }))
+      })
+    )
     const wanted = new Map<string, { scheduled: ScheduledJob; schedule: NonNullable<Job["schedule"]> }>(
       jobs.flatMap((j) =>
         j.job.schedule ? [[`${prefix}${j.job.id}`, { scheduled: j, schedule: j.job.schedule }] as const] : []
@@ -379,7 +397,11 @@ const overSpaces = (
       Effect.flatMap(clientOf(tenant), (client) =>
         Effect.forEach(jobIds, (id) =>
           Effect.tryPromise({
-            try: () => client.schedule.getHandle(`${prefix}${id}`).describe(),
+            try: () =>
+              client.connection.withDeadline(
+                Date.now() + SCHEDULE_TIMEOUT_MS,
+                () => client.schedule.getHandle(`${prefix}${id}`).describe()
+              ),
             catch: (cause) => cause instanceof ScheduleNotFoundError ? new NoSchedule() : new Unavailable({ cause })
           }).pipe(
             Effect.map((d): [string, ScheduleState][] => [[id, {
@@ -390,10 +412,21 @@ const overSpaces = (
             Effect.catchTag("NoSchedule", () => Effect.succeed([])) // no schedule: no state
           ), { concurrency: SCHEDULE_CONCURRENCY })).pipe(Effect.map((pairs) => Object.fromEntries(pairs.flat()))),
     setSchedulePaused: (jobId, tenant, paused, note) =>
-      Effect.flatMap(clientOf(tenant), (client) => attempt(async () => {
-        const h = client.schedule.getHandle(`${prefix}${jobId}`)
-        await (paused ? h.pause(note) : h.unpause(note))
-      }))
+      Effect.flatMap(clientOf(tenant), (client) =>
+        // The deadline alone: giving up on the call here would answer while it may still be made.
+        attempt(() =>
+          client.connection.withDeadline(Date.now() + SCHEDULE_TIMEOUT_MS, async () => {
+            const h = client.schedule.getHandle(`${prefix}${jobId}`)
+            // Temporal (1.33.0) confirms a pause or resume that comes within milliseconds after an update of the same
+            // schedule, and drops it for good (328 of 336 tries): so it is asked what it has, and told again (417 of 417
+            // then held).
+            for (let tries = 0; tries < PAUSE_TRIES; tries++) {
+              await (paused ? h.pause(note) : h.unpause(note))
+              if ((await h.describe()).state.paused === paused) return
+            }
+            throw new Error(`Temporal confirms that the schedule of job ${jobId} is changed, and it is not`)
+          })
+        ))
   }
 }
 

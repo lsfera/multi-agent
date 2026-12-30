@@ -3,6 +3,8 @@ import { Connection } from "@temporalio/client"
 import { Effect } from "effect"
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
+import { createServer, type ServerHttp2Session, type ServerHttp2Stream } from "node:http2"
+import type { AddressInfo } from "node:net"
 import { describe, expect, inject, it, vi } from "vitest"
 import {
   createApp,
@@ -64,6 +66,64 @@ const job = (id: string, tenant: TenantId): Promise<Job> =>
     schedule: { every: "1h", overlap: "skip" }
   }))
 const scheduled = (j: Job) => ({ job: j, approvalWaivers: [], release: { id: "sha256:r" } })
+
+/**
+ * A Temporal that lets a client connect and then answers every other call with one gRPC status, or never. It is HTTP/2
+ * with as much of gRPC on it as that takes.
+ */
+const unwell = async (status?: number) => {
+  const sessions = new Set<ServerHttp2Session>()
+  const server = createServer()
+  server.on("session", (s) => sessions.add(s.on("error", () => {})))
+  server.on("stream", (opened, headers) => {
+    const stream = opened as ServerHttp2Stream
+    stream.on("error", () => {})
+    const head = { ":status": 200, "content-type": "application/grpc" }
+    if (String(headers[":path"]).endsWith("/GetSystemInfo")) {
+      stream.respond(head, { waitForTrailers: true })
+      stream.on("wantTrailers", () => stream.sendTrailers({ "grpc-status": "0" }))
+      stream.end(Buffer.alloc(5)) // one message, with nothing in it
+    } else if (status !== undefined) {
+      stream.respond({ ...head, "grpc-status": String(status) }, { endStream: true })
+    }
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  return {
+    address: `127.0.0.1:${(server.address() as AddressInfo).port}`,
+    close: () => {
+      sessions.forEach((s) => s.destroy())
+      server.close()
+    }
+  }
+}
+
+describe("a Temporal that does not answer about its schedules", () => {
+  // Side by side, as each may take the whole of the deadline.
+  it("is given up on within some seconds, whether it refuses or says nothing", async () => {
+    const [UNAVAILABLE, RESOURCE_EXHAUSTED] = [14, 8]
+    const servers = await Promise.all([unwell(UNAVAILABLE), unwell(RESOURCE_EXHAUSTED), unwell()])
+    let timer: NodeJS.Timeout | undefined
+    try {
+      const late = new Promise<string>((resolve) => (timer = setTimeout(resolve, 13_000, "still waiting")))
+      const controllers = await Promise.all(
+        servers.map((s) => createTemporalController(s.address, "agent-runs", undefined, "default"))
+      )
+      const asked = [
+        ...controllers.map((c) => c.syncSchedules([])),
+        // A person's pause, and what a move reads, of the one that says nothing.
+        controllers[2]!.setSchedulePaused("j" as JobId, acme, true, "test"),
+        controllers[2]!.scheduleStates(["j" as JobId], acme)
+      ]
+      const ended = await Promise.all(
+        asked.map((a) => Promise.race([Effect.runPromise(Effect.flip(a)).then((e) => e._tag), late]))
+      )
+      expect(ended).toEqual(Array.from({ length: 5 }, () => "Unavailable"))
+    } finally {
+      clearTimeout(timer)
+      servers.forEach((s) => s.close())
+    }
+  })
+})
 
 describe("a namespace per tenant", () => {
   it("has each tenant's run, decision, answer and kill in its own, also when two runs have one id", async () => {

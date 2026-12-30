@@ -1,12 +1,13 @@
 import { fileConfig, staticConfig, tenantsRoot } from "@agent-platform/arc-config"
 import { CedarLive } from "@agent-platform/cedar"
-import { Effect } from "effect"
+import { ScheduleClient } from "@temporalio/client"
+import { type Duration, Effect } from "effect"
 import { execFile, spawn } from "node:child_process"
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
-import { beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { type Agent, createApp, decodeJob, demoUsers, DevAuthenticator, type Job, loadJobs, seedDemoInto } from "../src"
 import { isAllowed as isAllowedEffect } from "../src/domain/authz"
 import { Unavailable } from "../src/domain/errors"
@@ -170,14 +171,19 @@ const removeAgents = async (store: Store) => {
   }
 }
 
-async function setup(jobs: Job[], given?: Store, temporal?: Awaited<ReturnType<typeof freshTemporal>>) {
+async function setup(
+  jobs: Job[],
+  given?: Store,
+  temporal?: Awaited<ReturnType<typeof freshTemporal>>,
+  more: { pauseWaitLimit?: Duration.Input } = {}
+) {
   const store = given ?? (await freshStore()).store
   if ((await Effect.runPromise(store.listAgents(acme))).length === 0) {
     await Effect.runPromise(seedDemoInto(store, Date.now()))
   }
   const devAuth = new DevAuthenticator("test-secret", demoUsers)
   const { controller, probe } = temporal ?? await freshTemporal()
-  const app = createApp({ store, auth: devAuth, devAuth, controller, jobs, ingestToken: "ingest" })
+  const app = createApp({ store, auth: devAuth, devAuth, controller, jobs, ingestToken: "ingest", ...more })
   const as = (userId: string) => ({
     authorization: `Bearer ${devAuth.issue(userId, Date.now())}`,
     "content-type": "application/json"
@@ -276,6 +282,115 @@ describe("catalog admission", () => {
     expect((await t.probe.schedules()).find((j) => j.jobId === "refund-nightly")?.paused).toBe(true)
     expect((await pause("carol", false)).status).toBe(200)
     expect((await t.call("POST", "/manual-only/pause", "carol", { paused: true })).status).toBe(403) // not admitted
+  })
+
+  it.each([["pause", true], ["resume", false]])(
+    "keeps a %s made while the schedules are checked",
+    async (_, paused) => {
+      await t.admit("refund-nightly", grants)
+      expect((await t.call("POST", "/refund-nightly/pause", "carol", { paused: !paused })).status).toBe(200)
+      // Says when the person's change has to wait for the check, if it does: the check is let go then, or once the
+      // change is answered.
+      let waits = () => {}
+      const waiting = new Promise<void>((resolve) => (waits = resolve))
+      let held = false
+      const withLock: Store["withLock"] = (key, effect) => {
+        if (held && key === "schedules") waits()
+        return t.store.withLock(key, effect)
+      }
+      const api = await setup(jobs, { ...t.store, withLock } as Store, t)
+      // The check is held where it has read a schedule's state and not yet written it, inside the client's `update`.
+      let read = () => {}
+      let letGo = () => {}
+      const hasRead = new Promise<void>((resolve) => (read = resolve))
+      const gate = new Promise<void>((resolve) => (letGo = resolve))
+      const client = ScheduleClient.prototype as unknown as {
+        _updateSchedule: (...args: unknown[]) => Promise<unknown>
+      }
+      const write = client._updateSchedule
+      const spy = vi.spyOn(client, "_updateSchedule").mockImplementationOnce(async function(this: unknown, ...args) {
+        held = true
+        read()
+        await gate
+        return write.apply(this, args)
+      })
+      try {
+        const check = api.app.ready()
+        await hasRead
+        const change = Promise.resolve(api.call("POST", "/refund-nightly/pause", "carol", { paused }))
+        await Promise.race([waiting, change])
+        letGo()
+        await check
+        expect((await change).status).toBe(200)
+        expect((await t.probe.schedules()).map((s) => s.paused)).toEqual([paused])
+      } finally {
+        letGo()
+        spy.mockRestore()
+      }
+    }
+  )
+
+  it("makes no pause later of one it said had failed, having waited too long for its turn", async () => {
+    await t.admit("refund-nightly", grants)
+    const api = await setup(jobs, t.store, t, { pauseWaitLimit: "200 millis" })
+    let letGo = () => {}
+    const gate = new Promise<void>((resolve) => (letGo = resolve))
+    let held = () => {}
+    const holds = new Promise<void>((resolve) => (held = resolve))
+    const holder = Effect.runPromise(t.store.withLock("schedules", Effect.promise(() => (held(), gate))))
+    await holds
+    let timer: NodeJS.Timeout | undefined
+    try {
+      const change = Promise.resolve(api.call("POST", "/refund-nightly/pause", "carol", { paused: true }))
+      // Without a limit it is not answered while the lock is held.
+      await Promise.race([change, new Promise((resolve) => (timer = setTimeout(resolve, 5_000)))])
+      letGo()
+      expect((await change).status).toBe(503)
+      await holder
+      // A turn of our own, behind any pause that would still be waiting for its.
+      await Effect.runPromise(t.store.withLock("schedules", Effect.void))
+      expect((await t.probe.schedules()).map((s) => s.paused)).toEqual([false])
+    } finally {
+      clearTimeout(timer)
+      letGo()
+    }
+  })
+
+  it("answers a pause for what became of it once its turn has come, however long the change takes", async () => {
+    await t.admit("refund-nightly", grants)
+    const api = await setup(jobs, t.store, t, { pauseWaitLimit: "1 second" })
+    let begun = () => {}
+    const hasBegun = new Promise<void>((resolve) => (begun = resolve))
+    let letGo = () => {}
+    const gate = new Promise<void>((resolve) => (letGo = resolve))
+    let written: Promise<void> | undefined
+    const real = t.controller.setSchedulePaused
+    // As the real call is: nobody who stops waiting for it takes it back.
+    t.controller.setSchedulePaused = (...asked) =>
+      Effect.promise(() => {
+        written = gate.then(() => Effect.runPromise(real(...asked)))
+        begun()
+        return written
+      })
+    let timer: NodeJS.Timeout | undefined
+    try {
+      const change = Promise.resolve(api.call("POST", "/refund-nightly/pause", "carol", { paused: true }))
+      await hasBegun
+      // Past the limit, with the change on its way.
+      await Promise.race([change, new Promise((resolve) => (timer = setTimeout(resolve, 1_500)))])
+      letGo()
+      const { status } = await change
+      await written
+      const audit = await Effect.runPromise(t.store.listAudit(runId("-")))
+      expect({
+        status,
+        paused: (await t.probe.schedules()).map((s) => s.paused),
+        audit: audit.filter((a) => a.step === "job.schedule").map((a) => a.outcome)
+      }).toEqual({ status: 200, paused: [true], audit: ["refund-nightly paused by carol"] })
+    } finally {
+      clearTimeout(timer)
+      letGo()
+    }
   })
 
   it("schedules exist only for admitted jobs; revoking removes them", async () => {

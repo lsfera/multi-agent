@@ -1,6 +1,6 @@
 import { Cedar } from "@agent-platform/cedar"
 import type { TenantId } from "@agent-platform/contracts"
-import { Cache, Context, Effect, Layer, Ref, Schema } from "effect"
+import { Cache, Context, type Duration, Effect, Layer, Ref, Schema } from "effect"
 import { type DataSourceCatalog, noDataSources } from "../catalog/data-sources"
 import { noPacks, type PackCatalog } from "../catalog/packs"
 import { noPeers, type PeerCatalog } from "../catalog/peers"
@@ -51,6 +51,14 @@ interface Changed {
 }
 /** Some tenants, or every one of them, which one pass does. */
 type ToLookAt = ReadonlySet<TenantId> | "every"
+/**
+ * How long a person's pause or resume waits for its turn (the lock `schedules`): one that was told it failed must not
+ * find it made later, by a request that was still waiting. The change itself, once its turn has come, is not counted:
+ * the controller bounds it. Both together are shorter than a gateway waits for an answer.
+ */
+export const PauseWaitLimit = Context.Reference<Duration.Input>("api/PauseWaitLimit", {
+  defaultValue: () => "20 seconds"
+})
 /** A dashboard's numbers, each answer kept for some seconds: however many people look, they are counted once. */
 export class StatsTag extends Context.Service<StatsTag, {
   readonly read: (q: StatsQuery) => Effect.Effect<Stats, Unavailable>
@@ -92,10 +100,13 @@ export const apiLayer = <E>(
     skills?: SkillCatalog
     peers?: PeerCatalog
     packs?: PackCatalog
+    /** For a test: how long a pause waits for its turn (`PauseWaitLimit`). */
+    pauseWaitLimit?: Duration.Input
     cedar: Layer.Layer<Cedar, E>
   }
 ) =>
   Layer.mergeAll(
+    d.pauseWaitLimit === undefined ? Layer.empty : Layer.succeed(PauseWaitLimit, d.pauseWaitLimit),
     Layer.succeed(StoreTag, d.store),
     Layer.effect(StatsTag, statsKept(d.store)),
     Layer.succeed(AuthTag, d.auth),

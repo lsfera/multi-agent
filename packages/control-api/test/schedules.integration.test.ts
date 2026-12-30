@@ -78,6 +78,24 @@ describe("Temporal schedules and manual starts", () => {
     ])
   })
 
+  // Ten side by side: without the second look most of their pauses are lost (about 8 in 10), so it does not pass by chance.
+  it("keeps a pause and a resume made straight after a write of the same schedule", async () => {
+    const each = await Promise.all(Array.from({ length: 10 }, async (_, i) => {
+      // A scope each, so that each reconcile writes its own schedule and leaves the others.
+      const controller = await createTemporalController(address, queue, `straight-${i}`)
+      const job = await mk()
+      const write = () => run(controller.syncSchedules([{ job, approvalWaivers: [], release: { id: "sha256:r" } }]))
+      await write()
+      const afterAWrite = async (paused: boolean) => {
+        await write()
+        await run(controller.setSchedulePaused(job.id, acme, paused, "test"))
+        return (await run(controller.scheduleStates([job.id], acme)))[job.id]!.paused
+      }
+      return [await afterAWrite(true), await afterAWrite(false)]
+    }))
+    expect(each).toEqual(Array.from({ length: 10 }, () => [true, false]))
+  })
+
   it("leaves the schedules of another platform on the same Temporal alone", async () => {
     const first = await createTemporalController(address, queue, "first")
     const second = await createTemporalController(address, queue, "second")
