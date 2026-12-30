@@ -159,7 +159,8 @@ const workflowOf = (client: Client, runId: RunId) =>
 /**
  * How long a namespace has to say which schedules it has, what state one is in, or to pause or resume one. All three are
  * asked with the lock `schedules` held, which a person's pause waits for, whoever's it is, and the SDK alone tries for far
- * longer, or waits for ever.
+ * longer, or waits for ever. One that refuses, and is not silent, may take some seconds more: the SDK's last wait between
+ * two tries goes on past the deadline.
  */
 const SCHEDULE_TIMEOUT_MS = 10_000
 /** How often a person's pause or resume is told to Temporal before it is said to have failed. */
@@ -416,8 +417,9 @@ const overSpaces = (
         attempt(() =>
           client.connection.withDeadline(Date.now() + SCHEDULE_TIMEOUT_MS, async () => {
             const h = client.schedule.getHandle(`${prefix}${jobId}`)
-            // Temporal (1.33.0) confirms a change made within milliseconds of a write of the same schedule, and drops it
-            // for good (328 of 336 tries): so it is asked what it has, and told again (417 of 417 then held).
+            // Temporal (1.33.0) confirms a pause or resume that comes within milliseconds after an update of the same
+            // schedule, and drops it for good (328 of 336 tries): so it is asked what it has, and told again (417 of 417
+            // then held).
             for (let tries = 0; tries < PAUSE_TRIES; tries++) {
               await (paused ? h.pause(note) : h.unpause(note))
               if ((await h.describe()).state.paused === paused) return

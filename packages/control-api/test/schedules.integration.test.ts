@@ -78,7 +78,7 @@ describe("Temporal schedules and manual starts", () => {
     ])
   })
 
-  // Ten side by side: without the second look most of their pauses are lost (about 8 in 10), so it never fails by chance.
+  // Ten side by side: without the second look most of their pauses are lost (about 8 in 10), so it does not pass by chance.
   it("keeps a pause and a resume made straight after a write of the same schedule", async () => {
     const each = await Promise.all(Array.from({ length: 10 }, async (_, i) => {
       // A scope each, so that each reconcile writes its own schedule and leaves the others.
