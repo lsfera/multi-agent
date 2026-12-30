@@ -2,7 +2,7 @@ import { peerHost } from "@agent-platform/arc-a2a/peers"
 import { type Skill, specHash } from "@agent-platform/arc-llm"
 import { canonicalHash } from "@agent-platform/arc-runtime"
 import type { JobId, TenantId } from "@agent-platform/contracts"
-import { Cause, Effect, Option, Ref, Schema } from "effect"
+import { Cause, Deferred, type Duration, Effect, Option, Ref, Schema } from "effect"
 import { createHash, randomUUID } from "node:crypto"
 import type { ResourceRef } from "../domain/authz"
 import { nowIso } from "../domain/clock"
@@ -41,7 +41,7 @@ import {
   keepVersion,
   MAX_MESSAGE,
   parse,
-  PauseLimit,
+  PauseWaitLimit,
   PeersTag,
   require_,
   requireAtWork,
@@ -671,6 +671,32 @@ export const startReleaseTest = Effect.fnUntraced(function*(job: Job, release: R
   return { runId }
 })
 
+/**
+ * Does `work` under the lock `key`, and fails `Unavailable` if its turn has not come within `limit`. Only the wait is
+ * limited: work that has begun is waited for to its end, so that the answer says what became of it.
+ */
+const withTurnWithin = <A, E, R>(
+  limit: Duration.Input,
+  locks: LockStore,
+  key: string,
+  work: Effect.Effect<A, E, R>
+) =>
+  Effect.gen(function*() {
+    // Taken by whichever comes first, the turn or the end of the wait. The other then does nothing.
+    const first = yield* Deferred.make<void>()
+    const inTurn = locks.withLock(
+      key,
+      Effect.flatMap(Deferred.succeed(first, undefined), (turn) => turn ? work : Effect.never)
+    )
+    const tooLate = Effect.sleep(limit).pipe(
+      Effect.andThen(Deferred.succeed(first, undefined)),
+      Effect.flatMap((late) =>
+        late ? Effect.fail(new Unavailable({ cause: `no turn at the lock ${key} in time` })) : Effect.never
+      )
+    )
+    return yield* Effect.raceFirst(inTurn, tooLate)
+  })
+
 const PauseBody = Schema.Struct({ paused: Schema.Boolean })
 export const setJobPaused = Effect.fn("api.setJobPaused")(function*(user: User, id: JobId, body: unknown) {
   yield* Effect.annotateCurrentSpan({ userId: user.id, tenant: user.tenant, id })
@@ -682,17 +708,14 @@ export const setJobPaused = Effect.fn("api.setJobPaused")(function*(user: User, 
   // Not while the schedules are checked or a move reads their states: a change in between would be lost. A move may
   // have begun while this waited.
   const locks: LockStore = yield* StoreTag
-  yield* locks.withLock(
+  yield* withTurnWithin(
+    yield* PauseWaitLimit,
+    locks,
     "schedules",
     Effect.andThen(
       requireAtWork(user.tenant),
       controller.setSchedulePaused(job.id, job.tenant, paused, `${paused ? "paused" : "resumed"} by ${user.id}`)
     )
-  ).pipe(
-    Effect.timeoutOrElse({
-      duration: yield* PauseLimit,
-      orElse: () => Effect.fail(new Unavailable({ cause: "the schedule could not be changed in time" }))
-    })
   )
   const at = yield* nowIso
   yield* store((s: AuditStore) =>

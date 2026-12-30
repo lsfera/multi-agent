@@ -102,8 +102,8 @@ export interface Deps {
   traceUiUrl?: string
   /** Cedar evaluation. Defaults to the repo policies (POLICY_DIR overrides); tests may supply another. */
   cedar?: Layer.Layer<Cedar, unknown>
-  /** How long a person's pause or resume of a schedule may take. Absent: 20 s (`PauseLimit`); a test shortens it. */
-  pauseLimit?: Duration.Input
+  /** How long a person's pause or resume waits for its turn. Absent: 20 s (`PauseWaitLimit`); a test shortens it. */
+  pauseWaitLimit?: Duration.Input
   /** Telemetry export (spans, logs). Built with the app's runtime and flushed on dispose. */
   telemetry?: Layer.Layer<any, unknown> // provides services we never read (the exporter flusher), hence any
 }

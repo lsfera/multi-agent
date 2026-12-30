@@ -175,7 +175,7 @@ async function setup(
   jobs: Job[],
   given?: Store,
   temporal?: Awaited<ReturnType<typeof freshTemporal>>,
-  more: { pauseLimit?: Duration.Input } = {}
+  more: { pauseWaitLimit?: Duration.Input } = {}
 ) {
   const store = given ?? (await freshStore()).store
   if ((await Effect.runPromise(store.listAgents(acme))).length === 0) {
@@ -332,7 +332,7 @@ describe("catalog admission", () => {
 
   it("makes no pause later of one it said had failed, having waited too long for its turn", async () => {
     await t.admit("refund-nightly", grants)
-    const api = await setup(jobs, t.store, t, { pauseLimit: "200 millis" })
+    const api = await setup(jobs, t.store, t, { pauseWaitLimit: "200 millis" })
     let letGo = () => {}
     const gate = new Promise<void>((resolve) => (letGo = resolve))
     let held = () => {}
@@ -350,6 +350,43 @@ describe("catalog admission", () => {
       // A turn of our own, behind any pause that would still be waiting for its.
       await Effect.runPromise(t.store.withLock("schedules", Effect.void))
       expect((await t.probe.schedules()).map((s) => s.paused)).toEqual([false])
+    } finally {
+      clearTimeout(timer)
+      letGo()
+    }
+  })
+
+  it("answers a pause for what became of it once its turn has come, however long the change takes", async () => {
+    await t.admit("refund-nightly", grants)
+    const api = await setup(jobs, t.store, t, { pauseWaitLimit: "1 second" })
+    let begun = () => {}
+    const hasBegun = new Promise<void>((resolve) => (begun = resolve))
+    let letGo = () => {}
+    const gate = new Promise<void>((resolve) => (letGo = resolve))
+    let written: Promise<void> | undefined
+    const real = t.controller.setSchedulePaused
+    // As the real call is: nobody who stops waiting for it takes it back.
+    t.controller.setSchedulePaused = (...asked) =>
+      Effect.promise(() => {
+        written = gate.then(() => Effect.runPromise(real(...asked)))
+        begun()
+        return written
+      })
+    let timer: NodeJS.Timeout | undefined
+    try {
+      const change = Promise.resolve(api.call("POST", "/refund-nightly/pause", "carol", { paused: true }))
+      await hasBegun
+      // Past the limit, with the change on its way.
+      await Promise.race([change, new Promise((resolve) => (timer = setTimeout(resolve, 1_500)))])
+      letGo()
+      const { status } = await change
+      await written
+      const audit = await Effect.runPromise(t.store.listAudit(runId("-")))
+      expect({
+        status,
+        paused: (await t.probe.schedules()).map((s) => s.paused),
+        audit: audit.filter((a) => a.step === "job.schedule").map((a) => a.outcome)
+      }).toEqual({ status: 200, paused: [true], audit: ["refund-nightly paused by carol"] })
     } finally {
       clearTimeout(timer)
       letGo()

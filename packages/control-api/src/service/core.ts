@@ -52,10 +52,13 @@ interface Changed {
 /** Some tenants, or every one of them, which one pass does. */
 type ToLookAt = ReadonlySet<TenantId> | "every"
 /**
- * How long a person's pause or resume may take, the wait for its turn included: one that was told it failed must not
- * find it made later, by a request that was still waiting. Shorter than a gateway waits for an answer.
+ * How long a person's pause or resume waits for its turn (the lock `schedules`): one that was told it failed must not
+ * find it made later, by a request that was still waiting. The change itself, once its turn has come, is not counted:
+ * the controller bounds it. Both together are shorter than a gateway waits for an answer.
  */
-export const PauseLimit = Context.Reference<Duration.Input>("api/PauseLimit", { defaultValue: () => "20 seconds" })
+export const PauseWaitLimit = Context.Reference<Duration.Input>("api/PauseWaitLimit", {
+  defaultValue: () => "20 seconds"
+})
 /** A dashboard's numbers, each answer kept for some seconds: however many people look, they are counted once. */
 export class StatsTag extends Context.Service<StatsTag, {
   readonly read: (q: StatsQuery) => Effect.Effect<Stats, Unavailable>
@@ -97,13 +100,13 @@ export const apiLayer = <E>(
     skills?: SkillCatalog
     peers?: PeerCatalog
     packs?: PackCatalog
-    /** For a test: how long a pause may take (`PauseLimit`). */
-    pauseLimit?: Duration.Input
+    /** For a test: how long a pause waits for its turn (`PauseWaitLimit`). */
+    pauseWaitLimit?: Duration.Input
     cedar: Layer.Layer<Cedar, E>
   }
 ) =>
   Layer.mergeAll(
-    d.pauseLimit === undefined ? Layer.empty : Layer.succeed(PauseLimit, d.pauseLimit),
+    d.pauseWaitLimit === undefined ? Layer.empty : Layer.succeed(PauseWaitLimit, d.pauseWaitLimit),
     Layer.succeed(StoreTag, d.store),
     Layer.effect(StatsTag, statsKept(d.store)),
     Layer.succeed(AuthTag, d.auth),

@@ -97,7 +97,7 @@ const unwell = async (status?: number) => {
   }
 }
 
-describe("a Temporal that does not say which schedules it has", () => {
+describe("a Temporal that does not answer about its schedules", () => {
   // Side by side, as each may take the whole of the deadline.
   it("is given up on within some seconds, whether it refuses or says nothing", async () => {
     const [UNAVAILABLE, RESOURCE_EXHAUSTED] = [14, 8]
@@ -105,12 +105,18 @@ describe("a Temporal that does not say which schedules it has", () => {
     let timer: NodeJS.Timeout | undefined
     try {
       const late = new Promise<string>((resolve) => (timer = setTimeout(resolve, 13_000, "still waiting")))
-      const ended = await Promise.all(servers.map(async (s) => {
-        const controller = await createTemporalController(s.address, "agent-runs", undefined, "default")
-        const asked = Effect.runPromise(Effect.flip(controller.syncSchedules([]))).then((e) => e._tag)
-        return Promise.race([asked, late])
-      }))
-      expect(ended).toEqual(["Unavailable", "Unavailable", "Unavailable"])
+      const controllers = await Promise.all(
+        servers.map((s) => createTemporalController(s.address, "agent-runs", undefined, "default"))
+      )
+      const asked = [
+        ...controllers.map((c) => c.syncSchedules([])),
+        // A person's pause, of the one that says nothing.
+        controllers[2]!.setSchedulePaused("j" as JobId, acme, true, "test")
+      ]
+      const ended = await Promise.all(
+        asked.map((a) => Promise.race([Effect.runPromise(Effect.flip(a)).then((e) => e._tag), late]))
+      )
+      expect(ended).toEqual(["Unavailable", "Unavailable", "Unavailable", "Unavailable"])
     } finally {
       clearTimeout(timer)
       servers.forEach((s) => s.close())

@@ -157,17 +157,18 @@ const workflowOf = (client: Client, runId: RunId) =>
   )
 
 /**
- * How long a namespace has to say which schedules it has. A pass waits for it with the lock `schedules` held, which a
- * person's pause waits for, whoever's it is, and the SDK alone tries for far longer, or waits for ever.
+ * How long a namespace has to say which schedules it has, or to pause or resume one. Both are asked with the lock
+ * `schedules` held, which a person's pause waits for, whoever's it is, and the SDK alone tries for far longer, or waits
+ * for ever.
  */
-const LIST_TIMEOUT_MS = 10_000
+const SCHEDULE_TIMEOUT_MS = 10_000
 
 /** Makes the schedules of one namespace match `jobs`, all of its tenants'. Returns the jobs whose schedule was not set. */
 const syncSpace = (client: Client, jobs: readonly ScheduledJob[], queueBase: string, prefix: string) =>
   Effect.gen(function*() {
     // Asked first: a namespace that does not answer is said once, not once for each of its jobs.
     const found = yield* call(() =>
-      client.connection.withDeadline(Date.now() + LIST_TIMEOUT_MS, async () => {
+      client.connection.withDeadline(Date.now() + SCHEDULE_TIMEOUT_MS, async () => {
         const ids: string[] = []
         for await (const f of client.schedule.list()) ids.push(f.scheduleId)
         return ids
@@ -175,7 +176,7 @@ const syncSpace = (client: Client, jobs: readonly ScheduledJob[], queueBase: str
     ).pipe(
       // The gRPC deadline ends a try, not the SDK's waits between its tries, which go on past it.
       Effect.timeoutOrElse({
-        duration: LIST_TIMEOUT_MS,
+        duration: SCHEDULE_TIMEOUT_MS,
         orElse: () => Effect.fail(new Unavailable({ cause: "Temporal did not say which schedules it has" }))
       })
     )
@@ -404,10 +405,14 @@ const overSpaces = (
             Effect.catchTag("NoSchedule", () => Effect.succeed([])) // no schedule: no state
           ), { concurrency: SCHEDULE_CONCURRENCY })).pipe(Effect.map((pairs) => Object.fromEntries(pairs.flat()))),
     setSchedulePaused: (jobId, tenant, paused, note) =>
-      Effect.flatMap(clientOf(tenant), (client) => attempt(async () => {
-        const h = client.schedule.getHandle(`${prefix}${jobId}`)
-        await (paused ? h.pause(note) : h.unpause(note))
-      }))
+      Effect.flatMap(clientOf(tenant), (client) =>
+        // The deadline alone: giving up on the call here would answer while it may still be made.
+        attempt(() =>
+          client.connection.withDeadline(Date.now() + SCHEDULE_TIMEOUT_MS, () => {
+            const h = client.schedule.getHandle(`${prefix}${jobId}`)
+            return paused ? h.pause(note) : h.unpause(note)
+          })
+        ))
   }
 }
 
