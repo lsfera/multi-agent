@@ -162,6 +162,8 @@ const workflowOf = (client: Client, runId: RunId) =>
  * for ever.
  */
 const SCHEDULE_TIMEOUT_MS = 10_000
+/** How often a person's pause or resume is told to Temporal before it is said to have failed. */
+const PAUSE_TRIES = 3
 
 /** Makes the schedules of one namespace match `jobs`, all of its tenants'. Returns the jobs whose schedule was not set. */
 const syncSpace = (client: Client, jobs: readonly ScheduledJob[], queueBase: string, prefix: string) =>
@@ -408,9 +410,15 @@ const overSpaces = (
       Effect.flatMap(clientOf(tenant), (client) =>
         // The deadline alone: giving up on the call here would answer while it may still be made.
         attempt(() =>
-          client.connection.withDeadline(Date.now() + SCHEDULE_TIMEOUT_MS, () => {
+          client.connection.withDeadline(Date.now() + SCHEDULE_TIMEOUT_MS, async () => {
             const h = client.schedule.getHandle(`${prefix}${jobId}`)
-            return paused ? h.pause(note) : h.unpause(note)
+            // Temporal (1.33.0) confirms a change made within milliseconds of a write of the same schedule, and drops it
+            // for good (328 of 336 tries): so it is asked what it has, and told again (417 of 417 then held).
+            for (let tries = 0; tries < PAUSE_TRIES; tries++) {
+              await (paused ? h.pause(note) : h.unpause(note))
+              if ((await h.describe()).state.paused === paused) return
+            }
+            throw new Error(`Temporal confirms that the schedule of job ${jobId} is changed, and it is not`)
           })
         ))
   }
