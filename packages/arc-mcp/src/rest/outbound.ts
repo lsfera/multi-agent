@@ -36,6 +36,7 @@ for (
   const [net, bits] of [
     ["::", 96],
     ["::ffff:0:0", 96],
+    ["::ffff:0:0:0", 96],
     // Addresses that carry an IPv4 one, which may be internal: translated (NAT64, ours and a network's own), Teredo, 6to4.
     ["64:ff9b::", 96],
     ["64:ff9b:1::", 48],

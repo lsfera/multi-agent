@@ -232,7 +232,7 @@ describe("after saving", () => {
       "Saved stock. Next: name it in an agent, under Agents, so that the agent may ask it."
     )
     expect(savedText("stock", ["desk"])).toBe(
-      "Saved stock. A job whose agent asks it is to be admitted again by a manager."
+      "Saved stock. If you changed anything, a manager has to admit the jobs whose agent asks it again."
     )
   })
 })

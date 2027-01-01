@@ -167,8 +167,13 @@ export const readCard = (
   })
   return (call: ReadCard): Effect.Effect<ReadCardResult> =>
     Effect.gen(function*() {
-      if (call.tenant !== tenant || peerHost(call.card) === undefined) return no("failed")
-      const token = call.secret === undefined ? undefined : yield* tokenOf(secrets, call.secret)
+      if (call.tenant !== tenant || peerHost(call.card) === undefined) {
+        yield* Effect.logWarning("a card was not read: it was asked for another tenant, or at what is no address")
+        return no("failed")
+      }
+      const token = call.secret === undefined ? undefined : yield* tokenOf(secrets, call.secret).pipe(
+        Effect.tapError(() => Effect.logWarning("a card was not read: the secret store did not answer"))
+      )
       if (call.secret !== undefined && token === undefined) return no("no_key")
       return yield* Effect.tryPromise({
         try: async (signal) => {

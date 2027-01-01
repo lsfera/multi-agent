@@ -264,7 +264,8 @@ beforeAll(async () => {
     expect(plan.blockers).toEqual([])
     await ok(admin, "POST", "/api/packs/parcel-desk/install", { settings, plan: plan.hash })
     await startWorker(tenant, ollama, join(dir, "agents"))
-    await vi.waitFor(async () => expect(await readiness(tenant)).toMatchObject({ status: 200 }), {
+    // Its own answer, and not only some server's 200: the port was free a while ago, and other tests start servers.
+    await vi.waitFor(async () => expect(await readiness(tenant)).toMatchObject({ status: 200, ready: true }), {
       timeout: 60_000,
       interval: 250
     })

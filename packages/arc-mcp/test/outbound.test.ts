@@ -70,6 +70,7 @@ describe("an address that is inside, of a host that is not listed", () => {
     "2130706433",
     "0x7f.1",
     "[::ffff:127.0.0.1]",
+    "[::ffff:0:127.0.0.1]",
     "0.0.0.0",
     "[::]",
     // A name that resolves to an address of a private network, as a container's own does.

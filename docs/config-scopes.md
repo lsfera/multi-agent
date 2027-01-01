@@ -29,7 +29,8 @@ added in the console), is listed apart, with the hosts it may be sent to:
 ```
 
 An integration's address, and that of a remote agent's card, is typed into the console, so this list in git is what stops
-a secret being sent elsewhere.
+a secret being sent elsewhere. A host is its name only: a secret permitted for it may be sent to any port of it, over https, or
+over http too when the host is in the worker's `REST_INTERNAL_HOSTS`.
 These names are separate from `secrets`: keep database logins and model keys out of this list.
 
 The secrets a webhook made in the console may check events with are listed too, as `hookSecrets`:

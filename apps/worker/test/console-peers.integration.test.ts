@@ -3,6 +3,8 @@
 // over A2A and gets its answer. A change of the remote agent is another release, which the worker takes up with no
 // restart. The remote agent is an A2A server of the test's own, and only the model is scripted. Needs Docker.
 import { type A2aOps, agentCard, serveRpc } from "@agent-platform/arc-a2a"
+import { staticSecrets } from "@agent-platform/arc-config"
+import { Peers } from "@agent-platform/arc-runtime"
 import type { ReadCardResult } from "@agent-platform/contracts"
 import { createApp, createTemporalController, demoUsers, DevAuthenticator } from "@agent-platform/control-api"
 import { openStore } from "@agent-platform/control-api/testing"
@@ -15,7 +17,9 @@ import type { AddressInfo, Server } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, beforeAll, expect, it } from "vitest"
+import { a2aPeers } from "../src/peers"
 import { program } from "../src/program"
+import { offersNow } from "../src/sources"
 
 const TASK_QUEUE = "console-peers-test"
 const TOKEN = "the-forecaster-s-token"
@@ -141,11 +145,12 @@ const answered = async () => {
 
 let api: ReturnType<typeof serve>
 let worker: Fiber.Fiber<unknown, unknown>
+let apiUrl = ""
 
 beforeAll(async () => {
   const [port, modelPort] = await Promise.all([listen(remote), listen(model)])
   forecaster = `http://127.0.0.1:${port}`
-  const apiUrl = await new Promise<string>((resolve) => {
+  apiUrl = await new Promise<string>((resolve) => {
     api = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" }, (info) => {
       resolve(`http://127.0.0.1:${info.port}`)
     })
@@ -240,4 +245,21 @@ it("has its card read by a worker, is saved, and is asked by a run; a change of 
   await admit()
   expect((await answered()).run.outcome).toBe("succeeded")
   expect(tasks).toHaveLength(2)
+
+  // One saved at an address inside that the worker was not told of: what the worker makes of it is asked nothing. One of
+  // git would be, as this machine is open to those.
+  await ok("carol", "POST", "/api/peers", { ...peer, id: "inside", card: card.replace("127.0.0.1", "localhost") })
+  const { offers } = await Effect.runPromise(
+    offersNow({ apiUrl, ingestToken: "ingest", tenant: "acme" }, { databases: [], catalog: [] })
+  )
+  const peers = offers.flatMap((o) => o.kind === "peer" ? [o] : [])
+  expect(peers.map((p) => [p.id, p.origin])).toEqual([["peer:forecast", "console"], ["peer:inside", "console"]])
+  const before = asked.length
+  const refused = await Effect.runPromise(
+    Effect.flatMap(Peers, (p) => Effect.flip(p.send({ peer: "inside", messageId: "m-1", task: "{}", hops: 1 }))).pipe(
+      Effect.provide(a2aPeers(peers, staticSecrets({ "a2a-forecast": [TOKEN] }), new Set(["127.0.0.1"])))
+    )
+  )
+  expect(refused).toMatchObject({ _tag: "PeerFailed", refused: true })
+  expect(asked).toHaveLength(before)
 }, 180_000)

@@ -385,7 +385,8 @@ Development and the demos have none of it.
   (`auth required`) is waited for, as it may get one from someone over there and go on. Stopping our run stops its task,
   which is then on record too: as the peer says it ended, when that was read or it answers the stop with it,
   `cancelled` when it is at work still and took the stop, and `escalated` when it refused or did not answer, as what it
-  did is not known. A trial stops before asking. An agent with peers may hold no
+  did is not known. A remote agent of the console whose address leads inside the network is sent nothing: that task is
+  `denied`, the agent is told so and goes on, and the worker's log says why. A trial stops before asking. An agent with peers may hold no
   `restricted` tool, and neither may any of its team.
 - **Policy** decides each peer asked, by its classification and capability. A member of a team cannot have peers.
 - **Versions.** The peer is part of the release, so a change to it makes a job's admission stale, and the admission

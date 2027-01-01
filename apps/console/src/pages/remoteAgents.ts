@@ -157,4 +157,4 @@ export const shown = (read: Read | null, form: Form): Read | null =>
 export const savedText = (id: string, usedBy: ReadonlyArray<string>) =>
   usedBy.length === 0
     ? `Saved ${id}. Next: name it in an agent, under Agents, so that the agent may ask it.`
-    : `Saved ${id}. A job whose agent asks it is to be admitted again by a manager.`
+    : `Saved ${id}. If you changed anything, a manager has to admit the jobs whose agent asks it again.`

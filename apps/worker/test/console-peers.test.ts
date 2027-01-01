@@ -4,7 +4,7 @@
 // of one skill.
 import { type A2aOps, agentCard, serveRpc } from "@agent-platform/arc-a2a"
 import type { Peer } from "@agent-platform/arc-a2a/peers"
-import { staticSecrets } from "@agent-platform/arc-config"
+import { type SecretStore, staticSecrets } from "@agent-platform/arc-config"
 import { isInternalAddress, type Network } from "@agent-platform/arc-mcp/outbound"
 import { type PeerFailed, Peers } from "@agent-platform/arc-runtime"
 import type { ReadCard, ReadCardResult } from "@agent-platform/contracts"
@@ -282,13 +282,17 @@ describe("a name that leads inside after it led outside", () => {
 describe("the reading of a card", () => {
   const read = async (
     asked: Partial<ReadCard>,
-    { internal = ["127.0.0.1"], requestMs }: { internal?: string[]; requestMs?: number } = {}
+    { internal = ["127.0.0.1"], requestMs, store = secrets }: {
+      internal?: string[]
+      requestMs?: number
+      store?: SecretStore
+    } = {}
   ) => {
     const logged: string[] = []
     const result = await Effect.runPromise(
       readCard({
         tenant: "acme",
-        secrets,
+        secrets: store,
         internalHosts: new Set(internal),
         ...(requestMs === undefined ? {} : { requestMs })
       })({ tenant: "acme" as ReadCard["tenant"], card: `${here()}/card`, ...asked }).pipe(
@@ -296,6 +300,8 @@ describe("the reading of a card", () => {
       )
     )
     expect(logged.join()).not.toContain(THEIRS)
+    // The console says that the worker's log has the reason.
+    if (!result.ok && result.reason === "failed") expect(logged.join()).toContain("a card was not read")
     return result
   }
   const answers = (status: number, body: string, headers: Record<string, string> = {}) => {
@@ -400,6 +406,8 @@ describe("the reading of a card", () => {
     expect(await read({ secret: "temporal" })).toEqual({ ok: false, reason: "no_key" })
     expect(await read({ tenant: "globex" as ReadCard["tenant"] })).toEqual({ ok: false, reason: "failed" })
     expect(await read({ card: "file:///etc/passwd" })).toEqual({ ok: false, reason: "failed" })
+    const store = { ...secrets, get: () => Effect.fail(new Error("down")) } as unknown as SecretStore
+    expect(await read({ secret: "a2a-stock" }, { store })).toEqual({ ok: false, reason: "failed" })
     expect(reached).toEqual([])
   })
 })
