@@ -29,6 +29,27 @@ expect GET /manual                  200   # the user manual: sent on to its firs
 expect GET /manual/approving        200   # a chapter
 expect GET /manual/search.json      200   # what its search reads
 expect GET /manual/no-such-chapter  404
+expect GET /manual/llms.txt         200   # what there is of it, for programs
+expect GET /manual/AGENTS.md        200
+# A chapter as Markdown for whoever asks for that, and as a page for everyone else; the page says where its Markdown is.
+manual() { # accept path, and what the answer's head must have, or its text (-q: no head, and nothing else between)
+  local out
+  if [ "${4:-}" = text ]; then
+    out=$("${stack[@]}" exec -T gateway wget -q -O- --header "Accept: $1" "http://127.0.0.1:8080$2" 2>/dev/null || true)
+  else
+    out=$("${stack[@]}" exec -T gateway wget -S -O /dev/null --header "Accept: $1" "http://127.0.0.1:8080$2" 2>&1 || true)
+  fi
+  if grep -qiE "$3" <<<"$out"; then echo "ok   $2 as $1: $3"; else echo "FAIL $2 as $1 has no $3"; failed=1; fi
+}
+manual text/markdown /manual/approving    "content-type: text/markdown; charset=utf-8"
+manual text/markdown /manual/approving    "^# Approving" text
+manual "*/*"         /manual/approving.md "^# Approving" text
+manual text/markdown /manual/             "^# User manual" text
+manual text/markdown /manual/manual.css   "content-type: text/css"
+manual "text/html, text/markdown;q=0.5" /manual/approving "content-type: text/html"
+manual text/html     /manual/approving    "link: </manual/approving.md>; rel=\"alternate\""
+manual text/html     /manual/             "link: </manual/index.md>"
+manual text/html     /manual/             "vary: accept"
 expect GET /auth/config             200   # the API, through the gateway
 expect GET /api/me                  401   # the API refuses without sign-in
 expect GET /api/events              401   # the stream route is the API's too
