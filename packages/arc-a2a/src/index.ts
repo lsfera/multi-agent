@@ -4,12 +4,7 @@
 // decides who may call: the server is given a caller's operations, and the caller has been authenticated already.
 
 import { A2A_PROTOCOL_VERSION, AgentCard, Message, Task, TaskState, taskStateToJSON } from "@a2a-js/sdk"
-import {
-  ClientFactory,
-  ClientFactoryOptions,
-  DefaultAgentCardResolver,
-  JsonRpcTransportFactory
-} from "@a2a-js/sdk/client"
+import { ClientFactory, DefaultAgentCardResolver, JsonRpcTransportFactory } from "@a2a-js/sdk/client"
 import {
   A2A_ERROR_CODE,
   A2AError,
@@ -521,10 +516,11 @@ export const a2aClient = async (
     // A redirect would take the token to wherever it points.
     return fetchImpl(input, { ...init, headers, redirect: "error" })
   }) as typeof fetch
-  const factory = new ClientFactory(ClientFactoryOptions.createFrom(ClientFactoryOptions.default, {
+  // These and no others: the library's own defaults also speak HTTP+JSON, with the plain fetch, to wherever a card says.
+  const factory = new ClientFactory({
     transports: [new JsonRpcTransportFactory({ fetchImpl: authorized })],
     cardResolver: new DefaultAgentCardResolver({ fetchImpl: authorized })
-  }))
+  })
   const client = await factory.createFromUrl(cardUrl, "").catch((e: unknown) => {
     // A card that could not be fetched is not a card that is wrong.
     throw unanswered(e) === undefined ? unusable(e) : e

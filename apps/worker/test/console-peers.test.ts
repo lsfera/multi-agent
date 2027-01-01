@@ -214,6 +214,23 @@ describe("a peer added in the console", () => {
     expect(reached.filter((r) => r.at === "other")).toEqual([])
   })
 
+  it("whose card offers another transport first is sent nothing by that one", async () => {
+    instead.here = (request, response) => {
+      if (request.method !== "GET") return false
+      response.end(JSON.stringify({
+        name: "Stock",
+        description: "d",
+        version: "1",
+        supportedInterfaces: [{ url: `${elsewhere()}/inside`, protocolBinding: "HTTP+JSON", protocolVersion: "1.0" }],
+        skills: [{ id: "stock", name: "Stock", description: "d", tags: [] }]
+      }))
+      return true
+    }
+    const { logged } = await failing(fromConsole(`${here()}/card`), { internal: ["127.0.0.1"] })
+    expect(logged).toEqual(["peer stock: its card offers no interface that is spoken here"])
+    expect(reached.filter((r) => r.at === "other")).toEqual([])
+  })
+
   it("of git is reached at this machine, as before", async () => {
     const { answer } = await call({ origin: "git", peer: peerAt(`${here()}/card`) }, send)
     expect(answer).toMatchObject({ id: "task-1" })

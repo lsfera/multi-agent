@@ -172,3 +172,54 @@ describe("a peer that is asked without a token", () => {
     expect(authorization).toEqual(["Bearer secret-token", "Bearer secret-token"])
   })
 })
+
+// A card may list other transports first. Only JSON-RPC goes through the fetch the caller gives, which is where a
+// caller keeps a request to the card's origin and to where it may go: nothing may be sent by another one.
+describe("a card that offers another transport than JSON-RPC", () => {
+  const reached: string[] = []
+  const elsewhere = createServer((request, response) => {
+    reached.push(`${request.method} ${request.url}`)
+    response.end("{}")
+  })
+  let other = ""
+  beforeAll(async () => {
+    await new Promise<void>((resolve) => elsewhere.listen(0, "127.0.0.1", resolve))
+    other = `http://127.0.0.1:${(elsewhere.address() as AddressInfo).port}/inside`
+  })
+  afterAll(() => {
+    elsewhere.closeAllConnections()
+    elsewhere.close()
+  })
+  beforeEach(() => void reached.splice(0))
+
+  /** A peer behind a fetch of the caller's own: what it is asked for is all that a caller lets out. */
+  const peer = (interfaces: object[]) => {
+    const asked: string[] = []
+    const fetchImpl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const request = new Request(input, init)
+      asked.push(`${request.method} ${request.url}`)
+      if (request.method === "GET") return Response.json(card({ supportedInterfaces: interfaces }))
+      const { id } = await request.json() as { id: unknown }
+      const task = { id: "t-1", contextId: "c", status: { state: "TASK_STATE_WORKING" } }
+      return Response.json({ jsonrpc: "2.0", id, result: { task } })
+    }) as typeof fetch
+    return { asked, client: () => a2aClient({ cardUrl: AT, token: "secret-token", fetchImpl }) }
+  }
+
+  it.each(["HTTP+JSON", "GRPC"])("is not followed to %s", async (binding) => {
+    const { asked, client } = peer([speaks(other, binding)])
+    const sent = client().then((c) => c.send({ messageId: "m-1", text: "how many?", metadata: {} }))
+    await expect(sent).rejects.toThrow("offers no interface that is spoken here")
+    expect(asked).toEqual([`GET ${AT}`])
+    expect(reached).toEqual([])
+  })
+
+  it("is asked by JSON-RPC where it offers that too, whatever it lists first", async () => {
+    const own = "https://stock.example.com/a2a/stock"
+    const { asked, client } = peer([speaks(other, "HTTP+JSON"), speaks(own)])
+    const c = await client()
+    expect(await c.send({ messageId: "m-1", text: "how many?", metadata: {} })).toMatchObject({ id: "t-1" })
+    expect(asked).toEqual([`GET ${AT}`, `POST ${own}`])
+    expect(reached).toEqual([])
+  })
+})
