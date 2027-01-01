@@ -319,7 +319,8 @@ describe("operator", () => {
         tenant: tenantId("acme"),
         agentId: "refund-agent",
         status,
-        startedAt: new Date(Date.UTC(2027, 0, 1, 0, minute)).toISOString(),
+        // Far ahead: newer than the sample runs, which start as the test does.
+        startedAt: new Date(Date.UTC(2100, 0, 1, 0, minute)).toISOString(),
         requester,
         summary: {}
       }))
