@@ -57,7 +57,7 @@ const reach = (a: {
     a.tools.length > 0 ? count(a.tools.length, "tool") : undefined,
     a.skills?.length ? count(a.skills.length, "skill") : undefined,
     a.team?.length ? `leads ${count(a.team.length, "agent")}` : undefined,
-    a.peers?.length ? `asks ${count(a.peers.length, "agent")} elsewhere` : undefined
+    a.peers?.length ? `asks ${count(a.peers.length, "remote agent")}` : undefined
   ].filter((x) => x !== undefined).join(", ") || "nothing beyond its instructions"
 
 const trust = (riskTier: string) => riskTier === "low_trust" ? "low trust" : `${riskTier} trust`
@@ -151,7 +151,7 @@ const AgentCard = Html.component({
           names("Tools", a.spec.tools),
           names("Skills", a.spec.skills),
           names("Leads", a.spec.team),
-          names("Asks, elsewhere", a.spec.peers),
+          names("Remote agents", a.spec.peers),
           fact("Model", `${a.spec.model.provider ?? ""} ${a.spec.model.id}`.trim()),
           fact("At most", count(a.spec.limits.maxSteps, "step")),
           fact("Trust", trust(a.spec.riskTier)),
@@ -246,7 +246,7 @@ const GitAgentCard = Html.component({
           (a.skills?.length ?? 0) > 0 && h.div.key("skills").children(h.dt("Skills"), h.dd(a.skills?.join(", "))),
           (a.team?.length ?? 0) > 0 && h.div.key("team").children(h.dt("Leads"), h.dd(a.team?.join(", "))),
           (a.peers?.length ?? 0) > 0 &&
-            h.div.key("peers").children(h.dt("Asks, elsewhere"), h.dd(a.peers?.join(", "))),
+            h.div.key("peers").children(h.dt("Remote agents"), h.dd(a.peers?.join(", "))),
           h.div.key("steps").children(h.dt("At most"), h.dd(count(a.limits.maxSteps, "step"))),
           h.div.key("trust").children(h.dt("Trust"), h.dd(trust(a.riskTier)))
         ),
