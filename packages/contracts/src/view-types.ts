@@ -11,6 +11,7 @@ import type {
   ApiParameterSchema,
   ApiPreviewSchema,
   ApiToolSchema,
+  CardFailureSchema,
   ConfigViewSchema,
   DefinitionsViewSchema,
   GrantPhaseSchema,
@@ -31,9 +32,11 @@ import type {
   PacksViewSchema,
   PackUploadedSchema,
   PartOfPackSchema,
+  PeerClassificationSchema,
   PluginInfoSchema,
   PluginToolInfoSchema,
   PluginViewSchema,
+  ReadCardRequestSchema,
   RoleSchema,
   ScopeLevelSchema,
   ScopeViewSchema,
@@ -94,6 +97,9 @@ export type InstalledPack = typeof InstalledPackSchema.Type
 export type PackPlan = typeof PackPlanSchema.Type
 export type PackUploaded = typeof PackUploadedSchema.Type
 export type PartOfPack = typeof PartOfPackSchema.Type
+export type PeerClassification = typeof PeerClassificationSchema.Type
+export type CardFailure = typeof CardFailureSchema.Type
+export type ReadCardRequest = typeof ReadCardRequestSchema.Type
 
 /** A job as the console's form sends it. */
 export interface NewJob {

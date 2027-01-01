@@ -33,6 +33,7 @@ import { IntegrationsPage } from "./pages/IntegrationsPage"
 import { JobsPage } from "./pages/JobsPage"
 import { KeysPage } from "./pages/KeysPage"
 import { PacksPage } from "./pages/PacksPage"
+import { RemoteAgentsPage } from "./pages/RemoteAgentsPage"
 import { RunsPage } from "./pages/RunsPage"
 import { SettingsPage } from "./pages/SettingsPage"
 import { SkillsPage } from "./pages/SkillsPage"
@@ -394,6 +395,7 @@ const Shell = Html.component({
             IntegrationsPage(h, { key: `apis?${r.search.find ?? ""}`, props: { user, find: r.search.find ?? "" } }),
           Packs: () => PacksPage(h, { key: "packs", props: { user } }),
           Catalog: () => CatalogPage(h, { key: "catalog" }),
+          Peers: () => RemoteAgentsPage(h, { key: "remote-agents" }),
           Agents: (r) =>
             AgentsPage(h, { key: `agents?${r.search.find ?? ""}`, props: { user, find: r.search.find ?? "" } }),
           Skills: () => SkillsPage(h, { key: "skills" }),
