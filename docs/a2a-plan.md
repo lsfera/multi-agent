@@ -8,6 +8,7 @@
 | A2 outbound | Built ([jobs.md](jobs.md#asking-a-peer)). Two platforms tested end to end on real Temporal and Postgres. |
 | A3 console | Built: peers in the agent form and on the admission page, a job's callers in the job form, tasks asked of peers on the run page. |
 | A4 supply scenario | Built: `pnpm demo supply` ([guide](../agents/examples/supply/README.md)). The demo's files are tested on two platforms. |
+| Peers added in the console | Decided by Luca 2027-01-01. The API and the worker are built ([jobs.md](jobs.md#asking-a-peer)). |
 
 Written 2026-12-17 and approved by Luca. Items marked [unverified] are not confirmed. Each iteration is its own branch
 from `main`, merged when CI is green.
@@ -27,8 +28,11 @@ A **peer** is always reached over A2A, on the same platform or another. `team` (
 
 **Calling**
 - Peer entry reviewed in git, `peer-catalog/<id>/peer.json` (card address, skill, secret name, description,
-  classification, capability, timeout; all required). Tenants get it in `config/scopes.json`; the secret is limited to
-  the peer's host by `apiKeys`. https, loopback or an allowed internal host.
+  classification, capability, timeout; all required but the secret). Tenants get it in `config/scopes.json`; the secret
+  is limited to the peer's host by `apiKeys`. https, loopback or an allowed internal host.
+- Or added by a tenant admin in the console (decided by Luca 2027-01-01): any public address, as for an API integration,
+  with a secret only where `apiKeys` permits it. Nobody reviewed the address, so its card and every call reach nothing
+  inside the network but the worker's `REST_INTERNAL_HOSTS`, and follow no redirect.
 - Spec gets `peers: [id]`; the `delegate` tool lists members and peers (5 in total).
 - Workflow: send → poll with a growing timer (cap 5 min) → result as untrusted data; kill cancels. A change to its
   steps goes behind `patched()`, as runs that ask a peer may be under way. `messageId` = `<run>.<step>.<n>`, so a
@@ -103,5 +107,6 @@ be updated in any order. Left out by choice, as the protocol allows: streaming, 
 an extended card, signed cards.
 
 ## Limits
-The caller pins the peer entry, not the other side's release; peers are added in git; polling can deliver a result up to
-5 minutes late; no trace across platforms; a third-party agent may ignore hops and budgets.
+The caller pins the peer entry, not the other side's release; a peer added in the console is reviewed by nobody before
+the manager's admission of a job that asks it; polling can deliver a result up to 5 minutes late; no trace across
+platforms; a third-party agent may ignore hops and budgets.

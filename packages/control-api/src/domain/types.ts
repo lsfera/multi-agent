@@ -70,7 +70,7 @@ export type DefinitionKind =
   | "data_source"
   /** A catalog server's reviewed entry, manifest and configuration, as it was when a release first read it. */
   | "catalog_entry"
-  /** A peer of peer-catalog/, as it was when a release first read it. */
+  /** A peer of peer-catalog/ as a release first read it, or one added in the console as it was saved. */
   | "peer"
   | "skill"
   /** An agent pack as it was when a tenant uploaded or installed it. */

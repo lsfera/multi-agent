@@ -19,15 +19,17 @@ the secret store (below).
 - A job admission records which keys applied: model keys, database logins and the key of each hosted catalog server
   its agent reads. Changing them makes it stale until a manager admits the job again.
 
-## API integration keys
+## API integration keys, and tokens of remote agents
 
-A secret used as the subscription key of an API integration is listed apart, with the hosts it may be sent to:
+A secret used as the subscription key of an API integration, or as the token of an agent elsewhere (a peer, of git or
+added in the console), is listed apart, with the hosts it may be sent to:
 
 ```json
 "tenants": { "acme": { "apiKeys": { "api-acme-parcels": ["api.parcels.example"] } } }
 ```
 
-The integration's address is typed into the console, so this list in git is what stops a secret being sent elsewhere.
+An integration's address, and that of a remote agent's card, is typed into the console, so this list in git is what stops
+a secret being sent elsewhere.
 These names are separate from `secrets`: keep database logins and model keys out of this list.
 
 The secrets a webhook made in the console may check events with are listed too, as `hookSecrets`:

@@ -46,7 +46,10 @@ class AlreadyStarted extends Data.TaggedError("AlreadyStarted")<{}> {}
 /** Asked of the tenant's workers, and nothing came of it. */
 class NoAnswer extends Data.TaggedError("NoAnswer")<{}> {}
 
-/** The workflow of a run. A tenant's queue also has its people's test calls (`tryOperation`), which are no runs. */
+/**
+ * The workflow of a run. A tenant's queue also has its people's test calls (`tryOperation`) and readings of a card
+ * (`readCard`), which are no runs.
+ */
 const RUN = "agentRun"
 /**
  * How long a test call, or the reading of a card, may take: a worker that sleeps is started for it, and the gateway
