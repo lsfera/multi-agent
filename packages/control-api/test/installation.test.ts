@@ -36,7 +36,8 @@ describe("whoever runs the platform", () => {
       })),
       { type: "Plugin", id: "p", tenant },
       { type: "Integration", id: "i", tenant },
-      { type: "Definition", id: "d", tenant }
+      { type: "Definition", id: "d", tenant },
+      { type: "Peer", id: "e", tenant }
     ]
   }
   // A new action has to be named here, or this does not compile.
@@ -70,7 +71,9 @@ describe("whoever runs the platform", () => {
     "integrations/write": true,
     "integrations/try": true,
     "definitions/read": true,
-    "definitions/write": true
+    "definitions/write": true,
+    "peers/read": true,
+    "peers/write": true
   }
   const may = (user: User, action: ConsoleAction, on: Parameters<typeof isAllowed>[2]) =>
     go(

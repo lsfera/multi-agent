@@ -36,9 +36,11 @@ export type ConsoleAction =
   "integrations/try"
   | "definitions/read" |
   "definitions/write"
+  | "peers/read" |
+  "peers/write"
 
 export interface ResourceRef {
-  type: "Approval" | "Run" | "Settings" | "Job" | "ConfigScope" | "Plugin" | "Integration" | "Definition"
+  type: "Approval" | "Run" | "Settings" | "Job" | "ConfigScope" | "Plugin" | "Integration" | "Definition" | "Peer"
   id: string
   tenant: string
   requester?: string

@@ -1,4 +1,4 @@
-import type { TriedOperation, TryOperation } from "@agent-platform/contracts"
+import type { ReadCard, ReadCardResult, TriedOperation, TryOperation } from "@agent-platform/contracts"
 import {
   ActivityFailure,
   type ActivityOptions,
@@ -219,6 +219,18 @@ export async function tryOperation(call: TryOperation): Promise<TriedOperation> 
     retry: { maximumAttempts: 1 }
   })
   return worker.tryOperation(call)
+}
+
+/**
+ * The reading of the card of an agent elsewhere, for a person who is about to add it. No run either, and no task is sent:
+ * a single step of a worker of the tenant, which has its keys and keeps to where it may go. Made once, as a test call is.
+ */
+export async function readCard(call: ReadCard): Promise<ReadCardResult> {
+  const worker = proxyActivities<Pick<RuntimeActivities, "readCard">>({
+    startToCloseTimeout: "15 seconds",
+    retry: { maximumAttempts: 1 }
+  })
+  return worker.readCard(call)
 }
 
 /** The one workflow every agent runs. Use cases declare tools and a brain; they do not write workflows. */

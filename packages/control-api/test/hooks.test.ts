@@ -4,8 +4,14 @@ import { TestClock } from "effect/testing"
 import { createHmac } from "node:crypto"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { createHookApp, decodeJob, hookRunId, type Job, jobHashForTest, seedDemoInto, TokenBuckets } from "../src"
+import { noDataSources } from "../src/catalog/data-sources"
+import { noPeers } from "../src/catalog/peers"
+import { noPlugins } from "../src/catalog/plugins"
+import { noSkills } from "../src/catalog/skills"
 import { jobId, runId, tenantId } from "../src/domain/ids"
+import { noScopes } from "../src/domain/scopes"
 import { releaseOf } from "../src/service"
+import { sourcesOf } from "../src/service/sources"
 import type { Store } from "../src/store/store"
 import { freshStore } from "./support/store"
 import { freshTemporal } from "./support/temporal"
@@ -119,6 +125,46 @@ describe("hook ingress: what was admitted", () => {
     }))
     expect((await post(event())).status).toBe(404)
     expect(await probe.started()).toEqual([])
+  })
+})
+
+describe("hook ingress: an agent that asks a remote agent of the console", () => {
+  it("is open while the remote agent is as admitted, and closed once it changed", async () => {
+    const acme = tenantId("acme")
+    const peer = {
+      id: "forecast",
+      card: "https://forecast.example/card",
+      skill: "forecast",
+      description: "Forecasts demand",
+      classification: "internal",
+      capability: "forecast.ask",
+      timeoutSeconds: 60
+    } as const
+    const made = { tenant: acme, id: "forecast", peer, createdBy: "carol", createdAt: "2026-12-13T10:00:00.000Z" }
+    await Effect.runPromise(store.insertPeerDefinition(made))
+    const [admission] = await Effect.runPromise(store.listAdmissions(acme))
+    const before = (await Effect.runPromise(store.listAgents(acme))).find((a) => a.id === "refund-agent")!
+    await Effect.runPromise(store.upsertAgent({ ...before, peers: ["forecast"] }))
+    const agents = await Effect.runPromise(store.listAgents(acme))
+    const sources = sourcesOf(acme, {
+      integrations: [],
+      scopes: noScopes,
+      dataSources: noDataSources,
+      plugins: noPlugins,
+      grants: [],
+      skills: noSkills,
+      peers: noPeers,
+      madeSkills: [],
+      madePeers: [made]
+    })
+    const release = releaseOf(job, agents.find((a) => a.id === "refund-agent"), sources, agents)
+    expect(release.content.integrations).toHaveProperty("peer:forecast")
+    await Effect.runPromise(store.putAdmission({ ...admission!, release: release.hash }))
+    expect((await post(event())).status).toBe(202)
+    await Effect.runPromise(
+      store.updatePeerDefinition({ ...made, peer: { ...peer, card: "https://other.example/card" } })
+    )
+    expect((await post(event({ id: "evt-2" }))).status).toBe(404)
   })
 })
 

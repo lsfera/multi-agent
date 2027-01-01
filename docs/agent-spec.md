@@ -178,8 +178,8 @@ its own. Design and limits: [orchestration-plan.md](orchestration-plan.md).
 ## Peers: agents elsewhere
 
 An agent with `"peers": ["stock"]` may hand tasks to agents on another platform, or on this one, over A2A: they are
-listed with its team in `delegate`, 5 ids in all. [jobs.md](jobs.md#asking-a-peer) says what a peer is and how a call
-goes. The console's agent form picks them among the tenant's; an agent made there with peers is in no team, and neither
+listed with its team in `delegate`, 5 ids in all. [jobs.md](jobs.md#asking-a-peer) says what a peer is, of git or added
+in the console, and how a call goes. The console's agent form picks them among the tenant's; an agent made there with peers is in no team, and neither
 it nor its own team may hold a restricted tool.
 
 ## Decisions in this slice (reading, easy to change)

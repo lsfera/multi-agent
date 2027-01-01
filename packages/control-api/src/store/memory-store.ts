@@ -61,6 +61,7 @@ import type {
   LedgerWrite,
   PackUpload,
   PackWrite,
+  PeerDefinition,
   ReleaseTest,
   RunsPage,
   SkillDefinition,
@@ -99,6 +100,7 @@ export class MemoryStore implements Store {
   integrations = new Map<string, ApiIntegration>()
   agentDefinitions = new Map<string, AgentDefinition>()
   skillDefinitions = new Map<string, SkillDefinition>()
+  peerDefinitions = new Map<string, PeerDefinition>()
   jobDefinitions = new Map<string, JobDefinition>()
   versions = new Map<string, DefinitionVersion>()
   /** The outbox: kept with the write, by id (the same fact twice is one). */
@@ -239,6 +241,28 @@ export class MemoryStore implements Store {
   deleteSkillDefinition = (tenant: TenantId, id: string) =>
     Effect.sync(() => {
       this.skillDefinitions.delete(JSON.stringify([tenant, id]))
+    })
+  listPeerDefinitions = (tenant: TenantId) =>
+    Effect.sync(() =>
+      [...this.peerDefinitions.values()].filter((d) => d.tenant === tenant).sort((a, b) => a.id.localeCompare(b.id))
+    )
+  insertPeerDefinition = (d: PeerDefinition) =>
+    Effect.sync(() => {
+      const key = JSON.stringify([d.tenant, d.id])
+      if (this.peerDefinitions.has(key)) return false
+      this.peerDefinitions.set(key, d)
+      return true
+    })
+  updatePeerDefinition = (d: PeerDefinition) =>
+    Effect.sync(() => {
+      const key = JSON.stringify([d.tenant, d.id])
+      if (!this.peerDefinitions.has(key)) return false
+      this.peerDefinitions.set(key, d)
+      return true
+    })
+  deletePeerDefinition = (tenant: TenantId, id: string) =>
+    Effect.sync(() => {
+      this.peerDefinitions.delete(JSON.stringify([tenant, id]))
     })
   listAgentDefinitions = (tenant: TenantId) =>
     Effect.sync(() =>

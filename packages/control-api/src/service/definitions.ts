@@ -39,17 +39,16 @@ import {
   MAX_MESSAGE,
   oneAtATime,
   parse,
-  PeersTag,
   require_,
   requireSkillsServed,
   ScopesTag,
   SkillsTag,
   store,
   tenantJobs,
+  tenantPeers,
   tenantSkills,
   tenantSources,
-  thenSchedules,
-  usablePeers
+  thenSchedules
 } from "./index"
 import { requireRoom } from "./turns"
 
@@ -123,7 +122,7 @@ export const listDefinitions = Effect.fn("api.listDefinitions")(function*(user: 
     canCreate: yield* allowed(user, "definitions/write", ref(user, "-")),
     canTry: yield* allowed(user, "agents/try", ref(user, "-")),
     hookSecrets: [...((yield* ScopesTag).tenants[user.tenant]?.hookSecrets ?? [])],
-    peers: usablePeers(user.tenant, yield* ScopesTag, yield* PeersTag).map((p) => ({
+    peers: (yield* tenantPeers(user.tenant)).map(({ peer: p }) => ({
       id: p.id,
       description: p.description,
       host: peerHost(p.card) ?? "",
@@ -571,6 +570,8 @@ const KindSchema = Schema.Literals([
 const mayReadVersions = (user: User, kind: DefinitionKind) =>
   kind === "integration"
     ? require_(user, "integrations/read", { type: "Integration", id: "-", tenant: user.tenant })
+    : kind === "peer"
+    ? require_(user, "peers/read", { type: "Peer", id: "-", tenant: user.tenant })
     // A test holds what a run held, so it is read as runs are.
     : kind === "test"
     ? require_(user, "tests/read", ref(user, "-"))

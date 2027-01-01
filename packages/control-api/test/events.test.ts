@@ -133,6 +133,31 @@ describe("the hub of change events", () => {
     ...over
   })
 
+  it("is told when a remote agent is added, changed or taken away in the console", async () => {
+    const hub = new ChangeHub()
+    const { hear, heard } = listener()
+    hub.subscribe(acme, hear)
+    const store = await decorated(hub)
+    const peer = {
+      id: "stock",
+      card: "https://stock.example/card",
+      skill: "stock",
+      description: "Says what is in stock",
+      classification: "internal",
+      capability: "stock.ask",
+      timeoutSeconds: 60
+    } as const
+    const made = { tenant: acme, id: "stock", peer, createdBy: "carol", createdAt: "2026-12-18T10:00:00.000Z" }
+    await Effect.runPromise(store.insertPeerDefinition(made))
+    expect(heard.splice(0)).toEqual(["agents"])
+    await Effect.runPromise(store.insertPeerDefinition(made)) // there is one already
+    expect(heard.splice(0)).toEqual([])
+    await Effect.runPromise(store.updatePeerDefinition({ ...made, peer: { ...peer, timeoutSeconds: 90 } }))
+    expect(heard.splice(0)).toEqual(["agents"])
+    await Effect.runPromise(store.deletePeerDefinition(acme, "stock"))
+    expect(heard).toEqual(["agents"])
+  })
+
   it("is told to read the jobs again when a test starts and when a run ends, not while it goes on", async () => {
     const hub = new ChangeHub()
     const { hear, heard } = listener()

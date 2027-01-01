@@ -37,6 +37,7 @@ export const AppRoute = Route.union({
   Apis: Route.make("/apis", { search: { find: Schema.optional(Schema.String) } }),
   Packs: Route.make("/packs"),
   Catalog: Route.make("/catalog"),
+  Peers: Route.make("/remote-agents"),
   Agents: Route.make("/agents", { search: { find: Schema.optional(Schema.String) } }),
   Skills: Route.make("/skills"),
   Jobs: Route.make("/jobs", { search: { find: Schema.optional(Schema.String) } }),

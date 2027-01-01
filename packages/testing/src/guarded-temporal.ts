@@ -1,10 +1,7 @@
-import { execFile } from "node:child_process"
 import { createSign, generateKeyPairSync } from "node:crypto"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { promisify } from "node:util"
+import { readFile } from "node:fs/promises"
 import { GenericContainer, Wait } from "testcontainers"
+import { certificate } from "./certificate"
 import { onLoopback } from "./loopback"
 import { soon } from "./soon"
 
@@ -12,29 +9,6 @@ import { soon } from "./soon"
 // (`startTemporal`) accepts everything from anyone, so it cannot show that one tenant's credential stops at its own runs.
 
 const IMAGE = "temporalio/server:1.33.0@sha256:186e82429c2c22489a82cd1ef38f22b101d3b9e06a4e1d88b662061587182518"
-
-/** A certificate for `localhost` and the authority that signed it, made with the `openssl` of this machine. */
-const certificate = async () => {
-  const dir = await mkdtemp(join(tmpdir(), "temporal-tls-"))
-  const openssl = (...args: string[]) => promisify(execFile)("openssl", args, { cwd: dir })
-  const key = (name: string) => ["-newkey", "rsa:2048", "-nodes", "-keyout", `${name}.key`]
-  try {
-    await openssl("req", "-x509", ...key("ca"), "-out", "ca.pem", "-days", "2", "-subj", "/CN=test authority")
-    await openssl("req", "-new", ...key("server"), "-out", "server.csr", "-subj", "/CN=temporal")
-    // Not the authority's own certificate: a client may refuse one that says it is an authority.
-    await writeFile(join(dir, "ext"), "basicConstraints=CA:FALSE\nsubjectAltName=DNS:localhost\n")
-    await openssl(
-      ...["x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial"],
-      ...["-out", "server.pem", "-days", "2", "-extfile", "ext"]
-    )
-    const [ca, cert, serverKey] = await Promise.all(
-      ["ca.pem", "server.pem", "server.key"].map((f) => readFile(join(dir, f), "utf8"))
-    ) as [string, string, string]
-    return { ca, cert, key: serverKey }
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
-}
 
 /** A set of public keys, as `temporal-access key new` writes one (`jwks.json`). */
 interface KeySet {

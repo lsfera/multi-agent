@@ -4,7 +4,9 @@ import type {
   JobView,
   ListedRun,
   Me,
+  PeerClassificationSchema,
   PluginView,
+  ReadCardResult,
   Role,
   Run,
   TriedOperation
@@ -68,6 +70,61 @@ export const tryFailureText = ({ reason, status }: Extract<TriedOperation, { ok:
   const why = REFUSED[status] ?? (status >= 500 ? "it has a fault of its own" : undefined)
   return `${TRY_FAILURE[reason]} with ${status}${why ? `: ${why}` : ""}.`
 }
+
+const CARD_FAILURE: Readonly<Record<Extract<ReadCardResult, { ok: false }>["reason"], string>> = {
+  refused: "It would not give its card. Check the address and the token.",
+  timeout: "It did not answer in time. Try again in a while.",
+  unreachable: "It could not be reached: check the address, and that the other platform is up.",
+  too_large: "Its card is longer than 256 KB, which is not read. Ask whoever runs it for a shorter one.",
+  not_a_card:
+    "What is at this address is not an agent card. Give the card's own address, which often ends in /.well-known/agent-card.json.",
+  not_spoken: "It offers no A2A 1.0 over JSON-RPC, so it cannot be asked from here. Ask whoever runs it.",
+  another_host:
+    "Its card leads to another host than its own, which is not followed. Ask whoever runs it for one that stays on its host.",
+  blocked_address:
+    "The address leads into a private network, or is not https. Give a public https address, or have whoever runs the workers allow it (REST_INTERNAL_HOSTS).",
+  no_key: "There is no token to send: whoever runs the workers has to give them the secret you chose.",
+  unanswered: "No worker of your organization took this up within 40 seconds. Ask whoever runs them.",
+  failed: "The worker could not read the card. Its log says why."
+}
+/** What the status of a card that was not given mostly means, and what to do. */
+const cardRefused = (status: number): string | undefined =>
+  status === 401 || status === 403
+    ? "it wants a token, or the one chosen is wrong. Choose the one they gave you, and read it again."
+    : status === 404
+    ? "there is no card at this address. Check it."
+    : status === 429
+    ? "it has had too many calls. Try again in a while."
+    : status >= 500
+    ? "it has a fault of its own. Try again in a while."
+    : status >= 300 && status < 400
+    ? "it sends elsewhere, which is not followed. Give the address the card is at."
+    : undefined
+/** Why the card at an address was not read, and what to do about it. */
+export const cardFailureText = ({ reason, status }: Extract<ReadCardResult, { ok: false }>): string => {
+  if (reason !== "refused" || status === undefined) return CARD_FAILURE[reason]
+  const why = cardRefused(status)
+  return why === undefined
+    ? `It answered ${status} instead of its card. Check the address.`
+    : `It answered ${status}: ${why}`
+}
+
+const SENT: Readonly<Record<typeof PeerClassificationSchema.Type, string>> = {
+  public: "public: only what anyone may see",
+  internal: "internal: what is for your organization",
+  confidential: "confidential: what only some of your people may see",
+  restricted: "restricted: your most sensitive, and no agent of low trust may ask it"
+}
+/** What may be sent to a remote agent, in words. */
+export const classificationText = (c: typeof PeerClassificationSchema.Type): string => SENT[c]
+
+/** A number of seconds as hours, minutes and seconds. */
+export const durationText = (seconds: number): string =>
+  [
+    [Math.floor(seconds / 3600), "hour"] as const,
+    [Math.floor(seconds % 3600 / 60), "minute"] as const,
+    [seconds % 60, "second"] as const
+  ].filter(([n]) => n > 0).map(([n, unit]) => count(n, unit)).join(" ")
 
 /** A role's name as words. */
 export const roleText = (role: Role): string => role.replaceAll("_", " ")

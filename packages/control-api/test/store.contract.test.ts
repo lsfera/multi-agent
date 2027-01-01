@@ -1443,6 +1443,39 @@ describe.each(adapters)("Store contract: %s", (_, make) => {
       expect(await run(store.listSkillDefinitions(other))).toHaveLength(1)
     })
 
+    it("keeps remote agents added in the console by tenant, with a secret or without one", async () => {
+      const { store } = await make()
+      const tenant = tenantOf(), other = tenantOf()
+      const peer = {
+        id: "forecast",
+        card: "https://agents.example.com/card",
+        skill: "forecast",
+        description: "Forecasts demand",
+        classification: "internal" as const,
+        capability: "forecast.ask",
+        timeoutSeconds: 600
+      }
+      const saved = { tenant, id: "forecast", peer, createdBy: "carol", createdAt: "2027-01-01T10:00:00.000Z" }
+      expect(await run(store.updatePeerDefinition(saved))).toBe(false) // nothing is made
+      expect(await run(store.insertPeerDefinition(saved))).toBe(true)
+      expect(await run(store.insertPeerDefinition(saved))).toBe(false)
+      expect(await run(store.insertPeerDefinition({ ...saved, tenant: other }))).toBe(true)
+      expect(await run(store.listPeerDefinitions(tenant))).toEqual([saved])
+      const changed = {
+        ...saved,
+        peer: { ...peer, secret: "a2a-forecast" },
+        updatedBy: "carol",
+        updatedAt: "2027-01-01T11:00:00.000Z"
+      }
+      expect(await run(store.updatePeerDefinition(changed))).toBe(true)
+      expect(await run(store.listPeerDefinitions(tenant))).toEqual([changed])
+      await run(store.insertPeerDefinition({ ...saved, id: "alpha", peer: { ...peer, id: "alpha" } }))
+      expect((await run(store.listPeerDefinitions(tenant))).map((d) => d.id)).toEqual(["alpha", "forecast"])
+      await run(store.deletePeerDefinition(tenant, "forecast"))
+      expect((await run(store.listPeerDefinitions(tenant))).map((d) => d.id)).toEqual(["alpha"])
+      expect(await run(store.listPeerDefinitions(other))).toHaveLength(1)
+    })
+
     it("saves a console agent or job again only where it exists, in its own tenant", async () => {
       const { store } = await make()
       const tenant = tenantOf(), other = tenantOf(), name = jobId(id())

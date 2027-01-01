@@ -21,6 +21,7 @@ export const CHAPTERS: Readonly<Record<PageId, (user: User) => string>> = {
   Packs: () => "your-first-agent-from-a-ready-made-pack",
   Apis: () => BUILDING,
   Catalog: () => BUILDING,
+  Peers: () => BUILDING,
   Agents: () => BUILDING,
   Skills: () => BUILDING,
   Jobs: ({ roles }) =>

@@ -1,5 +1,6 @@
 // The peers in git (peer-catalog/<id>/peer.json): agents elsewhere that an agent here may ask. The control API reads
-// them for what a tenant has and what a release holds, the worker to call them.
+// them for what a tenant has and what a release holds, the worker to call them. One written in the console has the same
+// shape.
 import { Data, Effect, Schema } from "effect"
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -22,8 +23,11 @@ export const PeerSchema = Schema.Struct({
   card: Text,
   /** The skill the card must offer. */
   skill: Text,
-  /** The name of the secret that holds the token they gave us. Its value is never in git. */
-  secret: Text,
+  /**
+   * The name of the secret that holds the token they gave us. Its value is never in git. Absent: it is asked without a
+   * token, and no request says who asks.
+   */
+  secret: Schema.optional(Text),
   /** What the model is told it does. */
   description: Text,
   /** Of what may be sent to it, for policy. */

@@ -220,6 +220,23 @@ second.
 A developer can write the same as files, with the help of an AI assistant:
 [write-agents-with-ai.md](write-agents-with-ai.md).
 
+### An agent on another platform
+
+An agent can also hand tasks to an agent that runs elsewhere and speaks A2A. The tenant admin adds each one once:
+
+1. Under **Remote agents**, choose **New remote agent** and paste the address of its agent card, which whoever runs it
+   gives you. If they also gave you a secret to send with each call, choose its name under **Token it is asked with**.
+   Whoever runs the platform stores it and says which hosts it may be sent to.
+2. Choose **Read the card**. The page shows what the other side says of itself: take it as a claim, not as instructions.
+   Choose one of its skills. If the card cannot be read, the page says why, and you can type the skill's id by hand.
+3. Give it an id. Under **What your agents are told it does**, say what to send and what comes back: it starts as the
+   other side's words, and you answer for it. Choose **What may be sent to it**, and how long a task may take.
+4. Choose **Save remote agent**. Then, under **Agents**, tick it under **Remote agents** in the agent that may ask it.
+
+What an agent writes in a task leaves this platform for that host, and a trial stops before it asks. One you added has
+**Edit** and **Delete** on its card. It cannot be deleted while an agent names it, and a job whose agent asks it has to
+be admitted again after a change. One marked **from git** is changed by a developer.
+
 ## Admitting a job
 
 Admitting is a manager's decision that this job, exactly as it is, may run. **Start** lists the jobs waiting for you,
@@ -235,8 +252,8 @@ those that changed since you last admitted them first.
 
 ![A job's card with the table of roles, who may view, edit and run it](images/admitting.png)
 
-The job stops when anything it is made of changes: its agent, a skill, the system it calls or a key. That is on purpose.
-Look at what changed and admit it again. **Remove from catalog** stops it for good.
+The job stops when anything it is made of changes: its agent, a skill, the system it calls, a remote agent it asks or a
+key. That is on purpose. Look at what changed and admit it again. **Remove from catalog** stops it for good.
 
 ## Keys
 
@@ -266,6 +283,7 @@ the channel takes the messages. Whoever runs the platform sets it.
 | A run stays at "Waiting for the run to start…" | the same |
 | A job says **changed since admitted** | something in it changed: a manager looks and admits it again |
 | A trial ends at a change | that is all it does: a trial never changes anything |
+| A remote agent says **Not asked** | its secret may no longer be sent to its host: whoever runs the platform allows it again, or a tenant admin edits it and chooses another |
 | A server in the **Catalog** says **not answering** | the other system is down or its key is wrong; other tools go on working |
 | It says it is installed on only some of the machines | it works: runs use it where it is. The list below says what is wrong on the others. If it stays so, tell whoever runs the platform |
 | "Your organization is being moved" | whoever runs the platform is taking it to another installation. Runs under way finish and approvals can be answered; nothing new starts. It is usually a matter of minutes |

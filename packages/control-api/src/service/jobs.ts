@@ -42,7 +42,6 @@ import {
   MAX_MESSAGE,
   parse,
   PauseWaitLimit,
-  PeersTag,
   require_,
   requireAtWork,
   SchedulesTag,
@@ -51,7 +50,7 @@ import {
   StoreTag
 } from "./core"
 import { testResult } from "./release-test"
-import { sourcesRead, tenantSkills, tenantSources, type ToolSource, usablePeers } from "./sources"
+import { sourcesRead, tenantPeers, tenantSkills, tenantSources, type ToolSource } from "./sources"
 import { keptTestsFor } from "./tests"
 import { requireRoom } from "./turns"
 
@@ -325,7 +324,7 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
   const made = yield* store((s: DefinitionStore) => s.listAgentDefinitions(user.tenant))
   const git = yield* JobsTag
   const usable = new Map((yield* tenantSkills(user.tenant)).map((s) => [s.skill.id, s.skill]))
-  const reachable = usablePeers(user.tenant, yield* ScopesTag, yield* PeersTag)
+  const reachable = yield* tenantPeers(user.tenant)
   // What the agent is, as far as the API knows: the console's words when it wrote them, else what a worker registered.
   const specOf = (id: string) => made.find((d) => d.id === id)?.spec
   const agentOf = (id: string): JobView["agent"] => {
@@ -339,7 +338,7 @@ export const listJobs = Effect.fn("api.listJobs")(function*(user: User) {
         : { id, tools: (agents.find((a) => a.id === id)?.tools ?? []).map((t) => t.name) }
     })
     const asks = (spec?.peers ?? known?.peers ?? []).map((id) => {
-      const peer = reachable.find((p) => p.id === id)
+      const peer = reachable.find((p) => p.peer.id === id)?.peer
       // One the tenant no longer has is still named: the manager is told of everything the agent says it asks.
       return peer
         ? { id, description: peer.description, host: peerHost(peer.card), classification: peer.classification }

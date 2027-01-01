@@ -1,3 +1,4 @@
+import type { Peer } from "@agent-platform/arc-a2a/peers"
 import type { AgentSpec, Skill } from "@agent-platform/arc-llm"
 import {
   type ApprovalId,
@@ -71,6 +72,17 @@ export interface SkillDefinition {
   readonly tenant: TenantId
   readonly id: string
   readonly skill: Skill
+  readonly createdBy: string
+  readonly createdAt: string
+  readonly updatedBy?: string
+  readonly updatedAt?: string
+}
+
+/** An agent elsewhere that a tenant admin added in the console (`peers` of a spec). */
+export interface PeerDefinition {
+  readonly tenant: TenantId
+  readonly id: string
+  readonly peer: Peer
   readonly createdBy: string
   readonly createdAt: string
   readonly updatedBy?: string
@@ -406,6 +418,12 @@ export interface DefinitionStore {
   /** False when there is none: nothing is made. */
   updateSkillDefinition(d: SkillDefinition): Effect.Effect<boolean, Unavailable>
   deleteSkillDefinition(tenant: TenantId, id: string): Effect.Effect<void, Unavailable>
+  listPeerDefinitions(tenant: TenantId): Effect.Effect<ReadonlyArray<PeerDefinition>, Unavailable>
+  /** False when the tenant has added a remote agent with this id already. */
+  insertPeerDefinition(d: PeerDefinition): Effect.Effect<boolean, Unavailable>
+  /** False when there is none: nothing is made. */
+  updatePeerDefinition(d: PeerDefinition): Effect.Effect<boolean, Unavailable>
+  deletePeerDefinition(tenant: TenantId, id: string): Effect.Effect<void, Unavailable>
   listAgentDefinitions(tenant: TenantId): Effect.Effect<ReadonlyArray<AgentDefinition>, Unavailable>
   /** Saves a new one. False when the tenant already has one with this id: nothing is replaced. */
   insertAgentDefinition(d: AgentDefinition): Effect.Effect<boolean, Unavailable>

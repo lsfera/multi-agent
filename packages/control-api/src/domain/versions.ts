@@ -123,7 +123,7 @@ export const skillVersion = (skill: Skill): Version => ({
   content: skill
 })
 
-/** A peer as reviewed in peer-catalog/: where it is called, with which secret, and what it is said to do. */
+/** A peer, of peer-catalog/ or added in the console: where it is called, with which secret, and what it is said to do. */
 export const peerVersion = (peer: Peer): Version => ({
   kind: "peer",
   hash: canonicalHash(peer),

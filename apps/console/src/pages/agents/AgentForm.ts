@@ -302,15 +302,16 @@ export const AgentForm = Html.component({
         )
       ),
       (h.props.peers.length > 0 || m.peers.length > 0) && h.fieldset.class("choices").children(
-        h.legend("Peers, on other platforms"),
+        h.legend("Remote agents"),
         h.p.class("muted").children(
-          "It may hand them tasks as it does a team, 5 of both in all. What it writes in a task leaves this platform."
+          "Agents on other platforms. It may hand them tasks as it does a team, 5 of both in all. What it writes in a task "
+            + "leaves this platform."
         ),
         ...[
           ...h.props.peers,
           ...m.peers.filter((id) => !h.props.peers.some((p) => p.id === id)).map((id) => ({
             id,
-            description: "not one of the tenant's peers any more: untick it to save",
+            description: "not one of the tenant's remote agents any more: untick it to save",
             host: "",
             classification: ""
           }))

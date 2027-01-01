@@ -12,6 +12,7 @@ export type PageId =
   | "Packs"
   | "Apis"
   | "Catalog"
+  | "Peers"
   | "Agents"
   | "Skills"
   | "Jobs"
@@ -57,6 +58,7 @@ export const pages: ReadonlyArray<Page> = [
   { id: "Installation", label: "Installation", group: "overview", roles: [], installation: true },
   { id: "Apis", label: "APIs", group: "connect", roles: ["tenant_admin", "operator", "manager"] },
   { id: "Catalog", label: "Catalog", group: "connect", roles: ["tenant_admin", "operator", "manager"] },
+  { id: "Peers", label: "Remote agents", group: "connect", roles: ["tenant_admin", "operator", "manager"] },
   { id: "Packs", label: "Packs", group: "build", roles: ["tenant_admin", "operator", "manager"] },
   { id: "Agents", label: "Agents", group: "build", roles: ["tenant_admin", "operator", "manager"] },
   { id: "Skills", label: "Skills", group: "build", roles: ["tenant_admin", "operator", "manager"] },
