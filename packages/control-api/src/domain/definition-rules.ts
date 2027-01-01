@@ -1,5 +1,7 @@
+import { peerHost } from "@agent-platform/arc-a2a/peers"
 import type { AgentSpec, Skill } from "@agent-platform/arc-llm"
 import { Slug } from "@agent-platform/arc-mcp"
+import type { PeerDraft } from "@agent-platform/contracts"
 import { Schema } from "effect"
 import { cronProblem } from "./cron"
 import { everyMs, type Job } from "./jobs"
@@ -151,6 +153,31 @@ export const startProblem = (job: Pick<Job, "schedule" | "push" | "a2a">, talks:
   talks && (job.schedule || job.push || job.a2a)
     ? "an agent that talks with a person is started by hand only"
     : undefined
+
+export const MAX_TENANT_PEERS = 50
+const PEER_ID = /^[a-z][a-z0-9-]{0,39}$/
+const MAX_PEER_TEXT = 500
+
+/** Why this is no address of a card to keep or to read; nothing when it is one. */
+export const cardProblem = (card: string): string | undefined =>
+  card.length <= MAX_PEER_TEXT && peerHost(card) !== undefined
+    ? undefined
+    : "the address of the card must be an http or https address, without a user or password, of at most 500 characters"
+
+/** One agent elsewhere as it is written in the console. Where its token may go is checked against the tenant. */
+export const peerProblem = (peer: PeerDraft): string | undefined => {
+  const lacks = (text: string) => text === "" || text.length > MAX_PEER_TEXT
+  return !PEER_ID.test(peer.id)
+    ? "the id must be lower case letters, digits and dashes, 40 at most"
+    : cardProblem(peer.card) ??
+      (lacks(peer.skill)
+        ? "name the skill of the card to ask for, in at most 500 characters"
+        : lacks(peer.description)
+        ? "say what it does, in at most 500 characters"
+        : !Number.isInteger(peer.timeoutSeconds) || peer.timeoutSeconds < 1 || peer.timeoutSeconds > 86_400
+        ? "how long a task may take is a whole number of seconds, a day at most"
+        : undefined)
+}
 
 export const MAX_TENANT_SKILLS = 50
 const MAX_SKILL_BYTES = 16 * 1024

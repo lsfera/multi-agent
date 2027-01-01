@@ -10,6 +10,7 @@ import {
 import {
   type ApprovalId,
   type JobId,
+  ReadCardResultSchema,
   type Recording,
   type RunId,
   RunIdSchema,
@@ -47,7 +48,10 @@ class NoAnswer extends Data.TaggedError("NoAnswer")<{}> {}
 
 /** The workflow of a run. A tenant's queue also has its people's test calls (`tryOperation`), which are no runs. */
 const RUN = "agentRun"
-/** How long a test call may take: a worker that sleeps is started for it, and the gateway waits a minute. */
+/**
+ * How long a test call, or the reading of a card, may take: a worker that sleeps is started for it, and the gateway
+ * waits a minute.
+ */
 const TRY_FOR = "40 seconds"
 
 /** Schedule calls run this many at a time, in each namespace; and as many namespaces are looked at together. */
@@ -338,6 +342,25 @@ const overSpaces = (
             SchemaError: (cause) => Effect.fail(new Unavailable({ cause, lasting: true }))
           })
         ),
+    readCard: (asked) =>
+      Effect.flatMap(clientOf(asked.tenant), (client) =>
+        Effect.tryPromise({
+          try: () =>
+            client.workflow.execute("readCard", {
+              taskQueue: tenantQueue(queueBase, asked.tenant),
+              workflowId: `card-${randomUUID()}`,
+              workflowExecutionTimeout: TRY_FOR,
+              args: [asked]
+            }),
+          catch: (cause) => cause instanceof WorkflowFailedError ? new NoAnswer() : new Unavailable({ cause })
+        })).pipe(
+          // What the worker answers is decoded, so nothing it was not meant to say reaches the console.
+          Effect.flatMap(Schema.decodeUnknownEffect(ReadCardResultSchema)),
+          Effect.catchTags({
+            NoAnswer: () => Effect.succeed({ ok: false as const, reason: "unanswered" as const }),
+            SchemaError: (cause) => Effect.fail(new Unavailable({ cause, lasting: true }))
+          })
+        ),
     // REJECT_DUPLICATE: a second start with the same id is not run again, even after the first finished (retention permitting).
     start: (runId, input) =>
       Effect.flatMap(clientOf(input.tenant), (client) => Effect.tryPromise({
@@ -532,6 +555,7 @@ export class RecordingController implements RunController {
   hasWaitingWork: RunController["hasWaitingWork"] = (tenant) => Effect.sync(() => this.waiting.has(tenant))
   /** No worker is behind it, so none answers. */
   tryOperation: RunController["tryOperation"] = () => Effect.succeed({ ok: false, reason: "unanswered" })
+  readCard: RunController["readCard"] = () => Effect.succeed({ ok: false, reason: "unanswered" })
   messages: Array<{ runId: RunId; step: number; text: string; by: string }> = []
   started: Array<
     {

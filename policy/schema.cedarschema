@@ -80,6 +80,11 @@ entity Integration in [Tenant] { tenant: Tenant };
 action "integrations/read" appliesTo { principal: [User], resource: [Integration], context: {} };
 action "integrations/write" appliesTo { principal: [User], resource: [Integration], context: {} };
 action "integrations/try" appliesTo { principal: [User], resource: [Integration], context: {} };     // call a read by hand
+// An agent elsewhere that the tenant's agents may ask, added in the console or listed in git.
+entity Peer in [Tenant] { tenant: Tenant };
+
+action "peers/read" appliesTo { principal: [User], resource: [Peer], context: {} };
+action "peers/write" appliesTo { principal: [User], resource: [Peer], context: {} };     // also: have its card read
 // An agent or job written in the console instead of git.
 entity Definition in [Tenant] { tenant: Tenant };
 

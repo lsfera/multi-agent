@@ -7,6 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest"
 import { decodeJob, type PluginCatalog, type Scopes } from "../src"
+import type { PeerCatalog } from "../src/catalog/peers"
 import { Unauthenticated } from "../src/domain/errors"
 import { runId, tenantId } from "../src/domain/ids"
 import type { Agent, Run } from "../src/domain/types"
@@ -84,6 +85,7 @@ const servers = (hash: string): PluginCatalog => ({
 })
 
 interface Differences {
+  readonly peers?: PeerCatalog
   readonly scopes?: Scopes
   readonly secrets?: SecretStore
   readonly jobs?: readonly object[]
@@ -92,6 +94,7 @@ interface Differences {
 const place = async (
   {
     jobs: files = inGit,
+    peers,
     plugins = servers("sha256:kb"),
     scopes: names = scopes,
     secrets = staticSecrets({
@@ -110,6 +113,7 @@ const place = async (
     jobs,
     scopes: names,
     plugins,
+    ...(peers === undefined ? {} : { peers }),
     auth: { authenticate: () => Effect.fail(new Unauthenticated()) },
     cedar: CedarLive
   })
@@ -338,6 +342,33 @@ describe("the plan", () => {
       await to.pool.query("DELETE FROM schema_migrations WHERE version = (SELECT max(version) FROM schema_migrations)")
     })
     expect(older.stops).toEqual([expect.stringMatching(/database is at version \d+ here and at \d+ there: bring both/)])
+  })
+
+  it("compares the remote agents of git, and not those added here, which go with the data", async () => {
+    const stock = {
+      id: "stock",
+      card: "https://stock.example.com/card",
+      skill: "stock",
+      description: "Stock",
+      classification: "internal" as const,
+      capability: "stock.ask",
+      timeoutSeconds: 60
+    }
+    const listed = { ...scopes, tenants: { ...scopes.tenants, acme: { ...entry, peers: ["stock"] } } }
+    const from = await place({ scopes: listed, peers: { list: () => [stock] } })
+    await from.working()
+    const peer = { ...stock, id: "forecast", capability: "forecast.ask" }
+    await from.run(
+      from.store.insertPeerDefinition({
+        tenant: acme,
+        id: "forecast",
+        peer,
+        createdBy: "carol",
+        createdAt: "2027-01-01T10:00:00.000Z"
+      })
+    )
+    const survey = await from.run(surveyTenant(from.db, from.secrets, acme))
+    expect(Object.keys(survey.sources)).toEqual(["peer:stock"])
   })
 
   it("is not made of a tenant that has nothing here", async () => {

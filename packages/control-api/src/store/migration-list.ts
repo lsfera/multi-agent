@@ -402,5 +402,13 @@ export const migrations: readonly Migration[] = [
          (date_trunc('milliseconds', coalesce(ended_at, started_at) AT TIME ZONE 'UTC')) DESC, id COLLATE "C" DESC)
          WHERE requester LIKE 'a2a:%'`
     ]
+  },
+  {
+    version: 33,
+    name: "agents elsewhere added in the console",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS peer_definitions (tenant text NOT NULL, id text NOT NULL, doc jsonb NOT NULL,
+         PRIMARY KEY (tenant, id))`
+    ]
   }
 ]

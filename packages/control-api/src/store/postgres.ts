@@ -44,6 +44,7 @@ import type {
   PackDefinitions,
   PackUpload,
   PackWrite,
+  PeerDefinition,
   ReleaseTest,
   RunsPage,
   SkillDefinition,
@@ -56,6 +57,7 @@ import type {
 import { inputsOf, MAX_LISTED_INPUT } from "./store"
 import { MAX_APPROVALS } from "./store-rules"
 
+import { PeerSchema } from "@agent-platform/arc-a2a/peers"
 import { AgentSpecSchema, SkillSchema } from "@agent-platform/arc-llm"
 import {
   AgentSchema,
@@ -184,6 +186,15 @@ const SkillDefinitionDoc = Schema.Struct({
   tenant: TenantIdSchema,
   id: Schema.String,
   skill: SkillSchema,
+  createdBy: Schema.String,
+  createdAt: Schema.String,
+  updatedBy: Schema.optional(Schema.String),
+  updatedAt: Schema.optional(Schema.String)
+})
+const PeerDefinitionDoc = Schema.Struct({
+  tenant: TenantIdSchema,
+  id: Schema.String,
+  peer: PeerSchema,
   createdBy: Schema.String,
   createdAt: Schema.String,
   updatedBy: Schema.optional(Schema.String),
@@ -462,6 +473,8 @@ const integrationDocs = (rows: readonly unknown[]) =>
   Effect.map(decodeRows(Schema.Struct({ doc: ApiIntegrationSchema }))(rows), docs)
 const skillDefinitionDocs = (rows: readonly unknown[]) =>
   Effect.map(decodeRows(Schema.Struct({ doc: SkillDefinitionDoc }))(rows), docs)
+const peerDefinitionDocs = (rows: readonly unknown[]) =>
+  Effect.map(decodeRows(Schema.Struct({ doc: PeerDefinitionDoc }))(rows), docs)
 const agentDefinitionDocs = (rows: readonly unknown[]) =>
   Effect.map(decodeRows(Schema.Struct({ doc: AgentDefinitionDoc }))(rows), docs)
 const jobDefinitionDocs = (rows: readonly unknown[]) =>
@@ -481,6 +494,10 @@ const newIntegration = (i: ApiIntegration): Statement => [
 ]
 const newSkill = (d: SkillDefinition): Statement => [
   "INSERT INTO skill_definitions (tenant, id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, id) DO NOTHING RETURNING id",
+  [d.tenant, d.id, json(d)]
+]
+const newPeer = (d: PeerDefinition): Statement => [
+  "INSERT INTO peer_definitions (tenant, id, doc) VALUES ($1,$2,$3::jsonb) ON CONFLICT (tenant, id) DO NOTHING RETURNING id",
   [d.tenant, d.id, json(d)]
 ]
 const newAgent = (d: AgentDefinition): Statement => [
@@ -1452,6 +1469,19 @@ export class PostgresStore implements Store {
     ]).pipe(Effect.map((rows) => rows.length === 1))
   deleteSkillDefinition = (tenant: TenantId, id: string) =>
     this.q("DELETE FROM skill_definitions WHERE tenant = $1 AND id = $2", [tenant, id]).pipe(Effect.asVoid)
+  listPeerDefinitions = (tenant: TenantId) =>
+    this.q("SELECT doc FROM peer_definitions WHERE tenant = $1 ORDER BY id", [tenant]).pipe(
+      Effect.flatMap(peerDefinitionDocs)
+    )
+  insertPeerDefinition = (d: PeerDefinition) => this.q(...newPeer(d)).pipe(Effect.map((rows) => rows.length === 1))
+  updatePeerDefinition = (d: PeerDefinition) =>
+    this.q("UPDATE peer_definitions SET doc = $3::jsonb WHERE tenant = $1 AND id = $2 RETURNING id", [
+      d.tenant,
+      d.id,
+      json(d)
+    ]).pipe(Effect.map((rows) => rows.length === 1))
+  deletePeerDefinition = (tenant: TenantId, id: string) =>
+    this.q("DELETE FROM peer_definitions WHERE tenant = $1 AND id = $2", [tenant, id]).pipe(Effect.asVoid)
   listAgentDefinitions = (tenant: TenantId) =>
     this.q("SELECT doc FROM agent_definitions WHERE tenant = $1 ORDER BY id", [tenant]).pipe(
       Effect.flatMap(agentDefinitionDocs)
