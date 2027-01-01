@@ -1,0 +1,9 @@
+{
+  "id": "site-check",
+  "tenant": "acme",
+  "name": "Website check",
+  "description": "What should a public website fix first to be ready for AI agents? Asks Steward, an agent elsewhere, over A2A.",
+  "agentId": "site-advisor",
+  "input": { "site": "https://example.com" },
+  "manual": true
+}

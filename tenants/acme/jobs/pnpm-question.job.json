@@ -1,0 +1,9 @@
+{
+  "id": "pnpm-question",
+  "tenant": "acme",
+  "name": "pnpm question",
+  "description": "A question about pnpm, answered from its documentation by asking pnpm's own agent over A2A.",
+  "agentId": "pnpm-helper",
+  "input": { "question": "What does pnpm dedupe --check do, and how does a script see that there is something to do?" },
+  "manual": true
+}
