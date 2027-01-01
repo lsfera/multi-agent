@@ -1,0 +1,10 @@
+{
+  "id": "pnpm-docs",
+  "card": "https://pnpm.io/.well-known/agent-card.json",
+  "skill": "search_pnpm_docs",
+  "secret": "a2a-acme-pnpm-docs",
+  "description": "Looks things up in pnpm's documentation. Send one setting or command, such as frozen-lockfile, to get page ids; or the word read, a space and a page id, to get that page. It does not understand questions.",
+  "classification": "public",
+  "capability": "docs.search",
+  "timeoutSeconds": 120
+}
