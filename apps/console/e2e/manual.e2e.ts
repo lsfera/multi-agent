@@ -24,7 +24,8 @@ test("each page of the console leads to its chapter of the manual, where one can
     .toHaveAttribute("aria-current", "page")
   await expect(page.getByRole("heading", { level: 1, name: "Runs" })).toBeVisible() // the console stays where it was
 
-  // From the keyboard alone.
+  // From the keyboard alone, once the script is there: it shows the search, and a key pressed before it is lost.
+  await expect(manual.getByRole("searchbox", { name: "Search the manual" })).toBeVisible()
   await manual.keyboard.press("/")
   await manual.keyboard.type("zebras")
   await expect(manual.getByText("Nothing in the manual has these words.")).toBeVisible()
