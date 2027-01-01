@@ -7,7 +7,8 @@ import { hrefOf, isOutside, type Manual, type Page } from "./pages"
 
 /** What would be read as more than the character it is. */
 const plain = (text: string) =>
-  text.replaceAll(/[\\`*_[\]<>~|&]/g, "\\$&")
+  text.replaceAll(/[\\`*[\]<>~|&]/g, "\\$&")
+    .replaceAll(/(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, "\\_") // within a word it is no mark
     .replaceAll(/^(\s*)([-+#]+)(?=\s|$)/gm, "$1\\$2")
     .replaceAll(/^(\s*\d+)([.)])(?=\s|$)/gm, "$1\\$2")
 
@@ -24,10 +25,12 @@ interface To {
 }
 
 const inline = (all: ReadonlyArray<Markdown.Inline>, to: To): string =>
-  all.map((i) => {
+  all.map((i, n) => {
     switch (i._tag) {
-      case "Text":
-        return to.inTable ? plain(i.value).replaceAll("\n", " ") : plain(i.value)
+      case "Text": {
+        const text = all[n + 1]?._tag === "Link" ? plain(i.value).replace(/!$/, "\\!") : plain(i.value)
+        return to.inTable ? text.replaceAll("\n", " ") : text
+      }
       case "InlineCode": {
         const ticks = fence(i.value, 1)
         const pad = /^`|`$/.test(i.value) ? " " : ""
@@ -123,5 +126,6 @@ export const markdownOf = (manual: Manual): ReadonlyMap<string, string> => {
   ])
 }
 
-/** Whether a caller asks for Markdown rather than takes it as second best. deploy/images/manual.nginx.conf says the same. */
-export const wantsMarkdown = (accept: string | undefined) => /text\/markdown(?!\s*;\s*q=0)/i.test(accept ?? "")
+/** Whether a caller asks for Markdown rather than takes it as second best to a page. deploy/images/manual.nginx.conf says the same. */
+export const wantsMarkdown = (accept: string | undefined) =>
+  /text\/markdown(?![^,]*;\s*q=0)|^(?!.*text\/html).*text\/markdown(?![^,]*;\s*q=0(\.0*)?\s*(,|$))/i.test(accept ?? "")

@@ -66,7 +66,9 @@ describe("the pages as Markdown", () => {
       "| a | b |\n|:--|--:|\n| x\\|y | `c\\|d` |",
       "````md\n```\ncode\n```\n````",
       "[l](./x \"a \\\"b\\\"\") ![p](./y)",
-      "---"
+      "---",
+      "https://x.org/a_b and snake_case, \\_not so\\_",
+      "wow\\![a](b) and ![c](d)"
     ]
     for (const t of text) expect(read(written(read(t), same)), t).toEqual(read(t))
   })
@@ -80,7 +82,7 @@ describe("the pages as Markdown", () => {
 
 it("are sent to whoever asks for them first, by the same rule here and in the image", () => {
   const conf = readFileSync(join(root, "deploy/images/manual.nginx.conf"), "utf8")
-  const rule = new RegExp(/"~\*(text\/markdown[^"]*)" "\.md"/.exec(conf)![1]!, "i")
+  const rule = new RegExp(/"~\*([^"]*text\/markdown[^"]*)" "\.md"/.exec(conf)![1]!, "i")
   for (
     const [accept, wanted] of [
       ["text/markdown", true],
@@ -89,6 +91,11 @@ it("are sent to whoever asks for them first, by the same rule here and in the im
       ["text/html, text/markdown;q=0.5", false],
       ["text/html,application/xhtml+xml,*/*;q=0.8", false],
       ["text/markdown; q=0", false],
+      ["text/markdown;q=0.0, */*", false],
+      ["text/markdown;q=0.9", true],
+      ["text/markdown;q=0.9, */*;q=0.1", true],
+      ["text/markdown;charset=utf-8;q=0.5, text/html", false],
+      ["text/markdown;charset=utf-8, text/html", true],
       ["*/*", false],
       [undefined, false]
     ] as const

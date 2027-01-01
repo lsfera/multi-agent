@@ -98,7 +98,7 @@ const serve = (port: number) =>
           }
         }
         const files = yield* site
-        const asked = wantsMarkdown(request.headers.accept) ? [`${name.replace(/^index\.html$/, "index")}.md`] : []
+        const asked = wantsMarkdown(request.headers.accept) ? [name === "index.html" ? "index.md" : `${name}.md`] : []
         const at = [...asked, name, `${name}.html`].find((f) => files.has(f))
         return at === undefined
           ? answer(404, TYPES[".html"]!, files.get("404.html")!)

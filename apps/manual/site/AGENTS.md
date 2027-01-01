@@ -5,11 +5,12 @@ Nothing can be done from here: it has no API, no account and nothing of any orga
 
 ## How to read it
 
-- Every page is there as Markdown: ask for `text/markdown` in the `Accept` header, or put `.md` after the page's address,
-  such as `./approving.md`. Both give the same words as the page, without the menu.
+- Every page is there as Markdown: put `.md` after the page's address, such as `./approving.md`, or name
+  `text/markdown` in the `Accept` header, with no lower `q` than the rest. Both give the same words as the page, without the menu.
 - [llms.txt](./llms.txt) lists every chapter with a line about it. [index.md](./index.md) is the first page, which says
   where each role begins.
-- `./search.json` has the text of every part of every page, each with its address, to search in at once.
+- `./search.json` has the text of every part of every page, each with the address of the page for people, to
+  search in at once.
 - Each page says in its `Link` header where its Markdown and `llms.txt` are.
 
 ## Which chapter answers what
@@ -20,4 +21,5 @@ Nothing can be done from here: it has no API, no account and nothing of any orga
 - Writing a tool: [Write a tool of your own](./write-a-tool-of-your-own.md)
 
 What you may see and do in the console depends on a person's role: say which role a step needs when you explain it.
-The manual is of the version that is installed here, so read it here rather than from memory.
+The manual is of the version that is installed here, so read it here rather than from memory. Links to
+GitHub lead to the newest source, which may be ahead of it.
