@@ -123,14 +123,17 @@ beforeEach(() => {
 const overHttp = (options?: Parameters<typeof a2aPeers>[3]) =>
   a2aPeers(
     [{
-      id: "stock",
-      card: `${url}.well-known/agent-card.json`,
-      skill: "stock",
-      secret: "a2a-stock",
-      description: "Says what is in stock",
-      classification: "internal",
-      capability: "stock.ask",
-      timeoutSeconds: 3600
+      origin: "git",
+      peer: {
+        id: "stock",
+        card: `${url}.well-known/agent-card.json`,
+        skill: "stock",
+        secret: "a2a-stock",
+        description: "Says what is in stock",
+        classification: "internal",
+        capability: "stock.ask",
+        timeoutSeconds: 3600
+      }
     }],
     staticSecrets({ "a2a-stock": ["token"] }),
     new Set(),

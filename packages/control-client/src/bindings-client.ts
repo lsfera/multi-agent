@@ -50,7 +50,12 @@ export const fetchIntegrations = listOf(
 /** The peers the tenant may ask, and the version of each: the worker compares with its own copy of peer-catalog/. */
 export const fetchPeers = listOf(
   "/peers",
-  Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String }))
+  Schema.Array(Schema.Struct({
+    id: Schema.String,
+    version: Schema.String,
+    /** The content of one added in the console, which no worker has a copy of. Decoded by whoever calls it. */
+    peer: Schema.optional(Schema.Unknown)
+  }))
 )
 
 /** The skills a worker's tenant may use, with the version of each as the control API has it. */
