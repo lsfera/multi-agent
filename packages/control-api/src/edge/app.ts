@@ -29,6 +29,7 @@ import * as svc from "../service"
 import * as definitions from "../service/definitions"
 import * as integrations from "../service/integrations"
 import * as packs from "../service/packs"
+import * as remoteAgents from "../service/peers"
 import { withAuditLog } from "../store/audit-log"
 import type { Store } from "../store/store"
 import type { RunController } from "./controller"
@@ -502,6 +503,21 @@ export function createApp(rawDeps: Deps) {
     return withUser(c, (u) => definitions.updateSkill(u, c.req.param("id"), body))
   })
   api.delete("/definitions/skills/:id", (c) => withUser(c, (u) => definitions.deleteSkill(u, c.req.param("id"))))
+  api.get("/peers", (c) => withUser(c, remoteAgents.listPeers))
+  // A worker of the tenant reads it: nothing is saved, and no task is sent.
+  api.post("/peers/card", async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => remoteAgents.readCard(u, body))
+  })
+  api.post("/peers", async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => remoteAgents.createPeer(u, body))
+  })
+  api.put("/peers/:id", async (c) => {
+    const body = await json(c)
+    return withUser(c, (u) => remoteAgents.updatePeer(u, c.req.param("id"), body))
+  })
+  api.delete("/peers/:id", (c) => withUser(c, (u) => remoteAgents.deletePeer(u, c.req.param("id"))))
   api.post("/definitions/jobs", async (c) => {
     const body = await json(c)
     return withUser(c, (u) => definitions.createJob(u, body))

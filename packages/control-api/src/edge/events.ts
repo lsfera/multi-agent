@@ -204,6 +204,16 @@ export function withChangeEvents(inner: Store, hub: ChangeBus): Store {
         if (won) hub.publish(d.tenant, "agents")
       }),
     deleteSkillDefinition: (t, id) => after(inner.deleteSkillDefinition(t, id), () => hub.publish(t, "agents")),
+    listPeerDefinitions: (t) => inner.listPeerDefinitions(t),
+    insertPeerDefinition: (d) =>
+      after(inner.insertPeerDefinition(d), (inserted) => {
+        if (inserted) hub.publish(d.tenant, "agents")
+      }),
+    updatePeerDefinition: (d) =>
+      after(inner.updatePeerDefinition(d), (won) => {
+        if (won) hub.publish(d.tenant, "agents")
+      }),
+    deletePeerDefinition: (t, id) => after(inner.deletePeerDefinition(t, id), () => hub.publish(t, "agents")),
     listAgentDefinitions: (t) => inner.listAgentDefinitions(t),
     insertAgentDefinition: (d) =>
       after(inner.insertAgentDefinition(d), (inserted) => {

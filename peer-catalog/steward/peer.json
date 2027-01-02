@@ -1,0 +1,10 @@
+{
+  "id": "steward",
+  "card": "https://www.mattpyle.com/.well-known/agent-card.json",
+  "skill": "consult-on-a-site",
+  "secret": "a2a-acme-steward",
+  "description": "Checks how ready a public website is for AI agents and says what to fix first. Send it one plain sentence that names the site and asks for a quick check.",
+  "classification": "public",
+  "capability": "site.audit",
+  "timeoutSeconds": 600
+}

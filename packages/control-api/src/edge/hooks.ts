@@ -200,6 +200,7 @@ const handle = (
       skills: d.skills ?? noSkills,
       peers: d.peers ?? noPeers,
       madeSkills: yield* d.store.listSkillDefinitions(job.tenant),
+      madePeers: yield* d.store.listPeerDefinitions(job.tenant),
       plugins: d.plugins ?? noPlugins,
       grants: yield* readGrants(d.store)
     })

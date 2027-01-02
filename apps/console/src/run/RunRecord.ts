@@ -262,7 +262,7 @@ const eventContent = (h: H, e: RunEvent) => {
           t
         ) => [
           t.peer
-            ? h.p.class("muted").children(`${t.agent}, a peer on another platform`)
+            ? h.p.class("muted").children(`${t.agent}, a remote agent on another platform`)
             : h.p.class("muted").children(`${t.agent}, run `, h.code(t.runId)),
           h.p.class("wrap").children(t.task)
         ])

@@ -10,6 +10,8 @@ import {
   PackPlanSchema,
   PackUploadedSchema,
   PausedSchema,
+  PeerDraftSchema,
+  ReadCardResultSchema,
   StartedRunSchema,
   StartedRunsSchema,
   TenantSettingsSchema,
@@ -506,6 +508,59 @@ export class DeleteIntegration extends Command.Service<DeleteIntegration>()("con
   )
 }
 
+// ---- Remote agents ----
+
+/**
+ * The card at an address, read by a worker of the tenant with a secret or with none. It changes nothing; asking again
+ * stops waiting for the answer before.
+ */
+export class ReadCard extends Command.Service<ReadCard>()("console/ReadCard", {
+  args: { card: Schema.String, secret: Schema.optional(Schema.String) },
+  success: ReadCardResultSchema,
+  error: ApiFailure,
+  mode: "switch"
+}) {
+  static readonly layer = this.toLayer(
+    writes(
+      [],
+      (api, { card, secret }: { readonly card: string; readonly secret?: string | undefined }) =>
+        api.call("POST", "/api/peers/card", ReadCardResultSchema, {
+          card,
+          ...(secret === undefined ? {} : { secret })
+        })
+    )
+  )
+}
+
+export class SavePeer extends Command.Service<SavePeer>()("console/SavePeer", {
+  args: { peer: PeerDraftSchema, existing: Schema.Boolean },
+  success: OkSchema,
+  error: ApiFailure
+}) {
+  static readonly layer = this.toLayer(
+    writes(
+      ["agents", "jobs"],
+      (api, { existing, peer }: { readonly peer: typeof PeerDraftSchema.Type; readonly existing: boolean }) =>
+        existing
+          ? api.call("PUT", `/api/peers/${seg(peer.id)}`, OkSchema, peer)
+          : api.call("POST", "/api/peers", OkSchema, peer)
+    )
+  )
+}
+
+export class DeletePeer extends Command.Service<DeletePeer>()("console/DeletePeer", {
+  args: { peerId: Schema.String },
+  success: OkSchema,
+  error: ApiFailure
+}) {
+  static readonly layer = this.toLayer(
+    writes(
+      ["agents", "jobs"],
+      (api, { peerId }: { readonly peerId: string }) => api.call("DELETE", `/api/peers/${seg(peerId)}`, OkSchema)
+    )
+  )
+}
+
 // ---- Agents and jobs made in the console ----
 
 export class SaveAgent extends Command.Service<SaveAgent>()("console/SaveAgent", {
@@ -726,6 +781,9 @@ export const commandsLayer = Layer.mergeAll(
   ForgetAgent.layer,
   SaveSkill.layer,
   DeleteSkill.layer,
+  ReadCard.layer,
+  SavePeer.layer,
+  DeletePeer.layer,
   SaveJob.layer,
   DeleteJob.layer,
   Bind.layer,

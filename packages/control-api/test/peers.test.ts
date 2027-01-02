@@ -2,7 +2,7 @@
 import { loadPeers, mayCall, type Peer, peersRoot } from "@agent-platform/arc-a2a/peers"
 import { RunEventSchema } from "@agent-platform/contracts"
 import { Effect, Schema } from "effect"
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
@@ -32,7 +32,8 @@ const scopes = (over: object): Scopes => ({
   organization: {},
   tenants: { acme: { teams: [], secrets: [], ...over } }
 })
-const usable = (over: object) => usablePeers(tenantId("acme"), scopes(over), { list: () => [peer] }).map((p) => p.id)
+const usable = (over: object) =>
+  usablePeers(tenantId("acme"), scopes(over), { list: () => [peer] }, []).map((p) => p.peer.id)
 
 describe("a tenant's peers", () => {
   it("are those listed for it, whose token may go to that host", () => {
@@ -54,7 +55,6 @@ describe("a tenant's peers", () => {
   })
 
   it("are read from git strictly: every field, no other, and the folder's name", async () => {
-    expect(await Effect.runPromise(loadPeers(peersRoot))).toEqual([])
     const read = async (content: object) => {
       const root = await mkdtemp(join(tmpdir(), "peers-"))
       await mkdir(join(root, "stock"))
@@ -66,6 +66,22 @@ describe("a tenant's peers", () => {
     for (const bad of [missing, { ...peer, token: "x" }, { ...peer, id: "other" }, { ...peer, card: "ftp://x" }]) {
       await expect(read(bad)).rejects.toThrow("peer stock")
     }
+  })
+})
+
+describe("the peers in this repository", () => {
+  it("are usable by the tenant whose agents ask them, over TLS, and told public things only", async () => {
+    const json = async (path: string) =>
+      JSON.parse(await readFile(new URL(`../../../${path}`, import.meta.url), "utf8"))
+    const shipped = await Effect.runPromise(loadPeers(peersRoot))
+    const given = usablePeers(tenantId("acme"), await json("config/scopes.json"), { list: () => shipped }, [])
+      .map((p) => p.peer)
+    const agents = "tenants/acme/agents"
+    const files = await readdir(new URL(`../../../${agents}`, import.meta.url))
+    const specs: Array<{ peers?: string[] }> = await Promise.all(files.map((name) => json(`${agents}/${name}`)))
+    expect(given.map((p) => p.id).sort()).toEqual([...new Set(specs.flatMap((s) => s.peers ?? []))].sort())
+    expect(given.map((p) => p.id)).toEqual(shipped.map((p) => p.id))
+    expect(shipped.every((p) => mayCall(p.card, new Set()) && p.classification === "public")).toBe(true)
   })
 })
 

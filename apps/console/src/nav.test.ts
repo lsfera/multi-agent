@@ -36,6 +36,7 @@ describe("visiblePages", () => {
       "Dashboard",
       "Apis",
       "Catalog",
+      "Peers",
       "Packs",
       "Agents",
       "Skills",
@@ -48,6 +49,7 @@ describe("visiblePages", () => {
       "Dashboard",
       "Apis",
       "Catalog",
+      "Peers",
       "Packs",
       "Agents",
       "Skills",
@@ -61,6 +63,7 @@ describe("visiblePages", () => {
       "Dashboard",
       "Apis",
       "Catalog",
+      "Peers",
       "Packs",
       "Agents",
       "Skills",
@@ -81,11 +84,23 @@ describe("visiblePages", () => {
       "Dashboard",
       "Apis",
       "Catalog",
+      "Peers",
       "Packs",
       "Agents",
       "Skills",
       "Jobs"
     ])
+  })
+  it("has the remote agents beside the catalog, for whoever has that, and not for an approver", () => {
+    const remote = visiblePages(user(["tenant_admin"])).find((p) => p.id === "Peers")
+    expect(remote).toMatchObject({ label: "Remote agents", group: "connect" })
+    expect(remote?.roles).toEqual(pages.find((p) => p.id === "Catalog")?.roles)
+    expect(ids(["approver"])).not.toContain("Peers")
+    expect(AppRoute.Peers.href()).toBe("/remote-agents")
+    expect(parse("/remote-agents")).toEqual(AppRoute.Peers())
+    expect(titleOf(AppRoute.Peers())).toBe("Remote agents · Agent platform")
+    expect(pageFor(user(["operator"]), AppRoute.Peers())).toEqual(AppRoute.Peers())
+    expect(pageFor(user(["approver"]), AppRoute.Peers())).toEqual(AppRoute.Approvals())
   })
   it("shows nothing without roles", () => {
     expect(visiblePages(user([]))).toEqual([])

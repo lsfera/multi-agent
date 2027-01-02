@@ -120,6 +120,7 @@ export const MOVED: readonly MovedTable[] = [
   }),
   documents("api_integrations"),
   documents("skill_definitions"),
+  documents("peer_definitions"),
   documents("agent_definitions"),
   documents("job_definitions"),
   documents("pack_installs", "pack_id"),

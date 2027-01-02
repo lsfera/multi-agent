@@ -36,7 +36,7 @@ import { Config, Data, Effect, Layer, Option, Redacted, Ref } from "effect"
 import { randomUUID } from "node:crypto"
 import { serveHealth, WorkerHealth } from "./health"
 import { type ControlApi, tryOperation } from "./integrations"
-import { a2aPeers } from "./peers"
+import { a2aPeers, readCard } from "./peers"
 import {
   type LocalCatalogs,
   type Offer,
@@ -310,9 +310,10 @@ export const program = Effect.scoped(Effect.gen(function*() {
         registrations.push({ ...served, ...source, spec, tenant: api.tenant })
       }
       const skills = now.needed.flatMap((o) => o.kind === "skill" ? [o.skill] : [])
-      const asked = now.needed.flatMap((o) => o.kind === "peer" ? [o.peer] : [])
+      const peerOffers = now.needed.flatMap((o) => o.kind === "peer" ? [o] : [])
+      const asked = peerOffers.map((o) => o.peer)
       const services = runtimeLayer({
-        peers: a2aPeers(asked, secrets, internalHosts),
+        peers: a2aPeers(peerOffers, secrets, internalHosts),
         tenant: api.tenant,
         registry,
         policy: CedarPolicyLive,
@@ -353,6 +354,7 @@ export const program = Effect.scoped(Effect.gen(function*() {
           ...work,
           steps,
           tryOperation: tryOperation({ ...api, secrets, internalHosts }),
+          readCard: readCard({ tenant: api.tenant, secrets, internalHosts }),
           onPolling: health.isPolling,
           onAccess: health.isAnswered,
           ...(Option.isSome(workflowBundle) ? { workflowBundle: workflowBundle.value } : {}),

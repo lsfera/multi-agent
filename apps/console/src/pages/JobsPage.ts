@@ -368,7 +368,7 @@ const JobCard = Html.component({
                 h.strong(p.id),
                 p.host
                   ? `: ${p.description} (${p.host}, may be sent ${p.classification} content)`
-                  : ": not one of this tenant's peers now"
+                  : ": not one of this tenant's remote agents now"
               )
             )
           )

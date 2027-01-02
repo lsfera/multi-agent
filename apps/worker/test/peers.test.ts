@@ -102,7 +102,9 @@ const call = async <A>(
   }
   const answer = await Effect.runPromise(
     Effect.flatMap(Peers, use).pipe(
-      Effect.provide(a2aPeers([peer], staticSecrets({ "a2a-stock": ["token"] }), new Set(), limits)),
+      Effect.provide(
+        a2aPeers([{ peer, origin: "git" }], staticSecrets({ "a2a-stock": ["token"] }), new Set(), limits)
+      ),
       Effect.provide(Logger.layer([Logger.make(({ message }) => void logged.push([message].flat().join(" ")))]))
     )
   )

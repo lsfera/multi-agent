@@ -2,6 +2,8 @@ import { type RunInput } from "@agent-platform/arc-runtime"
 import type {
   ApprovalId,
   JobId,
+  ReadCard,
+  ReadCardResult,
   Recording,
   RunId,
   TenantId,
@@ -67,6 +69,11 @@ export interface RunController {
    * minute. No worker that takes it up in time is an answer too: `unanswered`.
    */
   tryOperation(call: TryOperation): Effect.Effect<TriedOperation, Unavailable>
+  /**
+   * Has a worker of the tenant read the card of an agent elsewhere, as a test call is made: one that takes it up in time,
+   * or `unanswered`.
+   */
+  readCard(call: ReadCard): Effect.Effect<ReadCardResult, Unavailable>
   /** Whether the run's workflow is still going. One Temporal does not know is not. */
   isOpen(runId: RunId, tenant: TenantId): Effect.Effect<boolean, Unavailable>
   /** Whether the run is this tenant's: its workflow is on that tenant's queue. One Temporal does not know is nobody's. */

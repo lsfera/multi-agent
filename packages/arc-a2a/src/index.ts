@@ -4,12 +4,7 @@
 // decides who may call: the server is given a caller's operations, and the caller has been authenticated already.
 
 import { A2A_PROTOCOL_VERSION, AgentCard, Message, Task, TaskState, taskStateToJSON } from "@a2a-js/sdk"
-import {
-  ClientFactory,
-  ClientFactoryOptions,
-  DefaultAgentCardResolver,
-  JsonRpcTransportFactory
-} from "@a2a-js/sdk/client"
+import { ClientFactory, DefaultAgentCardResolver, JsonRpcTransportFactory } from "@a2a-js/sdk/client"
 import {
   A2A_ERROR_CODE,
   A2AError,
@@ -56,6 +51,9 @@ const unanswered = (e: unknown): string | undefined => {
   if (!(e instanceof TypeError) || (e.message !== "fetch failed" && e.message !== "terminated")) return undefined
   const cause = e.cause as { code?: unknown; message?: unknown } | undefined
   if (cause?.message === "unexpected redirect") return "it answered with a redirect, which is not followed"
+  // As a fetch that keeps to the outside of the network says these (arc-mcp, outbound).
+  if (cause?.code === "EBLOCKED") return "its address is inside the network, which is not allowed"
+  if (cause?.code === "ETOOLARGE") return "it answered with more than is read"
   // The code only: a message may hold the address, with its query.
   const code = typeof cause?.code === "string" && /^[A-Z][A-Z0-9_]*$/.test(cause.code) ? ` (${cause.code})` : ""
   return `the connection failed${code}`
@@ -421,14 +419,85 @@ const fromTask = (task: Task, asked?: string): A2aTask => {
   }
 }
 
+/** What a card says, for a person who is about to add the agent: its own words, shortened. Never to be followed. */
+export type CardReading =
+  | {
+    readonly ok: true
+    readonly name: string
+    readonly description: string
+    /** It asks its callers for a token. */
+    readonly wantsToken: boolean
+    readonly skills: ReadonlyArray<{ readonly id: string; readonly name: string; readonly description: string }>
+  }
+  | { readonly ok: false; readonly reason: "not_a_card" | "not_spoken" | "another_host" }
+
+const CARD_LIMITS = { name: 100, description: 500, skills: 50, skillId: 500 } as const
+
+/** As much of a text as is shown: never half of a character that takes two. */
+const shortened = (value: unknown, max: number): string | undefined => {
+  if (typeof value !== "string") return undefined
+  return value.length <= max ? value : value.slice(0, /[\ud800-\udbff]/.test(value.charAt(max - 1)) ? max - 1 : max)
+}
+
+/** A requirement that names no scheme lets anyone in. As 1.0 writes one (`schemes`), and as the version before did. */
+const asksNothing = (requirement: unknown) =>
+  !isObject(requirement) ||
+  Object.keys(isObject(requirement.schemes) ? requirement.schemes : requirement).length === 0
+
+const skillsOf = (skills: readonly unknown[]) => {
+  const named = new Map<string, { id: string; name: string; description: string }>()
+  for (const s of skills) {
+    if (named.size === CARD_LIMITS.skills) break
+    // A skill is asked for by its id, so one too long to be saved cannot be: it is left out, not shortened.
+    if (!isObject(s) || typeof s.id !== "string" || !s.id || s.id.length > CARD_LIMITS.skillId) continue
+    if (named.has(s.id)) continue
+    named.set(s.id, {
+      id: s.id,
+      name: shortened(s.name, CARD_LIMITS.name) || shortened(s.id, CARD_LIMITS.name)!,
+      description: shortened(s.description, CARD_LIMITS.description) ?? ""
+    })
+  }
+  return [...named.values()]
+}
+
+/** What the card found at `cardUrl` says, or why an agent of it could not be called. */
+export const readingOf = (body: string, cardUrl: string): CardReading => {
+  const no = (reason: "not_a_card" | "not_spoken" | "another_host") => ({ ok: false as const, reason })
+  let card: unknown
+  try {
+    card = JSON.parse(body)
+  } catch {
+    return no("not_a_card")
+  }
+  if (!isObject(card) || typeof card.name !== "string" || !Array.isArray(card.skills)) return no("not_a_card")
+  const interfaces = (Array.isArray(card.supportedInterfaces) ? card.supportedInterfaces : []).filter(isObject)
+    .filter((i) => typeof i.protocolBinding === "string" && i.protocolBinding.toUpperCase() === "JSONRPC")
+  const spoken = (i: Record<string, unknown>) => typeof i.protocolVersion === "string" && isSpoken(i.protocolVersion)
+  if (!interfaces.some(spoken)) return no("not_spoken")
+  // The one the client would call: the last of exactly the version it speaks, or else the first.
+  const called = [...interfaces].reverse().find((i) => i.protocolVersion === PROTOCOL_VERSION) ?? interfaces[0]!
+  const to = typeof called.url === "string" && URL.canParse(called.url) ? new URL(called.url) : undefined
+  // The client calls the card's own origin and no other, as the token would go along.
+  if (!to || to.origin !== new URL(cardUrl).origin || to.username || to.password) return no("another_host")
+  const requirements = card.securityRequirements ?? card.security
+  return {
+    ok: true,
+    name: shortened(card.name, CARD_LIMITS.name)!,
+    description: shortened(card.description, CARD_LIMITS.description) ?? "",
+    wantsToken: Array.isArray(requirements) && requirements.length > 0 && !requirements.some(asksNothing),
+    skills: skillsOf(card.skills)
+  }
+}
+
 /**
- * A client of one peer: reads its card from `cardUrl` and calls it, sending the bearer token with every request.
- * `fetchImpl` also lets the caller check where each request goes.
+ * A client of one peer: reads its card from `cardUrl` and calls it, sending the bearer token, when there is one, with
+ * every request. `fetchImpl` also lets the caller check where each request goes.
  */
 export const a2aClient = async (
   { cardUrl, fetchImpl = fetch, skill, token }: {
     cardUrl: string
-    token: string
+    /** Absent: it is asked without one, and no request says who asks. */
+    token?: string | undefined
     /** The skill the card must offer. */
     skill?: string
     fetchImpl?: typeof fetch
@@ -442,14 +511,16 @@ export const a2aClient = async (
     const to = new URL(given)
     if (to.origin !== origin) return Promise.reject(new UnusableCard("points to another host"))
     const headers = new Headers(init?.headers)
-    headers.set("authorization", `Bearer ${token}`)
+    if (token === undefined) headers.delete("authorization")
+    else headers.set("authorization", `Bearer ${token}`)
     // A redirect would take the token to wherever it points.
     return fetchImpl(input, { ...init, headers, redirect: "error" })
   }) as typeof fetch
-  const factory = new ClientFactory(ClientFactoryOptions.createFrom(ClientFactoryOptions.default, {
+  // These and no others: the library's own defaults also speak HTTP+JSON, with the plain fetch, to wherever a card says.
+  const factory = new ClientFactory({
     transports: [new JsonRpcTransportFactory({ fetchImpl: authorized })],
     cardResolver: new DefaultAgentCardResolver({ fetchImpl: authorized })
-  }))
+  })
   const client = await factory.createFromUrl(cardUrl, "").catch((e: unknown) => {
     // A card that could not be fetched is not a card that is wrong.
     throw unanswered(e) === undefined ? unusable(e) : e
