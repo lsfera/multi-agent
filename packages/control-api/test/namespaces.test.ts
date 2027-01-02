@@ -19,7 +19,7 @@ import {
 import type { SchedulesNotSet, Unavailable } from "../src/domain/errors"
 import { approvalId, runId, tenantId } from "../src/domain/ids"
 import { freshStore } from "./support/store"
-import { makeNamespace } from "./support/temporal"
+import { makeNamespace, untilServed } from "./support/temporal"
 
 // A Temporal namespace per tenant (TEMPORAL_NAMESPACE with {tenant}), on a real server: what the API asks reaches the
 // tenant it is about, and one tenant's missing namespace is that tenant's trouble alone. No worker runs.
@@ -38,6 +38,7 @@ const setup = async (tenants: readonly TenantId[] = [acme, globex, initech]) => 
     makeNamespace(connection, `${base}-acme`),
     makeNamespace(connection, `${base}-globex`)
   ])
+  await Promise.all([untilServed(ofAcme), untilServed(ofGlobex)])
   const controller = await createTemporalController(address, "agent-runs", undefined, pattern, tenants)
   return { base, controller, clients: { acme: ofAcme, globex: ofGlobex } }
 }
@@ -343,7 +344,7 @@ describe("the API over a namespace per tenant", () => {
 
     // The tenant itself is told: its own schedules could not be made to match.
     expect((await t.register("initech")).status).toBe(503)
-    await makeNamespace(connection, `${t.base}-initech`)
+    await untilServed(await makeNamespace(connection, `${t.base}-initech`))
     expect(await t.admit("initech", await t.releaseOf("initech"))).toBe(200)
     expect(Object.keys(await run(t.controller.scheduleStates(["initech-digest" as JobId], initech))))
       .toEqual(["initech-digest"])

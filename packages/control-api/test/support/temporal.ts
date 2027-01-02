@@ -35,6 +35,25 @@ export async function makeNamespace(connection: Connection, namespace: string): 
   return client
 }
 
+/**
+ * Waits until Temporal serves the schedules of a new namespace. A schedule is a workflow of Temporal's own, and the
+ * worker that runs it starts some time after the namespace was made: 2 s on a quiet server, over 10 s when many
+ * namespaces are made at once, as by these tests. Until then a schedule can be made and listed, but whoever asks what
+ * state it is in gets no answer, and the API gives up after 10 s.
+ */
+export async function untilServed({ connection, options: { namespace } }: Client): Promise<void> {
+  for (let i = 0; i < 600; i++) {
+    const { pollers } = await connection.workflowService.describeTaskQueue({
+      namespace,
+      taskQueue: { name: "temporal-sys-per-ns-tq" },
+      taskQueueType: 1 // workflow
+    })
+    if (pollers?.length) return
+    await pause(50)
+  }
+  throw new Error(`Temporal does not serve the schedules of ${namespace}`)
+}
+
 export async function freshTemporal() {
   const address = inject("temporalAddress")
   const namespace = `t${randomUUID().replaceAll("-", "").slice(0, 12)}`
@@ -58,13 +77,27 @@ export async function freshTemporal() {
     }
     throw new Error(`Temporal's list does not catch up: it names ${[...named].join(", ") || "no schedule"}`)
   }
+  // Only a test that asks about a schedule it made waits for Temporal to serve them.
+  let scheduled = false
+  let served: Promise<void> | undefined
+  const answering = Effect.suspend(() =>
+    scheduled ? Effect.promise(() => (served ??= untilServed(client))) : Effect.void
+  )
   const controller: RunController = {
     ...real,
+    scheduleStates: (jobIds, tenant) => Effect.andThen(answering, real.scheduleStates(jobIds, tenant)),
+    setSchedulePaused: (jobId, tenant, paused, note) =>
+      Effect.andThen(answering, real.setSchedulePaused(jobId, tenant, paused, note)),
     syncSchedules: (jobs, tenant) => {
       // Of every tenant, also when one is named: they share this namespace, and all of theirs are set.
       const wanted = new Set(jobs.filter((j) => j.job.schedule).map((j) => `job-${j.job.id}`))
       const nothingElse = (named: ReadonlySet<string>) => [...named].every((id) => wanted.has(id))
-      return real.syncSchedules(jobs, tenant).pipe(
+      const set = Effect.suspend(() => {
+        scheduled ||= wanted.size > 0
+        return real.syncSchedules(jobs, tenant)
+      })
+      // `answering` first: setting a schedule that is there already asks for its state too.
+      return Effect.andThen(answering, set).pipe(
         Effect.tap(() => Effect.promise(() => untilListed((n) => n.size === wanted.size && nothingElse(n)))),
         // Where one job's schedule cannot be set, what was to be deleted was deleted all the same.
         Effect.tapError((e) =>
@@ -120,6 +153,7 @@ export async function freshTemporal() {
         const out: Row[] = []
         for await (const s of client.schedule.list()) {
           try {
+            await Effect.runPromise(answering)
             const d = await client.schedule.getHandle(s.scheduleId).describe()
             const args = (d.action as { args?: unknown[] }).args?.[0] as Record<string, any>
             out.push({ jobId: s.scheduleId.replace(/^job-/, "") as JobId, paused: d.state.paused, args })
