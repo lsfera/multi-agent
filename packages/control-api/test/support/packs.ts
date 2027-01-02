@@ -53,6 +53,8 @@ export const setupWith =
     given: {
       acme?: Scopes["tenants"][string]
       shop?: Source
+      /** The peers in git. */
+      peers?: Peer[]
       jobs?: Job[]
       packs?: PackCatalog
       controller?: RunController
@@ -78,7 +80,7 @@ export const setupWith =
       },
       plugins,
       dataSources: { list: () => [given.shop ?? shop] },
-      peers: { list: () => [stock] },
+      peers: { list: () => given.peers ?? [stock] },
       packs: given.packs ?? packs
     })
     const call = (method: string, path: string, user: string, body?: unknown) =>

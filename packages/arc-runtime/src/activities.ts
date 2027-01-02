@@ -1,4 +1,4 @@
-import type { TriedOperation, TryOperation } from "@agent-platform/contracts"
+import type { ReadCard, ReadCardResult, TriedOperation, TryOperation } from "@agent-platform/contracts"
 import { ApplicationFailure, Context } from "@temporalio/activity"
 import { Cause, Effect, Exit, Layer, ManagedRuntime, Match, Option } from "effect"
 import { CaptureContentFromEnv } from "./content"
@@ -94,7 +94,9 @@ export function createRuntimeActivities<E>(
   layer: Layer.Layer<RuntimeServices, E>,
   /** What makes a person's test call of a saved API. Without it none is made. */
   tryOperation: (call: TryOperation) => Effect.Effect<TriedOperation> = () =>
-    Effect.succeed({ ok: false, reason: "failed" })
+    Effect.succeed({ ok: false, reason: "failed" }),
+  /** What reads the card of an agent elsewhere. Without it none is read. */
+  readCard: (call: ReadCard) => Effect.Effect<ReadCardResult> = () => Effect.succeed({ ok: false, reason: "failed" })
 ) {
   // provideMerge, so a ConfigProvider the use case's layers supply also decides content capture.
   const runtime = ManagedRuntime.make(CaptureContentFromEnv.pipe(Layer.provideMerge(layer)))
@@ -184,7 +186,8 @@ export function createRuntimeActivities<E>(
       takeTurn: (u: RunUpdate) => run("takeTurn", core.takeTurn(u)),
       audit: (e: AuditRecord) => run("audit", core.audit(e)),
       // Not a run's step: there is no run to record it against.
-      tryOperation: (call: TryOperation) => runtime.runPromise(tryOperation(call))
+      tryOperation: (call: TryOperation) => runtime.runPromise(tryOperation(call)),
+      readCard: (call: ReadCard) => runtime.runPromise(readCard(call))
     },
     dispose: () => runtime.dispose()
   }

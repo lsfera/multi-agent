@@ -808,6 +808,80 @@ export const IntegrationsViewSchema = Schema.Struct({
   keys: list(Schema.Struct({ secret: Schema.String, hosts: Schema.Array(Schema.String) }))
 })
 
+// ---- Remote agents (peers): agents elsewhere that an agent here may ask over A2A ----
+
+/** What may be sent to one, for policy. */
+export const PeerClassificationSchema = Schema.Literals(["public", "internal", "confidential", "restricted"])
+/** One as it is written in the console. What policy knows it as is made from its id. */
+export const PeerDraftSchema = Schema.Struct({
+  id: Schema.String,
+  /** The address of its agent card. */
+  card: Schema.String,
+  /** The skill it is asked for, which its card must offer. */
+  skill: Schema.String,
+  /** What our agents are told it does. */
+  description: Schema.String,
+  classification: PeerClassificationSchema,
+  /** How long a task may take before it is given up and handed to a person. */
+  timeoutSeconds: Schema.Finite,
+  /** The name of the secret that holds the token they gave us. Absent: it is asked without one. */
+  secret: Schema.optional(Schema.String)
+})
+export type PeerDraft = typeof PeerDraftSchema.Type
+/** `usedBy`: the agents that name it. `ready`: false when its secret may no longer be sent to its host. */
+export const PeerViewSchema = Schema.Struct({
+  ...PeerDraftSchema.fields,
+  host: Schema.String,
+  origin: Schema.Literals(["git", "console"]),
+  ready: Schema.Boolean,
+  version: Schema.String,
+  usedBy: list(Schema.String),
+  createdBy: Schema.optional(Schema.String),
+  updatedBy: Schema.optional(Schema.String)
+})
+export type PeerView = typeof PeerViewSchema.Type
+export const PeersViewSchema = Schema.Struct({
+  peers: list(PeerViewSchema),
+  canCreate: Schema.Boolean,
+  /** Secrets that may be used as a token, each with the only hosts it may be sent to. Never values. */
+  keys: list(Schema.Struct({ secret: Schema.String, hosts: Schema.Array(Schema.String) }))
+})
+export type PeersView = typeof PeersViewSchema.Type
+
+/** What the console asks: the card at an address, read with a secret or with none. */
+export const ReadCardRequestSchema = Schema.Struct({ card: Schema.String, secret: Schema.optional(Schema.String) })
+/** The same, as a worker of the tenant is asked for it. */
+export const ReadCardSchema = Schema.Struct({ tenant: TenantIdSchema, ...ReadCardRequestSchema.fields })
+export type ReadCard = typeof ReadCardSchema.Type
+export const CardFailureSchema = Schema.Literals([
+  // The other side's part.
+  "refused", // it answered with a status that is no success
+  "timeout",
+  "unreachable",
+  "too_large",
+  "not_a_card",
+  "not_spoken", // no interface of A2A 1.0 over JSON-RPC
+  "another_host", // the card leads to another host than its own
+  // Ours.
+  "blocked_address", // inside the network, and not listed for the worker
+  "no_key",
+  "unanswered", // no worker took it up in time
+  "failed"
+])
+/** What the card says, in the other side's words and shortened: to be shown as text, and never followed. */
+export const ReadCardResultSchema = Schema.Union([
+  Schema.Struct({
+    ok: Schema.Literal(true),
+    name: Schema.String,
+    description: Schema.String,
+    /** It asks its callers for a token. */
+    wantsToken: Schema.Boolean,
+    skills: list(Schema.Struct({ id: Schema.String, name: Schema.String, description: Schema.String }))
+  }),
+  Schema.Struct({ ok: Schema.Literal(false), reason: CardFailureSchema, status: Schema.optional(Schema.Finite) })
+])
+export type ReadCardResult = typeof ReadCardResultSchema.Type
+
 // ---- Agent packs ----
 
 /** A part of a pack. A job is named as in the pack in a list of packs, and as it would be installed in a plan. */

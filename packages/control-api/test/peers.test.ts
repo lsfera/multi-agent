@@ -32,7 +32,8 @@ const scopes = (over: object): Scopes => ({
   organization: {},
   tenants: { acme: { teams: [], secrets: [], ...over } }
 })
-const usable = (over: object) => usablePeers(tenantId("acme"), scopes(over), { list: () => [peer] }).map((p) => p.id)
+const usable = (over: object) =>
+  usablePeers(tenantId("acme"), scopes(over), { list: () => [peer] }, []).map((p) => p.peer.id)
 
 describe("a tenant's peers", () => {
   it("are those listed for it, whose token may go to that host", () => {
@@ -73,7 +74,8 @@ describe("the peers in this repository", () => {
     const json = async (path: string) =>
       JSON.parse(await readFile(new URL(`../../../${path}`, import.meta.url), "utf8"))
     const shipped = await Effect.runPromise(loadPeers(peersRoot))
-    const given = usablePeers(tenantId("acme"), await json("config/scopes.json"), { list: () => shipped })
+    const given = usablePeers(tenantId("acme"), await json("config/scopes.json"), { list: () => shipped }, [])
+      .map((p) => p.peer)
     const agents = "tenants/acme/agents"
     const files = await readdir(new URL(`../../../${agents}`, import.meta.url))
     const specs: Array<{ peers?: string[] }> = await Promise.all(files.map((name) => json(`${agents}/${name}`)))

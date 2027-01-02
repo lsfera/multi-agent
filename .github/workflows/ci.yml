@@ -167,11 +167,17 @@ jobs:
           SIGN: "on"
           AGAIN: ${{ inputs.rebuild && 'on' || 'off' }}
           SOURCE: ${{ github.server_url }}/${{ github.repository }}
+      # Asked again for a minute: the registry may not show a signature yet that was pushed a moment ago.
       - name: The last release is signed by this workflow
         run: |
-          cosign verify "ghcr.io/${{ github.repository }}/platform/release:latest" \
+          tries=1
+          until cosign verify "ghcr.io/${{ github.repository }}/platform/release:latest" \
             --certificate-identity "${{ github.server_url }}/${{ github.repository }}/.github/workflows/ci.yml@refs/heads/main" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null; do
+            if [ "$tries" -ge 13 ]; then exit 1; fi
+            tries=$((tries + 1))
+            sleep 5
+          done
       - name: Anyone can pull it
         run: |
           docker logout ghcr.io

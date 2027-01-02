@@ -39,7 +39,7 @@ import {
 import { JobsTag, store } from "./core"
 import { keysOf, permitted } from "./integrations"
 import { tenantJobContexts, tenantJobs } from "./jobs"
-import { sourcesRead, usablePeers, usableSkills } from "./sources"
+import { sourcesRead, tenantPeerList, usableSkills } from "./sources"
 
 // What installing, upgrading or removing an agent pack would do (docs/agent-packs-plan.md). A plan puts a pack's parts
 // beside what the tenant has, holds them to the rules the console holds its forms to (checks.ts), and says everything
@@ -223,21 +223,26 @@ const missing = (pack: Pack, h: Holdings, w: World): readonly PackBlocker[] => {
       ? [{ ...base, reason: `the data source ${id} has no query ${unknown.join(", ")}` }]
       : [{ ...base, reason: `this tenant does not have the data source ${id}`, scopes: line("databases", [id]) }]
   })
-  const given = scopes.tenants[w.tenant]?.peers ?? []
-  const usable = usablePeers(w.tenant, scopes, peers)
-  const strangers = pack.requires.peers.filter((id) => !usable.some((p) => p.id === id)).map((id): PackBlocker => {
-    const peer = peers.list().find((p) => p.id === id)
+  const have = tenantPeerList(w.tenant, scopes, peers, h.inputs.madePeers)
+  const strangers = pack.requires.peers.filter((id) => !have.some((p) => p.peer.id === id && p.ready)).map((
+    id
+  ): PackBlocker => {
     const base = { kind: "peer" as const, parts: users([id]), solvedBy: "platform" as const }
-    if (!peer) return { ...base, reason: `there is no peer ${id}` }
-    if (!given.includes(id)) {
+    const peer = have.find((p) => p.peer.id === id)?.peer
+    // One the tenant has and cannot use: its secret may not go to its host.
+    if (peer?.secret !== undefined) {
+      const host = peerHost(peer.card) ?? ""
+      return {
+        ...base,
+        reason: `the token of the peer ${id} may not be sent to ${host}`,
+        scopes: line("apiKeys", { [peer.secret]: [host] })
+      }
+    }
+    if (peers.list().some((p) => p.id === id)) {
       return { ...base, reason: `${id} is not one of this tenant's peers`, scopes: line("peers", [id]) }
     }
-    const host = peerHost(peer.card) ?? ""
-    return {
-      ...base,
-      reason: `the token of the peer ${id} may not be sent to ${host}`,
-      scopes: line("apiKeys", { [peer.secret]: [host] })
-    }
+    // Nobody has one of this id: a tenant admin can add it in the console.
+    return { ...base, reason: `there is no peer ${id}`, solvedBy: "tenant_admin" }
   })
   const { ambiguous, tools: offered } = offeredTools(w.sources)
   const tools = pack.requires.tools.filter((t) => !ambiguous.has(t) && !offered.some((o) => o.name === t)).map((

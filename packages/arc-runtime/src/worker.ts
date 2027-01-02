@@ -1,4 +1,4 @@
-import type { TriedOperation, TryOperation } from "@agent-platform/contracts"
+import type { ReadCard, ReadCardResult, TriedOperation, TryOperation } from "@agent-platform/contracts"
 import { NativeConnection, Worker } from "@temporalio/worker"
 import { Config, Data, Duration, Effect, type Layer, type Scope } from "effect"
 import { readFileSync } from "node:fs"
@@ -39,6 +39,8 @@ export interface WorkerOptions<E> {
   readonly steps?: number
   /** Makes a person's test call of a saved API (`tryOperation`, workflow.ts). Without it the worker makes none. */
   readonly tryOperation?: (call: TryOperation) => Effect.Effect<TriedOperation>
+  /** Reads the card of an agent elsewhere (`readCard`, workflow.ts). Without it the worker reads none. */
+  readonly readCard?: (call: ReadCard) => Effect.Effect<ReadCardResult>
   /** Told when the worker starts polling its queue (true) and when it stops (false): what a readiness probe reports. */
   readonly onPolling?: (polling: boolean) => void
   /**
@@ -148,7 +150,7 @@ export const runWorker = <E>(
 ): Effect.Effect<never, WorkerStartFailed | WorkerCrashed, Scope.Scope> =>
   Effect.gen(function*() {
     const rt = yield* Effect.acquireRelease(
-      Effect.sync(() => createRuntimeActivities(o.layer, o.tryOperation)),
+      Effect.sync(() => createRuntimeActivities(o.layer, o.tryOperation, o.readCard)),
       (r) => Effect.promise(() => r.dispose().catch(() => {}))
     )
     yield* start("services", () => rt.ready) // bad policy or config fails here, before we poll for work

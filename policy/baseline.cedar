@@ -164,6 +164,16 @@ when { principal.tenant == resource.tenant &&
 permit (principal is User, action in [Action::"integrations/write", Action::"integrations/try"], resource is Integration)
 when { principal.tenant == resource.tenant && principal.roles.contains("tenant_admin") };
 
+// ---- Agents elsewhere ----
+// Where a tenant's agents may send a task, and with which key, is the tenant admin's decision.
+permit (principal is User, action == Action::"peers/read", resource is Peer)
+when { principal.tenant == resource.tenant &&
+       (principal.roles.contains("tenant_admin") || principal.roles.contains("operator") ||
+        principal.roles.contains("manager")) };
+
+permit (principal is User, action == Action::"peers/write", resource is Peer)
+when { principal.tenant == resource.tenant && principal.roles.contains("tenant_admin") };
+
 // ---- Agents and jobs made in the console ----
 // The tenant admin writes them; admitting a job stays with managers (jobs/admit above).
 permit (principal is User, action == Action::"definitions/read", resource is Definition)

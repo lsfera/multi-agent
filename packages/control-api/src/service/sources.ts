@@ -1,4 +1,4 @@
-import { peerHost } from "@agent-platform/arc-a2a/peers"
+import { type Peer, peerHost } from "@agent-platform/arc-a2a/peers"
 import type { TenantId } from "@agent-platform/contracts"
 import { Effect } from "effect"
 import type { DataSourceCatalog } from "../catalog/data-sources"
@@ -16,7 +16,7 @@ import {
   skillVersion,
   type Version
 } from "../domain/versions"
-import type { DefinitionStore, SkillDefinition } from "../store/store"
+import type { DefinitionStore, PeerDefinition, SkillDefinition } from "../store/store"
 import { DataSourcesTag, PeersTag, PluginsTag, ScopesTag, SkillsTag, store } from "./core"
 import { readGrants } from "./grants"
 
@@ -80,6 +80,8 @@ export interface SourceInputs {
   readonly peers: PeerCatalog
   /** The tenant's skills written in the console. */
   readonly madeSkills: readonly SkillDefinition[]
+  /** The tenant's remote agents added in the console. */
+  readonly madePeers: readonly PeerDefinition[]
 }
 
 /** The skills a tenant has from git: its own, and the common ones it is listed for (scopes.json `skills`). */
@@ -110,14 +112,36 @@ export const usableSkills = (
 }
 
 /**
- * The peers a tenant's agents may ask: listed for it (scopes.json `peers`), with the token permitted for the card's
- * host (`apiKeys`).
+ * The peers a tenant has: those of git listed for it (scopes.json `peers`) and those its administrator added in the
+ * console. A peer of git wins its id for the tenant that has it. `ready`: its secret, when it has one, may be sent to
+ * the host of its card (`apiKeys`). That is asked at each reading, so a secret the operator took back is not sent again,
+ * and a peer is never asked without the secret it was saved with.
  */
-export const usablePeers = (tenant: TenantId, scopes: Scopes, catalog: PeerCatalog) => {
+export const tenantPeerList = (
+  tenant: TenantId,
+  scopes: Scopes,
+  catalog: PeerCatalog,
+  made: readonly PeerDefinition[]
+) => {
   const given = new Set(scopes.tenants[tenant]?.peers ?? [])
-  const keys = scopes.tenants[tenant]?.apiKeys ?? {}
-  return catalog.list().filter((p) => given.has(p.id) && keys[p.secret]?.includes(peerHost(p.card) ?? ""))
+  const keys = Object.entries(scopes.tenants[tenant]?.apiKeys ?? {})
+  const ready = ({ card, secret }: Peer) =>
+    secret === undefined || keys.some(([name, hosts]) => name === secret && hosts.includes(peerHost(card) ?? ""))
+  const git = catalog.list().filter((p) => given.has(p.id))
+  const taken = new Set(git.map((p) => p.id))
+  return [
+    ...git.map((peer) => ({ peer, origin: "git" as const, ready: ready(peer), definition: undefined })),
+    ...made.filter((d) => d.tenant === tenant && !taken.has(d.id)).map((definition) => ({
+      peer: definition.peer,
+      origin: "console" as const,
+      ready: ready(definition.peer),
+      definition
+    }))
+  ]
 }
+
+/** The peers a tenant's agents may ask. */
+export const usablePeers = (...has: Parameters<typeof tenantPeerList>) => tenantPeerList(...has).filter((p) => p.ready)
 
 /** The same, read through the API's services. */
 export const tenantSkills = Effect.fn("api.tenantSkills")(function*(tenant: TenantId) {
@@ -181,11 +205,11 @@ export const sourcesOf = (tenant: TenantId, i: SourceInputs): readonly ToolSourc
     keySlots: [],
     tools: []
   }))
-  const peers = usablePeers(tenant, i.scopes, i.peers).map((p): ToolSource => ({
+  const peers = usablePeers(tenant, i.scopes, i.peers, i.madePeers).map(({ peer }): ToolSource => ({
     kind: "peer",
-    id: `peer:${p.id}`,
-    peer: p.id,
-    version: peerVersion(p),
+    id: `peer:${peer.id}`,
+    peer: peer.id,
+    version: peerVersion(peer),
     keySlots: [],
     tools: []
   }))
@@ -202,7 +226,8 @@ export const sourceInputs = Effect.fn("api.sourceInputs")(function*(tenant: Tena
     grants: yield* store(readGrants),
     skills: yield* SkillsTag,
     peers: yield* PeersTag,
-    madeSkills: yield* store((s: DefinitionStore) => s.listSkillDefinitions(tenant))
+    madeSkills: yield* store((s: DefinitionStore) => s.listSkillDefinitions(tenant)),
+    madePeers: yield* store((s: DefinitionStore) => s.listPeerDefinitions(tenant))
   } satisfies SourceInputs
 })
 
@@ -243,11 +268,25 @@ export const ambiguousTools = (sources: readonly ToolSource[]): ReadonlyMap<stri
   return new Map([...by].filter(([, offering]) => offering.length > 1))
 }
 
-/** For a worker: the peers the tenant may ask, and their versions. */
+/** The peers a tenant's agents may ask now, read through the API's services. */
+export const tenantPeers = Effect.fn("api.tenantPeers")(function*(tenant: TenantId) {
+  return usablePeers(
+    tenant,
+    yield* ScopesTag,
+    yield* PeersTag,
+    yield* store((s: DefinitionStore) => s.listPeerDefinitions(tenant))
+  )
+})
+
+/**
+ * For a worker: the peers the tenant may ask, and their versions. One of git it compares with its own copy of
+ * peer-catalog/; one added in the console it takes from here, and holds it to what an address nobody reviewed may reach.
+ */
 export const workerPeers = Effect.fn("api.workerPeers")(function*(tenant: TenantId) {
-  return usablePeers(tenant, yield* ScopesTag, yield* PeersTag).map((p) => ({
-    id: p.id,
-    version: peerVersion(p).hash
+  return (yield* tenantPeers(tenant)).map(({ peer, origin }) => ({
+    id: peer.id,
+    version: peerVersion(peer).hash,
+    ...(origin === "console" ? { peer } : {})
   }))
 })
 

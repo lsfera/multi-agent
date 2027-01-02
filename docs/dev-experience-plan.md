@@ -30,12 +30,16 @@ use case: private data means 3, SaaS APIs (Stripe, a CRM) mean 4. Then 5.
 | 12 | The formats an author writes, versioned as a beta ([author-formats.md](author-formats.md)) | merged 2026-12-24 (`a5f21f5`, #95) |
 | 13 | Tools in any language, Python first ([mcp-tools-plan.md](mcp-tools-plan.md)) | installed servers locked down: merged 2026-12-24 (`e0387aa`, #98); the kit for a tool: merged 2026-12-24 (`dea47d9`, #99); a first real tool, `due-date`: merged 2026-12-24 (`5134125`, #100), its image pushed and in the catalog |
 | 14 | Scaling out: a control plane and a worker plane, every component a cluster, limits per tenant and job ([scaling-plan.md](scaling-plan.md)) | designed 2026-12-24 (#103), one decision open; S1, limits on the runs at work, done 2026-12-24 (#104); S2, several workers of one tenant, done 2026-12-24 (#105); S3, our services on hosts that are all alike, built 2026-12-24 ([hosts.md](hosts.md)); S4, Postgres and Temporal as clusters, built 2026-12-25; S5, tool servers on every worker machine, built 2026-12-25 (#120); its second half, pools and workers only while there is work, built 2026-12-26 |
-| 15 | Deployment: scenarios, AWS, Google Cloud and Azure with and without Kubernetes, moving a tenant between a shared and its own installation ([deployment-plan.md](deployment-plan.md)) | designed 2026-12-24, four decisions open; D1 built 2026-12-24 (a signed release, and one machine with its own Postgres, Temporal and backup, and content by tenant); D3, moving a tenant, built 2026-12-25 ([hosts.md](hosts.md#moving-a-tenant)) |
-| 16 | The user guide as a website beside the console, with pictures and a search (`apps/manual`) | built 2026-12-27 |
+| 15 | Deployment: scenarios, AWS, Google Cloud and Azure with and without Kubernetes, moving a tenant between a shared and its own installation ([deployment-plan.md](deployment-plan.md)) | designed 2026-12-24, four decisions open; D1 built 2026-12-24 (a signed release, and one machine with its own Postgres, Temporal and backup, and content by tenant); D2, own machines, built 2026-12-26; D3, moving a tenant, built 2026-12-25 ([hosts.md](hosts.md#moving-a-tenant)) |
+| 16 | The user guide as a website beside the console, with pictures and a search (`apps/manual`) | built 2026-12-27 (#144); each page as Markdown too, for programs: 2027-01-01 (#160) |
+| 17 | Dashboards, a tenant's and the installation's ([dashboards-plan.md](dashboards-plan.md)) | built 2026-12-27 (#132 to #134); the same numbers for a monitoring system of one's own (B4) only when somebody has one |
+| 18 | A2A held against its own test kit, and agents elsewhere: two public ones in git, others added in the console ([a2a-plan.md](a2a-plan.md)) | merged 2026-12-29 to 2027-01-01 (#150, #151, #153, #157, #158); a job asked a public agent once, with a local model |
 
 Update this table at the end of each iteration.
 
-## Where it stands (2026-12-15)
+## Where it stood on 2026-12-15
+
+Kept as it was written. What is left today is under [Next](#next-from-the-assessment-of-2026-12-15-in-order).
 
 - On `main`, pushed, CI green: every iteration of this plan (iterations 1–5, last `f9b1645`), the console UX pass
   (`1ab32f3`) and the console on `effect/ui` with no React (`3ef0285`, run 49506274647), after the box contract, the
@@ -145,26 +149,35 @@ administrators; what such an agent does is said with its job. Widening that is a
 
 ## Next (from the assessment of 2026-12-15, in order)
 
-1. Run the first user's path against real services (Stripe test key, Ollama), and make it one command.
+The numbers are those of that day; what became of each was looked up on 2027-01-02.
+
+1. Run the first user's path against real services. *In part:* it is one command (`pnpm demo`), and the holidays, travel and
+   trip demos have run with a local model. Still to do: Claude's own API, and Stripe with a test key and an event of its own.
 2. ~~Queue per tenant~~, 3. ~~credential per tenant~~ (iteration 8).
 4. Limit who reads run content by data classification, and log reads of full content.
 5. Erasable, tamper-evident record (a key per run, hash chain, retention).
 6. Spending over time (a daily total per tenant and currency), and a model budget per tenant.
-7. Deployable: images and a Helm chart for API, worker, console, installer; finish the k3d tier.
-8. More than one API instance (live updates, rate limits and schedule setup through Postgres).
+7. ~~Deployable~~: signed images and installations on Docker hosts are built ([hosts.md](hosts.md)). The Helm chart and the
+   k3d tier are deferred (D4 of [deployment-plan.md](deployment-plan.md)).
+8. ~~More than one API instance~~: built ([production-plan.md](production-plan.md)), but for the limits on requests a minute,
+   which each instance still counts for itself.
 9. Native adapters for the first customer's cloud (secrets, model service, group claims).
-10. Per-tenant job ids; separation of duties between writing and admitting a job; remove "DRAFT, untested" from the
-    policy and add `cedar authorize` cases.
-
+10. Per-tenant job ids, and `cedar authorize` cases: still to do. Separation of duties between writing and admitting a job:
+    *in part*, a tenant admin writes and a manager admits, but whoever has both roles may admit what they wrote.
+    ~~"DRAFT, untested" in the policy~~: gone (#90).
 11. WhatsApp through Linq: designed in [whatsapp-channel-plan.md](whatsapp-channel-plan.md) (2026-12-15), not started.
 12. Web search for agents: designed in [web-search-plan.md](web-search-plan.md) (2026-12-15), not started.
-13. Orchestration (a lead agent and its team), with writes through MCP servers first: [orchestration-plan.md](orchestration-plan.md) (2026-12-16), under way.
+13. Orchestration (a lead agent and its team), with writes through MCP servers first: [orchestration-plan.md](orchestration-plan.md) (2026-12-16), built, and run once with a local model (`pnpm demo trip`).
 14. Agents with skills (`SKILL.md`): [skills-plan.md](skills-plan.md) (2026-12-17). S1, the runtime for skills in git, and S2, the console, are built. S3 (moving the existing agents' instructions into skills) is left out: they are short.
-15. Agents talking to each other over A2A: [a2a-plan.md](a2a-plan.md) (2026-12-17). Inbound (another agent calls an admitted job) and outbound (an agent asks a peer) the console for both and the supply scenario (`pnpm demo supply`) are built.
+15. Agents talking to each other over A2A: [a2a-plan.md](a2a-plan.md) (2026-12-17). Inbound (another agent calls an admitted job) and outbound (an agent asks a peer), the console for both and the supply scenario (`pnpm demo supply`) are built; since then, row 18 above.
 16. Tools in any language, Python first: [mcp-tools-plan.md](mcp-tools-plan.md) (2026-12-24), decided; its
     three iterations (installed servers locked down, the kit for a Python tool, a first real tool) are built.
-17. Scaling out: [scaling-plan.md](scaling-plan.md) (2026-12-24), designed, not started. It takes in 7 and 8 above.
-18. Deployment: [deployment-plan.md](deployment-plan.md) (2026-12-24), begun with D1. One order for 17 and 18 is there.
+17. Scaling out: [scaling-plan.md](scaling-plan.md) (2026-12-24), built on Docker hosts (S1 to S5). It takes in 7 and 8 above.
+18. Deployment: [deployment-plan.md](deployment-plan.md) (2026-12-24): D1 to D3 are built. Kubernetes (D4) and a
+    first cloud (D5) are deferred by Luca.
+19. Agent packs: [agent-packs-plan.md](agent-packs-plan.md) (2026-12-23), built.
+20. A tenant's worker reaches only its own runs in Temporal: [temporal-access-plan.md](temporal-access-plan.md) (2026-12-23), built.
+21. Workspaces, files that an agent keeps: [workspaces-plan.md](workspaces-plan.md) (2026-12-20), waits for Luca's approval.
 
 ## How to resume
 

@@ -51,12 +51,16 @@ export const holdings = Effect.fn("api.holdings")(function*(tenant: TenantId) {
  */
 export const usersOf = (
   { made, registered }: Pick<Holdings, "made" | "registered">,
-  uses: (a: { readonly tools: readonly string[]; readonly skills: readonly string[] }) => boolean
+  uses: (
+    a: { readonly tools: readonly string[]; readonly skills: readonly string[]; readonly peers: readonly string[] }
+  ) => boolean
 ): string[] => {
   const saved = new Set(made.map((a) => a.id))
   return [
-    ...made.filter((a) => uses({ tools: a.tools, skills: a.skills ?? [] })),
-    ...registered.filter((a) => !saved.has(a.id) && uses({ tools: a.tools.map((t) => t.name), skills: a.skills ?? [] }))
+    ...made.filter((a) => uses({ tools: a.tools, skills: a.skills ?? [], peers: a.peers ?? [] })),
+    ...registered.filter((a) =>
+      !saved.has(a.id) && uses({ tools: a.tools.map((t) => t.name), skills: a.skills ?? [], peers: a.peers ?? [] })
+    )
   ].map((a) => a.id).sort()
 }
 

@@ -137,7 +137,8 @@ const missingPage = (h: H) => [
   h.p("It may have had another name in an earlier version. Search for it, or choose a chapter.")
 ]
 
-const document = (title: string, about: string, view: (h: H) => ReturnType<typeof frame>) => {
+/** `markdown`: the file with the same words for programs. */
+const document = (title: string, about: string, view: (h: H) => ReturnType<typeof frame>, markdown?: string) => {
   const Whole = Html.component({ name: "Manual", model: Schema.Struct({}), message: Schema.Never }).make({
     init: () => ({}),
     update: ($) => $.model,
@@ -154,7 +155,7 @@ const document = (title: string, about: string, view: (h: H) => ReturnType<typeo
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-${page.head}
+${page.head}${markdown === undefined ? "" : `\n<link rel="alternate" type="text/markdown" href="./${markdown}">`}
 <link rel="stylesheet" href="./colours.css">
 <link rel="stylesheet" href="./manual.css">
 <script src="./theme.js"></script>
@@ -172,7 +173,12 @@ export const filesOf = (manual: Manual) =>
     const files = new Map<string, string>()
     files.set(
       "index.html",
-      yield* document(manual.title, "How to use the console", (h) => frame(h, manual, undefined, firstPage(h, manual)))
+      yield* document(
+        manual.title,
+        "How to use the console",
+        (h) => frame(h, manual, undefined, firstPage(h, manual)),
+        "index.md"
+      )
     )
     for (const page of manual.pages) {
       files.set(
@@ -180,7 +186,8 @@ export const filesOf = (manual: Manual) =>
         yield* document(
           `${page.title} · ${manual.title}`,
           page.about,
-          (h) => frame(h, manual, page, chapterPage(h, manual, page))
+          (h) => frame(h, manual, page, chapterPage(h, manual, page)),
+          `${page.slug}.md`
         )
       )
     }

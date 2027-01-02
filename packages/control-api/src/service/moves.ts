@@ -21,7 +21,7 @@ import { grantsOf } from "./grants"
 import { NEEDS_A_PERSON, reconcileSchedules, startReleaseTest, tenantJobContexts, tenantJobs } from "./jobs"
 import { testResult } from "./release-test"
 import { stopRun } from "./runs"
-import { sourceInputs, sourcesOf, usableSkills } from "./sources"
+import { sourceInputs, sourcesOf, usablePeers, usableSkills } from "./sources"
 
 // Moving a tenant to another installation, and back (docs/hosts.md, "Moving a tenant"). Each program works on the
 // installation it runs in; what one side has to know of the other is handed over by the operator's command. Every step
@@ -98,9 +98,16 @@ const reviewedSources = Effect.fnUntraced(function*(tenant: TenantId) {
     usableSkills(tenant, inputs.scopes, inputs.skills, inputs.madeSkills)
       .filter((s) => s.origin === "console").map((s) => s.skill.id)
   )
+  const added = new Set(
+    usablePeers(tenant, inputs.scopes, inputs.peers, inputs.madePeers)
+      .filter((p) => p.origin === "console").map((p) => p.peer.id)
+  )
   return Object.fromEntries(
     sourcesOf(tenant, inputs)
-      .filter((s) => s.kind === "database" || s.kind === "peer" || (s.kind === "skill" && !written.has(s.skill ?? "")))
+      .filter((s) =>
+        s.kind === "database" || (s.kind === "peer" && !added.has(s.peer ?? "")) ||
+        (s.kind === "skill" && !written.has(s.skill ?? ""))
+      )
       .map((s) => [s.id, s.version.hash])
   )
 })

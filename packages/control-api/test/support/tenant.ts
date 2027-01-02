@@ -70,7 +70,15 @@ export const seedTenant = async (pool: pg.Pool, tenant: string, prefix = tenant)
     { ...grant, serverId: "wiki", hosted: true, phase: "ready", steps: ["hosted"], url: "https://wiki.example/mcp" },
     { ...grant, serverId: "gone", desired: "removed", phase: "pending", steps: [] }
   )
-  for (const table of ["api_integrations", "skill_definitions", "agent_definitions", "pack_installs", "pack_uploads"]) {
+  const documents = [
+    "api_integrations",
+    "skill_definitions",
+    "peer_definitions",
+    "agent_definitions",
+    "pack_installs",
+    "pack_uploads"
+  ]
+  for (const table of documents) {
     await sql(`INSERT INTO ${table} VALUES ($1,'one',$2)`, tenant, { tenant, id: "one", of: table })
   }
   await sql("INSERT INTO job_definitions VALUES ($1,$2,$3)", `${prefix}-digest`, tenant, { tenant, id: "digest" })

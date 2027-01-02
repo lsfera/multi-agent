@@ -1,4 +1,4 @@
-import type { Peer } from "@agent-platform/arc-a2a/peers"
+import { type Peer, PeerSchema } from "@agent-platform/arc-a2a/peers"
 import type { SecretStore } from "@agent-platform/arc-config"
 import { dbCatalog, type Source } from "@agent-platform/arc-db"
 import { type AgentSpec, type Skill, specHash, type ToolCatalog } from "@agent-platform/arc-llm"
@@ -13,7 +13,7 @@ import {
   fetchSkills,
   serveGrant
 } from "@agent-platform/control-client"
-import { Effect, Option } from "effect"
+import { Effect, Option, Schema } from "effect"
 import {
   type ControlApi,
   definitionOf,
@@ -27,7 +27,8 @@ import {
 // db-catalog/ its tenant has, and the catalog servers granted to its tenant. Each is an offer with an id, a version and
 // the tools it gives; an agent is served when each tool it names is offered by exactly one of them. The data sources
 // and catalog entries are this worker's own copy of the repository: one whose version differs from the control API's
-// is not used, so a run is never held to one version and served another.
+// is not used, so a run is never held to one version and served another. What was made in the console comes with its
+// content from the control API.
 
 export type Offer =
   | {
@@ -72,6 +73,8 @@ export type Offer =
     /** None: an agent asks a peer because its spec names it. */
     readonly tools: ReadonlySet<string>
     readonly peer: Peer
+    /** Where it came from: one added in the console, whose content the control API gave, is reached under a guard. */
+    readonly origin: "git" | "console"
   }
 
 /** The repository's data sources, catalog entries and skills as this worker read them at startup. */
@@ -95,6 +98,9 @@ export const apiOffers = (saved: ReadonlyMap<string, Saved>) =>
         saved: s
       }))
     ))
+
+/** A peer added in the console, as the control API gave it: one this worker does not read whole is not used. */
+const decodePeer = Schema.decodeUnknownOption(PeerSchema, { onExcessProperty: "error" })
 
 /** What can be offered now, and why some of this worker's own sources cannot be. */
 export const offersNow = (api: ControlApi, local: LocalCatalogs, host?: string) =>
@@ -174,13 +180,17 @@ export const offersNow = (api: ControlApi, local: LocalCatalogs, host?: string) 
       return [{ kind: "skill", id: `skill:${s.id}`, version: s.version, tools: new Set<string>(), skill }]
     })
     const peers = (yield* fetchPeers(api.apiUrl, api.ingestToken, api.tenant)).flatMap((p): Offer[] => {
-      const peer = local.peers?.find((l) => l.id === p.id)
-      if (!peer || canonicalHash(peer) !== p.version) {
-        notes.push(`peer ${p.id} differs from the control API's: run both from the same peer-catalog`)
+      // One added in the console comes with its content; one in git is this worker's own copy.
+      const origin = p.peer === undefined ? "git" : "console"
+      const peer = p.peer === undefined
+        ? local.peers?.find((l) => l.id === p.id)
+        : Option.getOrUndefined(decodePeer(p.peer))
+      if (!peer || peer.id !== p.id || canonicalHash(peer) !== p.version) {
+        notes.push(`peer ${p.id} differs from the control API's: run both from the same peer-catalog and release`)
         differs.add(`peer:${p.id}`)
         return []
       }
-      return [{ kind: "peer", id: `peer:${p.id}`, version: p.version, tools: new Set<string>(), peer }]
+      return [{ kind: "peer", id: `peer:${p.id}`, version: p.version, tools: new Set<string>(), peer, origin }]
     })
     return { offers: [...apis, ...databases, ...catalog, ...skills, ...peers], notes, differs }
   })
@@ -267,7 +277,8 @@ export const plan = (
       else {
         reason = differs.has(`peer:${id}`)
           ? `this worker's copy of the peer "${id}" differs from the control API's: run both from the same commit`
-          : `the tenant has no peer "${id}": add it to the tenant's peers and apiKeys in scopes.json`
+          : `the tenant has no peer "${id}": add it under Remote agents in the console, or to the tenant's peers and ` +
+            "apiKeys in scopes.json"
         break
       }
     }
@@ -292,7 +303,7 @@ export const versionOf = (p: { ready: ReadonlyArray<AgentSpec>; needed: Readonly
     agents: p.ready.map(specHash).sort(),
     sources: p.needed.map((o) =>
       `${o.kind}:${o.id}:${o.version}:${[...o.tools].sort().join(",")}:${
-        o.kind === "catalog" ? `${o.url}:${o.keySecret ?? ""}` : ""
+        o.kind === "catalog" ? `${o.url}:${o.keySecret ?? ""}` : o.kind === "peer" ? o.origin : ""
       }`
     ).sort()
   })

@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./local": "./src/local.ts",
+    "./outbound": "./src/rest/outbound.ts",
     "./testing": {
       "types": "./test/fake-server.d.mts",
       "default": "./test/fake-server.mjs"

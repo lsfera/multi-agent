@@ -9,7 +9,7 @@ import { join } from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
 import { decodeJob, type Job, loadPackCatalog, packsRoot, ScopesSchema } from "../src"
 import { packFromFolder } from "../src/authoring"
-import { address, everything, kinds, none, packs, plugins, setupWith, shop } from "./support/packs"
+import { address, everything, kinds, none, packs, plugins, setupWith, shop, stock } from "./support/packs"
 import { freshTemporal } from "./support/temporal"
 
 const temporal = await freshTemporal()
@@ -534,6 +534,20 @@ describe("the preview of a pack", () => {
       reason: "the token of the peer stock may not be sent to stock.example.com",
       scopes: "\"apiKeys\": {\"a2a-stock\":[\"stock.example.com\"]}"
     })
+  })
+
+  it("takes a remote agent added in the console for a peer it requires", async () => {
+    const t = await setup({ peers: [] })
+    const blocked = async () => (await t.plan("parcel-audit")).blockers.filter((b) => b.kind === "peer")
+    expect(await blocked()).toEqual([{
+      kind: "peer",
+      reason: "there is no peer stock",
+      parts: [{ kind: "agent", id: "audit-caller" }],
+      solvedBy: "tenant_admin"
+    }])
+    const { capability: _, ...draft } = stock
+    await t.ok("POST", "/api/peers", "carol", draft)
+    expect(await blocked()).toEqual([])
   })
 
   it("holds the pack's teams to the rules of the console, with what the tenant's sources say of their tools", async () => {

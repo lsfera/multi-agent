@@ -518,7 +518,7 @@ const AvailableEvents = UiSchema.TaggedEnum({ Installed: { said: Schema.String }
 const uses = (r: PackView["requires"]): ReadonlyArray<string> => [
   ...Object.entries(r.servers).map(([id, tools]) => `catalog server ${id}: ${tools.join(", ")}`),
   ...Object.entries(r.databases).map(([id, queries]) => `data source ${id}: ${queries.join(", ")}`),
-  ...r.peers.map((id) => `peer ${id}`),
+  ...r.peers.map((id) => `remote agent ${id}`),
   ...r.tools.map((t) => `the tool ${t}, from another API`)
 ]
 

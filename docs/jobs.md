@@ -345,12 +345,32 @@ in the secret store is taken up within 30 seconds, with no restart when the stor
 through OIDC the API does not start without all of this, or on a Temporal that answers a caller with no credential.
 Development and the demos have none of it.
 
-- **A peer** is `peer-catalog/<id>/peer.json` (`PEER_CATALOG_DIR`), reviewed in git: the card's address, the skill it
-  must offer, the name of the secret with our token, what the model is told, a classification, a capability and a
-  timeout. All are required ([peer-catalog/README.md](../peer-catalog/README.md)).
-- **A tenant has it** when `scopes.json` lists it in `peers` and permits its secret for that host in `apiKeys`. The
-  token goes to the card's host and no other, over TLS unless the host is this machine or in `REST_INTERNAL_HOSTS`.
-- **The call.** The task is sent as data when the model wrote a JSON object, else as text, then read until it ends,
+- **A peer** is reviewed in git, `peer-catalog/<id>/peer.json` (`PEER_CATALOG_DIR`), or added by a tenant admin in the
+  console (below): the card's address, the skill it must offer, the name of the secret with our token, what the model is
+  told, a classification, a capability and a timeout. In git all are required but the secret
+  ([peer-catalog/README.md](../peer-catalog/README.md)). A peer with no secret is asked without a token: no
+  `Authorization` header is sent. One with a secret whose value is missing is not asked at all.
+- **A tenant has one of git** when `scopes.json` lists it in `peers` and permits its secret, if it has one, for the
+  card's host in `apiKeys`. The token goes to that host and no other, over TLS unless the host is this machine or in
+  `REST_INTERNAL_HOSTS`.
+- **Added in the console** (Remote agents). A tenant admin gives the address of an agent's card, has it read, picks a
+  skill and saves; from then on the tenant's agents may name it. Nobody writes its capability: it is `<id>.ask`. A
+  tenant has 50 at most. A peer of git wins its id where the tenant has it, and no new one can take the id of any in
+  `peer-catalog/`. Its secret is one that `apiKeys` permits for the card's host: that is checked when it is saved, before
+  a card is read and whenever the tenant's peers are listed, so one the operator takes back leaves the peer unusable, and
+  never asked without it. Saving one again is another release, and one an agent names cannot be deleted. The platform
+  stores them (`peer_definitions`), they move with their tenant, and a worker takes up a change with no restart.
+- **What an address nobody reviewed may reach.** The card and every call of a peer added in the console reach nothing
+  inside the network: no loopback, private, link-local or cloud-metadata address, by name or by number, judged on the
+  address connected to at each connection; no plain http; no redirect is followed. A host in the worker's
+  `REST_INTERNAL_HOSTS` is excepted from the first two. A card is read up to 256 KB and an answer up to 1 MiB. Peers of
+  git are called as before.
+- **Reading a card** is done by a worker of the tenant (the workflow `readCard`, which is no run), never by the API, and
+  sends no task. It answers the agent's name, what it says it does and its skills, shortened, or why not, in the
+  platform's own words. The audit has the host and the secret's name. Saving needs no reading: the worker checks the
+  skill at each call.
+- **The call.** It is JSON-RPC over HTTP, to the origin of the card and no other: no other binding of A2A is spoken,
+  whatever a card offers. The task is sent as data when the model wrote a JSON object, else as text, then read until it ends,
   waiting 1 s, 2 s, 4 s and so on up to 5 minutes (a hundredth of its timeout, when that is more; a day is the most).
   A peer is asked to answer at once and not when the task has ended. Its answer is data, as a member's is: the first
   data object among its results, or else other data there (a list, a word, a number), as `{ "data": ... }`, or else
@@ -365,7 +385,8 @@ Development and the demos have none of it.
   (`auth required`) is waited for, as it may get one from someone over there and go on. Stopping our run stops its task,
   which is then on record too: as the peer says it ended, when that was read or it answers the stop with it,
   `cancelled` when it is at work still and took the stop, and `escalated` when it refused or did not answer, as what it
-  did is not known. A trial stops before asking. An agent with peers may hold no
+  did is not known. A remote agent of the console whose address leads inside the network is sent nothing: that task is
+  `denied`, the agent is told so and goes on, and the worker's log says why. A trial stops before asking. An agent with peers may hold no
   `restricted` tool, and neither may any of its team.
 - **Policy** decides each peer asked, by its classification and capability. A member of a team cannot have peers.
 - **Versions.** The peer is part of the release, so a change to it makes a job's admission stale, and the admission

@@ -16,6 +16,7 @@ import {
   JobsSchema,
   MeSchema,
   PacksViewSchema,
+  PeersViewSchema,
   PluginsSchema,
   RunDetailSchema,
   RunsSchema,
@@ -258,6 +259,17 @@ export class GetIntegrations extends Query.Service<GetIntegrations>()("console/G
   static readonly layer = this.toLayer(Effect.map(get("/api/integrations", IntegrationsViewSchema), (f) => () => f))
 }
 
+/** The agents elsewhere the tenant's agents may ask. Changes are announced under `agents`, as skills are. */
+export class GetPeers extends Query.Service<GetPeers>()("console/GetPeers", {
+  success: PeersViewSchema,
+  error: ApiFailure,
+  staleTime: 0,
+  refetchInterval: SAFETY_NET,
+  reactivityKeys: () => ["agents"]
+}) {
+  static readonly layer = this.toLayer(Effect.map(get("/api/peers", PeersViewSchema), (f) => () => f))
+}
+
 export class GetPacks extends Query.Service<GetPacks>()("console/GetPacks", {
   success: PacksViewSchema,
   error: ApiFailure,
@@ -336,6 +348,7 @@ export const queriesLayer = Layer.mergeAll(
   GetPlugins.layer,
   GetIntegrations.layer,
   GetPacks.layer,
+  GetPeers.layer,
   GetConfig.layer,
   GetAgents.layer,
   GetSettings.layer

@@ -1,11 +1,14 @@
 import type { HostInstall, Run } from "@agent-platform/contracts"
-import { RunIdSchema, TenantIdSchema } from "@agent-platform/contracts"
+import { CardFailureSchema, PeerClassificationSchema, RunIdSchema, TenantIdSchema } from "@agent-platform/contracts"
 import { describe, expect, it } from "vitest"
 import {
   aboutRun,
   amountText,
+  cardFailureText,
+  classificationText,
   count,
   cronText,
+  durationText,
   fieldText,
   firstLine,
   installText,
@@ -170,5 +173,41 @@ describe("words", () => {
     expect(scheduleText({ every: "1d", overlap: "skip" })).toBe("every day")
     expect(scheduleText({ every: "15m", overlap: "skip" })).toBe("every 15 minutes")
     expect(scheduleText({ every: "PT5M", overlap: "skip" })).toBe("every PT5M")
+  })
+
+  it("say why a card could not be read, and what to do about it", () => {
+    const said = (reason: Parameters<typeof cardFailureText>[0]["reason"], status?: number) =>
+      cardFailureText({ ok: false, reason, ...(status === undefined ? {} : { status }) })
+    const every = CardFailureSchema.literals.map((reason) => said(reason))
+    expect(new Set(every).size).toBe(every.length)
+    for (const text of every) expect(text).toMatch(/^[A-Z].*\.$/)
+    expect(said("unanswered")).toBe(
+      "No worker of your organization took this up within 40 seconds. Ask whoever runs them."
+    )
+    expect(said("refused", 401)).toMatch(/401: it wants a token, or the one chosen is wrong/)
+    expect(said("refused", 403)).toMatch(/403: it wants a token/)
+    expect(said("refused", 404)).toMatch(/404: there is no card at this address/)
+    expect(said("refused", 302)).toMatch(/302: it sends elsewhere, which is not followed/)
+    expect(said("refused", 429)).toMatch(/429: it has had too many calls/)
+    expect(said("refused", 503)).toMatch(/503: it has a fault of its own/)
+    expect(said("refused", 418)).toMatch(/418 instead of its card/)
+    expect(said("blocked_address")).toContain("REST_INTERNAL_HOSTS")
+  })
+  it("say what may be sent to a remote agent, and how long it may take", () => {
+    expect(PeerClassificationSchema.literals.map(classificationText)).toEqual([
+      "public: only what anyone may see",
+      "internal: what is for your organization",
+      "confidential: what only some of your people may see",
+      "restricted: your most sensitive, and no agent of low trust may ask it"
+    ])
+    expect([30, 60, 90, 600, 3600, 5400, 86_400].map(durationText)).toEqual([
+      "30 seconds",
+      "1 minute",
+      "1 minute 30 seconds",
+      "10 minutes",
+      "1 hour",
+      "1 hour 30 minutes",
+      "24 hours"
+    ])
   })
 })

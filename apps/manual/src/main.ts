@@ -3,6 +3,7 @@ import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { extname, join, resolve } from "node:path"
 import { GUIDE, GUIDES, PICTURES } from "./contents"
+import { markdownOf, wantsMarkdown } from "./markdown"
 import { entriesOf, manualOf } from "./pages"
 import { filesOf } from "./view"
 
@@ -16,6 +17,7 @@ const root = new URL("../../../", import.meta.url).pathname
 const docs = join(root, "docs")
 /** What the browser gets beside the pages. The colours, and the choice of light or dark, are the console's own. */
 const ASSETS: Readonly<Record<string, string>> = {
+  "AGENTS.md": join(root, "apps/manual/site/AGENTS.md"),
   "manual.css": join(root, "apps/manual/site/manual.css"),
   "manual.js": join(root, "apps/manual/site/manual.js"),
   "search.js": join(root, "apps/manual/site/search.js"),
@@ -34,6 +36,7 @@ const site = Effect.gen(function*() {
   for (const file of [GUIDE, ...GUIDES]) sources[file] = yield* text(join(docs, file))
   const manual = yield* Effect.fromResult(manualOf(sources))
   const files = yield* filesOf(manual)
+  for (const [name, content] of markdownOf(manual)) files.set(name, content)
   files.set("search.json", JSON.stringify(entriesOf(manual)))
   for (const [name, path] of Object.entries(ASSETS)) files.set(name, yield* text(path))
   return files
@@ -53,6 +56,8 @@ const build = (out: string) =>
 
 const TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
   ".css": "text/css",
   ".js": "text/javascript",
   ".json": "application/json",
@@ -93,10 +98,11 @@ const serve = (port: number) =>
           }
         }
         const files = yield* site
-        const found = files.get(name) ?? files.get(`${name}.html`)
-        return found === undefined
+        const asked = wantsMarkdown(request.headers.accept) ? [name === "index.html" ? "index.md" : `${name}.md`] : []
+        const at = [...asked, name, `${name}.html`].find((f) => files.has(f))
+        return at === undefined
           ? answer(404, TYPES[".html"]!, files.get("404.html")!)
-          : answer(200, TYPES[extname(name) || ".html"] ?? "text/plain", found)
+          : answer(200, TYPES[extname(at)] ?? "text/plain", files.get(at)!)
       })).catch((e: unknown) => answer(500, "text/plain", String(e)))
     })
     yield* Effect.callback<void, Failed>((resume) => {
